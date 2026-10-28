@@ -1,0 +1,1 @@
+{"divergences":[{"expected":999,"path":"/byteLength"}],"note":"Illustrative negative control. The expected file was copied from the calibration module output and then byteLength was edited to 999. The failed outcome is deliberate. It is not a laboratory failure."}

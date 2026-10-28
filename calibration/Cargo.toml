@@ -1,0 +1,17 @@
+[package]
+name = "calibration"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Development-only WASM calibration module for the Moonwater catalog workbench. Not a scientific tool."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,8 @@
+# Apply these headers on the static host. Vite preview sets them itself.
+# npm run dev does not, because the Vite client needs its own websocket.
+
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+
+# Single-page routes such as /tools/:id need to serve index.html.

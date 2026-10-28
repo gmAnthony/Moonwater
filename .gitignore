@@ -1,0 +1,8 @@
+node_modules/
+dist/
+target/
+web/test-results/
+web/playwright-report/
+web/blob-report/
+*.tsbuildinfo
+.DS_Store
