@@ -1,0 +1,1 @@
+{"divergences":[{"path":"/","reason":"No implementation was executed."}],"note":"Illustrative layout record only. No module exists for this fixture, so this is not component conformance and not a measured failure or pass of a scientific tool. Outcome is passed-with-documented-divergences because the record documents that gap."}

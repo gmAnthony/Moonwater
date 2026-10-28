@@ -1,0 +1,12 @@
+{
+  "name": "moonwater",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "test": "npm --prefix web test",
+    "test:e2e": "npm --prefix web run test:e2e",
+    "lint": "npm --prefix web run lint",
+    "seal": "node scripts/seal-catalog.mjs"
+  }
+}

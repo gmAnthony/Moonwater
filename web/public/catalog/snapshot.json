@@ -1,0 +1,648 @@
+{
+  "schemaVersion": "1",
+  "snapshotId": "dev-2026-10-27",
+  "publishedAt": "2026-10-27T23:00:00.000Z",
+  "tools": [
+    {
+      "ref": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "name": "Byte census calibration",
+      "summary": "Development WASM calibration that reports how many bytes were supplied. Not a biological tool.",
+      "domain": "calibration",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "calibration",
+        "development",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "bytes",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.calibration.bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "census",
+          "type": {
+            "id": "calibration.census",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.calibration.census"
+        }
+      ],
+      "documentationRef": "doc.dev.byte-census.0.1.0",
+      "configSchemaRef": "schema.dev.byte-census.v1",
+      "resolvedDefaults": {
+        "headBytes": 4,
+        "iterations": 0,
+        "label": "census",
+        "op": "byte_length"
+      },
+      "exampleIds": [
+        "ex-census-exact",
+        "ex-census-mismatch",
+        "ex-census-uncompared",
+        "ex-census-empty",
+        "ex-census-trap",
+        "ex-census-cancel",
+        "ex-census-timeout"
+      ],
+      "evidenceIds": [
+        "ev-census-exact",
+        "ev-census-mismatch"
+      ],
+      "benchmarkIds": [
+        "bench-census-unmeasured"
+      ],
+      "artifactIds": [
+        "art-census-wasm"
+      ]
+    },
+    {
+      "ref": {
+        "id": "dev.byte-census",
+        "version": "0.0.1"
+      },
+      "name": "Byte census calibration",
+      "summary": "Deprecated development record kept so historical evidence stays on its own version.",
+      "domain": "calibration",
+      "kind": "reducer",
+      "maturity": "deprecated",
+      "tags": [
+        "calibration",
+        "development",
+        "deprecated"
+      ],
+      "inputs": [
+        {
+          "name": "bytes",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.calibration.bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "census",
+          "type": {
+            "id": "calibration.census",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.calibration.census"
+        }
+      ],
+      "documentationRef": "doc.dev.byte-census.0.0.1",
+      "configSchemaRef": "schema.dev.byte-census.v1",
+      "resolvedDefaults": {
+        "headBytes": 4,
+        "iterations": 0,
+        "label": "census",
+        "op": "byte_length"
+      },
+      "exampleIds": [
+        "ex-census-old"
+      ],
+      "evidenceIds": [
+        "ev-census-old"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-census-note"
+      ]
+    },
+    {
+      "ref": {
+        "id": "fixture.window-count",
+        "version": "0.1.0"
+      },
+      "name": "Window count fixture",
+      "summary": "Fictional experimental transform with illustrative evidence and no runnable artifact.",
+      "domain": "fixture-text",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "fixture",
+        "development"
+      ],
+      "inputs": [
+        {
+          "name": "rows",
+          "type": {
+            "id": "fixture.row-batch",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.fixture.rows"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "count",
+          "type": {
+            "id": "fixture.count",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.fixture.count"
+        }
+      ],
+      "documentationRef": "doc.fixture.window-count.0.1.0",
+      "configSchemaRef": "schema.fixture.window-count.v1",
+      "resolvedDefaults": {
+        "includeEmpty": false,
+        "window": {
+          "size": 1
+        }
+      },
+      "exampleIds": [
+        "ex-window-recorded"
+      ],
+      "evidenceIds": [
+        "ev-window-recorded"
+      ],
+      "benchmarkIds": [
+        "bench-window-illustrative"
+      ],
+      "artifactIds": []
+    },
+    {
+      "ref": {
+        "id": "fixture.plan-only",
+        "version": "0.1.0"
+      },
+      "name": "Plan-only reader fixture",
+      "summary": "Fictional planned reader with no artifact, evidence, benchmark, or example.",
+      "domain": "fixture-text",
+      "kind": "reader",
+      "maturity": "planned",
+      "tags": [
+        "fixture",
+        "planned"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "rows",
+          "type": {
+            "id": "fixture.row-batch",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.fixture.rows"
+        }
+      ],
+      "documentationRef": "doc.fixture.plan-only.0.1.0",
+      "configSchemaRef": "schema.fixture.plan-only.v1",
+      "resolvedDefaults": {},
+      "exampleIds": [],
+      "evidenceIds": [],
+      "benchmarkIds": [],
+      "artifactIds": []
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "art-census-wasm",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "calibration-abi-v1",
+      "asset": {
+        "path": "assets/dev.byte-census/0.1.0/module.wasm",
+        "sha256": "4eeb263cd13da64e8adec8d824f6af6e3d2afa6b4119ef2ec797299e4120a41c",
+        "bytes": 47094,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.calibration-fixture"
+      },
+      "buildManifestRef": "manifest.census-wasm.0.1.0",
+      "demoAdapterId": "calibration-abi-v1"
+    },
+    {
+      "id": "art-census-note",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.0.1"
+      },
+      "target": "x86_64-unknown-linux-gnu",
+      "interface": "fixture-note-v0",
+      "asset": {
+        "path": "assets/dev.byte-census/0.0.1/not-an-executable.txt",
+        "sha256": "1b060bfbf64238ea0d9c7e7210cdaa6055625b9ec607689aadc0d6dd95c941b3",
+        "bytes": 186,
+        "mediaType": "text/plain",
+        "redistribution": "unknown"
+      },
+      "buildManifestRef": "manifest.census-note.0.0.1"
+    }
+  ],
+  "examples": [
+    {
+      "id": "ex-census-exact",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "Exact byte length",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-abc.txt",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "bytes": 3,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 2,
+        "iterations": 0,
+        "label": "census",
+        "op": "byte_length"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/dev.byte-census/0.1.0/expected-exact.json",
+        "sha256": "d66b52eeb9514860c66cc68f6981fcdf227f3ce304097ec95bbb9e1c359239f6",
+        "bytes": 84,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-census-mismatch",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "Deliberate byteLength mismatch",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-abc.txt",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "bytes": 3,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 2,
+        "iterations": 0,
+        "label": "census",
+        "op": "byte_length"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/dev.byte-census/0.1.0/expected-mismatch.json",
+        "sha256": "d825c8f8338bcd2cdb40afb1d619738dbf792aba05e7d5ba162748e6d327c54f",
+        "bytes": 86,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-census-uncompared",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "Unimplemented comparison policy",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-abc.txt",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "bytes": 3,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 2,
+        "iterations": 0,
+        "label": "census",
+        "op": "byte_length"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/dev.byte-census/0.1.0/expected-uncompared.json",
+        "sha256": "d66b52eeb9514860c66cc68f6981fcdf227f3ce304097ec95bbb9e1c359239f6",
+        "bytes": 84,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.numeric.future",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-census-empty",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "Empty input rejected",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-empty.txt",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 0,
+        "iterations": 0,
+        "label": "census",
+        "op": "reject_empty"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-census-trap",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "WASM trap",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-abc.txt",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "bytes": 3,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 0,
+        "iterations": 0,
+        "label": "census",
+        "op": "trap"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-census-cancel",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "Cancellation probe",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-abc.txt",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "bytes": 3,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 0,
+        "iterations": 4294967295,
+        "label": "spin",
+        "op": "spin"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-census-timeout",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "label": "Timeout probe",
+      "input": {
+        "path": "assets/dev.byte-census/fixture-abc.txt",
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "bytes": 3,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 0,
+        "iterations": 4294967295,
+        "label": "spin",
+        "op": "spin"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-census-wasm"
+    },
+    {
+      "id": "ex-window-recorded",
+      "subject": {
+        "id": "fixture.window-count",
+        "version": "0.1.0"
+      },
+      "label": "Recorded rows",
+      "input": {
+        "path": "assets/fixture.window-count/fixture-rows.txt",
+        "sha256": "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2",
+        "bytes": 4,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "includeEmpty": false,
+        "window": {
+          "size": 1
+        }
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/fixture.window-count/expected-recorded.json",
+        "sha256": "6a0be4d63617b30a59ebb8cde8132301a2426c6a427f4105979110c121fcee1f",
+        "bytes": 30,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json"
+    },
+    {
+      "id": "ex-census-old",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.0.1"
+      },
+      "label": "Deprecated recorded case",
+      "input": {
+        "path": "assets/dev.byte-census/0.0.1/fixture-a.txt",
+        "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+        "bytes": 1,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "headBytes": 1,
+        "iterations": 0,
+        "label": "old",
+        "op": "byte_length"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/dev.byte-census/0.0.1/expected-recorded.json",
+        "sha256": "cadf8a2b4a38fe46730b8bffc78d56aee86fad028f9fb68620e35243d53be3e2",
+        "bytes": 79,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-census-exact",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "4eeb263cd13da64e8adec8d824f6af6e3d2afa6b4119ef2ec797299e4120a41c",
+      "configSha256": "71a72d7721e9820cfcda5a37067a120e01cf8360a5d785e629cae5e29e1c77ce",
+      "fixtureSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "expectedSha256": "d66b52eeb9514860c66cc68f6981fcdf227f3ce304097ec95bbb9e1c359239f6",
+      "reference": {
+        "name": "calibration-contract",
+        "version": "1",
+        "commandRef": "doc.command.calibration-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.calibration",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-10-27T23:00:00.000Z",
+      "outcome": "passed",
+      "provenance": "illustrative",
+      "details": {
+        "path": "assets/dev.byte-census/0.1.0/evidence-exact.json",
+        "sha256": "e8da7e9ea3f0d576fb32031dad8576e98f1da3dcc6de32482c0cda168c9e3cfc",
+        "bytes": 226,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-census-mismatch",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "4eeb263cd13da64e8adec8d824f6af6e3d2afa6b4119ef2ec797299e4120a41c",
+      "configSha256": "71a72d7721e9820cfcda5a37067a120e01cf8360a5d785e629cae5e29e1c77ce",
+      "fixtureSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "expectedSha256": "d825c8f8338bcd2cdb40afb1d619738dbf792aba05e7d5ba162748e6d327c54f",
+      "reference": {
+        "name": "calibration-contract",
+        "version": "1",
+        "commandRef": "doc.command.calibration-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.calibration",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-10-27T23:00:00.000Z",
+      "outcome": "failed",
+      "provenance": "illustrative",
+      "details": {
+        "path": "assets/dev.byte-census/0.1.0/evidence-mismatch.json",
+        "sha256": "a232e11b5a691540e1bf1bdffcacb1b5f23bfedf491212b39488c7b7d742505e",
+        "bytes": 264,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-window-recorded",
+      "subject": {
+        "id": "fixture.window-count",
+        "version": "0.1.0"
+      },
+      "configSha256": "1295c6b6f3d1c77263878d1fdc80dc603f92efad0b931249683ef83de68ac549",
+      "fixtureSha256": "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2",
+      "expectedSha256": "6a0be4d63617b30a59ebb8cde8132301a2426c6a427f4105979110c121fcee1f",
+      "reference": {
+        "name": "fixture-record",
+        "version": "0",
+        "commandRef": "doc.command.none"
+      },
+      "target": "none",
+      "suite": {
+        "id": "suite.fixture-window",
+        "version": "0"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-10-27T23:00:00.000Z",
+      "outcome": "passed-with-documented-divergences",
+      "provenance": "illustrative",
+      "details": {
+        "path": "assets/fixture.window-count/evidence.json",
+        "sha256": "2aad43cbf4e961e3a47ba2687823f6e030c5c4b499f38c11c649b758bbcdd776",
+        "bytes": 329,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-census-old",
+      "subject": {
+        "id": "dev.byte-census",
+        "version": "0.0.1"
+      },
+      "configSha256": "6edbe50fd8e073c8f651694f1aec899baf17d144a534255d9eaf19b4863d8418",
+      "fixtureSha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+      "expectedSha256": "cadf8a2b4a38fe46730b8bffc78d56aee86fad028f9fb68620e35243d53be3e2",
+      "reference": {
+        "name": "calibration-contract",
+        "version": "1",
+        "commandRef": "doc.command.calibration-v1"
+      },
+      "target": "none",
+      "suite": {
+        "id": "suite.calibration",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-10-27T23:00:00.000Z",
+      "outcome": "passed-with-documented-divergences",
+      "provenance": "illustrative",
+      "details": {
+        "path": "assets/dev.byte-census/0.0.1/evidence.json",
+        "sha256": "a067afb93752fab3d47877cb01ab9086e8183715084abc742f3f6d71c6347465",
+        "bytes": 224,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    }
+  ]
+}

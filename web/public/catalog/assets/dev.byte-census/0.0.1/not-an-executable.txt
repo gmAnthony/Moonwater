@@ -1,0 +1,1 @@
+This file is a catalog fixture for an incompatible native target. It is not an executable. Redistribution status for this record is unknown, so the site must not offer it as a download.

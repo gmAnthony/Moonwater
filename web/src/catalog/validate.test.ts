@@ -1,0 +1,108 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { canonicalJson, sha256Hex } from './hash.ts';
+import { validateCatalog } from './validate.ts';
+
+const catalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
+
+function loadFiles(): Map<string, Uint8Array> {
+  const files = new Map<string, Uint8Array>();
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else {
+          const root = catalogDir.replace(/\/$/, '');
+          files.set(full.slice(root.length + 1).replaceAll('\\', '/'), new Uint8Array(readFileSync(full)));
+        }
+    }
+  };
+  visit(join(catalogDir, 'assets'));
+  return files;
+}
+
+async function loadCatalog() {
+  const snapshot = JSON.parse(readFileSync(join(catalogDir, 'snapshot.json'), 'utf8'));
+  const documents = JSON.parse(readFileSync(join(catalogDir, 'documents.json'), 'utf8'));
+  return { snapshot, documents, files: loadFiles() };
+}
+
+describe('development catalog', () => {
+  it('accepts the sealed snapshot and its asset bytes', async () => {
+    const { snapshot, documents, files } = await loadCatalog();
+    const result = await validateCatalog(snapshot, documents, files);
+    expect(result.ok ? [] : result.errors).toEqual([]);
+  });
+
+  it('rejects an unknown schema version', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    snapshot.schemaVersion = '9';
+    const result = await validateCatalog(snapshot, documents);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join('\n')).toContain('schemaVersion must be "1"');
+  });
+
+  it('rejects a released tool in a development snapshot', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    snapshot.tools[0].maturity = 'released';
+    const result = await validateCatalog(snapshot, documents);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join('\n')).toContain('released');
+  });
+
+  it('rejects a bad digest, a parent path, and a remote URL', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    snapshot.artifacts[0].asset.sha256 = 'not-a-hash';
+    snapshot.artifacts[0].asset.path = '../secret.wasm';
+    const result = await validateCatalog(snapshot, documents);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join('\n')).toContain('SHA-256');
+      expect(result.errors.join('\n')).toContain('parent');
+    }
+    snapshot.artifacts[0].asset.path = 'https://example.test/module.wasm';
+    snapshot.artifacts[0].asset.sha256 = 'a'.repeat(64);
+    const remote = await validateCatalog(snapshot, documents);
+    expect(remote.ok).toBe(false);
+    if (!remote.ok) expect(remote.errors.join('\n')).toContain('URL scheme');
+  });
+
+  it('rejects evidence attached to the wrong version', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    snapshot.evidence[0].subject = { id: 'fixture.plan-only', version: '0.1.0' };
+    const result = await validateCatalog(snapshot, documents);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join('\n')).toContain('subject');
+  });
+
+  it('rejects an invalid default and a duplicate id', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    snapshot.tools[0].resolvedDefaults.op = 'not-an-op';
+    const defaults = await validateCatalog(snapshot, documents);
+    expect(defaults.ok).toBe(false);
+    const { snapshot: again, documents: docs } = await loadCatalog();
+    again.examples[1].id = again.examples[0].id;
+    const duplicate = await validateCatalog(again, docs);
+    expect(duplicate.ok).toBe(false);
+    if (!duplicate.ok) expect(duplicate.errors.join('\n')).toContain('duplicates');
+  });
+
+  it('rejects bytes that do not match the published hash', async () => {
+    const { snapshot, documents, files } = await loadCatalog();
+    const path = snapshot.examples[0].input.path as string;
+    files.set(path, new Uint8Array([1, 2, 3]));
+    const result = await validateCatalog(snapshot, documents, files);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join('\n')).toContain('hash');
+  });
+
+  it('hashes the known abc vector and canonical config', async () => {
+    expect(await sha256Hex(new TextEncoder().encode('abc'))).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    const { snapshot } = await loadCatalog();
+    const example = snapshot.examples.find((item: { id: string }) => item.id === 'ex-census-exact');
+    const evidence = snapshot.evidence.find((item: { id: string }) => item.id === 'ev-census-exact');
+    expect(await sha256Hex(new TextEncoder().encode(canonicalJson(example.config)))).toBe(evidence.configSha256);
+  });
+});
