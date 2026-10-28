@@ -328,11 +328,12 @@ export function LabDesk({ catalog }: { catalog: Catalog }) {
 
 function ResultCard({ panel, row }: { panel: Panel; row: TestRow }) {
   const resultAt = panel.columns.findIndex((column) => column === "Result" || column.startsWith("Result ("));
-  const detected = panel.rows.filter((cells) => {
-    if (cells[0].startsWith("Total")) return false;
-    const value = resultAt >= 0 ? cells[resultAt] : "";
-    return value !== "" && value !== "ND" && value !== "—";
-  }).length;
+  const flagged = panel.rows.flatMap((cells) => {
+    if (cells[0].startsWith("Total") || resultAt < 0) return [];
+    const value = cells[resultAt];
+    if (!value || value === "ND" || value === "—") return [];
+    return [`${cells[0]} ${value}`];
+  });
   return (
     <article className="certificate">
       <header>
@@ -375,9 +376,11 @@ function ResultCard({ panel, row }: { panel: Panel; row: TestRow }) {
       {panel.rows.length > 0 && (
         <>
           <p className="analyte-summary">
-            {detected === 0
+            {flagged.length === 0
               ? "Every analyte in this panel was not detected."
-              : `${detected} ${detected === 1 ? "analyte was" : "analytes were"} reported above not detected.`}
+              : flagged.length <= 4
+                ? `Above ND: ${flagged.join(", ")}.`
+                : `${flagged.length} analytes were above ND.`}
           </p>
           <div className="analyte-wrap">
             <table>
