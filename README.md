@@ -31,7 +31,7 @@ npm run build
 npm run test:e2e
 ```
 
-`npm run dev` serves the Vite app. `npm run test:e2e` builds the static site and runs Playwright against `vite preview` on `http://127.0.0.1:4173`, using the Chrome channel. The preview process sends the content security policy. The dev server does not, because Vite's client needs a websocket. A static host should apply `web/deploy-headers.txt`.
+`npm run dev` serves the Vite app. `npm run test:e2e` builds the static site and runs Playwright against `vite preview` on `http://127.0.0.1:4173`, using the Chrome channel. The preview process sends the content security policy, including `wasm-unsafe-eval` so Chrome can compile the calibration module. That token does not allow JavaScript eval. The dev server does not send the policy, because Vite's client needs a websocket. A static host should apply `web/deploy-headers.txt`.
 
 `npm run seal` rewrites `web/public/catalog/` from the release WASM file and the fixture bytes. Do not hand-edit that directory.
 
