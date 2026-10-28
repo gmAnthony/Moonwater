@@ -1,0 +1,4899 @@
+{
+  "source": "Certificates linked from https://trymoonwater.com/pages/lab-results",
+  "labNote": "Each result is the value printed on the third-party certificate. This page does not retest the drink.",
+  "reports": [
+    {
+      "id": "2026-06-30-mwbt60lot09-mwbt60lot08",
+      "listedDate": "2026-06-30",
+      "listedProduct": "60mg Riptide berry Twist",
+      "listedBatch": "MWBT60LOT09/MWBT60LOT08",
+      "doseMg": 60,
+      "coaUrl": "https://drive.google.com/file/d/16BIZh-b7KrssUkMFK_5HqXy9jhqb2RpO/view",
+      "lots": [
+        {
+          "batch": "MWBT60LOT09",
+          "productName": "Moonwater Berry Twist 60mg",
+          "sampleId": "2606NBL1093.3034",
+          "lab": "New Bloom Labs",
+          "completed": "06/30/2026",
+          "received": "06/18/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "66.682 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "66.682 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 66.682 mg/unit",
+                "\u03949-THC 66.682 mg/unit",
+                "Total CBD ND",
+                "CBG <LOQ"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/29/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/18/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWBT60LOT08",
+          "productName": "Moonwater Berry Twist 60mg",
+          "sampleId": "2606NBL1093.3033",
+          "lab": "New Bloom Labs",
+          "completed": "06/30/2026",
+          "received": "06/18/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "66.515 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "66.515 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 66.515 mg/unit",
+                "\u03949-THC 66.515 mg/unit",
+                "Total CBD ND",
+                "CBG <LOQ"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/29/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/18/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-15-mwsl60lot03-mwsl60lot04",
+      "listedDate": "2026-06-15",
+      "listedProduct": "60mg Riptide Strawberry Lemonade",
+      "listedBatch": "MWSL60LOT03/MWSL60LOT04",
+      "doseMg": 60,
+      "coaUrl": "https://drive.google.com/file/d/1ioEN8lTZ4J9YrM6RPGXRR0kTujAsfkQF/view",
+      "lots": [
+        {
+          "batch": "MWSL60LOT03",
+          "productName": "Moonwater Strawberry Lemonade 60mg",
+          "sampleId": "2606NBL0982.2721",
+          "lab": "New Bloom Labs",
+          "completed": "06/15/2026",
+          "received": "06/04/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/04/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "65.747 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "65.747 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 65.747 mg/unit",
+                "\u03949-THC 65.747 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/09/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 505.396"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/05/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/10/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/04/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWSL60LOT04",
+          "productName": "Moonwater Strawberry Lemonade 60mg",
+          "sampleId": "2606NBL0982.2722",
+          "lab": "New Bloom Labs",
+          "completed": "06/15/2026",
+          "received": "06/04/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/04/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "64.517 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "64.517 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 64.517 mg/unit",
+                "\u03949-THC 64.517 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/09/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 516.560"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/05/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 27",
+                "Yeast & Mold 818"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/10/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/04/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWSL60LOT05",
+          "productName": "Moonwater Strawberry Lemonade 60mg",
+          "sampleId": "2606NBL0982.2723",
+          "lab": "New Bloom Labs",
+          "completed": "06/15/2026",
+          "received": "06/04/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/04/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "65.759 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "65.759 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 65.759 mg/unit",
+                "\u03949-THC 65.759 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/09/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 522.474"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/05/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 10"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/10/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/04/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-18-mwsl30lot04-mwsl30lot03",
+      "listedDate": "2026-06-18",
+      "listedProduct": "30mg Strawberry Lemonade",
+      "listedBatch": "MWSL30LOT04/MWSL30LOT03",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1nSBmc5XuOOak2VsTKFFqewB5S4bGrxKu/view",
+      "lots": [
+        {
+          "batch": "MWSL30LOT04",
+          "productName": "Moonwater Strawberry Lemonade 30mg",
+          "sampleId": "2606NBL1007.2778",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/10/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/12/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "31.228 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "31.228 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 31.228 mg/unit",
+                "\u03949-THC 31.228 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 647.968"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/09/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/12/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/13/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/09/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWSL30LOT03",
+          "productName": "Moonwater Strawberry Lemonade 30mg",
+          "sampleId": "2606NBL0991.2744",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/12/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "30.814 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "30.814 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 30.814 mg/unit",
+                "\u03949-THC 30.814 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 589.071"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 26"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/11/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-30-mwo30lot09-mwo30lot10",
+      "listedDate": "2026-06-30",
+      "listedProduct": "30mg Clem orange",
+      "listedBatch": "MWO30LOT09/MWO30LOT10",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1S9f2Gnwr8xkfk19XxqKUgKiGDukgA9lw/view",
+      "lots": [
+        {
+          "batch": "MWO30LOT09",
+          "productName": "Moonwater Clementine Orange 30mg",
+          "sampleId": "2606NBL1078.2970",
+          "lab": "New Bloom Labs",
+          "completed": "06/30/2026",
+          "received": "06/18/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.402 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.402 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.402 mg/unit",
+                "\u03949-THC 32.402 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 582.199"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/18/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Yeast & Mold 1080"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/18/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWO30LOT10",
+          "productName": "Moonwater Clementine Orange 30mg",
+          "sampleId": "2606NBL1078.2971",
+          "lab": "New Bloom Labs",
+          "completed": "06/29/2026",
+          "received": "06/18/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "31.870 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "31.870 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 31.870 mg/unit",
+                "\u03949-THC 31.870 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 588.601"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/18/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/18/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-18-mwfp30lot09-mwfp30lot10",
+      "listedDate": "2026-06-18",
+      "listedProduct": "30mg fizzy punch",
+      "listedBatch": "MWFP30LOT09/MWFP30LOT10",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1LJ8YVch_S3SfAMhhy8QfMPuIH5vXkfsJ/view",
+      "lots": [
+        {
+          "batch": "MWFP30LOT09",
+          "productName": "Moonwater Fizzy Punch 30mg",
+          "sampleId": "2606NBL1059.2919",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/12/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.964 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.964 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.964 mg/unit",
+                "\u03949-THC 32.964 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 326.605"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/11/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWFP30LOT10",
+          "productName": "Moonwater Fizzy Punch 30mg",
+          "sampleId": "2606NBL1059.2920",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/12/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "33.019 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "33.019 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 33.019 mg/unit",
+                "\u03949-THC 33.019 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 354.768",
+                "m/p-Xylene <LOQ"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/12/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-18-mwml30lot02-mwml30lot01",
+      "listedDate": "2026-06-18",
+      "listedProduct": "30mg Mango Lemonade",
+      "listedBatch": "MWML30LOT02/MWML30LOT01",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1jIoMWewRIejFTG3A61l4aIT-nzbtsxC2/view",
+      "lots": [
+        {
+          "batch": "MWML30LOT02",
+          "productName": "Moonwater Mango Lemonade 30mg",
+          "sampleId": "2606NBL1041.2906",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/10/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "31.281 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "31.281 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 31.281 mg/unit",
+                "\u03949-THC 31.281 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 829.816"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/10/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/13/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/10/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWML30LOT01",
+          "productName": "Moonwater Mango Lemonade 30mg",
+          "sampleId": "2606NBL1041.2905",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/10/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "31.536 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "31.536 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 31.536 mg/unit",
+                "\u03949-THC 31.536 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 741.642"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/10/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/12/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/13/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/10/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-25-mwlg30lot09-mwlg30lot08",
+      "listedDate": "2026-06-25",
+      "listedProduct": "30mg Lemon ginger",
+      "listedBatch": "MWLG30LOT09/MWLG30LOT08",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1Nyw3AaLPxL89_rFq9FH0ezHGlQ2LOv1G/view",
+      "lots": [
+        {
+          "batch": "MWLG30LOT09",
+          "productName": "Moonwater Lemon Ginger 30mg",
+          "sampleId": "2606NBL1073.2960",
+          "lab": "New Bloom Labs",
+          "completed": "06/25/2026",
+          "received": "06/15/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "33.139 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "33.139 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 33.139 mg/unit",
+                "\u03949-THC 33.139 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 1412.207"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Yeast & Mold 18"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/15/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWLG30LOT08",
+          "productName": "Moonwater Lemon Ginger 30mg",
+          "sampleId": "2606NBL1073.2959",
+          "lab": "New Bloom Labs",
+          "completed": "06/25/2026",
+          "received": "06/15/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/18/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.739 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.739 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.739 mg/unit",
+                "\u03949-THC 32.739 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 1756.978"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/15/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 9"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/15/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-07-06-mwbt30lot07-mwbt30lot08",
+      "listedDate": "2026-07-06",
+      "listedProduct": "30mg Berry Twist",
+      "listedBatch": "MWBT30LOT07/MWBT30LOT08",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1r4_LJP0nkYjcziE55gsWRCYUbzyhy-O5/view",
+      "lots": [
+        {
+          "batch": "MWBT30LOT07",
+          "productName": "Moonwater Berry Twist 30mg",
+          "sampleId": "2606NBL1096.3039",
+          "lab": "New Bloom Labs",
+          "completed": "07/06/2026",
+          "received": "06/23/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.888 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.888 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.888 mg/unit",
+                "\u03949-THC 32.888 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/26/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/29/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/24/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        },
+        {
+          "batch": "MWBT30LOT08",
+          "productName": "Moonwater Berry Twist 30mg",
+          "sampleId": "2606NBL1133.3120",
+          "lab": "New Bloom Labs",
+          "completed": "07/13/2026",
+          "received": "06/25/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/26/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.602 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.602 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.602 mg/unit",
+                "\u03949-THC 32.602 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/26/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/26/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "07/08/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "07/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/30/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/25/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-25-mwfp10lot05",
+      "listedDate": "2026-06-25",
+      "listedProduct": "10mg fizzy punch",
+      "listedBatch": "MWFP10LOT05",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1SZGRP8ZcMYx-zyfYXMX2qr1z6QO5q6ng/view",
+      "lots": [
+        {
+          "batch": "MWFP10LOT05",
+          "productName": "Moonwater Fizzy Punch 10mg",
+          "sampleId": "2606NBL1073.2958",
+          "lab": "New Bloom Labs",
+          "completed": "06/25/2026",
+          "received": "06/15/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "7.660 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "7.660 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 7.660 mg/unit",
+                "\u03949-THC 7.660 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/15/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/15/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-29-mwlg10lot05",
+      "listedDate": "2026-06-29",
+      "listedProduct": "10mg Lemon ginger",
+      "listedBatch": "MWLG10LOT05",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1teSRslezzFOyjlFUrjpl1wXfeP1C3Pa1/view",
+      "lots": [
+        {
+          "batch": "MWLG10LOT05",
+          "productName": "Moonwater Lemon Ginger 10mg",
+          "sampleId": "2606NBL1078.2969",
+          "lab": "New Bloom Labs",
+          "completed": "06/29/2026",
+          "received": "06/18/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "8.914 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "8.914 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 8.914 mg/unit",
+                "\u03949-THC 8.914 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 1739.647"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/18/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/18/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-18-mwsl10lot02",
+      "listedDate": "2026-06-18",
+      "listedProduct": "10mg Strawberry Lemonade",
+      "listedBatch": "MWSL10LOT02",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1QcaUlinEIHSwl6rSv7RmCZBFl6--_v3a/view",
+      "lots": [
+        {
+          "batch": "MWSL10LOT02",
+          "productName": "Moonwater Strawberry Lemonade 10mg",
+          "sampleId": "2606NBL1007.2777",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/10/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/12/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "8.605 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "8.605 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 8.605 mg/unit",
+                "\u03949-THC 8.605 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 511.602"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/09/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Yeast & Mold 9"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/12/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/13/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/09/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-25-mwo10lot05",
+      "listedDate": "2026-06-25",
+      "listedProduct": "10mg clem orange",
+      "listedBatch": "MWO10LOT05",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1_lAm7I5JwLz3uYdDb66oo9zEt-xSVqYm/view",
+      "lots": [
+        {
+          "batch": "MWO10LOT05",
+          "productName": "Moonwater Clementine Orange 10mg",
+          "sampleId": "2606NBL1086.2997",
+          "lab": "New Bloom Labs",
+          "completed": "06/25/2026",
+          "received": "06/17/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "12.492 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "12.492 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 12.492 mg/unit",
+                "\u03949-THC 12.492 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/23/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 571.790"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/17/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-07-06-mwbt10lot03",
+      "listedDate": "2026-07-06",
+      "listedProduct": "10mg Berry Twist",
+      "listedBatch": "MWBT10LOT03",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1yZOxh5mDLwO664MEIhzJTzL0Kwlz_toM/view",
+      "lots": [
+        {
+          "batch": "MWBT10LOT03",
+          "productName": "Moonwater Berry Twist 10mg",
+          "sampleId": "2606NBL1096.3038",
+          "lab": "New Bloom Labs",
+          "completed": "07/06/2026",
+          "received": "06/23/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/26/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "8.683 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "8.683 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 8.683 mg/unit",
+                "\u03949-THC 8.683 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/26/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/25/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/29/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/24/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/24/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-06-18-mwml10lot01",
+      "listedDate": "2026-06-18",
+      "listedProduct": "10mg mango lemonade",
+      "listedBatch": "MWML10LOT01",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1zF2AbHGZns6HMzCU5fGWbtQljeg9Yf5Q/view",
+      "lots": [
+        {
+          "batch": "MWML10LOT01",
+          "productName": "Moonwater Mango Lemonade 10mg",
+          "sampleId": "2606NBL1059.2918",
+          "lab": "New Bloom Labs",
+          "completed": "06/18/2026",
+          "received": "06/12/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "06/18/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "9.293 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "9.293 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 9.293 mg/unit",
+                "\u03949-THC 9.293 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "06/15/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 818.950"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "06/12/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Yeast & Mold 16"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "06/17/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "06/11/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-04-mwsl60lot01",
+      "listedDate": "2026-03-04",
+      "listedProduct": "60mg Strawberry Lemon",
+      "listedBatch": "MWSL60LOT01",
+      "doseMg": 60,
+      "coaUrl": "https://drive.google.com/file/d/1TiqPmt0qXv1WvJA-RuGBzVAXLFWeVTX-/view",
+      "lots": [
+        {
+          "batch": "MWSL60LOT01",
+          "productName": "Moonwater - Strawberry Lemonade Riptide",
+          "sampleId": "2602NBL0339.0953",
+          "lab": "New Bloom Labs",
+          "completed": "03/04/2026",
+          "received": "02/24/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "02/28/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "65.955 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "65.955 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 65.955 mg/unit",
+                "\u03949-THC 65.955 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "02/25/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 10"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "02/27/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "02/27/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "02/25/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/23/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-04-mwbt60lot06",
+      "listedDate": "2026-03-04",
+      "listedProduct": "60mg Riptide Berry Twist",
+      "listedBatch": "MWBT60LOT06",
+      "doseMg": 60,
+      "coaUrl": "https://drive.google.com/file/d/1RzsCAEesq1wrrbLWo4BxZeNW8B5ts7rN/view",
+      "lots": [
+        {
+          "batch": "MWBT60LOT06",
+          "productName": "Moonwater - Berry Twist Riptide 60mg",
+          "sampleId": "2602NBL0339.0955",
+          "lab": "New Bloom Labs",
+          "completed": "03/04/2026",
+          "received": "02/24/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "02/28/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "64.574 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "64.574 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 64.574 mg/unit",
+                "\u03949-THC 64.574 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "02/25/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 10"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "02/27/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "02/27/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "02/25/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/23/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-06-mwl30lot06",
+      "listedDate": "2026-03-06",
+      "listedProduct": "Fizzy Lemonade 30mg",
+      "listedBatch": "MWL30LOT06",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/15i_yeopmM5bTLhh1f4_DQzoZWyOzx4n8/view",
+      "lots": [
+        {
+          "batch": "MWL30LOT06",
+          "productName": "Moonwater - Fizzy Lemonade 30mg",
+          "sampleId": "2602NBL0373.1048",
+          "lab": "New Bloom Labs",
+          "completed": "03/06/2026",
+          "received": "03/02/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "31.214 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "31.214 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 31.214 mg/unit",
+                "\u03949-THC 31.214 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 349.579"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/27/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-05-mwbt30lot06",
+      "listedDate": "2026-03-05",
+      "listedProduct": "Berry Twist 30mg",
+      "listedBatch": "MWBT30LOT06",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1dzJOkwnxd364Ov_PeUPqLcq_H4b0OxEz/view",
+      "lots": [
+        {
+          "batch": "MWBT30LOT06",
+          "productName": "Moonwater - Berry Twist 30mg",
+          "sampleId": "2602NBL0373.1042",
+          "lab": "New Bloom Labs",
+          "completed": "03/05/2026",
+          "received": "03/02/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.092 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.092 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.092 mg/unit",
+                "\u03949-THC 32.092 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Yeast & Mold 10"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/27/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-13-mwfp30lot07",
+      "listedDate": "2026-03-13",
+      "listedProduct": "Fizzy Punch 30mg",
+      "listedBatch": "MWFP30LOT07",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1ztLEh0PHHB60aBAYDrz4iLoyqyTA4h25/view",
+      "lots": [
+        {
+          "batch": "MWFP30LOT07",
+          "productName": "Moonwater - Fizzy Punch 30mg",
+          "sampleId": "2603NBL0403.1102",
+          "lab": "New Bloom Labs",
+          "completed": "03/13/2026",
+          "received": "03/05/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "33.582 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "33.582 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 33.582 mg/unit",
+                "\u03949-THC 33.582 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/11/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 250.467"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/13/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/13/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/11/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/05/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-13-mwo30lot07",
+      "listedDate": "2026-03-13",
+      "listedProduct": "Clementine Orange 30mg",
+      "listedBatch": "MWO30LOT07",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1E0xuoTngB7duilsucNPLvZ3Sw7iGI7-8/view",
+      "lots": [
+        {
+          "batch": "MWO30LOT07",
+          "productName": "Moonwater - Clementine Orange 30mg",
+          "sampleId": "2603NBL0403.1101",
+          "lab": "New Bloom Labs",
+          "completed": "03/13/2026",
+          "received": "03/05/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "33.628 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "33.628 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 33.628 mg/unit",
+                "\u03949-THC 33.628 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/11/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 524.177"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "Aerobic Bacteria 10"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/13/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/13/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/11/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/05/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-20-mwlg30lot06",
+      "listedDate": "2026-03-20",
+      "listedProduct": "Lemon Ginger 30mg",
+      "listedBatch": "MWLG30LOT06",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1iypEGSqyAt2mydGaswBb2eLY0Y3Y48iJ/view",
+      "lots": [
+        {
+          "batch": "MWLG30LOT06",
+          "productName": "Moonwater Lemon Ginger - 30mg",
+          "sampleId": "2603NBL0452.1260",
+          "lab": "New Bloom Labs",
+          "completed": "03/23/2026",
+          "received": "03/13/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.066 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.066 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.066 mg/unit",
+                "\u03949-THC 32.066 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/16/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 2975.649"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/14/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/22/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/22/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/16/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/13/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-06-mwsl30lot02",
+      "listedDate": "2026-03-06",
+      "listedProduct": "30mg Strawberry Lemon",
+      "listedBatch": "MWSL30LOT02",
+      "doseMg": 30,
+      "coaUrl": "https://drive.google.com/file/d/1ykeqyrPkl6mAQyqREmqE5aOZTo6rouQg/view",
+      "lots": [
+        {
+          "batch": "MWSL30LOT02",
+          "productName": "Moonwater - Strawberry Lemonade 30mg",
+          "sampleId": "2602NBL0373.1045",
+          "lab": "New Bloom Labs",
+          "completed": "03/06/2026",
+          "received": "03/02/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "32.813 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "32.813 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 32.813 mg/unit",
+                "\u03949-THC 32.813 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 412.458"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/27/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-06-mwsl10lot01",
+      "listedDate": "2026-03-06",
+      "listedProduct": "10mg Strawberry Lemon",
+      "listedBatch": "MWSL10LOT01",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1NBHC_jKyMt4vfVXlpao8W3DFbtx4J1pz/view",
+      "lots": [
+        {
+          "batch": "MWSL10LOT01",
+          "productName": "Moonwater - Strawberry Lemonade 10mg",
+          "sampleId": "2602NBL0373.1046",
+          "lab": "New Bloom Labs",
+          "completed": "03/06/2026",
+          "received": "03/02/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "9.444 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "9.444 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 9.444 mg/unit",
+                "\u03949-THC 9.444 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 466.649"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/27/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-20-mwo10lot04",
+      "listedDate": "2026-03-20",
+      "listedProduct": "10mg Clementine Orange",
+      "listedBatch": "MWO10LOT04",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1r_M--BkaojwFyYQU1d2SFJOFa-qIFysS/view",
+      "lots": [
+        {
+          "batch": "MWO10LOT04",
+          "productName": "Moonwater Clementine Orange - 10mg",
+          "sampleId": "2603NBL0452.1257",
+          "lab": "New Bloom Labs",
+          "completed": "03/23/2026",
+          "received": "03/13/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "9.624 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "9.624 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 9.624 mg/unit",
+                "\u03949-THC 9.624 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/16/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 586.841"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/14/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/22/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/22/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "Imazalil <LOQ"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/16/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/13/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-13-mwfp10lot04",
+      "listedDate": "2026-03-13",
+      "listedProduct": "Fizzy Punch 10mg",
+      "listedBatch": "MWFP10LOT04",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1mYEWxzXl4ue9eR2BBuq68R7xofx8Zvye/view",
+      "lots": [
+        {
+          "batch": "MWFP10LOT04",
+          "productName": "Moonwater - Fizzy Punch 10mg",
+          "sampleId": "2603NBL0403.1104",
+          "lab": "New Bloom Labs",
+          "completed": "03/13/2026",
+          "received": "03/05/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "10.817 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "10.817 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 10.817 mg/unit",
+                "\u03949-THC 10.817 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/11/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 279.381"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/06/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "Imazalil <LOQ"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/11/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/05/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-20-mwlg10lot04",
+      "listedDate": "2026-03-20",
+      "listedProduct": "Lemon Ginger 10mg",
+      "listedBatch": "MWLG10LOT04",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1pPiOdiPRk4oEfeWO9-wR6MBJYxWLciM5/view",
+      "lots": [
+        {
+          "batch": "MWLG10LOT04",
+          "productName": "Moonwater Lemon Ginger - 10mg",
+          "sampleId": "2603NBL0452.1256",
+          "lab": "New Bloom Labs",
+          "completed": "03/23/2026",
+          "received": "03/13/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "10.505 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "10.505 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 10.505 mg/unit",
+                "\u03949-THC 10.505 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/16/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 2940.601"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/14/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/22/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/22/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "Imazalil <LOQ",
+                "Fipronil <LOQ"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/16/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/13/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-13-mwl10lot04",
+      "listedDate": "2026-03-13",
+      "listedProduct": "Fizzy Lemonade 10mg",
+      "listedBatch": "MWL10LOT04",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1Las07g6TuCigwwcAflEqSQONXyTvk5Xh/view",
+      "lots": [
+        {
+          "batch": "MWL10LOT04",
+          "productName": "Moonwater - Lemonade 10mg",
+          "sampleId": "2603NBL0403.1100",
+          "lab": "New Bloom Labs",
+          "completed": "03/13/2026",
+          "received": "03/05/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Pass",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "11.176 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "11.176 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 11.176 mg/unit",
+                "\u03949-THC 11.176 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/11/2026",
+              "result": "Pass",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol 304.114"
+              ],
+              "analyteCount": 10,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/06/2026",
+              "result": "Pass",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 5,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/13/2026",
+              "result": "Pass",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "Imazalil <LOQ"
+              ],
+              "analyteCount": 57,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/11/2026",
+              "result": "Pass",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 4,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "03/05/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-03-13-mwbt10lot02",
+      "listedDate": "2026-03-13",
+      "listedProduct": "Berry Twist 10mg",
+      "listedBatch": "MWBT10LOT02",
+      "doseMg": 10,
+      "coaUrl": "https://drive.google.com/file/d/1HwV0HWnJkfw4tCzUV2gP4iSc0b2zPXu8/view",
+      "lots": [
+        {
+          "batch": "MWBT10LOT02",
+          "productName": "Moonwater - Berry Twist 10mg",
+          "sampleId": "2602NBL0373.1047",
+          "lab": "New Bloom Labs",
+          "completed": "03/06/2026",
+          "received": "03/02/2026",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "03/05/2026",
+              "result": "Complete",
+              "method": "HPLC-UV, CON-P-3000",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "10.402 mg/unit"
+                },
+                {
+                  "label": "\u03949-THC",
+                  "value": "10.402 mg/unit"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "ND"
+                }
+              ],
+              "findings": [
+                "Total THC 10.402 mg/unit",
+                "\u03949-THC 10.402 mg/unit",
+                "Total CBD ND"
+              ],
+              "analyteCount": 22,
+              "note": null
+            },
+            {
+              "id": "residual-solvents",
+              "name": "Residual Solvents",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "HS-GC/MS, CON-P-8000",
+              "highlights": [],
+              "findings": [
+                "Ethanol <LOQ"
+              ],
+              "analyteCount": 30,
+              "note": null
+            },
+            {
+              "id": "microbials",
+              "name": "Microbials",
+              "dateTested": "03/03/2026",
+              "result": "Complete",
+              "method": "qPCR, CON-P-6000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 8,
+              "note": null
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": "03/06/2026",
+              "result": "Complete",
+              "method": "LC/MS/MS, CON-P-5000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 66,
+              "note": null
+            },
+            {
+              "id": "heavy-metals",
+              "name": "Heavy Metals",
+              "dateTested": "03/04/2026",
+              "result": "Complete",
+              "method": "ICP/MS, CON-P-7000",
+              "highlights": [],
+              "findings": [
+                "None detected"
+              ],
+              "analyteCount": 6,
+              "note": null
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign Matter",
+              "dateTested": "02/27/2026",
+              "result": "Not Detected",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Not Detected"
+              ],
+              "analyteCount": 0,
+              "note": "Reported on the certificate summary. This panel has no analyte table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2025-05-28-mwo05-lot02",
+      "listedDate": "2025-05-28",
+      "listedProduct": "5mg Clementine Orange",
+      "listedBatch": "MWO05_LOT02",
+      "doseMg": 5,
+      "coaUrl": "https://drive.google.com/file/d/1U4SVnbmx54pDyGdZ6UY5C7e2QAxKGQw7/view",
+      "lots": [
+        {
+          "batch": "MWO05_LOT02",
+          "productName": "5mg Clementine Orange",
+          "sampleId": "2505CWB0126.0428",
+          "lab": "Clearwater Biotech",
+          "completed": "05/28/2025",
+          "received": "05/22/2025",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "05/28/2025",
+              "result": "Complete",
+              "method": "SOP017, SOP030",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "5.08 mg/unit"
+                }
+              ],
+              "findings": [
+                "Total THC 5.08 mg/unit"
+              ],
+              "analyteCount": 13,
+              "note": "Other panels in this Clearwater Biotech certificate are scanned images, so only the cannabinoid panel is shown here."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2025-05-28-mwl05-lot02",
+      "listedDate": "2025-05-28",
+      "listedProduct": "5mg Fizzy lemonade",
+      "listedBatch": "MWL05_LOT02",
+      "doseMg": 5,
+      "coaUrl": "https://drive.google.com/file/d/1ifZ9w0RKIQGfTb52y3h9OWUd6nMLsC66/view",
+      "lots": [
+        {
+          "batch": "MWL05_LOT02",
+          "productName": "5mg Fizzy lemonade",
+          "sampleId": "2505CWB0126.0426",
+          "lab": "Clearwater Biotech",
+          "completed": "05/28/2025",
+          "received": "05/22/2025",
+          "tests": [
+            {
+              "id": "cannabinoids",
+              "name": "Cannabinoids",
+              "dateTested": "05/28/2025",
+              "result": "Complete",
+              "method": "SOP017, SOP030",
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "5.05 mg/unit"
+                }
+              ],
+              "findings": [
+                "Total THC 5.05 mg/unit"
+              ],
+              "analyteCount": 13,
+              "note": "Other panels in this Clearwater Biotech certificate are scanned images, so only the cannabinoid panel is shown here."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2025-06-04-mwlg5-lot02",
+      "listedDate": "2025-06-04",
+      "listedProduct": "5mg Lemon ginger",
+      "listedBatch": "MWLG5_LOT02",
+      "doseMg": 5,
+      "coaUrl": "https://drive.google.com/file/d/1dDtLonqZ4SLwmHBeR3MrXLIqamAQUzqJ/view",
+      "lots": [
+        {
+          "batch": "MWLG5_LOT02",
+          "productName": "5mg Lemon ginger",
+          "sampleId": "ICC-250602-30-003",
+          "lab": "Infinite Chemical Analysis Labs",
+          "completed": "Jun 04, 2025",
+          "received": null,
+          "tests": [
+            {
+              "id": "potency",
+              "name": "Potency",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "4.36 mg/pkg"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "0.000 mg/pkg"
+                }
+              ],
+              "findings": [
+                "Total THC 4.36 mg/pkg"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "solvents",
+              "name": "Solvents",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "metals",
+              "name": "Metals",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "microbial",
+              "name": "Microbial",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign matter",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2025-06-06-mwf5-lot02",
+      "listedDate": "2025-06-06",
+      "listedProduct": "5mg Fizzy punch",
+      "listedBatch": "MWF5_LOT02",
+      "doseMg": 5,
+      "coaUrl": "https://drive.google.com/file/d/1IEB9apin6ci4lBTq7LWBYYl--lHfdMbi/view",
+      "lots": [
+        {
+          "batch": "MWF5_LOT02",
+          "productName": "5mg Fizzy punch",
+          "sampleId": "ICC-250602-30-002",
+          "lab": "Infinite Chemical Analysis Labs",
+          "completed": "Jun 06, 2025",
+          "received": null,
+          "tests": [
+            {
+              "id": "potency",
+              "name": "Potency",
+              "dateTested": null,
+              "result": "Tested",
+              "method": null,
+              "highlights": [
+                {
+                  "label": "Total THC",
+                  "value": "3.43 mg/pkg"
+                },
+                {
+                  "label": "Total CBD",
+                  "value": "0.000 mg/pkg"
+                }
+              ],
+              "findings": [
+                "Total THC 3.43 mg/pkg"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "solvents",
+              "name": "Solvents",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "metals",
+              "name": "Metals",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "microbial",
+              "name": "Microbial",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "mycotoxins",
+              "name": "Mycotoxins",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "pesticides",
+              "name": "Pesticides",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            },
+            {
+              "id": "foreign-matter",
+              "name": "Foreign matter",
+              "dateTested": null,
+              "result": "Pass",
+              "method": null,
+              "highlights": [],
+              "findings": [
+                "Pass"
+              ],
+              "analyteCount": 0,
+              "note": "Verdict copied from the certificate summary. Open the certificate for every analyte."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
