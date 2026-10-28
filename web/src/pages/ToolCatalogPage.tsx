@@ -1,6 +1,8 @@
 import { Link, useSearchParams } from 'react-router';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { filterTools, versionIsRunnable } from '../catalog/model.ts';
+import { Highlight, StatusBadge } from '../components/design.tsx';
+import { maturityKind } from '../components/status.ts';
 
 export function ToolCatalogPage() {
   const state = useCatalog();
@@ -16,27 +18,27 @@ export function ToolCatalogPage() {
   };
   const tools = filterTools(state.catalog, filters);
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold text-navy">Tools</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
+    <div className="space-y-6">
+      <div className="mw-measure">
+        <h1 className="mw-title">Tools</h1>
+        <p className="mw-muted mt-2">
           Search versioned contracts, evidence, and downloads. A runnable demo is a reviewed calibration module, not a scientific result.
         </p>
       </div>
-      {state.catalog.snapshot.tools.length === 0 ? <p>This snapshot has no tools.</p> : null}
-      {state.catalog.snapshot.tools.length > 0 && tools.length === 0 ? <p>No tools match these filters.</p> : null}
+      {state.catalog.snapshot.tools.length === 0 ? <p className="mw-prose">This snapshot has no tools.</p> : null}
+      {state.catalog.snapshot.tools.length > 0 && tools.length === 0 ? <p className="mw-prose">No tools match these filters.</p> : null}
       {tools.length > 0 ? (
-        <div className="overflow-x-auto rounded-md border border-line bg-card">
-          <table className="w-full min-w-[40rem] border-collapse text-left text-sm">
+        <div className="mw-table-wrap">
+          <table className="mw-table min-w-[40rem]">
             <caption className="sr-only">Tool versions in this snapshot</caption>
-            <thead className="border-b border-line text-navy">
+            <thead>
               <tr>
-                <th className="px-3 py-2 font-medium">Name</th>
-                <th className="px-3 py-2 font-medium">Version</th>
-                <th className="px-3 py-2 font-medium">Maturity</th>
-                <th className="px-3 py-2 font-medium">Domain</th>
-                <th className="px-3 py-2 font-medium">Kind</th>
-                <th className="px-3 py-2 font-medium">Demo</th>
+                <th>Name</th>
+                <th>Version</th>
+                <th>Maturity</th>
+                <th>Domain</th>
+                <th>Kind</th>
+                <th>Demo</th>
               </tr>
             </thead>
             <tbody>
@@ -45,13 +47,13 @@ export function ToolCatalogPage() {
                 next.delete('example');
                 next.set('tab', 'overview');
                 return (
-                  <tr key={`${tool.ref.id}@${tool.ref.version}`} className="border-b border-line last:border-0">
-                    <td className="px-3 py-2"><Link className="font-medium text-teal" to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?${next.toString()}`}>{tool.name}</Link></td>
-                    <td className="px-3 py-2 font-mono text-xs">{tool.ref.version}</td>
-                    <td className="px-3 py-2">{tool.maturity}</td>
-                    <td className="px-3 py-2">{tool.domain}</td>
-                    <td className="px-3 py-2">{tool.kind}</td>
-                    <td className="px-3 py-2">{versionIsRunnable(state.catalog, tool) ? 'Runnable fixture' : 'No runnable demo'}</td>
+                  <tr key={`${tool.ref.id}@${tool.ref.version}`}>
+                    <td><Link className="mw-link font-medium" to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?${next.toString()}`}><Highlight text={tool.name} query={filters.query} /></Link></td>
+                    <td className="mw-numeric">{tool.ref.version}</td>
+                    <td><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></td>
+                    <td>{tool.domain}</td>
+                    <td>{tool.kind}</td>
+                    <td>{versionIsRunnable(state.catalog, tool) ? 'Runnable fixture' : 'No runnable demo'}</td>
                   </tr>
                 );
               })}

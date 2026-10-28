@@ -23,21 +23,21 @@ export function ParameterForm({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted">Scientific parameters come from the contract schema. Unsupported constructs stay visible and are not edited here.</p>
+      <p className="mw-muted">Scientific parameters come from the contract schema. Unsupported constructs stay visible and are not edited here.</p>
       {schema.fields.map((field) => {
         const id = `param-${field.name}`;
         if (field.kind === 'unsupported') {
           return (
-            <div key={field.name} className="rounded-md border border-dashed border-line p-3">
-              <p className="text-sm font-medium text-navy">{field.name}</p>
-              <p className="text-sm text-warn">Unsupported {field.construct}. {field.note}</p>
-              <pre className="mt-2 overflow-auto font-mono text-xs">{JSON.stringify(field.default)}</pre>
+            <div key={field.name} className="mw-callout">
+              <p className="mw-field-name">{field.name}</p>
+              <p>Unsupported {field.construct}. {field.note}</p>
+              <pre className="mw-code mt-2">{JSON.stringify(field.default)}</pre>
             </div>
           );
         }
         if (field.kind === 'boolean') {
           return (
-            <label key={field.name} className="flex items-center gap-2 text-sm" htmlFor={id}>
+            <label key={field.name} className="mw-field-name flex items-center gap-2" htmlFor={id}>
               <input
                 id={id}
                 type="checkbox"
@@ -50,11 +50,11 @@ export function ParameterForm({
         }
         if (field.kind === 'enum') {
           return (
-            <label key={field.name} className="block text-sm font-medium text-navy" htmlFor={id}>
+            <label key={field.name} className="mw-field-name" htmlFor={id}>
               {field.name}
               <select
                 id={id}
-                className="mt-1 w-full rounded-md border border-line bg-card px-2 py-1.5 text-sm font-normal"
+                className="mw-field"
                 value={enumValue(config[field.name])}
                 onChange={(event) => onChange({ ...config, [field.name]: event.target.value })}
               >
@@ -66,11 +66,11 @@ export function ParameterForm({
         const draft = drafts[field.name];
         const shown = draft ?? (config[field.name] === undefined ? '' : String(config[field.name]));
         return (
-          <label key={field.name} className="block text-sm font-medium text-navy" htmlFor={id}>
+          <label key={field.name} className="mw-field-name" htmlFor={id}>
             {field.name}
             <input
               id={id}
-              className="mt-1 w-full rounded-md border border-line bg-card px-2 py-1.5 font-mono text-sm font-normal"
+              className="mw-field"
               inputMode={field.kind === 'string' ? 'text' : 'numeric'}
               maxLength={field.kind === 'string' ? field.maxLength : undefined}
               value={shown}
@@ -94,7 +94,7 @@ export function ParameterForm({
               }}
             />
             {field.kind === 'integer' || field.kind === 'number' ? (
-              <span className="mt-1 block font-normal text-muted">Allowed {field.minimum} through {field.maximum}.</span>
+              <span className="mw-muted mt-1 block">Allowed {field.minimum} through {field.maximum}.</span>
             ) : null}
           </label>
         );
