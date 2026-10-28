@@ -25,8 +25,9 @@ export class CalibrationAdapter {
     let instance: WebAssembly.Instance;
     try {
       ({ instance } = await WebAssembly.instantiate(moduleBytes, {}));
-    } catch {
-      throw new WorkbenchError('preparation', 'Module failed to instantiate. Execution was not started.');
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'The module bytes were rejected.';
+      throw new WorkbenchError('preparation', `Module failed to instantiate. Execution was not started. ${detail}`);
     }
     const exports = instance.exports as Partial<CalibrationExports>;
     if (typeof exports.execute !== 'function' || typeof exports.arena_ptr !== 'function' || !exports.memory) {

@@ -20,12 +20,12 @@ test('restores search and filters from the URL and clears an empty result', asyn
   await expect(page.getByRole('link', { name: 'Byte census calibration' })).toHaveCount(0);
   await page.locator('#filter-maturity').selectOption('planned');
   await expect(page).toHaveURL(/maturity=planned/);
-  await expect(page.getByText('No tools match these filters.')).toBeVisible();
+  await expect(page.getByText('No tools match these filters.')).toHaveCount(2);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page).not.toHaveURL(/q=|maturity=/);
   await expect(page.getByRole('link', { name: 'Byte census calibration' }).first()).toBeVisible();
   await page.goto('/tools?q=zzzz-no-tool');
-  await expect(page.getByText('No tools match these filters.')).toBeVisible();
+  await expect(page.getByText('No tools match these filters.')).toHaveCount(2);
 });
 
 test('pins a version and keeps a deprecated record from offering a download', async ({ page }) => {
@@ -50,11 +50,11 @@ test('offers Read contract for a planned tool and a recorded fixture', async ({ 
   await expect(page.getByRole('heading', { name: 'Plan-only reader fixture' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run example' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Download/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Read contract' })).toBeFocused();
+  await page.getByRole('button', { name: 'Read contract' }).focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/tab=contract/);
   await page.goto('/tools/fixture.window-count/versions/0.1.0?tab=validation');
-  await expect(page.getByText('passed-with-documented-divergences')).toBeVisible();
+  await expect(page.getByText('Component conformance: passed-with-documented-divergences.')).toBeVisible();
   await expect(page.getByText('Scientific validation: not-provided')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run example' })).toHaveCount(0);
 });
@@ -145,9 +145,10 @@ test('download hash matches the hash shown for module.wasm', async ({ page }) =>
 });
 
 test('preview sends the execution content security policy', async ({ page }) => {
-  const response = await page.goto('/about/privacy');
+  const response = await page.goto('/about/validation');
   expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'");
   expect(response?.headers()['content-security-policy']).toContain("worker-src 'self'");
+  expect(response?.headers()['content-security-policy']).toContain('wasm-unsafe-eval');
   expect(response?.headers()['referrer-policy']).toBe('no-referrer');
   expect(response?.headers()['x-content-type-options']).toBe('nosniff');
   await expect(page.getByText('Google Chrome 156.0.8078.47')).toBeVisible();

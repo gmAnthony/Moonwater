@@ -168,10 +168,10 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
             {runnable && artifact ? (
               <button
                 type="button"
-                className="rounded-md bg-teal px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                disabled={busy || formInvalid || errors.length > 0}
+                className="rounded-md bg-teal px-3 py-2 text-sm font-semibold text-white aria-disabled:opacity-50"
+                aria-disabled={busy || formInvalid || errors.length > 0}
                 onClick={() => {
-                  if (!selected || !expectation) return;
+                  if (busy || formInvalid || errors.length > 0 || !selected || !expectation) return;
                   setTab('examples');
                   void workbench.run({
                     snapshotId: catalog.snapshot.snapshotId,
@@ -531,9 +531,13 @@ function versionHref(tool: ToolVersion, search: URLSearchParams): string {
 
 function onTabKey(event: ReactKeyboardEvent, tab: Tab, setTab: (tab: Tab) => void) {
   const index = TABS.indexOf(tab);
-  if (event.key === 'ArrowRight') setTab(TABS[(index + 1) % TABS.length] ?? tab);
-  if (event.key === 'ArrowLeft') setTab(TABS[(index - 1 + TABS.length) % TABS.length] ?? tab);
-  if (event.key === 'Home') setTab(TABS[0]);
-  if (event.key === 'End') setTab(TABS[TABS.length - 1] ?? tab);
-  if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) event.preventDefault();
+  let next = tab;
+  if (event.key === 'ArrowRight') next = TABS[(index + 1) % TABS.length] ?? tab;
+  else if (event.key === 'ArrowLeft') next = TABS[(index - 1 + TABS.length) % TABS.length] ?? tab;
+  else if (event.key === 'Home') next = TABS[0];
+  else if (event.key === 'End') next = TABS[TABS.length - 1] ?? tab;
+  else return;
+  event.preventDefault();
+  setTab(next);
+  document.getElementById(`tab-${next}`)?.focus();
 }

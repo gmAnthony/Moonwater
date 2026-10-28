@@ -33,7 +33,7 @@ export function PrivacyAboutPage() {
       <p>Cancel terminates the worker. A timeout also terminates it. The worker is not a general security sandbox; only the reviewed calibration module in this snapshot is wired to an adapter.</p>
       <p>The site does not use accounts, analytics, session recording, remote fonts, or an error service. It does not write run inputs, outputs, or configuration to local storage. URLs may contain the tool id, version, tab, example id, and catalog filters. They do not contain fixture bytes or parameter values.</p>
       <p>Export browser run report and Download recipe JSON are explicit downloads. They stay on this computer unless you move the file.</p>
-      <p>The static preview sends a Content-Security-Policy that limits scripts, connections, and workers to this origin. `npm run dev` does not send that strict policy, because the Vite development client needs a websocket. A production host must apply the headers in <code className="font-mono text-xs">web/deploy-headers.txt</code>. Hashing a file does not prove who wrote it.</p>
+      <p>The static preview sends a Content-Security-Policy that limits connections and workers to this origin. script-src also allows wasm-unsafe-eval so the reviewed module can compile. That token does not allow JavaScript eval. `npm run dev` does not send that policy, because the Vite development client needs a websocket. A production host must apply the headers in <code className="font-mono text-xs">web/deploy-headers.txt</code>. Hashing a file does not prove who wrote it.</p>
     </article>
   );
 }
