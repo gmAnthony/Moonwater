@@ -63,7 +63,7 @@ export function AppShell() {
           </div>
         </div>
       </header>
-      <div className="lg:grid lg:grid-cols-[256px_minmax(0,1fr)]">
+      <div className={section !== 'none' ? 'lg:grid lg:grid-cols-[256px_minmax(0,1fr)]' : undefined}>
         {section !== 'none' ? (
           <aside className={`mw-side lg:border-r ${navOpen ? 'block' : 'hidden'} lg:block`}>
             <div className="space-y-4 p-4">
