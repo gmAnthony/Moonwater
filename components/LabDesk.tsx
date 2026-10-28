@@ -327,10 +327,11 @@ export function LabDesk({ catalog }: { catalog: Catalog }) {
 }
 
 function ResultCard({ panel, row }: { panel: Panel; row: TestRow }) {
+  const resultAt = panel.columns.findIndex((column) => column === "Result" || column.startsWith("Result ("));
   const detected = panel.rows.filter((cells) => {
-    const resultAt = panel.columns.indexOf("Result");
+    if (cells[0].startsWith("Total")) return false;
     const value = resultAt >= 0 ? cells[resultAt] : "";
-    return value && value !== "ND" && value !== "—";
+    return value !== "" && value !== "ND" && value !== "—";
   }).length;
   return (
     <article className="certificate">
