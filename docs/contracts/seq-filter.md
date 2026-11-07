@@ -1,6 +1,6 @@
 # seq-filter 0.1.0 (draft contract)
 
-Status: draft, not approved, not implemented.
+Status: draft, not approved. Implemented in `tools/seq-filter`; no golden yet.
 
 ## Purpose
 
@@ -41,18 +41,22 @@ A zero-length FASTQ record has no defined mean quality. **DECISION:** the
 proposal is to drop it when `--min-mean-qual` is set, and to report the count
 of such records on standard error.
 
-Quality bytes outside `!` (33) to `~` (126) are a format error.
+The shared reader rejects quality bytes outside `!` (33) to `~` (126) as
+`E_PARSE`, so every score is in 0 to 93.
 
 ## Output
 
 Records in input order, written with the shared Moonwater writers:
 
 - FASTA: header verbatim, sequence on a single line (`LineWidth::Unwrapped`).
-  `--wrap N` wraps at N bytes. This is output formatting, not a scientific
-  parameter, and does not change which records are kept.
+  `--wrap N` wraps at N bytes (`0` means unwrapped). This is output
+  formatting, not a scientific parameter, and does not change which records
+  are kept. `--wrap` with FASTQ input is a usage error.
 - FASTQ: four-line records, bare `+` separator line.
 
-Standard error ends with one summary line: records read, kept, and dropped.
+Standard error ends with one summary line:
+`seq-filter: read N, kept K, dropped D`, plus the number of zero-length
+records that had no mean quality when there were any.
 
 ## Streaming and resources
 
@@ -74,9 +78,8 @@ boundary is a documented potential divergence.
 
 | Code | When |
 | --- | --- |
-| `E_USAGE` | Unknown flag, bad value, `--min-len` > `--max-len`, quality flag on FASTA |
+| `E_USAGE` | Unknown flag, bad value, `--min-len` > `--max-len`, quality flag on FASTA, `--wrap` on FASTQ |
 | `E_FORMAT_DETECT` | First byte is neither `>` nor `@` |
-| `E_GZIP_UNSUPPORTED` | Input begins with gzip magic bytes |
-| `E_PARSE` | Any shared-parser error, passed through with its location |
-| `E_QUAL_RANGE` | A quality byte outside 33 to 126 |
+| `E_COMPRESSED_INPUT` | Input begins with a gzip, bzip2, xz, or zstd signature |
+| `E_PARSE` | Any shared-parser error (including a quality byte outside 33 to 126), passed through with its location |
 | `E_IO` | Read or write failure |

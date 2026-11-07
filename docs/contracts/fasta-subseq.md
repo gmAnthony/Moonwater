@@ -1,6 +1,6 @@
 # fasta-subseq 0.1.0 (draft contract)
 
-Status: draft, not approved, not implemented.
+Status: draft, not approved. Implemented in `tools/fasta-subseq`; no golden yet.
 
 ## Purpose
 
@@ -10,9 +10,10 @@ reverse-complement, translate, or handle strand in 0.1.
 
 ## Inputs
 
-- One FASTA stream.
-- Regions as positional arguments, `--regions <file>` (one region per line),
-  or both. Arguments come first, then the file, in order.
+- One FASTA stream: `-i/--input <file>`, or standard input when absent or `-`.
+- Regions as positional arguments, `--regions <file>` (one region per line;
+  surrounding whitespace ignored, blank lines skipped), or both. Arguments
+  come first, then the files, in order.
 
 ### Region syntax
 
@@ -21,10 +22,14 @@ reverse-complement, translate, or handle strand in 0.1.
 not accepted. `name` matches the record id: header bytes up to the first
 whitespace, as defined by the shared crate's `id()`.
 
-**DECISION:** a name that itself contains `:`. The proposal: if the whole
-string matches a record id exactly, treat it as a whole-record request;
-otherwise split at the last `:`. samtools has the same ambiguity and documents
-a `{name}:start-end` escape; the proposal accepts that escape too.
+**DECISION:** a name that itself contains `:`. The proposal, as implemented:
+if the text after the last `:` is not range-shaped (digits, `-`, `,`), the
+whole string is a name. If it is a valid `start-end`, both readings are kept
+and an exact whole-record id match wins at the end of input; otherwise the
+range applies. A range-shaped but malformed suffix (`a:5`, `a:5-`, `a:1,000-2`)
+is `E_REGION_SYNTAX`. `{name}` and `{name}:start-end` remove the ambiguity, as
+in samtools. samtools' open-ended forms (`name:5`, `name:5-`) and thousands
+separators are not supported in 0.1.
 
 ## Output
 
@@ -47,7 +52,8 @@ Sequence is wrapped at 60 bytes by default, matching samtools; `--wrap N` or
 ## Streaming and resources
 
 Single pass. Because output follows request order and input order may differ,
-extracted subsequences are held until they can be written. Memory is bounded
+extracted subsequences are held until the input ends, and nothing is written
+before then, so an error never leaves partial output. Memory is bounded
 by the sum of requested region lengths plus one input record. For whole-record
 requests that is the full record. A `--max-buffer` execution setting (bytes,
 default 1 GiB) rejects requests that would exceed it with `E_BUFFER_LIMIT`
@@ -75,6 +81,6 @@ deliberate and documented.
 | `E_REGION_NOT_FOUND` | A requested name never appears |
 | `E_DUPLICATE_ID` | Two input records share an id |
 | `E_BUFFER_LIMIT` | Held output would exceed `--max-buffer` |
-| `E_GZIP_UNSUPPORTED` | Input begins with gzip magic bytes |
+| `E_COMPRESSED_INPUT` | Input begins with a gzip, bzip2, xz, or zstd signature |
 | `E_PARSE` | Any shared-parser error, passed through with its location |
 | `E_IO` | Read or write failure |

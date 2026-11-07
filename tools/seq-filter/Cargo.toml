@@ -1,0 +1,19 @@
+[package]
+name = "seq-filter"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Moonwater microtool seq-filter. Draft contract: docs/contracts/seq-filter.md. Not released or validated."
+# No license is declared. Licensing is a maintainer decision (Constitution, Article 11).
+
+[lib]
+name = "seq_filter"
+
+[[bin]]
+name = "seq-filter"
+path = "src/main.rs"
+
+# In-repo crates only. Any external addition needs a recorded maintainer decision.
+[dependencies]
+moonwater-seqio = { path = "../../crates/seqio" }
+moonwater-cli-support = { path = "../../crates/cli-support" }

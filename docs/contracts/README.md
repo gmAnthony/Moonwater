@@ -1,7 +1,9 @@
 # CLI microtool contracts (draft)
 
-Status: **draft, not approved.** These contracts describe proposed first
-command-line microtools. Nothing here is implemented, released, or validated.
+Status: **draft, not approved.** Anthony chose these three as the first
+microtools on 2026-11-07. They are implemented in `tools/` against these
+drafts, but nothing here is released or validated, and no reference golden
+exists yet.
 Items marked **DECISION** need Anthony's recorded approval before the affected
 behavior can ship (Constitution Articles 2, 10, 12).
 
@@ -18,35 +20,41 @@ path argument) and writes its scientific result to standard output.
 Diagnostics go to standard error. No tool opens the network, reads environment
 variables that change behavior, reads the clock, or writes temporary files.
 
-**Formats.** Input parsing uses the shared Moonwater FASTA/FASTQ crate. Its
+**Formats.** Input parsing and output writing use the shared `moonwater-seqio` crate. Its
 contract (record syntax, multi-line FASTA, FASTQ four-line records, CRLF
 handling, empty sequences) governs what counts as valid input. These tools add
 no alternative parser.
 
-**Compression.** Plain text only. Gzip-compressed input is rejected with a
-format error that names the gzip magic bytes. **DECISION:** a decompression
-dependency (or a custom inflater with fuzzing) needs separate approval.
+**Compression.** Plain text only, following the shared crate. Input that
+starts with a gzip, bzip2, xz, or zstd signature fails with
+`E_COMPRESSED_INPUT`; decompress upstream (`zcat in.fastq.gz | seq-stats`).
+A decompression dependency would be a separate recorded decision.
 
 **Format selection.** `--format fasta|fastq` is explicit. The default `auto`
-reads the first non-whitespace byte: `>` selects FASTA, `@` selects FASTQ,
-anything else is a format error. Detection depends only on input bytes, never
-on file names.
+skips leading line breaks and reads the next byte: `>` selects FASTA, `@`
+selects FASTQ, anything else is `E_FORMAT_DETECT` (or `E_COMPRESSED_INPUT`).
+Input that is empty or only line breaks has no format. Detection depends only
+on input bytes, never on file names. `fasta-subseq` accepts FASTA only.
 
 **Errors.** Invalid input produces a structured error and never a panic. Each
-error has a stable code, a 1-based record number and line number where
-applicable, and a message. Standard error carries one line:
+error has a stable code, a message, and a 1-based record number and 1-based
+line number where they apply. Standard error carries one line:
 
 ```
 <tool>: error[<CODE>]: <message> (record <n>, line <m>)
 ```
 
-Exit codes: `0` success, `2` usage or configuration error, `3` input format
-error, `4` I/O error (including a closed stdout other than `EPIPE`, which exits
-quietly with `0` once output stops being read). Output already written before
-a format error is not retracted, so pipelines must check the exit status.
+Exit codes: `0` success, `2` usage or configuration error, `3` any error
+about the input or regions, `4` I/O error. A closed downstream pipe (`EPIPE`,
+for example `| head`) is not an error: the tool stops quietly with `0`.
+`seq-stats` and `fasta-subseq` write nothing until the whole input has been
+read, so they leave no partial output on error. `seq-filter` streams, so
+records written before a format error stay written; pipelines must check the
+exit status (`set -o pipefail`).
 
-**Provenance.** `--version` prints the tool name, tool version, algorithm
-version, and the shared format crate version. Execution details (paths, time,
+**Provenance.** `--version` prints the tool name and version and an algorithm
+version that changes only when scientific behavior changes. (The shared crate
+does not export its version yet.) Execution details (paths, time,
 hardware) are never written into the scientific result.
 
 **Numerical profile.** All three tools are proposed as **Exact**: integer

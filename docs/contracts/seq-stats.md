@@ -1,6 +1,6 @@
 # seq-stats 0.1.0 (draft contract)
 
-Status: draft, not approved, not implemented.
+Status: draft, not approved. Implemented in `tools/seq-stats`; no golden yet.
 
 ## Purpose
 
@@ -20,7 +20,7 @@ this fixed order:
 
 | Column | Type | Meaning |
 | --- | --- | --- |
-| `format` | `FASTA` or `FASTQ` | Detected or declared format |
+| `format` | `FASTA`, `FASTQ`, or `-` | Detected or declared format; `-` when `auto` saw empty input |
 | `num_seqs` | u64 | Number of records |
 | `sum_len` | u64 | Total sequence bytes across records |
 | `min_len` | u64 | Shortest record length; `0` if no records |
@@ -77,7 +77,8 @@ Known differences to verify against the pinned seqkit:
 | --- | --- |
 | `E_USAGE` | Unknown flag, bad `--format` value |
 | `E_FORMAT_DETECT` | First byte is neither `>` nor `@` |
-| `E_GZIP_UNSUPPORTED` | Input begins with gzip magic bytes |
+| `E_COMPRESSED_INPUT` | Input begins with a gzip, bzip2, xz, or zstd signature |
 | `E_PARSE` | Any shared-parser error, passed through with its location |
 | `E_OVERFLOW` | A counter would exceed u64 |
+| `E_ALLOC` | Memory for the length list cannot be reserved |
 | `E_IO` | Read or write failure |
