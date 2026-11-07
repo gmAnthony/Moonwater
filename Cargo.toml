@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "tools/*"]
 # calibration/ is the catalog workbench's development WASM module. It keeps its
 # own lockfile, release profile, and target directory so the seal script and the
 # published module path stay unchanged.
