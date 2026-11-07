@@ -81,7 +81,9 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, ExecError> {
     parser.skip_ws();
     if parser.peek() == Some('}') {
         parser.bump();
-        return Err(config_err("config is missing op, label, headBytes, and iterations"));
+        return Err(config_err(
+            "config is missing op, label, headBytes, and iterations",
+        ));
     }
     loop {
         parser.skip_ws();
@@ -100,8 +102,11 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, ExecError> {
                     return Err(config_err("duplicate label"));
                 }
                 let value = parser.parse_string()?;
-                if value.len() > 32 || !value.chars().all(|c| c.is_ascii() && !c.is_ascii_control()) {
-                    return Err(config_err("label must be 0 to 32 printable ASCII characters"));
+                if value.len() > 32 || !value.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
+                {
+                    return Err(config_err(
+                        "label must be 0 to 32 printable ASCII characters",
+                    ));
                 }
                 label = Some(value);
             }
@@ -132,7 +137,11 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, ExecError> {
                 parser.bump();
                 break;
             }
-            _ => return Err(config_err("expected a comma or the end of the config object")),
+            _ => {
+                return Err(config_err(
+                    "expected a comma or the end of the config object",
+                ))
+            }
         }
     }
     parser.skip_ws();
@@ -174,7 +183,10 @@ fn spin(input: &[u8], iterations: u32) -> u32 {
     let mut i = 0u32;
     while i < iterations {
         let idx = (acc as usize) & 31;
-        buf[idx] = buf[idx].wrapping_mul(1_664_525).wrapping_add(i).wrapping_add(acc);
+        buf[idx] = buf[idx]
+            .wrapping_mul(1_664_525)
+            .wrapping_add(i)
+            .wrapping_add(acc);
         acc = std::hint::black_box(buf[idx]);
         i = i.wrapping_add(1);
     }
@@ -293,7 +305,9 @@ impl<'a> Parser<'a> {
             }
             Some('"') => return Err(config_err("expected an integer")),
             Some('t') | Some('f') | Some('n') => {
-                return Err(config_err("booleans and null are not accepted by this contract"));
+                return Err(config_err(
+                    "booleans and null are not accepted by this contract",
+                ));
             }
             _ => {}
         }
@@ -363,7 +377,8 @@ pub extern "C" fn execute(input_ptr: u32, input_len: u32, config_ptr: u32, confi
         return write_message(STATUS_CONFIG, "pointer is outside the module arena");
     }
     let input = unsafe { std::slice::from_raw_parts(input_ptr as *const u8, input_len as usize) };
-    let config = unsafe { std::slice::from_raw_parts(config_ptr as *const u8, config_len as usize) };
+    let config =
+        unsafe { std::slice::from_raw_parts(config_ptr as *const u8, config_len as usize) };
     match execute_bytes(input, config) {
         Ok(bytes) => {
             if bytes.len() > OUT_CAP {
@@ -433,7 +448,9 @@ mod tests {
     #[test]
     fn reject_empty_accepts_bytes() {
         let out = execute_config(b"a", &cfg(Op::RejectEmpty, "census", 1, 0)).unwrap();
-        assert!(std::str::from_utf8(&out).unwrap().contains("\"op\":\"reject_empty\""));
+        assert!(std::str::from_utf8(&out)
+            .unwrap()
+            .contains("\"op\":\"reject_empty\""));
     }
 
     #[test]
@@ -455,6 +472,8 @@ mod tests {
         let longer = execute_config(b"abc", &cfg(Op::Spin, "spin", 0, 6)).unwrap();
         assert_eq!(once, twice);
         assert_ne!(once, longer);
-        assert!(std::str::from_utf8(&once).unwrap().contains("\"op\":\"spin\""));
+        assert!(std::str::from_utf8(&once)
+            .unwrap()
+            .contains("\"op\":\"spin\""));
     }
 }
