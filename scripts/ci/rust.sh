@@ -2,8 +2,8 @@
 # Runs one Rust CI check over every crate in the repository.
 #
 # If a root Cargo.toml exists (a workspace), the check runs once with
-# --workspace. Otherwise it runs once per tracked */Cargo.toml, so a
-# standalone crate and a later workspace both work without editing CI.
+# --workspace, plus once for each crate outside it that has its own
+# Cargo.lock. Without a workspace it runs once per tracked */Cargo.toml.
 #
 # Usage: scripts/ci/rust.sh fmt|clippy|test|wasm
 set -euo pipefail
@@ -12,20 +12,30 @@ cd "$(git rev-parse --show-toplevel)"
 
 check="${1:?usage: $0 fmt|clippy|test|wasm}"
 
+# Workspace manifests get --workspace. A crate outside the workspace keeps its
+# own Cargo.lock (calibration/ does), so it is checked on its own as well.
+manifests=()
+scopes=()
 if [[ -f Cargo.toml ]]; then
-  manifests=(Cargo.toml)
-  scope=(--workspace)
-else
-  mapfile -t manifests < <(git ls-files '*Cargo.toml' | grep -v '^Cargo.toml$' | sort)
-  scope=()
+  manifests+=(Cargo.toml)
+  scopes+=(--workspace)
 fi
+while IFS= read -r manifest; do
+  dir="$(dirname "$manifest")"
+  if [[ ! -f Cargo.toml || -f "$dir/Cargo.lock" ]]; then
+    manifests+=("$manifest")
+    scopes+=("")
+  fi
+done < <(git ls-files '*Cargo.toml' | grep -v '^Cargo.toml$' | sort)
 
 if [[ ${#manifests[@]} -eq 0 ]]; then
   echo "no Cargo.toml found" >&2
   exit 1
 fi
 
-for manifest in "${manifests[@]}"; do
+for i in "${!manifests[@]}"; do
+  manifest="${manifests[$i]}"
+  scope=(${scopes[$i]})
   echo "::group::${check} ${manifest}"
   case "$check" in
     fmt)
