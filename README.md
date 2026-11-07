@@ -35,6 +35,15 @@ npm run test:e2e
 
 `npm run seal` rewrites `web/public/catalog/` from the release WASM file and the fixture bytes. Do not hand-edit that directory.
 
+## Rust workspace
+
+The repository root is a Cargo workspace for Moonwater's Rust crates. Its first member is [`crates/seqio`](crates/seqio/README.md), the shared FASTA/FASTQ reader and writer. `calibration/` is deliberately excluded so its lockfile, release profile, and module path stay as the seal script expects; its commands above are unchanged.
+
+```bash
+cargo test --workspace
+cargo build --release --target wasm32-unknown-unknown -p moonwater-seqio
+```
+
 ## Tested browser
 
 Google Chrome 156.0.8078.47, Linux, through Playwright's Chrome channel. Other browsers are not claimed.

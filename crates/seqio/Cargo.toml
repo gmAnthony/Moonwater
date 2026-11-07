@@ -1,0 +1,13 @@
+[package]
+name = "moonwater-seqio"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Streaming FASTA and FASTQ readers and writers for Moonwater microtools."
+# No license is declared. Licensing is a maintainer decision (Constitution, Article 11).
+
+[lib]
+name = "moonwater_seqio"
+
+# No dependencies. Any addition needs a recorded maintainer decision (Constitution, Article 10).
+[dependencies]
