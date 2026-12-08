@@ -202,8 +202,8 @@ measurement method, repetitions, and variability. Missing benchmarks say Not
 measured. Development placeholders say Illustrative data. A browser stopwatch
 result is not a comparable published benchmark.
 
-Measured records may carry a numeric `metrics` object (`target` native or
-wasm, `case`, `inputBytes`, `inputRecords`, `medianSeconds`, `iqrSeconds`,
+Measured records may carry a numeric `metrics` object (integers only; `target` native or
+wasm, `case`, `inputBytes`, `inputRecords`, `medianNanoseconds`, `iqrNanoseconds`,
 optional `throughputBytesPerSecond`, `peakMemoryBytes`, `peakMemoryKind` rss or
 wasm-linear-memory, `artifactBytes`, `runs`), written by
 `benchmarks/run_benchmarks.py`. Records with metrics render as one comparison

@@ -565,7 +565,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function benchmarkMetrics(value: unknown, path: string, errors: string[]) {
   const row = record(value, path, errors);
   if (!row) return;
-  const numbers = ['inputBytes', 'inputRecords', 'medianSeconds', 'iqrSeconds', 'peakMemoryBytes', 'artifactBytes', 'runs'];
+  const numbers = ['inputBytes', 'inputRecords', 'medianNanoseconds', 'iqrNanoseconds', 'peakMemoryBytes', 'artifactBytes', 'runs'];
   allow(row, path, ['target', 'case', 'throughputBytesPerSecond', 'peakMemoryKind', ...numbers], errors);
   if (row.target !== 'native' && row.target !== 'wasm') errors.push(`${path}.target must be native or wasm`);
   if (row.peakMemoryKind !== 'rss' && row.peakMemoryKind !== 'wasm-linear-memory') {

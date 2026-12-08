@@ -53,8 +53,8 @@ export function BenchmarkTable({ records }: { records: MeasuredBenchmark[] }) {
                     <p className="text-xs text-muted-foreground">{m.inputRecords.toLocaleString('en-US')} {m.inputRecords === 1 ? 'record' : 'records'}</p>
                   </TableCell>
                   <TableCell className="text-right font-mono text-[0.8125rem]">
-                    {formatSeconds(m.medianSeconds)}
-                    <p className="text-xs text-muted-foreground">IQR {formatSeconds(m.iqrSeconds)}</p>
+                    {formatSeconds(m.medianNanoseconds / 1e9)}
+                    <p className="text-xs text-muted-foreground">IQR {formatSeconds(m.iqrNanoseconds / 1e9)}</p>
                   </TableCell>
                   <TableCell className={cn('text-right font-mono text-[0.8125rem]', m.throughputBytesPerSecond === undefined && 'text-muted-foreground')}>
                     {formatThroughput(m.throughputBytesPerSecond)}

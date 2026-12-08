@@ -144,8 +144,8 @@ export type BenchmarkMetrics = {
   case: string;
   inputBytes: number;
   inputRecords: number;
-  medianSeconds: number;
-  iqrSeconds: number;
+  medianNanoseconds: number;
+  iqrNanoseconds: number;
   /** Omitted when the tool reads only a fixed-size prefix of its input. */
   throughputBytesPerSecond?: number;
   peakMemoryBytes: number;

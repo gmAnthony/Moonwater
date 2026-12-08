@@ -622,14 +622,18 @@ def _metrics(
     peak_kind: str,
     artifact_bytes: int,
 ) -> dict[str, Any]:
-    """Machine-readable numbers for the catalog `Benchmark.metrics` field."""
+    """Machine-readable numbers for the catalog `Benchmark.metrics` field.
+
+    Integers only: the CLI embeds manifests through an exact JSON parser that
+    rejects floating-point numbers.
+    """
     out: dict[str, Any] = {
         "target": target,
         "case": case,
         "inputBytes": rec["inputBytes"],
         "inputRecords": rec["inputRecords"],
-        "medianSeconds": round(median_ms / 1e3, 6),
-        "iqrSeconds": round(iqr_ms / 1e3, 6),
+        "medianNanoseconds": round(median_ms * 1e6),
+        "iqrNanoseconds": round(iqr_ms * 1e6),
         "peakMemoryBytes": peak_bytes,
         "peakMemoryKind": peak_kind,
         "artifactBytes": artifact_bytes,
