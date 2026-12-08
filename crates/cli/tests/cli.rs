@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 8);
+    assert_eq!(arr.len(), 9);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -497,4 +497,80 @@ fn bed_tools_recipe_limits_and_copy_with_bedio() {
     assert!(dest.join("tests/bed_merge_conformance.rs").exists());
     assert!(!dest.join("seqio").exists());
     let _ = std::fs::remove_dir_all(&dest);
+}
+
+#[test]
+fn gzip_decompress_via_cli_and_bomb_limit() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let sample_gz = root.join("crates/gzip-decompress/fixtures/sample.fa.gz");
+    let expected_fa =
+        std::fs::read(root.join("crates/gzip-decompress/fixtures/expected-sample.fa")).unwrap();
+
+    let ok = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.gzip-decompress",
+            "--config",
+            "{}",
+            "--input",
+            sample_gz.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(ok.stdout, expected_fa);
+
+    let bgzf_gz = root.join("crates/gzip-decompress/fixtures/bgzf-multi.bed.gz");
+    let expected_bed =
+        std::fs::read(root.join("crates/gzip-decompress/fixtures/expected-bgzf-multi.bed"))
+            .unwrap();
+    let bgzf_ok = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.gzip-decompress",
+            "--config",
+            "{}",
+            "--input",
+            bgzf_gz.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        bgzf_ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bgzf_ok.stderr)
+    );
+    assert_eq!(bgzf_ok.stdout, expected_bed);
+
+    // Output byte limit -> exit code 4
+    let limited = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.gzip-decompress",
+            "--config",
+            "{}",
+            "--max-output-bytes",
+            "10",
+            "--input",
+            sample_gz.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(limited.status.code(), Some(4));
+    let err = parse_json(std::str::from_utf8(&limited.stderr).unwrap()).unwrap();
+    assert_eq!(
+        err.as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("output_too_large")
+    );
 }

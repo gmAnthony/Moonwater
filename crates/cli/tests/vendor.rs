@@ -60,6 +60,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     for tool_id in [
         "moonwater.bed-merge",
         "moonwater.bed-stats",
+        "moonwater.gzip-decompress",
         "moonwater.seq-detect",
         "moonwater.seq-filter",
         "moonwater.seq-kmer",
@@ -72,6 +73,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
+    assert!(stdout.contains("moonwater-gzip-decompress/Cargo.toml"));
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
     assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
 
@@ -82,7 +84,22 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 8);
+    assert_eq!(arr.len(), 9);
+    let gz_item = arr
+        .iter()
+        .find(|v| {
+            v.as_object()
+                .and_then(|o| o.get("id"))
+                .and_then(JsonValue::as_str)
+                == Some("moonwater.gzip-decompress")
+        })
+        .expect("moonwater.gzip-decompress in vendor --list --json");
+    assert_eq!(
+        gz_item
+            .as_object()
+            .and_then(|o| o.get("externalDependencies")),
+        Some(&JsonValue::Int(1))
+    );
 }
 
 #[test]

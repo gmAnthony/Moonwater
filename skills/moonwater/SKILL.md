@@ -28,6 +28,7 @@ Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
 ```bash
 moonwater describe moonwater.bed-merge --json
 moonwater describe moonwater.bed-stats --json
+moonwater describe moonwater.gzip-decompress --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
 moonwater describe moonwater.seq-kmer --json
@@ -42,6 +43,12 @@ Never guess CLI flags—construct the exact JSON object declared in
 `configSchema` and pass it via `--config` (or `--config-file`):
 
 ```bash
+# Decompress RFC 1952 gzip or multi-member BGZF at the I/O boundary (ADR-0004)
+moonwater run moonwater.gzip-decompress \
+  --config '{}' \
+  --input reads.fq.gz \
+  --output reads.fq
+
 # Sort and merge BED3+ genomic intervals
 moonwater run moonwater.bed-merge \
   --config '{"distance":0}' \

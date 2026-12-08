@@ -13,11 +13,13 @@ name = "moonwater_cli"
 name = "moonwater"
 path = "src/main.rs"
 
-# Zero external dependencies (Constitution, Article 10).
+# Scientific-core crates have 0 external dependencies; moonwater-gzip-decompress
+# is an ADR-0004 optional boundary adapter (Constitution Article 10).
 [dependencies]
 moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bedio = { path = "../bedio" }
+moonwater-gzip-decompress = { path = "../gzip-decompress" }
 moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }
 moonwater-seq-kmer = { path = "../seq-kmer" }
