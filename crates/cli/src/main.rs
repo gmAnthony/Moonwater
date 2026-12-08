@@ -1,0 +1,513 @@
+//! Unified, agent-friendly `moonwater` CLI.
+//!
+//! Subcommands:
+//!   moonwater list [--json]
+//!   moonwater describe <tool-id[@version]> [--json]
+//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--input FILE] [--output FILE]
+//!   moonwater check-recipe <recipe.json> [--json]
+//!   moonwater run-recipe <recipe.json> [--input FILE] [--output FILE]
+//!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-tests] [--force] [--json]
+//!
+//! All errors are emitted as compact structured JSON on stderr with contract exit
+//! codes: 2 = input error, 3 = config/usage/recipe error, 4 = resource limit, 1 = I/O.
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use moonwater_cli::json::{parse_json, JsonValue};
+use moonwater_cli::{
+    check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
+    run_tool, validated_recipe_json, CliError, ExecLimits, EXIT_OK,
+};
+
+const USAGE: &str = "\
+Usage: moonwater <COMMAND> [OPTIONS]
+
+Agent-friendly, zero-dependency CLI for Moonwater bioinformatics microtools.
+
+Commands:
+  list [--json]
+      List built-in microtools with ports, defaults, and analytical Big-O complexity.
+
+  describe <tool-id[@version]> [--json]
+      Print a tool's exact contract manifest (ports, config schema, Big-O, examples).
+
+  run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [OPTIONS]
+      Execute one microtool using its exact scientific JSON configuration.
+      Options:
+        --input <FILE>              Input file path (default: stdin, or `-`)
+        --output <FILE>             Output file path (default: stdout, or `-`)
+        --max-record-bytes <BYTES>  Execution limit per record
+        --max-records <COUNT>       Execution limit on record count
+
+  check-recipe <recipe.json> [--json]
+      Validate pinned tool versions, step configs, and port/semantic compatibility.
+
+  run-recipe <recipe.json> [OPTIONS]
+      Validate and execute a linear recipe in-process (no temp files or shell pipes).
+      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-records <COUNT>
+
+  copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-tests] [--force] [--json]
+      Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
+
+Exit codes: 0=ok, 1=io_error, 2=input_error, 3=config_or_recipe_error, 4=limit_exceeded.
+Errors are emitted as structured JSON on stderr for deterministic recovery.
+";
+
+fn run_main() -> Result<ExitCode, CliError> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        print!("{USAGE}");
+        return Ok(ExitCode::from(EXIT_OK));
+    };
+
+    match cmd {
+        "-h" | "--help" | "help" => {
+            print!("{USAGE}");
+            Ok(ExitCode::from(EXIT_OK))
+        }
+        "list" => cmd_list(&args[1..]),
+        "describe" => cmd_describe(&args[1..]),
+        "run" => cmd_run(&args[1..]),
+        "check-recipe" => cmd_check_recipe(&args[1..]),
+        "run-recipe" => cmd_run_recipe(&args[1..]),
+        "copy" => cmd_copy(&args[1..]),
+        other => Err(CliError::config(format!(
+            "unknown command `{other}`; run `moonwater --help` for usage"
+        ))),
+    }
+}
+
+fn cmd_list(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut as_json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => as_json = true,
+            other => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `list`"
+                )))
+            }
+        }
+    }
+    if as_json {
+        println!("{}", list_tools_json()?);
+    } else {
+        print!("{}", list_tools_human());
+    }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut tool_spec: Option<&str> = None;
+    let mut as_json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => as_json = true,
+            other if other.starts_with('-') => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `describe`"
+                )));
+            }
+            spec => {
+                if tool_spec.is_some() {
+                    return Err(CliError::config("`describe` takes exactly one tool id"));
+                }
+                tool_spec = Some(spec);
+            }
+        }
+    }
+    let spec =
+        tool_spec.ok_or_else(|| CliError::config("`describe` requires `<tool-id[@version]>`"))?;
+    let tool = find_tool(spec)?;
+    if as_json {
+        let parsed = parse_json(tool.manifest_json)
+            .map_err(|e| CliError::io(format!("invalid embedded manifest: {e}")))?;
+        println!("{}", parsed.to_canonical_string());
+    } else {
+        let parsed = parse_json(tool.manifest_json)
+            .map_err(|e| CliError::io(format!("invalid embedded manifest: {e}")))?;
+        let root = parsed
+            .as_object()
+            .ok_or_else(|| CliError::io("manifest not object"))?;
+        let t = root.get("tool").and_then(JsonValue::as_object);
+        let d = root.get("documentation").and_then(JsonValue::as_object);
+        println!("{}@{}", tool.id, tool.version);
+        if let Some(summary) = t.and_then(|o| o.get("summary")).and_then(JsonValue::as_str) {
+            println!("  summary:  {summary}");
+        }
+        if let Some(comp) = d
+            .and_then(|o| o.get("complexity"))
+            .and_then(JsonValue::as_object)
+        {
+            let time = comp.get("time").and_then(JsonValue::as_str).unwrap_or("-");
+            let space = comp.get("space").and_then(JsonValue::as_str).unwrap_or("-");
+            println!("  time:     {time}");
+            println!("  space:    {space}");
+        }
+        if let Some(defs) = t.and_then(|o| o.get("resolvedDefaults")) {
+            println!("  defaults: {}", defs.to_canonical_string());
+        }
+        println!(
+            "  run:      moonwater run {} --config '<JSON>' < input",
+            tool.id
+        );
+        println!(
+            "  copy:     moonwater copy {} --to ./src/moonwater --with-seqio",
+            tool.id
+        );
+    }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut tool_spec: Option<String> = None;
+    let mut config_inline: Option<String> = None;
+    let mut config_file: Option<String> = None;
+    let mut input_path: Option<String> = None;
+    let mut output_path: Option<String> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                i += 1;
+                config_inline = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::config("--config requires a JSON string"))?
+                        .clone(),
+                );
+            }
+            "--config-file" => {
+                i += 1;
+                config_file = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::config("--config-file requires a path"))?
+                        .clone(),
+                );
+            }
+            "--input" | "-i" => {
+                i += 1;
+                input_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::config("--input requires a path"))?
+                        .clone(),
+                );
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::config("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            "--max-record-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-record-bytes requires an integer"))?;
+                limits.max_record_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-record-bytes `{raw}`")))?;
+            }
+            "--max-records" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-records requires an integer"))?;
+                limits.max_records = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            other if other.starts_with('-') => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `run`"
+                )));
+            }
+            spec => {
+                if tool_spec.is_some() {
+                    return Err(CliError::config("`run` takes exactly one tool id"));
+                }
+                tool_spec = Some(spec.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    let spec = tool_spec.ok_or_else(|| CliError::config("`run` requires `<tool-id[@version]>`"))?;
+    let tool = find_tool(&spec)?;
+
+    let config_bytes: Vec<u8> = match (config_inline, config_file) {
+        (Some(raw), None) => raw.into_bytes(),
+        (None, Some(path)) => std::fs::read(&path)
+            .map_err(|e| CliError::io(format!("failed to read config `{path}`: {e}")))?,
+        (Some(_), Some(_)) => {
+            return Err(CliError::config(
+                "specify only one of `--config` or `--config-file`",
+            ));
+        }
+        (None, None) => {
+            return Err(CliError::config(
+                "missing required `--config <JSON>` or `--config-file <PATH>`",
+            ));
+        }
+    };
+
+    with_io(
+        input_path.as_deref(),
+        output_path.as_deref(),
+        |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
+    )?;
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn cmd_check_recipe(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut path: Option<&str> = None;
+    let mut as_json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => as_json = true,
+            other if other.starts_with('-') => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `check-recipe`"
+                )));
+            }
+            p => {
+                if path.is_some() {
+                    return Err(CliError::config(
+                        "`check-recipe` takes exactly one recipe path",
+                    ));
+                }
+                path = Some(p);
+            }
+        }
+    }
+    let path = path.ok_or_else(|| CliError::config("`check-recipe` requires `<recipe.json>`"))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
+    let validated = check_recipe(&text)?;
+    if as_json {
+        println!("{}", validated_recipe_json(&validated));
+    } else {
+        println!(
+            "OK {}@{} ({} steps, composition=compatible, scientificValidation={})",
+            validated.id,
+            validated.version,
+            validated.ordered_steps.len(),
+            validated.scientific_validation
+        );
+    }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut path: Option<String> = None;
+    let mut input_path: Option<String> = None;
+    let mut output_path: Option<String> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--input" | "-i" => {
+                i += 1;
+                input_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::config("--input requires a path"))?
+                        .clone(),
+                );
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::config("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            "--max-record-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-record-bytes requires an integer"))?;
+                limits.max_record_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-record-bytes `{raw}`")))?;
+            }
+            "--max-records" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-records requires an integer"))?;
+                limits.max_records = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            other if other.starts_with('-') => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `run-recipe`"
+                )));
+            }
+            p => {
+                if path.is_some() {
+                    return Err(CliError::config(
+                        "`run-recipe` takes exactly one recipe path",
+                    ));
+                }
+                path = Some(p.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    let path = path.ok_or_else(|| CliError::config("`run-recipe` requires `<recipe.json>`"))?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
+    let validated = check_recipe(&text)?;
+
+    with_io(
+        input_path.as_deref(),
+        output_path.as_deref(),
+        |reader, writer| run_recipe(&validated, reader, writer, &limits),
+    )?;
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut tool_spec: Option<String> = None;
+    let mut dest_dir: Option<PathBuf> = None;
+    let mut with_seqio = false;
+    let mut with_tests = false;
+    let mut force = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--to" => {
+                i += 1;
+                let dir = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--to requires a destination directory"))?;
+                dest_dir = Some(PathBuf::from(dir));
+            }
+            "--with-seqio" => with_seqio = true,
+            "--with-tests" => with_tests = true,
+            "--force" => force = true,
+            "--json" => as_json = true,
+            other if other.starts_with('-') => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `copy`"
+                )));
+            }
+            spec => {
+                if tool_spec.is_some() {
+                    return Err(CliError::config("`copy` takes exactly one tool id"));
+                }
+                tool_spec = Some(spec.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    let spec =
+        tool_spec.ok_or_else(|| CliError::config("`copy` requires `<tool-id[@version]>`"))?;
+    let dest = dest_dir.ok_or_else(|| CliError::config("`copy` requires `--to <DIR>`"))?;
+    let tool = find_tool(&spec)?;
+    let written = copy_tool_source(tool, &dest, with_seqio, with_tests, force)?;
+
+    if as_json {
+        let mut out = BTreeMap::new();
+        out.insert(
+            "files".to_string(),
+            JsonValue::Array(
+                written
+                    .iter()
+                    .map(|p| JsonValue::String(p.display().to_string()))
+                    .collect(),
+            ),
+        );
+        out.insert(
+            "license".to_string(),
+            JsonValue::String("MIT OR Apache-2.0".to_string()),
+        );
+        out.insert(
+            "provenanceNotice".to_string(),
+            JsonValue::String(
+                "Upstream Moonwater conformance evidence applies only to the unmodified copied version."
+                    .to_string(),
+            ),
+        );
+        out.insert(
+            "tool".to_string(),
+            JsonValue::String(format!("{}@{}", tool.id, tool.version)),
+        );
+        println!("{}", JsonValue::Object(out).to_canonical_string());
+    } else {
+        println!("Copied {}@{} (MIT OR Apache-2.0):", tool.id, tool.version);
+        for path in written {
+            println!("  {}", path.display());
+        }
+    }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn with_io<F>(input_path: Option<&str>, output_path: Option<&str>, f: F) -> Result<(), CliError>
+where
+    F: FnOnce(&mut dyn io::BufRead, &mut dyn Write) -> Result<(), CliError>,
+{
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+
+    let mut file_reader;
+    let mut stdin_lock;
+    let reader: &mut dyn io::BufRead = match input_path {
+        None | Some("-") => {
+            stdin_lock = stdin.lock();
+            &mut stdin_lock
+        }
+        Some(path) => {
+            let file = File::open(path)
+                .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
+            file_reader = BufReader::new(file);
+            &mut file_reader
+        }
+    };
+
+    let mut file_writer;
+    let mut stdout_writer;
+    let writer: &mut dyn Write = match output_path {
+        None | Some("-") => {
+            stdout_writer = BufWriter::new(stdout.lock());
+            &mut stdout_writer
+        }
+        Some(path) => {
+            let file = File::create(path)
+                .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+            file_writer = BufWriter::new(file);
+            &mut file_writer
+        }
+    };
+
+    f(reader, writer)?;
+    writer
+        .flush()
+        .map_err(|e| CliError::io(format!("failed to flush output: {e}")))
+}
+
+fn main() -> ExitCode {
+    match run_main() {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("{}", err.to_json());
+            ExitCode::from(err.exit_code)
+        }
+    }
+}

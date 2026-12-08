@@ -22,6 +22,9 @@ Moonwater is in early development:
   - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
   - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`).
   - [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) (`moonwater.filter-and-stats` v0.1.0): two-step recipe piping `moonwater.seq-filter` into `moonwater.seq-stats`, verified across native CLI, `wasm32-wasip1`, browser WASM, and independent Python reference scripts under [`validation/`](validation/).
+- **Agent-first unified CLI & skill**:
+  - [`crates/cli`](crates/cli/README.md) (`moonwater`): single zero-dependency binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`), in-process recipe validation/execution (`check-recipe`, `run-recipe`), and offline source copying (`copy --to --with-seqio --with-tests`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
+  - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, recipe verification, and source copying.
 - **Companion catalog & workbench**: [`web/`](web/README.md) is a searchable
   catalog of versioned tool contracts with an inspectable **Source** tab and an
   isolated worker-based WASM workbench. `scripts/seal-catalog.mjs`
@@ -39,6 +42,8 @@ Moonwater is in early development:
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
   validation gates, and human/agent authority boundaries
 - [AGENTS.md](AGENTS.md) — short working instructions for coding agents
+- [skills/moonwater/SKILL.md](skills/moonwater/SKILL.md) — agent skill for
+  using Moonwater microtools via the `moonwater` CLI
 - [docs/decisions/](docs/decisions/) — recorded maintainer architecture,
   scientific, licensing, and dependency decisions
 
@@ -46,7 +51,9 @@ Moonwater is in early development:
 
 | Path | Role |
 | --- | --- |
-| `crates/` | Cargo workspace for Moonwater's Rust microtools and shared plumbing (starts with `crates/seqio`) |
+| `crates/` | Cargo workspace for Moonwater's Rust microtools, shared plumbing (`seqio`, `wasm-abi`), and unified `moonwater` CLI (`cli`) |
+| `recipes/` | Curated multi-step recipe manifests (`filter-and-stats.json`) |
+| `skills/` | Agent skills (`skills/moonwater/SKILL.md`) for deterministic CLI and copy-paste adoption |
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog and WASM workbench (see [`web/README.md`](web/README.md)) |
 | `scripts/` | Catalog sealing (`seal-catalog.mjs`), Node WASI test runner (`wasi-runner.mjs`), and CI scripts (`scripts/ci/rust.sh`) |

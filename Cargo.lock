@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "moonwater-cli"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seq-filter",
+ "moonwater-seq-stats",
+ "moonwater-seqio",
+]
+
+[[package]]
 name = "moonwater-seq-filter"
 version = "0.1.0"
 dependencies = [
