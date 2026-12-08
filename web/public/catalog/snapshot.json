@@ -357,8 +357,8 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.seq-kmer/0.1.0/lib.rs",
-          "sha256": "0a417cffb9ae72411d6f7143f50a39230d115157f88280aa1ccec20cc4075464",
-          "bytes": 25466,
+          "sha256": "d9e1d832bd30dad1037e58a7a2b2cac8c2cb61c602fd1da2c8b827f0217dce2d",
+          "bytes": 34754,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -704,8 +704,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.seq-kmer/0.1.0/moonwater_seq_kmer_wasm.wasm",
-        "sha256": "e510fe920df27c710b98b7ad28eb8777aee6dd4d70b9e7827ebf860df42557de",
-        "bytes": 103048,
+        "sha256": "8048365a73c2a9451c86482f9226df7917247708d25d6db0ecec9b18509eee01",
+        "bytes": 92203,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -2036,7 +2036,7 @@
         "id": "moonwater.seq-kmer",
         "version": "0.1.0"
       },
-      "artifactSha256": "e510fe920df27c710b98b7ad28eb8777aee6dd4d70b9e7827ebf860df42557de",
+      "artifactSha256": "8048365a73c2a9451c86482f9226df7917247708d25d6db0ecec9b18509eee01",
       "configSha256": "78e191fdc1d9786edd87862fb05c19943b335712d37d7c22e299b81829b8f20c",
       "fixtureSha256": "4c811d5d0b7e8465a6b82d857c477cf1e51aa7d41eed087bda2e1bb5147a94da",
       "expectedSha256": "4bc314903e775580e2118599b12f6590662ba69e129a4d7306db5807c730fa0d",
@@ -2069,7 +2069,7 @@
         "id": "moonwater.seq-kmer",
         "version": "0.1.0"
       },
-      "artifactSha256": "e510fe920df27c710b98b7ad28eb8777aee6dd4d70b9e7827ebf860df42557de",
+      "artifactSha256": "8048365a73c2a9451c86482f9226df7917247708d25d6db0ecec9b18509eee01",
       "configSha256": "e9350e81a700854880f3958fc95eb1d0985d7cca2ed42bd88407811cbcee8164",
       "fixtureSha256": "f587814234f965a9f183022d0edc0baff93eaf3c255213d75f0846b15d39b4bd",
       "expectedSha256": "13907c646083e481a8987a63bcffb32580541515804d65dcee396eec308afae6",

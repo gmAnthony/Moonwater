@@ -39,7 +39,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::fmt::{self, Write as _};
+use std::fmt;
+use std::hash::{BuildHasher, Hasher};
 use std::io::BufRead;
 
 use moonwater_seqio::{
@@ -207,36 +208,67 @@ pub struct KmerCounts {
     pub kmers: Vec<KmerEntry>,
 }
 
+/// Append a base-10 ASCII `u64` directly to `out` without `core::fmt` overhead.
+#[inline]
+fn push_u64(out: &mut Vec<u8>, mut n: u64) {
+    if n < 10 {
+        out.push(b'0' + n as u8);
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    while n > 0 {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    out.extend_from_slice(&buf[i..]);
+}
+
 impl KmerCounts {
     /// Serialize as canonical UTF-8 JSON (lexicographically sorted keys, `kmers`
     /// array sorted ascending by uppercase `kmer`, no trailing newline).
     pub fn to_canonical_json(&self) -> Vec<u8> {
-        let mut out = String::with_capacity(256 + self.kmers.len() * (self.k + 24));
-        let _ = write!(
-            out,
-            "{{\"alphabet\":\"{}\",\"canonical\":{},\"distinctKmers\":{},\"emittedKmers\":{},\"k\":{},\"kmers\":[",
-            self.alphabet.as_str(),
-            if self.canonical { "true" } else { "false" },
-            self.distinct_kmers,
-            self.emitted_kmers,
-            self.k,
-        );
-        for (i, entry) in self.kmers.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
+        // Each entry is `{"count":<digits>,"kmer":"<k bytes>"},` (~k + 24 bytes for small counts).
+        let capacity =
+            256usize.saturating_add(self.kmers.len().saturating_mul(self.k.saturating_add(24)));
+        let mut out = Vec::with_capacity(capacity);
+        out.extend_from_slice(b"{\"alphabet\":\"");
+        out.extend_from_slice(self.alphabet.as_str().as_bytes());
+        out.extend_from_slice(b"\",\"canonical\":");
+        out.extend_from_slice(if self.canonical { b"true" } else { b"false" });
+        out.extend_from_slice(b",\"distinctKmers\":");
+        push_u64(&mut out, self.distinct_kmers);
+        out.extend_from_slice(b",\"emittedKmers\":");
+        push_u64(&mut out, self.emitted_kmers);
+        out.extend_from_slice(b",\"k\":");
+        push_u64(&mut out, self.k as u64);
+        out.extend_from_slice(b",\"kmers\":[");
+        let mut iter = self.kmers.iter();
+        if let Some(first) = iter.next() {
+            out.extend_from_slice(b"{\"count\":");
+            push_u64(&mut out, first.count);
+            out.extend_from_slice(b",\"kmer\":\"");
+            out.extend_from_slice(first.kmer.as_bytes());
+            out.extend_from_slice(b"\"}");
+            for entry in iter {
+                out.extend_from_slice(b",{\"count\":");
+                push_u64(&mut out, entry.count);
+                out.extend_from_slice(b",\"kmer\":\"");
+                out.extend_from_slice(entry.kmer.as_bytes());
+                out.extend_from_slice(b"\"}");
             }
-            let _ = write!(
-                out,
-                "{{\"count\":{},\"kmer\":\"{}\"}}",
-                entry.count, entry.kmer
-            );
         }
-        let _ = write!(
-            out,
-            "],\"minCount\":{},\"recordCount\":{},\"skippedBases\":{},\"totalKmers\":{}}}",
-            self.min_count, self.record_count, self.skipped_bases, self.total_kmers
-        );
-        out.into_bytes()
+        out.extend_from_slice(b"],\"minCount\":");
+        push_u64(&mut out, self.min_count);
+        out.extend_from_slice(b",\"recordCount\":");
+        push_u64(&mut out, self.record_count);
+        out.extend_from_slice(b",\"skippedBases\":");
+        push_u64(&mut out, self.skipped_bases);
+        out.extend_from_slice(b",\"totalKmers\":");
+        push_u64(&mut out, self.total_kmers);
+        out.push(b'}');
+        out
     }
 }
 
@@ -329,9 +361,85 @@ const fn build_base_table(t_or_u: u8) -> [u8; 256] {
 const DNA_BASE_TABLE: [u8; 256] = build_base_table(b'T');
 const RNA_BASE_TABLE: [u8; 256] = build_base_table(b'U');
 
+/// Fast, deterministic 64-bit `BuildHasher` tailored for 2-bit-packed k-mer keys.
+///
+/// Uses a bijective xorshift-multiply-xorshift permutation on `write_u64` that
+/// mixes both high and low key bits into both the low bucket-index bits and the
+/// top 7 SwissTable control-tag bits in 3 integer ops, without SipHash's per-byte
+/// overhead. Emitted output order is independent of hash iteration order because
+/// `KmerAccumulator::finish` sorts all emitted entries strictly by numeric packed
+/// `u64` key before decoding.
+#[derive(Clone, Copy, Default)]
+struct KmerBuildHasher;
+
+impl BuildHasher for KmerBuildHasher {
+    type Hasher = KmerHasher;
+
+    #[inline(always)]
+    fn build_hasher(&self) -> Self::Hasher {
+        KmerHasher(0)
+    }
+}
+
+struct KmerHasher(u64);
+
+impl Hasher for KmerHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        // Fallback for non-`u64` callers (unused by `HashMap<u64, u64, KmerBuildHasher>`).
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        self.0 = mix_u64(h);
+    }
+
+    #[inline(always)]
+    fn write_u64(&mut self, key: u64) {
+        self.0 = mix_u64(key);
+    }
+
+    #[inline(always)]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Bijective 64-bit permutation (xorshift -> odd golden-ratio multiply -> xorshift).
+///
+/// Each step is invertible mod 2^64, so distinct `u64` keys never collide in 64-bit
+/// hash space while achieving strong bit mixing across both low and high bits of
+/// 2-bit-packed k-mers (`k = 1..=31`).
+#[inline(always)]
+const fn mix_u64(key: u64) -> u64 {
+    let x = (key ^ (key >> 31)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    x ^ (x >> 29)
+}
+
+/// Decode a 2-bit packed `u64` k-mer (`k <= Config::MAX_K`) into a stack buffer.
+#[inline]
+fn decode_kmer_into(
+    mut packed: u64,
+    k: usize,
+    bases: [u8; 4],
+    buf: &mut [u8; Config::MAX_K],
+) -> &str {
+    let slice = &mut buf[..k];
+    for slot in slice.iter_mut().rev() {
+        *slot = bases[(packed & 0b11) as usize];
+        packed >>= 2;
+    }
+    // SAFETY-free UTF-8 conversion: all bytes are ASCII `A`, `C`, `G`, `T`, or `U`.
+    std::str::from_utf8(slice).expect("ASCII k-mer bytes are valid UTF-8")
+}
+
 /// Decode a 2-bit packed `u64` k-mer into uppercase ASCII (`A/C/G/T` or `A/C/G/U`).
 pub fn decode_kmer(packed: u64, k: usize, alphabet: Alphabet) -> String {
     let bases = alphabet.decode_bases();
+    if k <= Config::MAX_K {
+        let mut buf = [0u8; Config::MAX_K];
+        return decode_kmer_into(packed, k, bases, &mut buf).to_owned();
+    }
     let mut bytes = Vec::with_capacity(k);
     for i in (0..k).rev() {
         let code = ((packed >> (2 * i)) & 0b11) as usize;
@@ -339,6 +447,83 @@ pub fn decode_kmer(packed: u64, k: usize, alphabet: Alphabet) -> String {
     }
     // SAFETY-free UTF-8 conversion: all bytes are ASCII `A`, `C`, `G`, `T`, or `U`.
     String::from_utf8(bytes).expect("ASCII k-mer bytes are valid UTF-8")
+}
+
+/// Sort `(packed_kmer, count)` pairs ascending by `packed_kmer` (`2 * k <= 62` bits).
+///
+/// Uses insertion sort for tiny tables (`<= 32` entries, zero scratch allocation)
+/// and an 8-bit LSD radix sort with a single upfront histogram pass for larger
+/// tables. Because `A=00 < C=01 < G=10 < T/U=11`, unsigned numeric order equals
+/// exact lexicographical ASCII order.
+fn sort_kmer_pairs(pairs: &mut [(u64, u64)], k: usize) {
+    let n = pairs.len();
+    if n <= 32 {
+        for i in 1..n {
+            let mut j = i;
+            while j > 0 && pairs[j - 1].0 > pairs[j].0 {
+                pairs.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        return;
+    }
+
+    let passes = (2 * k).div_ceil(8);
+    let mut hists = [[0usize; 256]; 8];
+    for &(packed, _) in pairs.iter() {
+        for (pass, hist) in hists[..passes].iter_mut().enumerate() {
+            hist[((packed >> (pass * 8)) & 0xFF) as usize] += 1;
+        }
+    }
+
+    let mut scratch = vec![(0u64, 0u64); n];
+    let mut src_is_pairs = true;
+    for (pass, hist) in hists[..passes].iter_mut().enumerate() {
+        if hist.contains(&n) {
+            continue;
+        }
+        let mut sum = 0usize;
+        for c in hist.iter_mut() {
+            let prev = *c;
+            *c = sum;
+            sum += prev;
+        }
+        let shift = pass * 8;
+        let (src, dst) = if src_is_pairs {
+            (&*pairs, &mut scratch[..])
+        } else {
+            (&scratch[..], &mut *pairs)
+        };
+        for &item in src {
+            let bucket = ((item.0 >> shift) & 0xFF) as usize;
+            let pos = hist[bucket];
+            hist[bucket] = pos + 1;
+            dst[pos] = item;
+        }
+        src_is_pairs = !src_is_pairs;
+    }
+    if !src_is_pairs {
+        pairs.copy_from_slice(&scratch);
+    }
+}
+
+#[inline(always)]
+fn increment_kmer(
+    counts: &mut HashMap<u64, u64, KmerBuildHasher>,
+    key: u64,
+    max_distinct: usize,
+) -> Result<(), Error> {
+    if let Some(slot) = counts.get_mut(&key) {
+        *slot += 1;
+        return Ok(());
+    }
+    if counts.len() >= max_distinct {
+        return Err(Error::TooManyDistinctKmers {
+            limit: max_distinct,
+        });
+    }
+    counts.insert(key, 1);
+    Ok(())
 }
 
 struct KmerAccumulator {
@@ -350,7 +535,7 @@ struct KmerAccumulator {
     canonical: bool,
     policy: AmbiguousBasePolicy,
     max_distinct_kmers: usize,
-    counts: HashMap<u64, u64>,
+    counts: HashMap<u64, u64, KmerBuildHasher>,
     record_count: u64,
     total_kmers: u64,
     skipped_bases: u64,
@@ -373,7 +558,7 @@ impl KmerAccumulator {
             canonical: config.canonical,
             policy: config.ambiguous_base_policy,
             max_distinct_kmers: limits.max_distinct_kmers,
-            counts: HashMap::new(),
+            counts: HashMap::with_hasher(KmerBuildHasher),
             record_count: 0,
             total_kmers: 0,
             skipped_bases: 0,
@@ -381,7 +566,97 @@ impl KmerAccumulator {
     }
 
     fn push_record(&mut self, seq: &[u8]) -> Result<(), Error> {
+        // Because every counted k-mer increments `total_kmers` by 1 and at most `seq.len()`
+        // k-mers can arise from this record, neither `total_kmers` nor any per-key count can
+        // overflow `u64` when `seq.len() <= u64::MAX - self.total_kmers`.
+        if (seq.len() as u64) > (u64::MAX - self.total_kmers) {
+            return self.push_record_checked(seq);
+        }
+
         let record_idx = self.record_count;
+        let table = self.table;
+        let alphabet = self.alphabet;
+        let k = self.k;
+        let mask = self.mask;
+        let rc_shift = self.rc_shift;
+        let reject_ambiguous = self.policy == AmbiguousBasePolicy::Reject;
+        let max_distinct = self.max_distinct_kmers;
+        let counts = &mut self.counts;
+
+        let mut fwd: u64 = 0;
+        let mut rc: u64 = 0;
+        let mut valid_run: usize = 0;
+        let mut record_kmers: u64 = 0;
+        let mut skipped: u64 = 0;
+
+        if self.canonical {
+            for (position, &byte) in seq.iter().enumerate() {
+                let code = table[byte as usize];
+                if code == 0xFF {
+                    if reject_ambiguous {
+                        return Err(Error::InvalidBase {
+                            alphabet,
+                            byte,
+                            record: record_idx,
+                            position,
+                        });
+                    }
+                    fwd = 0;
+                    rc = 0;
+                    valid_run = 0;
+                    skipped += 1;
+                    continue;
+                }
+
+                let c = u64::from(code);
+                fwd = ((fwd << 2) | c) & mask;
+                rc = (rc >> 2) | ((c ^ 3) << rc_shift);
+                valid_run += 1;
+
+                if valid_run >= k {
+                    increment_kmer(counts, fwd.min(rc), max_distinct)?;
+                    record_kmers += 1;
+                }
+            }
+        } else {
+            for (position, &byte) in seq.iter().enumerate() {
+                let code = table[byte as usize];
+                if code == 0xFF {
+                    if reject_ambiguous {
+                        return Err(Error::InvalidBase {
+                            alphabet,
+                            byte,
+                            record: record_idx,
+                            position,
+                        });
+                    }
+                    fwd = 0;
+                    valid_run = 0;
+                    skipped += 1;
+                    continue;
+                }
+
+                let c = u64::from(code);
+                fwd = ((fwd << 2) | c) & mask;
+                valid_run += 1;
+
+                if valid_run >= k {
+                    increment_kmer(counts, fwd, max_distinct)?;
+                    record_kmers += 1;
+                }
+            }
+        }
+
+        self.total_kmers += record_kmers;
+        self.skipped_bases += skipped;
+        self.record_count += 1;
+        Ok(())
+    }
+
+    #[cold]
+    fn push_record_checked(&mut self, seq: &[u8]) -> Result<(), Error> {
+        let record_idx = self.record_count;
+        let reject_ambiguous = self.policy == AmbiguousBasePolicy::Reject;
         let mut fwd: u64 = 0;
         let mut rc: u64 = 0;
         let mut valid_run: usize = 0;
@@ -389,23 +664,19 @@ impl KmerAccumulator {
         for (position, &byte) in seq.iter().enumerate() {
             let code = self.table[byte as usize];
             if code == 0xFF {
-                match self.policy {
-                    AmbiguousBasePolicy::Skip => {
-                        fwd = 0;
-                        rc = 0;
-                        valid_run = 0;
-                        self.skipped_bases += 1;
-                        continue;
-                    }
-                    AmbiguousBasePolicy::Reject => {
-                        return Err(Error::InvalidBase {
-                            alphabet: self.alphabet,
-                            byte,
-                            record: record_idx,
-                            position,
-                        });
-                    }
+                if reject_ambiguous {
+                    return Err(Error::InvalidBase {
+                        alphabet: self.alphabet,
+                        byte,
+                        record: record_idx,
+                        position,
+                    });
                 }
+                fwd = 0;
+                rc = 0;
+                valid_run = 0;
+                self.skipped_bases += 1;
+                continue;
             }
 
             let c = u64::from(code);
@@ -438,20 +709,25 @@ impl KmerAccumulator {
 
     fn finish(self, min_count: u64) -> KmerCounts {
         let distinct_kmers = self.counts.len() as u64;
-        let mut pairs: Vec<(u64, u64)> = self
-            .counts
-            .into_iter()
-            .filter(|&(_, count)| count >= min_count)
-            .collect();
+        let mut pairs: Vec<(u64, u64)> = if min_count <= 1 {
+            let mut v = Vec::with_capacity(self.counts.len());
+            v.extend(self.counts);
+            v
+        } else {
+            self.counts
+                .into_iter()
+                .filter(|&(_, count)| count >= min_count)
+                .collect()
+        };
         // Because A=00 < C=01 < G=10 < T/U=11, numeric u64 order equals exact lexicographical ASCII order.
-        pairs.sort_unstable_by_key(|&(packed, _)| packed);
-        let kmers: Vec<KmerEntry> = pairs
-            .into_iter()
-            .map(|(packed, count)| KmerEntry {
-                kmer: decode_kmer(packed, self.k, self.alphabet),
-                count,
-            })
-            .collect();
+        sort_kmer_pairs(&mut pairs, self.k);
+        let bases = self.alphabet.decode_bases();
+        let mut buf = [0u8; Config::MAX_K];
+        let mut kmers = Vec::with_capacity(pairs.len());
+        for (packed, count) in pairs {
+            let kmer = decode_kmer_into(packed, self.k, bases, &mut buf).to_owned();
+            kmers.push(KmerEntry { kmer, count });
+        }
         let emitted_kmers = kmers.len() as u64;
         KmerCounts {
             alphabet: self.alphabet,
