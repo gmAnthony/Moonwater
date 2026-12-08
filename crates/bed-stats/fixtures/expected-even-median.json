@@ -1,0 +1,1 @@
+{"chromCount":2,"chromosomes":[{"chrom":"chrA","intervalCount":2,"mergedBases":12,"mergedIntervalCount":1,"totalBases":15},{"chrom":"chrB","intervalCount":2,"mergedBases":60,"mergedIntervalCount":2,"totalBases":60}],"intervalCount":4,"maxLength":40,"medianLength":10,"mergedBases":72,"mergedIntervalCount":3,"minLength":5,"totalBases":75}

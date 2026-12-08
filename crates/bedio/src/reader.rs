@@ -1,0 +1,331 @@
+use std::io::{self, BufRead};
+
+use crate::error::{Error, ErrorKind};
+use crate::record::{is_valid_chrom, BedRecord};
+use crate::Limits;
+
+const MAGIC_LEN: usize = 6;
+
+/// Streaming plain-text BED3+ reader over any [`std::io::BufRead`].
+///
+/// Enforces strict 0-based half-open `[start, end)` validation, rejects
+/// compressed container signatures at byte offset 0, skips blank lines and
+/// UCSC header/comment lines (`#`, `track `, `track\t`, `browser `, `browser\t`)
+/// deterministically, and bounds memory via [`Limits`].
+pub struct BedReader<R> {
+    inner: R,
+    limits: Limits,
+    line_buf: Vec<u8>,
+    prefix: [u8; MAGIC_LEN],
+    prefix_pos: usize,
+    prefix_len: usize,
+    checked_magic: bool,
+    failed: bool,
+    line_number: u64,
+    records_read: u64,
+    blank_lines_skipped: u64,
+    header_or_comment_lines_skipped: u64,
+}
+
+impl<R: BufRead> BedReader<R> {
+    /// Create a reader with [`Limits::default()`].
+    pub fn new(inner: R) -> Self {
+        Self::with_limits(inner, Limits::default())
+    }
+
+    /// Create a reader with explicit execution limits.
+    pub fn with_limits(inner: R, limits: Limits) -> Self {
+        Self {
+            inner,
+            limits,
+            line_buf: Vec::new(),
+            prefix: [0u8; MAGIC_LEN],
+            prefix_pos: 0,
+            prefix_len: 0,
+            checked_magic: false,
+            failed: false,
+            line_number: 0,
+            records_read: 0,
+            blank_lines_skipped: 0,
+            header_or_comment_lines_skipped: 0,
+        }
+    }
+
+    /// Read the next valid BED3+ interval into `record`.
+    ///
+    /// Returns `Ok(true)` when a record was populated, `Ok(false)` on clean EOF,
+    /// or a structured [`Error`] on invalid input, compressed data, I/O failure,
+    /// or execution limit violation.
+    pub fn read_record(&mut self, record: &mut BedRecord) -> Result<bool, Error> {
+        if self.failed {
+            return Err(Error::new(ErrorKind::AfterError, None, None));
+        }
+
+        if !self.checked_magic {
+            self.check_leading_magic()?;
+        }
+
+        loop {
+            self.line_buf.clear();
+            let read_any = match self.read_bounded_line() {
+                Ok(v) => v,
+                Err(LineReadError::Io(e)) => {
+                    self.failed = true;
+                    return Err(Error::io(e, Some(self.line_number + 1), None));
+                }
+                Err(LineReadError::TooLong) => {
+                    self.line_number += 1;
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::LineTooLong {
+                            limit: self.limits.max_line_bytes,
+                        },
+                        Some(self.line_number),
+                        None,
+                    ));
+                }
+            };
+
+            if !read_any {
+                return Ok(false);
+            }
+            self.line_number += 1;
+
+            if self.line_buf.is_empty() {
+                self.blank_lines_skipped += 1;
+                continue;
+            }
+            if is_comment_or_ucsc_header(&self.line_buf) {
+                self.header_or_comment_lines_skipped += 1;
+                continue;
+            }
+
+            let line_no = Some(self.line_number);
+            let rec_idx = Some(self.records_read);
+            let parsed = parse_bed3_line(&self.line_buf).map_err(|kind| {
+                self.failed = true;
+                Error::new(kind, line_no, rec_idx)
+            })?;
+
+            if self.records_read >= self.limits.max_records as u64 {
+                self.failed = true;
+                return Err(Error::new(
+                    ErrorKind::TooManyRecords {
+                        limit: self.limits.max_records,
+                    },
+                    line_no,
+                    rec_idx,
+                ));
+            }
+
+            let chrom_str = std::str::from_utf8(parsed.chrom)
+                .expect("validated printable ASCII chrom is valid UTF-8");
+            record.chrom.clear();
+            record.chrom.push_str(chrom_str);
+            record.start = parsed.start;
+            record.end = parsed.end;
+            self.records_read += 1;
+            return Ok(true);
+        }
+    }
+
+    /// Number of valid BED intervals yielded so far.
+    pub const fn records_read(&self) -> u64 {
+        self.records_read
+    }
+
+    /// Number of blank lines (`\n` / `\r\n`) skipped so far.
+    pub const fn blank_lines_skipped(&self) -> u64 {
+        self.blank_lines_skipped
+    }
+
+    /// Number of comment (`#`) or UCSC header (`track`/`browser`) lines skipped so far.
+    pub const fn header_or_comment_lines_skipped(&self) -> u64 {
+        self.header_or_comment_lines_skipped
+    }
+
+    /// Total physical lines read so far.
+    pub const fn lines_read(&self) -> u64 {
+        self.line_number
+    }
+
+    /// Consume the reader and return the underlying stream.
+    pub fn into_inner(self) -> R {
+        self.inner
+    }
+
+    fn check_leading_magic(&mut self) -> Result<(), Error> {
+        self.checked_magic = true;
+        while self.prefix_len < MAGIC_LEN {
+            let buf = match fill(&mut self.inner) {
+                Ok(b) => b,
+                Err(e) => {
+                    self.failed = true;
+                    return Err(Error::io(e, Some(1), None));
+                }
+            };
+            if buf.is_empty() {
+                break;
+            }
+            let take = buf.len().min(MAGIC_LEN - self.prefix_len);
+            self.prefix[self.prefix_len..self.prefix_len + take].copy_from_slice(&buf[..take]);
+            self.inner.consume(take);
+            self.prefix_len += take;
+        }
+        if looks_compressed(&self.prefix[..self.prefix_len]) {
+            self.failed = true;
+            return Err(Error::new(ErrorKind::CompressedInput, Some(1), None));
+        }
+        Ok(())
+    }
+
+    fn read_bounded_line(&mut self) -> Result<bool, LineReadError> {
+        let mut any = false;
+        let cap = self.limits.max_line_bytes;
+
+        // First drain any buffered magic-probe bytes.
+        if self.prefix_pos < self.prefix_len {
+            any = true;
+            let slice = &self.prefix[self.prefix_pos..self.prefix_len];
+            let newline = slice.iter().position(|&b| b == b'\n');
+            let take = newline.unwrap_or(slice.len());
+            if take > cap {
+                return Err(LineReadError::TooLong);
+            }
+            self.line_buf.extend_from_slice(&slice[..take]);
+            match newline {
+                Some(i) => {
+                    self.prefix_pos += i + 1;
+                    strip_trailing_cr(&mut self.line_buf);
+                    return Ok(true);
+                }
+                None => {
+                    self.prefix_pos = self.prefix_len;
+                }
+            }
+        }
+
+        loop {
+            let buf = fill(&mut self.inner).map_err(LineReadError::Io)?;
+            if buf.is_empty() {
+                if !any {
+                    return Ok(false);
+                }
+                break;
+            }
+            any = true;
+            let newline = buf.iter().position(|&b| b == b'\n');
+            let take = newline.unwrap_or(buf.len());
+            let new_len = self
+                .line_buf
+                .len()
+                .checked_add(take)
+                .ok_or(LineReadError::TooLong)?;
+            if new_len > cap {
+                return Err(LineReadError::TooLong);
+            }
+            self.line_buf.extend_from_slice(&buf[..take]);
+            match newline {
+                Some(i) => {
+                    self.inner.consume(i + 1);
+                    break;
+                }
+                None => self.inner.consume(take),
+            }
+        }
+        strip_trailing_cr(&mut self.line_buf);
+        Ok(true)
+    }
+}
+
+enum LineReadError {
+    Io(io::Error),
+    TooLong,
+}
+
+fn strip_trailing_cr(buf: &mut Vec<u8>) {
+    if buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+}
+
+fn fill<R: BufRead>(r: &mut R) -> io::Result<&[u8]> {
+    let len = loop {
+        match r.fill_buf() {
+            Ok(buf) => break buf.len(),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    if len == 0 {
+        return Ok(&[]);
+    }
+    r.fill_buf()
+}
+
+/// Compressed container signatures rejected at byte offset 0 (matching `moonwater-seqio`).
+fn looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+/// Standard UCSC BED header/comment lines skipped deterministically.
+fn is_comment_or_ucsc_header(line: &[u8]) -> bool {
+    line.starts_with(b"#")
+        || line.starts_with(b"track ")
+        || line.starts_with(b"track\t")
+        || line.starts_with(b"browser ")
+        || line.starts_with(b"browser\t")
+}
+
+struct ParsedBed3<'a> {
+    chrom: &'a [u8],
+    start: u64,
+    end: u64,
+}
+
+fn parse_bed3_line(line: &[u8]) -> Result<ParsedBed3<'_>, ErrorKind> {
+    let mut fields = line.split(|&b| b == b'\t');
+    let chrom = match fields.next() {
+        Some(f) => f,
+        None => return Err(ErrorKind::TooFewFields { found: 0 }),
+    };
+    let start_raw = match fields.next() {
+        Some(f) => f,
+        None => return Err(ErrorKind::TooFewFields { found: 1 }),
+    };
+    let end_raw = match fields.next() {
+        Some(f) => f,
+        None => return Err(ErrorKind::TooFewFields { found: 2 }),
+    };
+
+    if !is_valid_chrom(chrom) {
+        return Err(ErrorKind::InvalidChrom);
+    }
+    let start = parse_u64_strict(start_raw).ok_or(ErrorKind::InvalidStart)?;
+    let end = parse_u64_strict(end_raw).ok_or(ErrorKind::InvalidEnd)?;
+    if start >= end {
+        return Err(ErrorKind::EmptyOrInvertedInterval { start, end });
+    }
+
+    Ok(ParsedBed3 { chrom, start, end })
+}
+
+fn parse_u64_strict(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut val: u64 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
+    }
+    Some(val)
+}

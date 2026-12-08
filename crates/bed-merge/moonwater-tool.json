@@ -1,0 +1,242 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bed-merge",
+      "version": "0.1.0"
+    },
+    "name": "BED interval merge",
+    "summary": "Exact deterministic sorter and merger for unsorted plain-text BED3+ intervals by ASCII chromosome order, start, and configurable gap distance.",
+    "domain": "intervals",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "bed",
+      "bed3",
+      "merge",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "intervals",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "merged",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bed-merge.0.1.0",
+    "configSchemaRef": "schema.moonwater.bed-merge.v1",
+    "resolvedDefaults": {
+      "distance": 0
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bed-merge.0.1.0",
+    "title": "BED interval merge 0.1.0",
+    "whenToUse": "Use it to deterministically sort unsorted plain-text BED3+ intervals and merge overlapping, book-ended, or within-distance intervals on each chromosome into canonical BED3, or copy crates/bed-merge/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you need strand-partitioned merging or BED4+ column aggregation.",
+    "assumptions": [
+      "Input is plain-text BED3+ conforming to moonwater-bedio: tab-separated with at least 3 fields (chrom, start, end), strict 0-based half-open intervals (start < end), and compressed signatures rejected at byte 0.",
+      "Blank lines and UCSC comment/header lines starting with '#', 'track ' / 'track\\t', or 'browser ' / 'browser\\t' are skipped deterministically.",
+      "Output is canonical sorted BED3 (chrom\\tstart\\tend\\n) ordered by ASCII lexicographical chrom, start ascending, end ascending; intervals merge when next.start <= current.end + distance."
+    ],
+    "limitations": [
+      "Materializes interval coordinates in O(N) memory to sort unsorted input (bounded by max_records and max_line_bytes).",
+      "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference and quadratic fixed-point oracle on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bed-merge-v1.md",
+        "note": "Approved scientific contract for moonwater.bed-merge 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/bed-merge/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone bed-merge and the composed bed-merge-and-stats recipe."
+      }
+    ],
+    "complexity": {
+      "summary": "Sorts and merges intervals per chromosome; memory scales with interval count",
+      "time": "O(B + N log N)",
+      "space": "O(N)",
+      "variables": [
+        "B = total input bytes",
+        "N = number of BED intervals"
+      ],
+      "note": "Reads unsorted plain-text BED3+ input, interns chromosome names, sorts intervals per chromosome in O(N log N) time, and merges in a linear pass; bounded by max_records and max_line_bytes."
+    },
+    "markdown": "Deterministic genomic interval sorter and merger (`moonwater-bed-merge`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-stats` in the `moonwater.bed-merge-and-stats` recipe."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bed-merge.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "distance",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 0
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bed-merge-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bed-merge -- --distance 0 < intervals.bed` or `moonwater run moonwater.bed-merge --config '{\"distance\":0}' --input intervals.bed`, or verify via `python3 validation/bed-merge/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bed-merge-v1",
+    "version": "1",
+    "name": "bed-merge v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/bed-merge/verify_reference.py and a quadratic fixed-point merge oracle. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bed-merge/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bed-merge-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bed_merge_wasm.wasm",
+    "assetName": "moonwater_bed_merge_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bed-merge-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bed-merge-unsorted-d0",
+      "label": "Sort and merge overlapping/book-ended intervals (distance=0)",
+      "inputPath": "fixtures/unsorted.bed",
+      "assetName": "unsorted.bed",
+      "config": {
+        "distance": 0
+      },
+      "expectedPath": "fixtures/expected-unsorted-d0.bed",
+      "expectedAssetName": "expected-unsorted-d0.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-merge-unsorted-d0",
+        "detailsAssetName": "evidence-unsorted-d0.json",
+        "referenceName": "moonwater-bed-merge-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-merge/verify_reference.py on unsorted multi-chromosome BED3+ with UCSC headers, nested overlaps, and book-ended intervals. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-merge-unsorted-d5",
+      "label": "Merge intervals within 5 bp gap (distance=5)",
+      "inputPath": "fixtures/unsorted.bed",
+      "assetName": "unsorted-d5.bed",
+      "config": {
+        "distance": 5
+      },
+      "expectedPath": "fixtures/expected-unsorted-d5.bed",
+      "expectedAssetName": "expected-unsorted-d5.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-merge-unsorted-d5",
+        "detailsAssetName": "evidence-unsorted-d5.json",
+        "referenceName": "moonwater-bed-merge-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-merge/verify_reference.py with distance=5 bridging exact 5 bp gaps. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-merge-empty",
+      "label": "Header-only BED produces empty output",
+      "inputPath": "fixtures/empty.bed",
+      "assetName": "empty.bed",
+      "config": {
+        "distance": 0
+      },
+      "expectedPath": "fixtures/expected-empty.bed",
+      "expectedAssetName": "expected-empty.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-merge-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "moonwater-bed-merge-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-merge/verify_reference.py confirming header-only BED emits 0 bytes. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-merge-malformed-inverted",
+      "label": "Inverted interval [50, 30) rejected (rejected)",
+      "inputPath": "fixtures/malformed-inverted.bed",
+      "assetName": "malformed-inverted.bed",
+      "config": {
+        "distance": 0
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-bed-merge-unmeasured",
+      "workload": "BED3+ sort and merge (distance=0)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Formal native and WASM benchmarks have not been recorded yet."
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

@@ -1,0 +1,236 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bed-stats",
+      "version": "0.1.0"
+    },
+    "name": "BED interval statistics",
+    "summary": "Exact genome-wide and per-chromosome BED3+ interval summary statistics (counts, raw/merged union bases, min/lower-median/max length) as canonical JSON.",
+    "domain": "intervals",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "bed",
+      "bed3",
+      "stats",
+      "coverage",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "intervals",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "stats",
+        "type": {
+          "id": "moonwater.bed-stats.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.exact-summary-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bed-stats.0.1.0",
+    "configSchemaRef": "schema.moonwater.bed-stats.v1",
+    "resolvedDefaults": {}
+  },
+  "documentation": {
+    "id": "doc.moonwater.bed-stats.0.1.0",
+    "title": "BED interval statistics 0.1.0",
+    "whenToUse": "Use it to compute exact integer summary statistics (interval counts, raw totalBases, union mergedBases, mergedIntervalCount, min/lower-median/max length, and per-chromosome breakdowns) over unsorted plain-text BED3+ streams, or copy crates/bed-stats/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it for strand-specific coverage or BED4+ score summaries.",
+    "assumptions": [
+      "Input is plain-text BED3+ conforming to moonwater-bedio: tab-separated with at least 3 fields (chrom, start, end), strict 0-based half-open intervals (start < end), and compressed signatures rejected at byte 0.",
+      "Blank lines and UCSC comment/header lines starting with '#', 'track ' / 'track\\t', or 'browser ' / 'browser\\t' are skipped deterministically.",
+      "Canonical JSON emits exact integers and explicit null for minLength, medianLength, and maxLength when intervalCount == 0; medianLength is the exact discrete lower median at ascending index (n - 1) / 2.",
+      "mergedBases and mergedIntervalCount reflect exact union coverage after merging overlapping and book-ended intervals (distance = 0) per chromosome."
+    ],
+    "limitations": [
+      "Materializes interval coordinates and lengths in O(N) memory to compute exact union coverage and exact median length (bounded by max_records and max_line_bytes).",
+      "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference and brute-force coordinate-set oracle on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bed-stats-v1.md",
+        "note": "Approved scientific contract for moonwater.bed-stats 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/bed-stats/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone bed-stats."
+      }
+    ],
+    "complexity": {
+      "summary": "Sorts intervals per chromosome and input lengths; memory scales with interval count",
+      "time": "O(B + N log N)",
+      "space": "O(N)",
+      "variables": [
+        "B = total input bytes",
+        "N = number of BED intervals"
+      ],
+      "note": "Reads unsorted plain-text BED3+ input, selects the exact discrete lower median in O(N) time, and sorts per-chromosome intervals in O(N log N) time for exact union coverage; bounded by max_records and max_line_bytes."
+    },
+    "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bed-stats.v1",
+    "version": "1",
+    "fields": []
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.intervals.exact-summary-v1",
+      "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.bed-stats.summary",
+      "version": "1",
+      "name": "moonwater.bed-stats.summary",
+      "summary": "Exact canonical JSON interval summary emitted by moonwater.bed-stats v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bed-stats-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bed-stats -- < intervals.bed` or `moonwater run moonwater.bed-stats --config '{}' --input intervals.bed`, or verify via `python3 validation/bed-stats/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bed-stats-v1",
+    "version": "1",
+    "name": "bed-stats v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/bed-stats/verify_reference.py and a brute-force coordinate-set oracle. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bed-stats/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bed-stats-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bed_stats_wasm.wasm",
+    "assetName": "moonwater_bed_stats_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bed-stats-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bed-stats-unsorted",
+      "label": "Unsorted multi-chromosome BED3+ with overlaps and book-ended intervals",
+      "inputPath": "fixtures/unsorted.bed",
+      "assetName": "unsorted.bed",
+      "config": {},
+      "expectedPath": "fixtures/expected-unsorted.json",
+      "expectedAssetName": "expected-unsorted.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bed-stats-unsorted",
+        "detailsAssetName": "evidence-unsorted.json",
+        "referenceName": "moonwater-bed-stats-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-stats/verify_reference.py on unsorted multi-chromosome BED3+ with UCSC headers, nested overlaps, and book-ended intervals. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-stats-even-median",
+      "label": "Even interval count (discrete lower-median boundary)",
+      "inputPath": "fixtures/even-median.bed",
+      "assetName": "even-median.bed",
+      "config": {},
+      "expectedPath": "fixtures/expected-even-median.json",
+      "expectedAssetName": "expected-even-median.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bed-stats-even-median",
+        "detailsAssetName": "evidence-even-median.json",
+        "referenceName": "moonwater-bed-stats-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-stats/verify_reference.py confirming exact discrete lower median on even-count intervals. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-stats-empty",
+      "label": "Header-only BED yields explicit null length fields",
+      "inputPath": "fixtures/empty.bed",
+      "assetName": "empty.bed",
+      "config": {},
+      "expectedPath": "fixtures/expected-empty.json",
+      "expectedAssetName": "expected-empty.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bed-stats-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "moonwater-bed-stats-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-stats/verify_reference.py confirming explicit null minLength/medianLength/maxLength on empty BED. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-stats-malformed-empty-interval",
+      "label": "Zero-length interval [10, 10) rejected (rejected)",
+      "inputPath": "fixtures/malformed-empty-interval.bed",
+      "assetName": "malformed-empty-interval.bed",
+      "config": {},
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-bed-stats-unmeasured",
+      "workload": "BED3+ interval summary statistics",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Formal native and WASM benchmarks have not been recorded yet."
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

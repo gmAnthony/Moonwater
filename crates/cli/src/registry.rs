@@ -97,6 +97,7 @@ impl CliError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecLimits {
     pub max_record_bytes: usize,
+    pub max_line_bytes: usize,
     pub max_records: usize,
     pub max_distinct_kmers: usize,
     pub max_leading_empty_lines: u64,
@@ -106,6 +107,7 @@ impl Default for ExecLimits {
     fn default() -> Self {
         Self {
             max_record_bytes: moonwater_seqio::ReaderLimits::DEFAULT_MAX_RECORD_BYTES,
+            max_line_bytes: moonwater_bedio::Limits::DEFAULT_MAX_LINE_BYTES,
             max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
             max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
@@ -127,10 +129,42 @@ pub struct ToolEntry {
     pub version: &'static str,
     pub crate_name: &'static str,
     pub uses_seqio: bool,
+    pub uses_bedio: bool,
     pub manifest_json: &'static str,
     pub source_files: &'static [EmbeddedFile],
     pub test_files: &'static [EmbeddedFile],
 }
+
+const BEDIO_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        rel_path: "bedio/Cargo.toml",
+        contents: include_str!("../../bedio/Cargo.toml"),
+    },
+    EmbeddedFile {
+        rel_path: "bedio/README.md",
+        contents: include_str!("../../bedio/README.md"),
+    },
+    EmbeddedFile {
+        rel_path: "bedio/src/lib.rs",
+        contents: include_str!("../../bedio/src/lib.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "bedio/src/error.rs",
+        contents: include_str!("../../bedio/src/error.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "bedio/src/reader.rs",
+        contents: include_str!("../../bedio/src/reader.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "bedio/src/record.rs",
+        contents: include_str!("../../bedio/src/record.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "bedio/src/writer.rs",
+        contents: include_str!("../../bedio/src/writer.rs"),
+    },
+];
 
 const SEQIO_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
@@ -170,6 +204,26 @@ const SEQIO_FILES: &[EmbeddedFile] = &[
         contents: include_str!("../../seqio/src/write.rs"),
     },
 ];
+
+const BED_MERGE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_merge.rs",
+    contents: include_str!("../../bed-merge/src/lib.rs"),
+}];
+
+const BED_MERGE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_merge_conformance.rs",
+    contents: include_str!("../../bed-merge/tests/merge.rs"),
+}];
+
+const BED_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_stats.rs",
+    contents: include_str!("../../bed-stats/src/lib.rs"),
+}];
+
+const BED_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_stats_conformance.rs",
+    contents: include_str!("../../bed-stats/tests/stats.rs"),
+}];
 
 const SEQ_DETECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "seq_detect.rs",
@@ -233,10 +287,31 @@ const SEQ_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 
 pub const TOOLS: &[ToolEntry] = &[
     ToolEntry {
+        id: "moonwater.bed-merge",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-merge",
+        uses_seqio: false,
+        uses_bedio: true,
+        manifest_json: include_str!("../../bed-merge/moonwater-tool.json"),
+        source_files: BED_MERGE_SOURCES,
+        test_files: BED_MERGE_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-stats",
+        uses_seqio: false,
+        uses_bedio: true,
+        manifest_json: include_str!("../../bed-stats/moonwater-tool.json"),
+        source_files: BED_STATS_SOURCES,
+        test_files: BED_STATS_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.seq-detect",
         version: "0.1.0",
         crate_name: "moonwater-seq-detect",
         uses_seqio: false,
+        uses_bedio: false,
         manifest_json: include_str!("../../seq-detect/moonwater-tool.json"),
         source_files: SEQ_DETECT_SOURCES,
         test_files: SEQ_DETECT_TESTS,
@@ -246,6 +321,7 @@ pub const TOOLS: &[ToolEntry] = &[
         version: "0.1.0",
         crate_name: "moonwater-seq-filter",
         uses_seqio: true,
+        uses_bedio: false,
         manifest_json: include_str!("../../seq-filter/moonwater-tool.json"),
         source_files: SEQ_FILTER_SOURCES,
         test_files: SEQ_FILTER_TESTS,
@@ -255,6 +331,7 @@ pub const TOOLS: &[ToolEntry] = &[
         version: "0.1.0",
         crate_name: "moonwater-seq-kmer",
         uses_seqio: true,
+        uses_bedio: false,
         manifest_json: include_str!("../../seq-kmer/moonwater-tool.json"),
         source_files: SEQ_KMER_SOURCES,
         test_files: SEQ_KMER_TESTS,
@@ -264,6 +341,7 @@ pub const TOOLS: &[ToolEntry] = &[
         version: "0.1.0",
         crate_name: "moonwater-seq-qual",
         uses_seqio: true,
+        uses_bedio: false,
         manifest_json: include_str!("../../seq-qual/moonwater-tool.json"),
         source_files: SEQ_QUAL_SOURCES,
         test_files: SEQ_QUAL_TESTS,
@@ -273,6 +351,7 @@ pub const TOOLS: &[ToolEntry] = &[
         version: "0.1.0",
         crate_name: "moonwater-seq-revcomp",
         uses_seqio: true,
+        uses_bedio: false,
         manifest_json: include_str!("../../seq-revcomp/moonwater-tool.json"),
         source_files: SEQ_REVCOMP_SOURCES,
         test_files: SEQ_REVCOMP_TESTS,
@@ -282,6 +361,7 @@ pub const TOOLS: &[ToolEntry] = &[
         version: "0.1.0",
         crate_name: "moonwater-seq-stats",
         uses_seqio: true,
+        uses_bedio: false,
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
         test_files: SEQ_STATS_TESTS,
@@ -418,6 +498,12 @@ pub fn list_tools_human() -> String {
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     match (tool.id, tool.version) {
+        ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.seq-detect", "0.1.0") => moonwater_seq_detect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -452,6 +538,28 @@ pub fn run_tool<R: BufRead, W: Write>(
     limits: &ExecLimits,
 ) -> Result<(), CliError> {
     match (tool.id, tool.version) {
+        ("moonwater.bed-merge", "0.1.0") => {
+            let config = moonwater_bed_merge::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let merge_limits =
+                moonwater_bed_merge::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_bed_merge::merge_intervals(reader, writer, &config, &merge_limits)
+                .map(|_| ())
+                .map_err(map_bed_merge_err)
+        }
+        ("moonwater.bed-stats", "0.1.0") => {
+            let config = moonwater_bed_stats::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let stats_limits =
+                moonwater_bed_stats::Limits::new(limits.max_line_bytes, limits.max_records);
+            let stats = moonwater_bed_stats::compute_bed_stats(reader, &config, &stats_limits)
+                .map_err(map_bed_stats_err)?;
+            writer
+                .write_all(&stats.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.seq-detect", "0.1.0") => {
             let config = moonwater_seq_detect::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -522,6 +630,55 @@ pub fn run_tool<R: BufRead, W: Write>(
             "no executor wired for {}@{}",
             tool.id, tool.version
         ))),
+    }
+}
+
+fn map_bed_merge_err(err: moonwater_bed_merge::Error) -> CliError {
+    match err {
+        moonwater_bed_merge::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_merge::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_bed_merge::Error::BedIo(bed_err) => map_bedio_err(bed_err),
+    }
+}
+
+fn map_bed_stats_err(err: moonwater_bed_stats::Error) -> CliError {
+    match err {
+        moonwater_bed_stats::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_stats::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_bed_stats::Error::BedIo(bed_err) => map_bedio_err(bed_err),
+    }
+}
+
+fn map_bedio_err(err: moonwater_bedio::Error) -> CliError {
+    use moonwater_bedio::ErrorKind;
+    match err.kind() {
+        ErrorKind::LineTooLong { .. } => CliError::limit("line_too_long", err.to_string()),
+        ErrorKind::TooManyRecords { .. } => CliError::limit("too_many_records", err.to_string()),
+        ErrorKind::Io => CliError::io(err.to_string()),
+        kind => CliError::input(
+            bedio_kind_name(kind),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
+}
+
+fn bedio_kind_name(kind: moonwater_bedio::ErrorKind) -> &'static str {
+    use moonwater_bedio::ErrorKind;
+    match kind {
+        ErrorKind::CompressedInput => "compressed_input",
+        ErrorKind::TooFewFields { .. } => "too_few_fields",
+        ErrorKind::InvalidChrom => "invalid_chrom",
+        ErrorKind::InvalidStart => "invalid_start",
+        ErrorKind::InvalidEnd => "invalid_end",
+        ErrorKind::EmptyOrInvertedInterval { .. } => "empty_or_inverted_interval",
+        ErrorKind::LineTooLong { .. } => "line_too_long",
+        ErrorKind::TooManyRecords { .. } => "too_many_records",
+        ErrorKind::AfterError => "after_error",
+        ErrorKind::InvalidWrite => "invalid_write",
+        ErrorKind::Io => "io_error",
+        _ => "input_error",
     }
 }
 
@@ -995,11 +1152,13 @@ pub fn run_recipe<R: BufRead, W: Write>(
 }
 
 /// Copy a microtool's self-contained Rust source (and optional `moonwater-seqio` /
-/// conformance tests) into `dest_dir`, refusing to overwrite existing files unless `force`.
+/// `moonwater-bedio` / conformance tests) into `dest_dir`, refusing to overwrite
+/// existing files unless `force`.
 pub fn copy_tool_source(
     tool: &ToolEntry,
     dest_dir: &Path,
     with_seqio: bool,
+    with_bedio: bool,
     with_tests: bool,
     force: bool,
 ) -> Result<Vec<PathBuf>, CliError> {
@@ -1009,6 +1168,11 @@ pub fn copy_tool_source(
     }
     if with_seqio && tool.uses_seqio {
         for file in SEQIO_FILES {
+            plan.push((file, dest_dir.join(file.rel_path)));
+        }
+    }
+    if with_bedio && tool.uses_bedio {
+        for file in BEDIO_FILES {
             plan.push((file, dest_dir.join(file.rel_path)));
         }
     }

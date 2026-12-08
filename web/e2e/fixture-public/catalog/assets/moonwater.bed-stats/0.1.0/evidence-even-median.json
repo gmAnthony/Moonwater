@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-stats/verify_reference.py confirming exact discrete lower median on even-count intervals. Component conformance only."}

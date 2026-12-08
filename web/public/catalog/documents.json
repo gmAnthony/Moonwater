@@ -2,6 +2,14 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.bed-merge",
+      "defaultVersion": "0.1.0"
+    },
+    {
+      "id": "moonwater.bed-stats",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.seq-detect",
       "defaultVersion": "0.1.0"
     },
@@ -27,6 +35,81 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.bed-merge.0.1.0",
+      "title": "BED interval merge 0.1.0",
+      "whenToUse": "Use it to deterministically sort unsorted plain-text BED3+ intervals and merge overlapping, book-ended, or within-distance intervals on each chromosome into canonical BED3, or copy crates/bed-merge/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you need strand-partitioned merging or BED4+ column aggregation.",
+      "assumptions": [
+        "Input is plain-text BED3+ conforming to moonwater-bedio: tab-separated with at least 3 fields (chrom, start, end), strict 0-based half-open intervals (start < end), and compressed signatures rejected at byte 0.",
+        "Blank lines and UCSC comment/header lines starting with '#', 'track ' / 'track\\t', or 'browser ' / 'browser\\t' are skipped deterministically.",
+        "Output is canonical sorted BED3 (chrom\\tstart\\tend\\n) ordered by ASCII lexicographical chrom, start ascending, end ascending; intervals merge when next.start <= current.end + distance."
+      ],
+      "limitations": [
+        "Materializes interval coordinates in O(N) memory to sort unsorted input (bounded by max_records and max_line_bytes).",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference and quadratic fixed-point oracle on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-merge-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-merge 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/bed-merge/verify_reference.py",
+          "note": "Independent Python reference verifier for standalone bed-merge and the composed bed-merge-and-stats recipe."
+        }
+      ],
+      "complexity": {
+        "summary": "Sorts and merges intervals per chromosome; memory scales with interval count",
+        "time": "O(B + N log N)",
+        "space": "O(N)",
+        "variables": [
+          "B = total input bytes",
+          "N = number of BED intervals"
+        ],
+        "note": "Reads unsorted plain-text BED3+ input, interns chromosome names, sorts intervals per chromosome in O(N log N) time, and merges in a linear pass; bounded by max_records and max_line_bytes."
+      },
+      "markdown": "Deterministic genomic interval sorter and merger (`moonwater-bed-merge`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-stats` in the `moonwater.bed-merge-and-stats` recipe."
+    },
+    {
+      "id": "doc.moonwater.bed-stats.0.1.0",
+      "title": "BED interval statistics 0.1.0",
+      "whenToUse": "Use it to compute exact integer summary statistics (interval counts, raw totalBases, union mergedBases, mergedIntervalCount, min/lower-median/max length, and per-chromosome breakdowns) over unsorted plain-text BED3+ streams, or copy crates/bed-stats/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it for strand-specific coverage or BED4+ score summaries.",
+      "assumptions": [
+        "Input is plain-text BED3+ conforming to moonwater-bedio: tab-separated with at least 3 fields (chrom, start, end), strict 0-based half-open intervals (start < end), and compressed signatures rejected at byte 0.",
+        "Blank lines and UCSC comment/header lines starting with '#', 'track ' / 'track\\t', or 'browser ' / 'browser\\t' are skipped deterministically.",
+        "Canonical JSON emits exact integers and explicit null for minLength, medianLength, and maxLength when intervalCount == 0; medianLength is the exact discrete lower median at ascending index (n - 1) / 2.",
+        "mergedBases and mergedIntervalCount reflect exact union coverage after merging overlapping and book-ended intervals (distance = 0) per chromosome."
+      ],
+      "limitations": [
+        "Materializes interval coordinates and lengths in O(N) memory to compute exact union coverage and exact median length (bounded by max_records and max_line_bytes).",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference and brute-force coordinate-set oracle on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-stats-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-stats 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/bed-stats/verify_reference.py",
+          "note": "Independent Python reference verifier for standalone bed-stats."
+        }
+      ],
+      "complexity": {
+        "summary": "Sorts intervals per chromosome and input lengths; memory scales with interval count",
+        "time": "O(B + N log N)",
+        "space": "O(N)",
+        "variables": [
+          "B = total input bytes",
+          "N = number of BED intervals"
+        ],
+        "note": "Reads unsorted plain-text BED3+ input, selects the exact discrete lower median in O(N) time, and sorts per-chromosome intervals in O(N log N) time for exact union coverage; bounded by max_records and max_line_bytes."
+      },
+      "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+    },
     {
       "id": "doc.moonwater.seq-detect.0.1.0",
       "title": "Sequence format detect 0.1.0",
@@ -257,6 +340,24 @@
   ],
   "configSchemas": [
     {
+      "id": "schema.moonwater.bed-merge.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "distance",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bed-stats.v1",
+      "version": "1",
+      "fields": []
+    },
+    {
       "id": "schema.moonwater.seq-detect.v1",
       "version": "1",
       "fields": []
@@ -428,6 +529,40 @@
     }
   ],
   "benchmarks": [
+    {
+      "id": "bench-bed-merge-unmeasured",
+      "workload": "BED3+ sort and merge (distance=0)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Formal native and WASM benchmarks have not been recorded yet.",
+      "subject": {
+        "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      }
+    },
+    {
+      "id": "bench-bed-stats-unmeasured",
+      "workload": "BED3+ interval summary statistics",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Formal native and WASM benchmarks have not been recorded yet.",
+      "subject": {
+        "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      }
+    },
     {
       "id": "bench-seq-detect-native-small-fasta",
       "workload": "seq-detect small FASTA (preset=standard)",
@@ -1201,6 +1336,18 @@
   ],
   "suites": [
     {
+      "id": "suite.bed-merge-v1",
+      "version": "1",
+      "name": "bed-merge v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-merge/verify_reference.py and a quadratic fixed-point merge oracle. Component conformance only."
+    },
+    {
+      "id": "suite.bed-stats-v1",
+      "version": "1",
+      "name": "bed-stats v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-stats/verify_reference.py and a brute-force coordinate-set oracle. Component conformance only."
+    },
+    {
       "id": "suite.seq-detect-v1",
       "version": "1",
       "name": "seq-detect v1 independent reference suite",
@@ -1238,6 +1385,14 @@
     }
   ],
   "manifests": [
+    {
+      "id": "manifest.bed-merge-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.bed-stats-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
     {
       "id": "manifest.seq-detect-wasm.0.1.0",
       "summary": "Release build of moonwater-seq-detect-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
@@ -1284,6 +1439,14 @@
   ],
   "semanticContracts": [
     {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.intervals.exact-summary-v1",
+      "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
+    },
+    {
       "id": "semantic.sequence.raw-bytes",
       "summary": "Arbitrary leading bytes from an unclassified sequence file or stream (plain text, compressed container, empty, or unknown)."
     },
@@ -1320,6 +1483,12 @@
       "summary": "Opaque byte sequence."
     },
     {
+      "id": "moonwater.bed-stats.summary",
+      "version": "1",
+      "name": "moonwater.bed-stats.summary",
+      "summary": "Exact canonical JSON interval summary emitted by moonwater.bed-stats v0.1.0."
+    },
+    {
       "id": "moonwater.seq-detect.result",
       "version": "1",
       "name": "moonwater.seq-detect.result",
@@ -1345,6 +1514,14 @@
     }
   ],
   "commandDocs": [
+    {
+      "id": "doc.command.bed-merge-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-merge -- --distance 0 < intervals.bed` or `moonwater run moonwater.bed-merge --config '{\"distance\":0}' --input intervals.bed`, or verify via `python3 validation/bed-merge/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bed-stats-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-stats -- < intervals.bed` or `moonwater run moonwater.bed-stats --config '{}' --input intervals.bed`, or verify via `python3 validation/bed-stats/verify_reference.py`."
+    },
     {
       "id": "doc.command.seq-detect-v1",
       "markdown": "Run locally with `cargo run -p moonwater-seq-detect -- input.fa` or `moonwater run moonwater.seq-detect --config '{}' --input input.fa`, or verify via `python3 validation/seq-detect/verify_reference.py`."
@@ -1381,6 +1558,46 @@
     }
   ],
   "recipes": [
+    {
+      "ref": {
+        "id": "moonwater.bed-merge-and-stats",
+        "version": "0.1.0"
+      },
+      "name": "Merge intervals and summarize",
+      "summary": "Two-step genomic interval recipe: sort and merge overlapping or book-ended BED3+ intervals with moonwater.bed-merge, then compute exact genome-wide and per-chromosome statistics with moonwater.bed-stats.",
+      "maturity": "experimental",
+      "steps": [
+        {
+          "id": "merge",
+          "tool": {
+            "id": "moonwater.bed-merge",
+            "version": "0.1.0"
+          },
+          "config": {
+            "distance": 0
+          }
+        },
+        {
+          "id": "stats",
+          "tool": {
+            "id": "moonwater.bed-stats",
+            "version": "0.1.0"
+          },
+          "config": {}
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "merge",
+          "fromPort": "merged",
+          "toStep": "stats",
+          "toPort": "intervals"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "merge.merged and stats.intervals both declare type bytes version 1 with semantic contract semantic.intervals.plain-text-bed3. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+      "scientificValidation": "not-provided"
+    },
     {
       "ref": {
         "id": "moonwater.filter-and-kmer",
@@ -1548,6 +1765,20 @@
   "scientificValidation": [
     {
       "subject": {
+        "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.seq-detect",
         "version": "0.1.0"
       },
@@ -1584,6 +1815,13 @@
     {
       "subject": {
         "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bed-merge-and-stats",
         "version": "0.1.0"
       },
       "state": "not-provided"

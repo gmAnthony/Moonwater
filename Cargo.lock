@@ -3,9 +3,48 @@
 version = 4
 
 [[package]]
+name = "moonwater-bed-merge"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-merge-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-merge",
+ "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bed-stats"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-stats-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-stats",
+ "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bedio"
+version = "0.1.0"
+
+[[package]]
 name = "moonwater-cli"
 version = "0.1.0"
 dependencies = [
+ "moonwater-bed-merge",
+ "moonwater-bed-stats",
+ "moonwater-bedio",
  "moonwater-seq-detect",
  "moonwater-seq-filter",
  "moonwater-seq-kmer",

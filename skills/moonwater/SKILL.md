@@ -26,6 +26,8 @@ Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
 `complexity`, and examples):
 
 ```bash
+moonwater describe moonwater.bed-merge --json
+moonwater describe moonwater.bed-stats --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
 moonwater describe moonwater.seq-kmer --json
@@ -40,6 +42,17 @@ Never guess CLI flags—construct the exact JSON object declared in
 `configSchema` and pass it via `--config` (or `--config-file`):
 
 ```bash
+# Sort and merge BED3+ genomic intervals
+moonwater run moonwater.bed-merge \
+  --config '{"distance":0}' \
+  --input intervals.bed \
+  --output merged.bed
+
+# Compute exact genome-wide and per-chromosome BED3+ statistics
+moonwater run moonwater.bed-stats \
+  --config '{}' \
+  --input intervals.bed
+
 # Detect unknown input format before choosing downstream config
 moonwater run moonwater.seq-detect \
   --config '{}' \
@@ -68,7 +81,7 @@ moonwater run moonwater.seq-kmer \
   --input contigs.fa
 ```
 
-Execution limits (`--max-record-bytes`, `--max-records`,
+Execution limits (`--max-record-bytes`, `--max-line-bytes`, `--max-records`,
 `--max-distinct-kmers`, `--max-leading-empty-lines`) bound memory and work
 without altering scientific results.
 
@@ -78,6 +91,9 @@ Validate pinned versions, step configs, and port type + semantic-contract
 compatibility before running on large inputs:
 
 ```bash
+moonwater check-recipe recipes/bed-merge-and-stats.json --json
+moonwater run-recipe recipes/bed-merge-and-stats.json --input intervals.bed
+
 moonwater check-recipe recipes/filter-and-stats.json --json
 moonwater run-recipe recipes/filter-and-stats.json --input contigs.fa
 
@@ -94,12 +110,19 @@ Note: structural/contract compatibility (`"composition":"compatible"`) does
 ## 4. Copy clean source into a user's Rust project (`shadcn/ui` workflow)
 
 When customizing a microtool inside another Rust project, copy the unmodified
-source, optional `seqio` dependency, and companion conformance tests:
+source, optional `seqio` / `bedio` dependency, and companion conformance tests:
 
 ```bash
-# seq-detect uses std only (no seqio needed)
+# seq-detect uses std only (no seqio/bedio needed)
 moonwater copy moonwater.seq-detect \
   --to ./src/moonwater \
+  --with-tests \
+  --json
+
+# bedio-backed tools (bed-merge, bed-stats)
+moonwater copy moonwater.bed-merge \
+  --to ./src/moonwater \
+  --with-bedio \
   --with-tests \
   --json
 
@@ -123,9 +146,9 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
+| `2` | Scientific/format input error (e.g. `compressed_input`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
 | `3` | Invalid config, unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config or recipe |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`) | Raise `--max-record-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
+| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules
