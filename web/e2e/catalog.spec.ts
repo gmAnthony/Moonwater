@@ -225,14 +225,19 @@ test('runs moonwater.seq-stats in the browser and exposes copyable Rust source',
   await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
 });
 
+test('explains complexity in plain language with the formulas in a tooltip', async ({ page }) => {
+  const summary = page.getByRole('table').getByRole('link', { name: 'Single streaming pass; memory bounded by the longest record' }).first();
+  await summary.hover();
+  await expect(page.getByRole('tooltip')).toContainText('B = total input bytes');
+  await summary.click();
+  await expect(page).toHaveURL(/tab=contract/);
+  await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
+});
+
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
   await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
-  const timeBadge = page.getByRole('link', { name: /^Time complexity O\(B\)/ });
-  await expect(timeBadge).toHaveText('time O(B)');
-  await expect(page.getByRole('link', { name: /^Space \(RAM\) complexity O\(L_max\)/ })).toHaveText('space O(L_max)');
-  await timeBadge.hover();
-  await expect(page.getByRole('tooltip')).toContainText('B = total input bytes');
+
   await expect(page.getByRole('cell', { name: 'O(B)' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'O(L_max)' })).toBeVisible();
 

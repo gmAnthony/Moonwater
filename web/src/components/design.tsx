@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Complexity } from '../catalog/types.ts';
-import { Badge, badgeVariants } from './ui/badge.tsx';
+import { Badge } from './ui/badge.tsx';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx';
 import { cn } from '../lib/utils.ts';
 
@@ -93,68 +93,9 @@ export function DefinitionList({ items }: { items: Array<[string, ReactNode]> })
   );
 }
 
-function ComplexityTip({ label, formula, variables }: { label: string; formula: string; variables: string[] }) {
-  return (
-    <div className="space-y-1">
-      <p className="font-medium">{label} <span className="font-mono">{formula}</span></p>
-      {variables.length > 0 ? (
-        <ul className="space-y-0.5 font-mono text-[0.7rem] opacity-80">
-          {variables.map((item) => <li key={item}>{item}</li>)}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-const complexityBadgeClass = cn(badgeVariants({ variant: 'outline' }), 'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50');
-
-export function ComplexityBadges({
-  complexity,
-  to,
-  className,
-}: {
-  complexity: Complexity | undefined;
-  to?: string;
-  className?: string;
-}) {
-  if (!complexity) return null;
-  const items = [
-    { key: 'time', label: 'Time complexity', formula: complexity.time },
-    { key: 'space', label: 'Space (RAM) complexity', formula: complexity.space },
-  ];
-  return (
-    <span className={cn('inline-flex flex-wrap items-center gap-1.5', className)}>
-      {items.map((item) => {
-        const body = (
-          <>
-            <span className="font-sans font-normal text-muted-foreground">{item.key}</span> {item.formula}
-          </>
-        );
-        return (
-          <Tooltip key={item.key}>
-            <TooltipTrigger asChild>
-              {to ? (
-                <Link to={to} className={cn(complexityBadgeClass, 'hover:bg-accent')} aria-label={`${item.label} ${item.formula}. Open the complexity contract.`}>
-                  {body}
-                </Link>
-              ) : (
-                <span tabIndex={0} className={complexityBadgeClass}>{body}</span>
-              )}
-            </TooltipTrigger>
-            <TooltipContent>
-              <ComplexityTip label={item.label} formula={item.formula} variables={complexity.variables} />
-            </TooltipContent>
-          </Tooltip>
-        );
-      })}
-    </span>
-  );
-}
-
-/** Plain-language complexity for tables; falls back to the formulas when no summary is published. */
+/** Plain-language complexity for the tools table; the tooltip gives the formulas and variables. */
 export function ComplexitySummary({ complexity, to }: { complexity: Complexity | undefined; to: string }) {
   if (!complexity) return <span className="text-muted-foreground">Not published</span>;
-  if (!complexity.summary) return <ComplexityBadges complexity={complexity} to={to} className="flex-col items-start" />;
   return (
     <Tooltip>
       <TooltipTrigger asChild>

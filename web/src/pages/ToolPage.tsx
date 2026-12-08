@@ -18,7 +18,7 @@ import {
 import type { Asset, ConfigSchema, Example, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
-import { CodeBlock, ComplexityBadges, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
+import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
@@ -116,13 +116,11 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     <div className="space-y-8">
       <PageHeader eyebrow={tool.ref.id} title={tool.name} description={tool.summary}>
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
-          <Badge variant="outline">{tool.ref.version}</Badge>
+          <span>{pinned ? 'Pinned version' : 'Default version'} <Mono className="text-foreground">{tool.ref.version}</Mono></span>
           <StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge>
-          <ComplexityBadges complexity={doc?.complexity} to={contractHref(search)} />
-          <span>{pinned ? 'Pinned version' : 'Default version'} {tool.ref.version}</span>
           {!pinned ? (
             <span>
-              · This URL tracks the default version.{' '}
+              This URL tracks the default version.{' '}
               <Link className="font-medium text-foreground underline underline-offset-4" to={versionHref(tool, search)}>Open the pinned version</Link>
             </span>
           ) : null}
@@ -196,14 +194,10 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
               <CardTitle className="text-sm">This version</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4 px-5">
-              <div className="space-y-2 text-sm">
-                <MetaRow label="Version"><Mono>{tool.ref.version}</Mono></MetaRow>
-                <MetaRow label="Maturity"><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></MetaRow>
-                <p className="text-sm">
-                  <span className="text-muted-foreground">Scientific validation:</span>{' '}
-                  <Mono>{validation?.state ?? 'not-provided'}</Mono>
-                </p>
-              </div>
+              <p className="text-sm">
+                <span className="text-muted-foreground">Scientific validation:</span>{' '}
+                <Mono>{validation?.state ?? 'not-provided'}</Mono>
+              </p>
               <div className="flex flex-col gap-2">
                 {runnable && artifact ? (
                   <Button
@@ -263,15 +257,6 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
           </Card>
         </aside>
       </div>
-    </div>
-  );
-}
-
-function MetaRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-muted-foreground">{label}</span>
-      {children}
     </div>
   );
 }
@@ -773,12 +758,6 @@ function useAssetText(asset: Asset | undefined, maxChars = 8000): string {
 
 function readTab(value: string | null): Tab {
   return TABS.includes(value as Tab) ? value as Tab : 'overview';
-}
-
-function contractHref(search: URLSearchParams): string {
-  const next = new URLSearchParams(search);
-  next.set('tab', 'contract');
-  return `?${next.toString()}`;
 }
 
 function versionHref(tool: ToolVersion, search: URLSearchParams): string {
