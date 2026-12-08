@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte on genuine multi-member BGZF blocks (FEXTRA BC subfield + 28-byte EOF block) against Python stdlib gzip.decompress. Component conformance only."}
