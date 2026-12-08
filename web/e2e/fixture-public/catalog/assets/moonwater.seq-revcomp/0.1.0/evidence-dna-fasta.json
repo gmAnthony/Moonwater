@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/seq-revcomp/verify_reference.py on all 30 DNA IUPAC symbols (upper/lower) plus empty sequence. Component conformance only."}

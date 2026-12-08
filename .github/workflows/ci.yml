@@ -54,6 +54,22 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/scripts/wasi-runner.mjs"
         run: cargo test --target wasm32-wasip1 --workspace --locked
 
+      # The committed catalogs must match what scripts/seal-catalog.mjs produces
+      # from this commit's WASM (built above with the pinned toolchain). The
+      # Seal catalog workflow regenerates them on pull requests.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Catalog is sealed
+        run: |
+          node scripts/seal-catalog.mjs
+          if [[ -n "$(git status --porcelain -- web/public/catalog web/e2e/fixture-public)" ]]; then
+            git status --short -- web/public/catalog web/e2e/fixture-public
+            echo "::error::The sealed catalog is out of date. Run the 'Seal catalog' workflow on this branch (it runs on its own for pull requests), or run npm run seal with Rust $RUST_TOOLCHAIN."
+            exit 1
+          fi
+
       - name: Reference verification (auto-discovered suites)
         run: |
           shopt -s nullglob
