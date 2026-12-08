@@ -5,6 +5,7 @@ import type { Artifact, Asset, Catalog, Recipe, Ref, ToolVersion } from '../cata
 import { MoonwaterAbiV1Adapter } from './adapter.ts';
 import { previewOutput } from './compare.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
+import { GZIP_DECOMPRESS_TOOL_ID, type GzipDecompressionSummary } from './gzipBoundary.ts';
 import { assertAssetBudget } from './limits.ts';
 import { capTimeout, sitePolicy } from './policy.ts';
 
@@ -75,6 +76,7 @@ export type RecipeRunState = {
   phase: RecipeRunPhase;
   summary: string;
   steps: RecipeStepTrace[];
+  decompression?: GzipDecompressionSummary;
   activeStepIndex?: number;
   totalElapsedMs?: number;
   inputBytes?: number;
@@ -107,6 +109,7 @@ export type ModuleBytesLoader = (artifact: Artifact, signal?: AbortSignal) => Pr
 export type RunRecipeOptions = {
   loadModule: ModuleBytesLoader;
   executeStep: RecipeStepExecutor;
+  gzipDecompressArtifact?: Artifact;
   timeoutMs?: number;
   previewBudgetBytes?: number;
   signal?: AbortSignal;
@@ -366,7 +369,19 @@ export async function runRecipePipeline(
     });
   }
 
+  if (options.gzipDecompressArtifact && steps[0].tool.ref.id === GZIP_DECOMPRESS_TOOL_ID) {
+    return emit({
+      phase: 'failed',
+      summary: 'Cannot combine opt-in gzip decompression with a recipe starting with moonwater.gzip-decompress.',
+      steps: traces,
+      failure: 'config',
+    });
+  }
+
   const uniqueArtifacts = new Map<string, Artifact>();
+  if (options.gzipDecompressArtifact) {
+    uniqueArtifacts.set(options.gzipDecompressArtifact.id, options.gzipDecompressArtifact);
+  }
   for (const step of steps) {
     uniqueArtifacts.set(step.artifact.id, step.artifact);
   }
@@ -374,6 +389,8 @@ export async function runRecipePipeline(
 
   let activeStepIndex: number | undefined;
   let activeStepStart: number | undefined;
+  let decompressing = false;
+  let decompression: GzipDecompressionSummary | undefined;
   let inputSha256: string | undefined;
   const runStart = now();
   const deadline = runStart + timeoutMs;
@@ -416,6 +433,69 @@ export async function runRecipePipeline(
 
     let currentBytes = initialInput;
 
+    if (options.gzipDecompressArtifact) {
+      throwIfAborted(options.signal);
+      const remainingMs = deadline - now();
+      if (remainingMs <= 0) {
+        decompressing = true;
+        throw new RecipeTimeoutError('Timed out before gzip decompression. The execution worker was terminated.');
+      }
+
+      const gzipArtifact = options.gzipDecompressArtifact;
+      const gzipModuleBytes = moduleBytesById.get(gzipArtifact.id);
+      if (!gzipModuleBytes) {
+        decompressing = true;
+        throw new WorkbenchError('preparation', `WASM artifact "${gzipArtifact.id}" was not loaded.`);
+      }
+
+      decompressing = true;
+      emit({
+        phase: 'running',
+        summary: `Decompressing gzip / BGZF input via ${GZIP_DECOMPRESS_TOOL_ID}.`,
+        steps: traces,
+        inputBytes: initialInput.byteLength,
+        inputSha256,
+      });
+
+      const decompressStep: ResolvedRecipeStep = {
+        index: -1,
+        stepId: 'gzip-decompress',
+        tool: {
+          ...steps[0].tool,
+          ref: gzipArtifact.subject,
+          name: 'Gzip / BGZF decompress',
+        },
+        artifact: gzipArtifact,
+        config: {},
+      };
+
+      const decompressStart = now();
+      const decompressResult = await options.executeStep({
+        step: decompressStep,
+        moduleBytes: gzipModuleBytes,
+        inputBytes: currentBytes,
+        config: {},
+        timeoutMs: remainingMs,
+        signal: options.signal,
+      });
+      const decompressElapsedMs = Math.max(0, now() - decompressStart);
+      throwIfAborted(options.signal);
+
+      const decompressedSha256 = await sha256Hex(decompressResult.outputBytes);
+      throwIfAborted(options.signal);
+
+      decompression = {
+        artifactId: gzipArtifact.id,
+        artifactSha256: gzipArtifact.asset.sha256,
+        inputBytes: currentBytes.byteLength,
+        outputBytes: decompressResult.outputBytes.byteLength,
+        elapsedMs: decompressElapsedMs,
+        decompressedSha256,
+      };
+      currentBytes = decompressResult.outputBytes;
+      decompressing = false;
+    }
+
     for (const [index, step] of steps.entries()) {
       throwIfAborted(options.signal);
       const remainingMs = deadline - now();
@@ -452,6 +532,7 @@ export async function runRecipePipeline(
         phase: 'running',
         summary: `Running step ${index + 1} of ${steps.length}: ${step.stepId} (${step.tool.name}).`,
         steps: traces,
+        decompression,
         activeStepIndex: index,
         inputBytes: initialInput.byteLength,
         inputSha256,
@@ -491,6 +572,7 @@ export async function runRecipePipeline(
         phase: 'running',
         summary: `Completed step ${index + 1} of ${steps.length}: ${step.stepId}.`,
         steps: traces,
+        decompression,
         activeStepIndex: index,
         inputBytes: initialInput.byteLength,
         inputSha256,
@@ -503,6 +585,7 @@ export async function runRecipePipeline(
       phase: 'completed',
       summary: `Completed ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} in ${formatDurationMs(totalElapsedMs)}.`,
       steps: traces,
+      decompression,
       totalElapsedMs,
       inputBytes: initialInput.byteLength,
       inputSha256,
@@ -527,10 +610,15 @@ export async function runRecipePipeline(
         phase: 'timed-out',
         summary: error.message,
         steps: traces,
+        decompression,
         totalElapsedMs,
         inputBytes: initialInput.byteLength,
         inputSha256,
-        failedStepId: activeStepIndex !== undefined ? steps[activeStepIndex]?.stepId : undefined,
+        failedStepId: decompressing
+          ? 'gzip-decompress'
+          : activeStepIndex !== undefined
+            ? steps[activeStepIndex]?.stepId
+            : undefined,
       });
     }
 
@@ -545,6 +633,7 @@ export async function runRecipePipeline(
         phase: 'canceled',
         summary: 'Canceled. The execution worker was terminated.',
         steps: traces,
+        decompression,
         totalElapsedMs,
         inputBytes: initialInput.byteLength,
         inputSha256,
@@ -553,7 +642,11 @@ export async function runRecipePipeline(
 
     const failure: FailureKind = error instanceof WorkbenchError ? error.failure : 'preparation';
     const message = error instanceof Error ? error.message : 'Execution failed.';
-    const failedStepId = activeStepIndex !== undefined ? steps[activeStepIndex]?.stepId : undefined;
+    const failedStepId = decompressing
+      ? 'gzip-decompress'
+      : activeStepIndex !== undefined
+        ? steps[activeStepIndex]?.stepId
+        : undefined;
     if (activeStepIndex !== undefined) {
       traces[activeStepIndex] = {
         ...traces[activeStepIndex],
@@ -565,8 +658,13 @@ export async function runRecipePipeline(
     }
     return emit({
       phase: 'failed',
-      summary: failedStepId ? `Step "${failedStepId}" failed. ${message}` : message,
+      summary: decompressing
+        ? `Gzip decompression failed. ${message}`
+        : failedStepId
+          ? `Step "${failedStepId}" failed. ${message}`
+          : message,
       steps: traces,
+      decompression,
       totalElapsedMs,
       inputBytes: initialInput.byteLength,
       inputSha256,

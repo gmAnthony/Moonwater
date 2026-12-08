@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
+import type { Artifact } from '../catalog/types.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
 import {
   RECIPE_RUNNER_ABI,
@@ -54,7 +55,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[]) {
   }, [stopWorker]);
 
   const run = useCallback(
-    async (inputBytes: Uint8Array, options?: { timeoutMs?: number }) => {
+    async (inputBytes: Uint8Array, options?: { timeoutMs?: number; gzipDecompressArtifact?: Artifact }) => {
       const runId = ++runSeq.current;
       stopWorker();
       const abort = new AbortController();
@@ -132,6 +133,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[]) {
         await runRecipePipeline(steps, inputBytes, {
           loadModule: (artifact, signal) => fetchCatalogAsset(artifact.asset, signal),
           executeStep: executeInWorker,
+          gzipDecompressArtifact: options?.gzipDecompressArtifact,
           timeoutMs: options?.timeoutMs,
           signal: abort.signal,
           onUpdate: (next) => {

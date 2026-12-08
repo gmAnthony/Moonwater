@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Play, Square } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Play, RotateCcw, Square, Upload } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { configErrors } from '../catalog/config.ts';
@@ -26,6 +26,7 @@ import { downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { Checkbox } from '../components/ui/checkbox.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
@@ -33,11 +34,28 @@ import { NativeSelect } from '../components/ui/native-select.tsx';
 import { Separator } from '../components/ui/separator.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.tsx';
+import {
+  GZIP_DECOMPRESS_TOOL_ID,
+  findGzipDecompressArtifact,
+  formatGzipDecompressionNotice,
+  hasGzipExtension,
+  hasGzipMagic,
+  isBinaryUpload,
+} from '../workbench/gzipBoundary.ts';
 import { capTimeout, sitePolicy } from '../workbench/policy.ts';
+import { formatByteCount } from '../workbench/recipeRunner.ts';
 import { useWorkbench } from '../workbench/useWorkbench.ts';
 
 const TABS = ['overview', 'contract', 'source', 'examples', 'validation', 'benchmarks', 'downloads'] as const;
 type Tab = (typeof TABS)[number];
+
+type UploadedToolInput = {
+  filename: string;
+  bytes: Uint8Array;
+  isBinary: boolean;
+  previewText: string;
+  tooLargeForPreview: boolean;
+};
 
 export function ToolPage() {
   const state = useCatalog();
@@ -76,10 +94,16 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   const [configExample, setConfigExample] = useState(selected?.id ?? '');
   const [formInvalid, setFormInvalid] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
+  const [localInput, setLocalInput] = useState<UploadedToolInput | null>(null);
+  const [localInputError, setLocalInputError] = useState<string | null>(null);
+  const [decompressGzip, setDecompressGzip] = useState(false);
   if ((selected?.id ?? '') !== configExample) {
     setConfigExample(selected?.id ?? '');
     setConfig(baseConfig);
     setFormInvalid(false);
+    setLocalInput(null);
+    setLocalInputError(null);
+    setDecompressGzip(false);
   }
   useEffect(() => {
     dismiss();
@@ -88,9 +112,23 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
 
   const artifact = artifactFor(catalog, selected?.executableArtifactId);
   const runnable = Boolean(selected && exampleIsRunnable(selected, artifact));
+  const gzipArtifact = findGzipDecompressArtifact(catalog);
+  const canOptInGzip = Boolean(runnable && gzipArtifact && tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
   const downloadable = catalog.snapshot.artifacts.find((item) => tool.artifactIds.includes(item.id) && item.asset.redistribution === 'allowed');
   const errors = schema ? configErrors(schema, config) : ['Configuration schema is missing.'];
-  const expectation = selected ? selectExpectation(examples, tool.resolvedDefaults, selected, config) : undefined;
+  const expectation = selected
+    ? localInput
+      ? {
+          kind: 'not-applicable' as const,
+          summary: `Local file "${localInput.filename}" is loaded; published fixture comparison applies only to the unmodified catalog fixture.`,
+        }
+      : decompressGzip && canOptInGzip
+        ? {
+            kind: 'not-applicable' as const,
+            summary: 'Opt-in gzip decompression is enabled; published fixture comparison applies only to the unmodified catalog fixture.',
+          }
+        : selectExpectation(examples, tool.resolvedDefaults, selected, config)
+    : undefined;
   const policy = expectation?.kind === 'compare'
     ? catalog.documents.comparisonPolicies.find((item) => item.id === expectation.policyId)
     : undefined;
@@ -111,8 +149,48 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setSearch(params);
   }
 
+  async function handleFileUpload(file: File | undefined) {
+    if (!file) return;
+    if (file.size > sitePolicy.maxInputBytes) {
+      setLocalInputError(`File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.`);
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const binary = isBinaryUpload(file.name, bytes);
+      const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
+      const previewText = binary || tooLarge ? '' : new TextDecoder().decode(bytes).slice(0, 8000);
+      setLocalInput({
+        filename: file.name,
+        bytes,
+        isBinary: binary,
+        previewText,
+        tooLargeForPreview: tooLarge,
+      });
+      setLocalInputError(null);
+      dismiss();
+    } catch {
+      setLocalInputError(`Could not read local file "${file.name}".`);
+    }
+  }
+
+  function clearLocalInput() {
+    setLocalInput(null);
+    setLocalInputError(null);
+    dismiss();
+  }
+
+  function resetExample() {
+    setConfig({ ...tool.resolvedDefaults, ...selected?.config });
+    setLocalInput(null);
+    setLocalInputError(null);
+    setDecompressGzip(false);
+    dismiss();
+  }
+
   const busy = ['preparing', 'ready', 'running', 'comparing'].includes(workbench.view.phase);
-  const blocked = busy || formInvalid || errors.length > 0;
+  const blocked = busy || formInvalid || errors.length > 0 || Boolean(localInputError);
 
   return (
     <div className="space-y-8">
@@ -166,6 +244,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   examples={examples}
                   selected={selected}
                   onSelect={selectExample}
+                  onReset={resetExample}
                   schema={schema}
                   config={config}
                   onChange={setConfig}
@@ -174,6 +253,15 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   view={workbench.view}
                   tool={tool}
                   budget={capTimeout(budget)}
+                  runnable={runnable}
+                  busy={busy}
+                  localInput={localInput}
+                  localInputError={localInputError}
+                  onUploadFile={handleFileUpload}
+                  onClearLocalInput={clearLocalInput}
+                  canOptInGzip={canOptInGzip}
+                  decompressGzip={decompressGzip}
+                  onDecompressGzipChange={setDecompressGzip}
                 />
               ) : null}
               {tab === 'validation' ? <ValidationPanel tool={tool} /> : null}
@@ -213,11 +301,15 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                         exampleId: selected.id,
                         artifact,
                         input: selected.input,
+                        localInput: localInput
+                          ? { kind: 'local', filename: localInput.filename, bytes: localInput.bytes }
+                          : undefined,
                         moduleAsset: artifact.asset,
                         config,
                         expectation,
                         policy,
                         timeoutMs: budget,
+                        gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
                       });
                     }}
                   >
@@ -450,6 +542,7 @@ function ExamplesPanel(props: {
   examples: Example[];
   selected: Example | undefined;
   onSelect: (id: string) => void;
+  onReset: () => void;
   schema: ConfigSchema | undefined;
   config: Record<string, unknown>;
   onChange: (config: Record<string, unknown>) => void;
@@ -458,14 +551,30 @@ function ExamplesPanel(props: {
   view: ReturnType<typeof useWorkbench>['view'];
   tool: ToolVersion;
   budget: number;
+  runnable: boolean;
+  busy: boolean;
+  localInput: UploadedToolInput | null;
+  localInputError: string | null;
+  onUploadFile: (file: File | undefined) => Promise<void>;
+  onClearLocalInput: () => void;
+  canOptInGzip: boolean;
+  decompressGzip: boolean;
+  onDecompressGzipChange: (checked: boolean) => void;
 }) {
   const preview = useAssetText(props.selected?.input);
   const state = useCatalog();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   if (!props.selected) return <EmptyPanel>No examples are published for this version.</EmptyPanel>;
   const provenance = state.status === 'ready'
     ? state.catalog.documents.provenance.find((item) => item.id === props.selected?.fixtureProvenanceRef)
     : undefined;
   const finished = props.view.phase === 'completed' || props.view.phase === 'failed' || props.view.phase === 'timed-out';
+  const showGzipHint = Boolean(
+    props.canOptInGzip
+    && !props.decompressGzip
+    && props.localInput
+    && (hasGzipExtension(props.localInput.filename) || hasGzipMagic(props.localInput.bytes)),
+  );
   return (
     <div className="space-y-8">
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
@@ -474,7 +583,7 @@ function ExamplesPanel(props: {
             {props.examples.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}
           </NativeSelect>
         </Field>
-        <Button type="button" variant="outline" onClick={() => props.onChange({ ...props.tool.resolvedDefaults, ...props.selected?.config })}>
+        <Button type="button" variant="outline" onClick={props.onReset}>
           Reset example
         </Button>
       </div>
@@ -483,18 +592,114 @@ function ExamplesPanel(props: {
         title="Input"
         description={<>{props.selected.executableArtifactId ? 'Executable fixture.' : 'Recorded example. This site does not execute a tool for it.'} {provenance?.summary}</>}
       >
-        <div className="overflow-hidden rounded-lg border">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-            <span>Fixture size: <Mono className="text-foreground">{props.selected.input.bytes} bytes</Mono>. SHA-256 <Hash value={props.selected.input.sha256} /></span>
-            {props.selected.input.redistribution === 'allowed' ? (
-              <a className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline" href={catalogAssetUrl(props.selected.input.path)} download>
-                <Download className="size-3.5" /> Download fixture
-              </a>
+        {props.runnable ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              aria-label="Upload local input file"
+              className="hidden"
+              accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
+              onChange={(event) => {
+                void props.onUploadFile(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload /> Upload file
+            </Button>
+            {props.localInput ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={props.busy}
+                onClick={props.onClearLocalInput}
+              >
+                <RotateCcw /> Use catalog fixture
+              </Button>
             ) : null}
+            <span className="text-xs text-muted-foreground">Files stay on your machine (5 MiB limit).</span>
           </div>
-          <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{preview}</pre>
+        ) : null}
+
+        {props.localInputError ? (
+          <p className="text-sm text-destructive">{props.localInputError}</p>
+        ) : null}
+
+        <div className="overflow-hidden rounded-lg border">
+          {props.localInput ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+                <span>
+                  Local file: <Mono className="text-foreground">{props.localInput.filename}</Mono> · Size:{' '}
+                  <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono>{' '}
+                  ({props.localInput.bytes.byteLength} bytes)
+                </span>
+              </div>
+              {props.localInput.isBinary ? (
+                <div data-testid="tool-binary-file-indicator" className="p-4 text-sm text-muted-foreground">
+                  <p className="font-medium text-foreground">
+                    Binary file loaded: <Mono>{props.localInput.filename}</Mono> ({formatByteCount(props.localInput.bytes.byteLength)})
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
+                  </p>
+                </div>
+              ) : props.localInput.tooLargeForPreview ? (
+                <p className="p-4 text-sm text-muted-foreground">
+                  Loaded <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono> directly into memory. Preview disabled above 1 MiB.
+                </p>
+              ) : (
+                <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{props.localInput.previewText}</pre>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+                <span>Fixture size: <Mono className="text-foreground">{props.selected.input.bytes} bytes</Mono>. SHA-256 <Hash value={props.selected.input.sha256} /></span>
+                {props.selected.input.redistribution === 'allowed' ? (
+                  <a className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline" href={catalogAssetUrl(props.selected.input.path)} download>
+                    <Download className="size-3.5" /> Download fixture
+                  </a>
+                ) : null}
+              </div>
+              <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{preview}</pre>
+            </>
+          )}
         </div>
-        {props.selected.input.redistribution !== 'allowed' ? <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed.</p> : null}
+        {!props.localInput && props.selected.input.redistribution !== 'allowed' ? <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed.</p> : null}
+
+        {props.canOptInGzip ? (
+          <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
+            <Checkbox
+              id="tool-decompress-gzip"
+              checked={props.decompressGzip}
+              disabled={props.busy}
+              onCheckedChange={(checked) => props.onDecompressGzipChange(checked === true)}
+            />
+            <div className="space-y-1 text-sm leading-snug">
+              <label htmlFor="tool-decompress-gzip" className="cursor-pointer font-medium">
+                Input is gzip / BGZF (decompress first with <Mono>moonwater.gzip-decompress</Mono>)
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Explicit opt-in only. Runs the verified <Mono>moonwater.gzip-decompress</Mono> WASM module in the isolated worker before executing <Mono>{props.tool.ref.id}</Mono>.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {showGzipHint && props.localInput ? (
+          <p data-testid="tool-gzip-hint" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            This file appears to be gzip/BGZF-compressed (<Mono>{props.localInput.filename}</Mono>). Moonwater never auto-decompresses silently — check the gzip / BGZF option above to decompress it first.
+          </p>
+        ) : null}
       </Section>
 
       {props.schema ? (
@@ -511,6 +716,15 @@ function ExamplesPanel(props: {
       ) : null}
 
       <Section title="Observed output">
+        {props.view.decompression ? (
+          <div
+            data-testid="tool-gzip-decompression-notice"
+            className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+          >
+            <StatusBadge kind="pass">gzip</StatusBadge>
+            <span className="text-foreground">{formatGzipDecompressionNotice(props.view.decompression)}</span>
+          </div>
+        ) : null}
         {props.view.previewTruncated ? <p className="text-sm text-muted-foreground">Preview truncated to 1 MiB. The comparison used the full output.</p> : null}
         <CodeBlock aria-label="Observed output" className="min-h-24 whitespace-pre-wrap break-all">{props.view.preview || <span className="text-muted-foreground">No output yet.</span>}</CodeBlock>
         {props.view.comparison?.status === 'failed' ? (
@@ -557,6 +771,7 @@ function ExamplesPanel(props: {
               fixtureSha256: props.view.fixtureSha256,
               configSha256: props.view.configSha256,
               outputSha256: props.view.outputSha256,
+              decompression: props.view.decompression ?? null,
               configCanonical: canonicalJson(props.config),
               comparison: props.view.comparison ?? null,
               preview: props.view.preview,
