@@ -1,0 +1,12 @@
+@read_1 lane=1
+AACGt
++read_1 lane=1
+!#$%&
+@read_2 empty
+
++
+
+@read_3 at_quality
+GGCCAT
++
+@BCDEF

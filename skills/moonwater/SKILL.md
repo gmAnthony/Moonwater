@@ -26,8 +26,10 @@ Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
 `complexity`, and examples):
 
 ```bash
-moonwater describe moonwater.seq-stats --json
+moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
+moonwater describe moonwater.seq-revcomp --json
+moonwater describe moonwater.seq-stats --json
 ```
 
 ## 2. Run a microtool using its exact JSON config
@@ -36,6 +38,11 @@ Never guess CLI flags—construct the exact JSON object declared in
 `configSchema` and pass it via `--config` (or `--config-file`):
 
 ```bash
+# Detect unknown input format before choosing downstream config
+moonwater run moonwater.seq-detect \
+  --config '{}' \
+  --input unknown.fa
+
 moonwater run moonwater.seq-stats \
   --config '{"format":"fasta"}' \
   --input sample.fa
@@ -44,10 +51,16 @@ moonwater run moonwater.seq-filter \
   --config '{"format":"fastq","minLength":50,"maxLength":1000000000,"maxNBases":2,"lineWidth":0}' \
   --input reads.fq \
   --output filtered.fq
+
+moonwater run moonwater.seq-revcomp \
+  --config '{"format":"fasta","alphabet":"dna","unknownBytePolicy":"reject","lineWidth":0}' \
+  --input contigs.fa \
+  --output revcomp.fa
 ```
 
-Execution limits (`--max-record-bytes`, `--max-records`) bound memory without
-altering scientific results.
+Execution limits (`--max-record-bytes`, `--max-records`,
+`--max-leading-empty-lines`) bound memory and work without altering scientific
+results.
 
 ## 3. Validate and run multi-step recipes in-process
 
@@ -57,6 +70,9 @@ compatibility before running on large inputs:
 ```bash
 moonwater check-recipe recipes/filter-and-stats.json --json
 moonwater run-recipe recipes/filter-and-stats.json --input contigs.fa
+
+moonwater check-recipe recipes/filter-revcomp-stats.json --json
+moonwater run-recipe recipes/filter-revcomp-stats.json --input contigs.fa
 ```
 
 Note: structural/contract compatibility (`"composition":"compatible"`) does
@@ -68,7 +84,14 @@ When customizing a microtool inside another Rust project, copy the unmodified
 source, optional `seqio` dependency, and companion conformance tests:
 
 ```bash
-moonwater copy moonwater.seq-stats \
+# seq-detect uses std only (no seqio needed)
+moonwater copy moonwater.seq-detect \
+  --to ./src/moonwater \
+  --with-tests \
+  --json
+
+# seq-stats, seq-filter, and seq-revcomp depend only on internal moonwater-seqio
+moonwater copy moonwater.seq-revcomp \
   --to ./src/moonwater \
   --with-seqio \
   --with-tests \
@@ -87,14 +110,15 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; decompress `.gz` input at the caller boundary if `compressed_input` |
+| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_alphabet_byte`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
 | `3` | Invalid config, unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config or recipe |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `too_many_records`) | Raise `--max-record-bytes` / `--max-records` explicitly or report the bound |
+| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `too_many_records`, `too_many_leading_empty_lines`) | Raise `--max-record-bytes` / `--max-records` / `--max-leading-empty-lines` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules
 
-- Never guess input format (`fasta` vs `fastq`) silently—pass `format` explicitly.
+- Never guess input format (`fasta` vs `fastq`) silently—run `moonwater.seq-detect`
+  when format is unknown, decompress if `compressed`, and pass `format` explicitly.
 - Never coerce `null` summary fields (e.g. `n50: null` on empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
   recorded in the tool's evidence.

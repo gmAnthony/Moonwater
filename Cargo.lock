@@ -6,9 +6,23 @@ version = 4
 name = "moonwater-cli"
 version = "0.1.0"
 dependencies = [
+ "moonwater-seq-detect",
  "moonwater-seq-filter",
+ "moonwater-seq-revcomp",
  "moonwater-seq-stats",
  "moonwater-seqio",
+]
+
+[[package]]
+name = "moonwater-seq-detect"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-seq-detect-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seq-detect",
+ "moonwater-wasm-abi",
 ]
 
 [[package]]
@@ -23,6 +37,22 @@ name = "moonwater-seq-filter-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-seq-filter",
+ "moonwater-seqio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-seq-revcomp"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seqio",
+]
+
+[[package]]
+name = "moonwater-seq-revcomp-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seq-revcomp",
  "moonwater-seqio",
  "moonwater-wasm-abi",
 ]

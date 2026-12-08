@@ -1,0 +1,231 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.seq-detect",
+      "version": "0.1.0"
+    },
+    "name": "Sequence format detect",
+    "summary": "Exact O(1)-space leading-byte format detector classifying streams as FASTA, FASTQ, compressed (gzip/bzip2/xz/zstd), empty, or unknown.",
+    "domain": "sequence",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": ["sequence", "fasta", "fastq", "detect", "compression", "wasm"],
+    "inputs": [
+      {
+        "name": "bytes",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.raw-bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "detection",
+        "type": { "id": "moonwater.seq-detect.result", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.format-detection-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.seq-detect.0.1.0",
+    "configSchemaRef": "schema.moonwater.seq-detect.v1",
+    "resolvedDefaults": {}
+  },
+  "documentation": {
+    "id": "doc.moonwater.seq-detect.0.1.0",
+    "title": "Sequence format detect 0.1.0",
+    "whenToUse": "Use it to inspect the leading bytes of an unknown sequence stream and branch or decompress explicitly before invoking moonwater.seq-filter, moonwater.seq-revcomp, or moonwater.seq-stats with an explicit format, or copy crates/seq-detect/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not use it as a full-file validator: it inspects only the leading signature (and leading empty lines) without scanning record bodies, and it does not classify formats beyond FASTA, FASTQ, and gzip/bzip2/xz/zstd.",
+    "assumptions": [
+      "Compressed container magic bytes (gzip, bzip2, zstd, xz) are recognized strictly at byte offset 0, matching moonwater-seqio.",
+      "Leading empty lines (LF or CRLF only; spaces/tabs/BOMs are non-empty) are skipped up to max_leading_empty_lines before checking for '>' (fasta) or '@' (fastq).",
+      "Canonical JSON emits exact integers and explicit null for compression when format is not compressed."
+    ],
+    "limitations": [
+      "Inspects only leading bytes (O(1) space); malformed records later in the stream are detected by downstream moonwater-seqio tools, not by seq-detect.",
+      "Shipped core has 0 external dependencies and 0 internal crate dependencies (Rust std only) with #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/seq-detect-v1.md",
+        "note": "Approved scientific contract for moonwater.seq-detect 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/seq-detect/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone seq-detect and edge cases."
+      }
+    ],
+    "complexity": {
+      "time": "O(K)",
+      "space": "O(1)",
+      "variables": [
+        "K = bytes inspected before the first non-empty line or magic mismatch (<= 2 * max_leading_empty_lines + 6)"
+      ],
+      "note": "Inspects at most 6 bytes for compressed magic signatures or skips leading empty lines in constant auxiliary memory without reading the body of the file; O(1) when input has no leading blank lines."
+    },
+    "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only—not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.seq-detect.v1",
+    "version": "1",
+    "fields": []
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.raw-bytes",
+      "summary": "Arbitrary leading bytes from an unclassified sequence file or stream (plain text, compressed container, empty, or unknown)."
+    },
+    {
+      "id": "semantic.sequence.format-detection-v1",
+      "summary": "Exact canonical JSON format classification from moonwater.seq-detect v0.1.0 (format, compression, leadingEmptyLines, bytesInspected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.seq-detect.result",
+      "version": "1",
+      "name": "moonwater.seq-detect.result",
+      "summary": "Exact canonical JSON classification emitted by moonwater.seq-detect v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.seq-detect-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-seq-detect -- input.fa` or `moonwater run moonwater.seq-detect --config '{}' --input input.fa`, or verify via `python3 validation/seq-detect/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.seq-detect-v1",
+    "version": "1",
+    "name": "seq-detect v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/seq-detect/verify_reference.py and hand-derived exact fixtures. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/seq-detect/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-seq-detect-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_seq_detect_wasm.wasm",
+    "assetName": "moonwater_seq_detect_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.seq-detect-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-seq-detect-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-seq-detect-fasta",
+      "label": "Detect plain-text FASTA (1 byte inspected)",
+      "inputPath": "fixtures/sample.fa",
+      "assetName": "sample.fa",
+      "config": {},
+      "expectedPath": "fixtures/expected-sample-fa.json",
+      "expectedAssetName": "expected-sample-fa.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-detect-fasta",
+        "detailsAssetName": "evidence-fasta.json",
+        "referenceName": "moonwater-seq-detect-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-detect/verify_reference.py on plain-text FASTA. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-detect-fastq",
+      "label": "Detect FASTQ after leading empty line",
+      "inputPath": "fixtures/sample.fq",
+      "assetName": "sample.fq",
+      "config": {},
+      "expectedPath": "fixtures/expected-sample-fq.json",
+      "expectedAssetName": "expected-sample-fq.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-detect-fastq",
+        "detailsAssetName": "evidence-fastq.json",
+        "referenceName": "moonwater-seq-detect-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-detect/verify_reference.py on FASTQ preceded by a blank line. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-detect-gzip",
+      "label": "Detect gzip-compressed stream",
+      "inputPath": "fixtures/sample.fa.gz",
+      "assetName": "sample.fa.gz",
+      "config": {},
+      "expectedPath": "fixtures/expected-sample-gz.json",
+      "expectedAssetName": "expected-sample-gz.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-detect-gzip",
+        "detailsAssetName": "evidence-gzip.json",
+        "referenceName": "moonwater-seq-detect-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-detect/verify_reference.py on gzip container magic bytes. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-detect-unknown",
+      "label": "Classify non-FASTA/FASTQ text as unknown",
+      "inputPath": "fixtures/unknown.txt",
+      "assetName": "unknown.txt",
+      "config": {},
+      "expectedPath": "fixtures/expected-unknown.json",
+      "expectedAssetName": "expected-unknown.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-detect-unknown",
+        "detailsAssetName": "evidence-unknown.json",
+        "referenceName": "moonwater-seq-detect-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-detect/verify_reference.py on non-sequence text. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-seq-detect-unmeasured",
+      "workload": "Representative leading-byte format detection latency benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

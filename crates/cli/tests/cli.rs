@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 2);
+    assert_eq!(arr.len(), 4);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -41,7 +41,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
 
 #[test]
 fn run_executes_tool_with_json_config_and_returns_structured_errors() {
-    // Valid FASTA run via stdin
+    // Valid FASTA run via stdin (seq-stats)
     let mut child = moonwater_bin()
         .args([
             "run",
@@ -66,6 +66,81 @@ fn run_executes_tool_with_json_config_and_returns_structured_errors() {
     assert_eq!(
         stats.as_object().unwrap().get("n50"),
         Some(&JsonValue::Int(4))
+    );
+
+    // seq-detect on gzip bytes
+    let mut det_child = moonwater_bin()
+        .args(["run", "moonwater.seq-detect", "--config", "{}"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    det_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"\x1f\x8b\x08\x00")
+        .unwrap();
+    let det_out = det_child.wait_with_output().unwrap();
+    assert!(det_out.status.success());
+    assert_eq!(
+        std::str::from_utf8(&det_out.stdout).unwrap().trim(),
+        r#"{"bytesInspected":2,"compression":"gzip","format":"compressed","leadingEmptyLines":0}"#
+    );
+
+    // seq-revcomp on DNA FASTQ (reverses sequence & quality)
+    let mut rc_child = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.seq-revcomp",
+            "--config",
+            r#"{"format":"fastq","alphabet":"dna","unknownBytePolicy":"reject","lineWidth":0}"#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    rc_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"@r1\nAACGt\n+\n!#$%&\n")
+        .unwrap();
+    let rc_out = rc_child.wait_with_output().unwrap();
+    assert!(rc_out.status.success());
+    assert_eq!(rc_out.stdout, b"@r1\naCGTT\n+\n&%$#!\n");
+
+    // seq-revcomp rejecting U in DNA -> exit code 2 with `invalid_alphabet_byte`
+    let mut rc_bad = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.seq-revcomp",
+            "--config",
+            r#"{"format":"fasta","alphabet":"dna","unknownBytePolicy":"reject","lineWidth":0}"#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    rc_bad
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b">rna\nAUGC\n")
+        .unwrap();
+    let rc_bad_out = rc_bad.wait_with_output().unwrap();
+    assert_eq!(rc_bad_out.status.code(), Some(2));
+    let rc_err = parse_json(std::str::from_utf8(&rc_bad_out.stderr).unwrap()).unwrap();
+    assert_eq!(
+        rc_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("invalid_alphabet_byte")
     );
 
     // Invalid config -> exit code 3 with structured JSON error on stderr
@@ -120,41 +195,50 @@ fn run_executes_tool_with_json_config_and_returns_structured_errors() {
 }
 
 #[test]
-fn check_recipe_and_run_recipe_execute_filter_and_stats_in_process() {
+fn check_recipe_and_run_recipe_execute_multi_step_recipes_in_process() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
-    let recipe_path = repo_root.join("recipes/filter-and-stats.json");
     let fixture_path = repo_root.join("crates/seq-filter/fixtures/contigs.fa");
 
-    let check_out = moonwater_bin()
-        .args(["check-recipe", recipe_path.to_str().unwrap(), "--json"])
-        .output()
-        .unwrap();
-    assert!(check_out.status.success());
-    let check_json = parse_json(std::str::from_utf8(&check_out.stdout).unwrap()).unwrap();
-    assert_eq!(
-        check_json
-            .as_object()
-            .unwrap()
-            .get("composition")
-            .and_then(JsonValue::as_str),
-        Some("compatible")
-    );
+    for (recipe_file, expected_steps) in [
+        ("recipes/filter-and-stats.json", 2usize),
+        ("recipes/filter-revcomp-stats.json", 3usize),
+    ] {
+        let recipe_path = repo_root.join(recipe_file);
+        let check_out = moonwater_bin()
+            .args(["check-recipe", recipe_path.to_str().unwrap(), "--json"])
+            .output()
+            .unwrap();
+        assert!(check_out.status.success());
+        let check_json = parse_json(std::str::from_utf8(&check_out.stdout).unwrap()).unwrap();
+        let obj = check_json.as_object().unwrap();
+        assert_eq!(
+            obj.get("composition").and_then(JsonValue::as_str),
+            Some("compatible")
+        );
+        assert_eq!(
+            obj.get("steps")
+                .and_then(JsonValue::as_array)
+                .unwrap()
+                .len(),
+            expected_steps
+        );
 
-    let run_out = moonwater_bin()
-        .args([
-            "run-recipe",
-            recipe_path.to_str().unwrap(),
-            "--input",
-            fixture_path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(run_out.status.success());
-    assert_eq!(
-        std::str::from_utf8(&run_out.stdout).unwrap().trim(),
-        r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
-    );
+        let run_out = moonwater_bin()
+            .args([
+                "run-recipe",
+                recipe_path.to_str().unwrap(),
+                "--input",
+                fixture_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(run_out.status.success());
+        assert_eq!(
+            std::str::from_utf8(&run_out.stdout).unwrap().trim(),
+            r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
+        );
+    }
 }
 
 #[test]
@@ -206,6 +290,26 @@ fn copy_writes_self_contained_source_bundle_and_refuses_overwrite_without_force(
         .unwrap();
     assert_eq!(second.status.code(), Some(3));
 
-    // Cleanup temp dir.
+    // Copying seq-detect omits seqio even if --with-seqio is passed (std-only tool).
+    let detect_dest = std::env::temp_dir().join(format!("moonwater-copy-detect-{stamp}"));
+    let detect_copy = moonwater_bin()
+        .args([
+            "copy",
+            "moonwater.seq-detect",
+            "--to",
+            detect_dest.to_str().unwrap(),
+            "--with-seqio",
+            "--with-tests",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(detect_copy.status.success());
+    assert!(detect_dest.join("seq_detect.rs").exists());
+    assert!(detect_dest.join("tests/seq_detect_conformance.rs").exists());
+    assert!(!detect_dest.join("seqio").exists());
+
+    // Cleanup temp dirs.
     let _ = std::fs::remove_dir_all(&dest);
+    let _ = std::fs::remove_dir_all(&detect_dest);
 }

@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-seq-detect"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact leading-byte format detector for FASTA, FASTQ, and compressed sequence streams."
+
+[lib]
+name = "moonwater_seq_detect"
+
+[[bin]]
+name = "moonwater-seq-detect"
+path = "src/main.rs"
+
+# Zero external dependencies and zero internal dependencies (Constitution, Article 10).
+[dependencies]

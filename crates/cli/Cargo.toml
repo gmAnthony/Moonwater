@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 # Zero external dependencies (Constitution, Article 10).
 [dependencies]
+moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }
+moonwater-seq-revcomp = { path = "../seq-revcomp" }
 moonwater-seq-stats = { path = "../seq-stats" }
 moonwater-seqio = { path = "../seqio" }
