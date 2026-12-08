@@ -228,8 +228,11 @@ test('runs moonwater.seq-stats in the browser and exposes copyable Rust source',
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
   await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
-  await expect(page.getByTitle(/^Time complexity O\(B\) where B = total input bytes/)).toHaveText('time O(B)');
-  await expect(page.getByTitle(/^Space \(RAM\) complexity O\(L_max\) where .*L_max = /)).toHaveText('space O(L_max)');
+  const timeBadge = page.getByRole('link', { name: /^Time complexity O\(B\)/ });
+  await expect(timeBadge).toHaveText('time O(B)');
+  await expect(page.getByRole('link', { name: /^Space \(RAM\) complexity O\(L_max\)/ })).toHaveText('space O(L_max)');
+  await timeBadge.hover();
+  await expect(page.getByRole('tooltip')).toContainText('B = total input bytes');
   await expect(page.getByRole('cell', { name: 'O(B)' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'O(L_max)' })).toBeVisible();
 

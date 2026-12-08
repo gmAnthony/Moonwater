@@ -6,7 +6,7 @@
       "version": "0.1.0"
     },
     "name": "Sequence format detect",
-    "summary": "Exact O(1)-space leading-byte format detector classifying streams as FASTA, FASTQ, compressed (gzip/bzip2/xz/zstd), empty, or unknown.",
+    "summary": "Exact leading-byte format detector classifying streams as FASTA, FASTQ, compressed (gzip/bzip2/xz/zstd), empty, or unknown.",
     "domain": "sequence",
     "kind": "reducer",
     "maturity": "experimental",
@@ -34,7 +34,7 @@
   "documentation": {
     "id": "doc.moonwater.seq-detect.0.1.0",
     "title": "Sequence format detect 0.1.0",
-    "whenToUse": "Use it to inspect the leading bytes of an unknown sequence stream and branch or decompress explicitly before invoking moonwater.seq-filter, moonwater.seq-revcomp, or moonwater.seq-stats with an explicit format, or copy crates/seq-detect/src/lib.rs directly into your Rust codebase.",
+    "whenToUse": "Use it to inspect the leading bytes of an unknown sequence stream and branch or decompress explicitly before invoking moonwater.seq-filter, moonwater.seq-revcomp, or moonwater.seq-stats with an explicit format.",
     "whenNotToUse": "Do not use it as a full-file validator: it inspects only the leading signature (and leading empty lines) without scanning record bodies, and it does not classify formats beyond FASTA, FASTQ, and gzip/bzip2/xz/zstd.",
     "assumptions": [
       "Compressed container magic bytes (gzip, bzip2, zstd, xz) are recognized strictly at byte offset 0, matching moonwater-seqio.",
@@ -57,6 +57,7 @@
       }
     ],
     "complexity": {
+      "summary": "Reads only the first few bytes; constant memory",
       "time": "O(K)",
       "space": "O(1)",
       "variables": [
@@ -64,7 +65,7 @@
       ],
       "note": "Inspects at most 6 bytes for compressed magic signatures or skips leading empty lines in constant auxiliary memory without reading the body of the file; O(1) when input has no leading blank lines."
     },
-    "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only—not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
+    "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only—not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
   },
   "configSchema": {
     "id": "schema.moonwater.seq-detect.v1",

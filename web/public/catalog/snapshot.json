@@ -9,7 +9,7 @@
         "version": "0.1.0"
       },
       "name": "Sequence format detect",
-      "summary": "Exact O(1)-space leading-byte format detector classifying streams as FASTA, FASTQ, compressed (gzip/bzip2/xz/zstd), empty, or unknown.",
+      "summary": "Exact leading-byte format detector classifying streams as FASTA, FASTQ, compressed (gzip/bzip2/xz/zstd), empty, or unknown.",
       "domain": "sequence",
       "kind": "reducer",
       "maturity": "experimental",
@@ -156,7 +156,7 @@
         "version": "0.1.0"
       },
       "name": "Sequence reverse-complement",
-      "summary": "Exact O(1)-record-memory streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
+      "summary": "Exact streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
       "domain": "sequence",
       "kind": "transform",
       "maturity": "experimental",

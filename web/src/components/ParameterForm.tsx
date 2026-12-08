@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ConfigSchema } from '../catalog/types.ts';
 import { CodeBlock } from './design.tsx';
+import { Checkbox } from './ui/checkbox.tsx';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert.tsx';
 import { Input } from './ui/input.tsx';
 import { NativeSelect } from './ui/native-select.tsx';
@@ -44,16 +45,14 @@ export function ParameterForm({
         }
         if (field.kind === 'boolean') {
           return (
-            <label key={field.name} className="flex h-9 items-center gap-2 font-mono text-[0.8125rem] sm:mt-[1.625rem]" htmlFor={id}>
-              <input
+            <div key={field.name} className="flex h-9 items-center gap-2 sm:mt-[1.625rem]">
+              <Checkbox
                 id={id}
-                type="checkbox"
-                className="size-4 rounded border-input accent-primary"
                 checked={config[field.name] === true}
-                onChange={(event) => onChange({ ...config, [field.name]: event.target.checked })}
+                onCheckedChange={(checked) => onChange({ ...config, [field.name]: checked === true })}
               />
-              {field.name}
-            </label>
+              <label htmlFor={id} className="font-mono text-[0.8125rem]">{field.name}</label>
+            </div>
           );
         }
         if (field.kind === 'enum') {

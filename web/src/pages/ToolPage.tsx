@@ -24,6 +24,7 @@ import { downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
@@ -178,12 +179,16 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
             </TabsContent>
           </Tabs>
           <Separator />
-          <div>
-            <Button type="button" variant="ghost" size="sm" className="-ml-3 text-muted-foreground" aria-pressed={rawOpen} onClick={() => setRawOpen((open) => !open)}>
-              <FileCode2 /> {rawOpen ? 'Hide raw metadata' : 'Show raw metadata'}
-            </Button>
-            {rawOpen ? <CodeBlock id="raw-metadata" className="mt-2">{JSON.stringify(tool.ref, null, 2)}</CodeBlock> : null}
-          </div>
+          <Collapsible open={rawOpen} onOpenChange={setRawOpen}>
+            <CollapsibleTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className="-ml-3 text-muted-foreground">
+                <FileCode2 /> {rawOpen ? 'Hide raw metadata' : 'Show raw metadata'}
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <CodeBlock id="raw-metadata" className="mt-2">{JSON.stringify(tool.ref, null, 2)}</CodeBlock>
+            </CollapsibleContent>
+          </Collapsible>
         </div>
         <aside className="order-1 lg:order-2">
           <Card className="gap-4 py-5 lg:sticky lg:top-20">
