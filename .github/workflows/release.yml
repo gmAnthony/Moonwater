@@ -1,0 +1,169 @@
+name: Release
+
+# Builds prebuilt native `moonwater` CLI tarballs with the pinned Rust
+# toolchain on `v*` tags (publishing a GitHub Release with SHA256SUMS.txt) and
+# supports `workflow_dispatch` dry-runs that upload build artifacts without
+# creating a release.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Keep in step with ci.yml and seal.yml so release binaries use the pinned toolchain.
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-apple-darwin
+            os: macos-14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
+            --target "$TARGET"
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" == v* ]]; then
+            version="${REF_NAME#v}"
+          else
+            version="$(awk -F'"' '/^version = "/ { print $2; exit }' crates/cli/Cargo.toml)"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${version}"
+
+      - name: Build release binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --release --locked \
+            --target "$TARGET" \
+            -p moonwater-cli \
+            --bin moonwater
+
+      - name: Smoke check and package archive
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          pkg="moonwater-${VERSION}-${TARGET}"
+          stage="dist/${pkg}"
+          mkdir -p "$stage"
+
+          cp "target/${TARGET}/release/moonwater" "$stage/moonwater"
+          chmod +x "$stage/moonwater"
+          cp README.md "$stage/README.md"
+          if [[ -f CONSTITUTION.md ]]; then
+            cp CONSTITUTION.md "$stage/CONSTITUTION.md"
+          fi
+          for license_file in LICENSE LICENSE-MIT LICENSE-APACHE; do
+            if [[ -f "$license_file" ]]; then
+              cp "$license_file" "$stage/$license_file"
+            fi
+          done
+
+          # Smoke check the packaged binary before archiving.
+          "$stage/moonwater" list
+          "$stage/moonwater" vendor --list
+
+          tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg"
+          ls -lh "dist/${pkg}.tar.gz"
+
+      - name: Upload target tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moonwater-${{ matrix.target }}
+          path: dist/moonwater-*.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: Checksums & GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download built tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: moonwater-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum moonwater-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload release bundle (tarballs + SHA256SUMS.txt)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moonwater-release-bundle
+          path: release-assets/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on v* tags
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/*.tar.gz \
+            release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Moonwater ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag
+
+      - name: Dry-run summary (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          echo "Dry-run completed: uploaded tarballs and SHA256SUMS.txt without creating a GitHub Release."

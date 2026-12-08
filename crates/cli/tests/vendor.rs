@@ -1,0 +1,375 @@
+//! Native integration tests for `moonwater vendor`.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use moonwater_cli::json::{parse_json, JsonValue};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "moonwater-vendor-{label}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn moonwater_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_moonwater"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+#[test]
+fn vendor_list_reports_all_tools_and_emitted_files() {
+    let human = moonwater_bin().args(["vendor", "--list"]).output().unwrap();
+    assert!(
+        human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let stdout = String::from_utf8(human.stdout).unwrap();
+    for tool_id in [
+        "moonwater.bed-merge",
+        "moonwater.bed-stats",
+        "moonwater.seq-detect",
+        "moonwater.seq-filter",
+        "moonwater.seq-kmer",
+        "moonwater.seq-qual",
+        "moonwater.seq-revcomp",
+        "moonwater.seq-stats",
+    ] {
+        assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
+    }
+    assert!(stdout.contains("seq_detect.rs"));
+    assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
+    assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
+
+    let json_out = moonwater_bin()
+        .args(["vendor", "--list", "--json"])
+        .output()
+        .unwrap();
+    assert!(json_out.status.success());
+    let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
+    let arr = parsed.as_array().unwrap();
+    assert_eq!(arr.len(), 8);
+}
+
+#[test]
+fn vendor_seq_detect_emits_verbatim_single_file_compiles_and_enforces_overwrite_safety() {
+    let tmp = TempDir::new("seq-detect");
+    let out_dir = tmp.path().join("vendored");
+
+    let first = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.seq-detect",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let payload = parse_json(std::str::from_utf8(&first.stdout).unwrap()).unwrap();
+    assert_eq!(
+        payload
+            .as_object()
+            .unwrap()
+            .get("layout")
+            .and_then(JsonValue::as_str),
+        Some("single-file")
+    );
+
+    let vendored_src = out_dir.join("seq_detect.rs");
+    let expected_src = std::fs::read_to_string(repo_root().join("crates/seq-detect/src/lib.rs"))
+        .expect("read canonical seq-detect lib.rs");
+    let actual_src = std::fs::read_to_string(&vendored_src).expect("read vendored seq_detect.rs");
+    assert_eq!(actual_src, expected_src);
+
+    let readme = std::fs::read_to_string(out_dir.join("README.md")).expect("read README.md");
+    assert!(readme.contains("mod seq_detect;"));
+    assert!(readme.contains("MIT OR Apache-2.0"));
+
+    // Verify standalone compilation directly with rustc (zero external crates).
+    let rlib = tmp.path().join("libseq_detect.rlib");
+    let rustc_out = Command::new("rustc")
+        .args([
+            "--edition",
+            "2021",
+            "--crate-type",
+            "lib",
+            "--crate-name",
+            "seq_detect",
+            "-D",
+            "warnings",
+            "-o",
+            rlib.to_str().unwrap(),
+            vendored_src.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rustc_out.status.success(),
+        "rustc failed:\n{}",
+        String::from_utf8_lossy(&rustc_out.stderr)
+    );
+
+    // Overwrite protection: without --force, must fail with exit code 2 and leave file intact.
+    std::fs::write(&vendored_src, "// sentinel\n").unwrap();
+    let refuse = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.seq-detect",
+            "--out",
+            out_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(refuse.status.code(), Some(2));
+    let err = parse_json(std::str::from_utf8(&refuse.stderr).unwrap()).unwrap();
+    assert_eq!(
+        err.as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("file_exists")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&vendored_src).unwrap(),
+        "// sentinel\n"
+    );
+
+    // With --force, overwrites cleanly and restores exact canonical source.
+    let forced = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.seq-detect",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--force",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        forced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&forced.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&vendored_src).unwrap(),
+        expected_src
+    );
+}
+
+#[test]
+fn vendor_seq_qual_emits_standalone_path_crates_that_pass_cargo_test_and_enforces_overwrite_safety()
+{
+    let tmp = TempDir::new("seq-qual");
+    let out_dir = tmp.path().join("vendored");
+    let target_dir = tmp.path().join("target");
+
+    let first = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.seq-qual",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let payload = parse_json(std::str::from_utf8(&first.stdout).unwrap()).unwrap();
+    assert_eq!(
+        payload
+            .as_object()
+            .unwrap()
+            .get("layout")
+            .and_then(JsonValue::as_str),
+        Some("path-crates")
+    );
+
+    let seqio_toml = std::fs::read_to_string(out_dir.join("moonwater-seqio/Cargo.toml")).unwrap();
+    let qual_toml = std::fs::read_to_string(out_dir.join("moonwater-seq-qual/Cargo.toml")).unwrap();
+    assert!(!seqio_toml.contains(".workspace"));
+    assert!(!qual_toml.contains(".workspace"));
+    assert!(!qual_toml.contains("[[bin]]"));
+    assert!(qual_toml.contains(r#"moonwater-seqio = { path = "../moonwater-seqio" }"#));
+
+    let expected_src = std::fs::read_to_string(repo_root().join("crates/seq-qual/src/lib.rs"))
+        .expect("read canonical seq-qual lib.rs");
+    let actual_src =
+        std::fs::read_to_string(out_dir.join("moonwater-seq-qual/src/lib.rs")).unwrap();
+    assert_eq!(actual_src, expected_src);
+
+    // Must compile AND pass unit/doc tests standalone outside the Moonwater workspace, offline.
+    let cargo_test = Command::new("cargo")
+        .args([
+            "test",
+            "--offline",
+            "--manifest-path",
+            out_dir
+                .join("moonwater-seq-qual/Cargo.toml")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .unwrap();
+    assert!(
+        cargo_test.status.success(),
+        "standalone cargo test failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&cargo_test.stdout),
+        String::from_utf8_lossy(&cargo_test.stderr)
+    );
+
+    // Without --force, must refuse with exit code 2.
+    let refuse = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.seq-qual",
+            "--out",
+            out_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(refuse.status.code(), Some(2));
+    let err = parse_json(std::str::from_utf8(&refuse.stderr).unwrap()).unwrap();
+    assert_eq!(
+        err.as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("file_exists")
+    );
+
+    // With --force, succeeds cleanly.
+    let forced = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.seq-qual",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--force",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        forced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&forced.stderr)
+    );
+}
+
+#[test]
+fn vendor_all_remaining_path_crate_tools_compile_standalone_offline() {
+    let tmp = TempDir::new("all-path-crates");
+    let target_dir = tmp.path().join("target");
+
+    for (tool_id, crate_name, crate_dir) in [
+        ("moonwater.bed-merge", "moonwater-bed-merge", "bed-merge"),
+        ("moonwater.bed-stats", "moonwater-bed-stats", "bed-stats"),
+        ("moonwater.seq-filter", "moonwater-seq-filter", "seq-filter"),
+        ("moonwater.seq-kmer", "moonwater-seq-kmer", "seq-kmer"),
+        (
+            "moonwater.seq-revcomp",
+            "moonwater-seq-revcomp",
+            "seq-revcomp",
+        ),
+        ("moonwater.seq-stats", "moonwater-seq-stats", "seq-stats"),
+    ] {
+        let out_dir = tmp.path().join(crate_dir);
+        let res = moonwater_bin()
+            .args(["vendor", tool_id, "--out", out_dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            res.status.success(),
+            "vendor failed for {tool_id}:\n{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+
+        let expected =
+            std::fs::read_to_string(repo_root().join(format!("crates/{crate_dir}/src/lib.rs")))
+                .unwrap();
+        let actual =
+            std::fs::read_to_string(out_dir.join(format!("{crate_name}/src/lib.rs"))).unwrap();
+        assert_eq!(actual, expected, "source mismatch for {tool_id}");
+
+        let check = Command::new("cargo")
+            .args([
+                "check",
+                "--offline",
+                "--manifest-path",
+                out_dir
+                    .join(format!("{crate_name}/Cargo.toml"))
+                    .to_str()
+                    .unwrap(),
+            ])
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "standalone cargo check failed for {tool_id}:\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
+
+#[test]
+fn vendor_usage_errors_return_exit_code_3() {
+    for args in [
+        &["vendor", "moonwater.seq-qual"][..],
+        &["vendor", "moonwater.unknown", "--out", "/tmp/unused"][..],
+        &["vendor", "--list", "--out", "/tmp/unused"][..],
+    ] {
+        let out = moonwater_bin().args(args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "expected exit code 3 for {:?}, got {:?}",
+            args,
+            out.status.code()
+        );
+    }
+}

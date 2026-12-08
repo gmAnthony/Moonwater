@@ -31,7 +31,7 @@ Moonwater is in early development:
   - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
   - Curated recipes [`recipes/bed-merge-and-stats.json`](recipes/bed-merge-and-stats.json), [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json), [`recipes/filter-revcomp-stats.json`](recipes/filter-revcomp-stats.json), and [`recipes/filter-and-kmer.json`](recipes/filter-and-kmer.json), verified across native CLI, `wasm32-wasip1`, WASM builds, and independent Python reference scripts under [`validation/`](validation/).
 - **Agent-first unified CLI & skill**:
-  - [`crates/cli`](crates/cli/README.md) (`moonwater`): single zero-dependency binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`), in-process recipe validation/execution (`check-recipe`, `run-recipe`), and offline source copying (`copy --to --with-seqio --with-bedio --with-tests`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
+  - [`crates/cli`](crates/cli/README.md) (`moonwater`): single zero-dependency binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`), in-process recipe validation/execution (`check-recipe`, `run-recipe`), offline source copying (`copy --to --with-seqio --with-bedio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
   - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, recipe verification, and source copying.
 - **Companion catalog & workbench**: [`web/`](web/README.md) is a searchable
   catalog of versioned tool contracts with an inspectable **Source** tab and an
@@ -83,6 +83,27 @@ scripts/ci/rust.sh wasm
 # Run workspace tests on 32-bit WASI under Node's built-in WASI runtime
 CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/scripts/wasi-runner.mjs" \
   cargo test --target wasm32-wasip1 --workspace
+```
+
+### Vendoring microtools & prebuilt CLI binaries
+
+Prebuilt native `moonwater` CLI archives (`x86_64-unknown-linux-gnu` and
+`aarch64-apple-darwin`, with `SHA256SUMS.txt`) are built by
+[`.github/workflows/release.yml`](.github/workflows/release.yml) on `v*` tags
+(and can be dry-run via `workflow_dispatch`). From any standalone `moonwater`
+binary, you can vendor zero-dependency Rust source offline into your own
+project:
+
+```bash
+# List vendoreable tools and exact emitted files
+moonwater vendor --list
+
+# Pure-std tool: emits seq_detect.rs (verbatim) + README.md
+moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
+
+# seqio-backed tool: emits standalone Cargo path crates (0 external crates)
+moonwater vendor moonwater.seq-qual --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
 ```
 
 ### Catalog website

@@ -107,34 +107,36 @@ moonwater run-recipe recipes/filter-and-kmer.json --input contigs.fa
 Note: structural/contract compatibility (`"composition":"compatible"`) does
 **not** imply whole-workflow scientific validation (`"scientificValidation":"not-provided"`).
 
-## 4. Copy clean source into a user's Rust project (`shadcn/ui` workflow)
+## 4. Vendor or copy clean source into a user's Rust project (`shadcn/ui` workflow)
 
-When customizing a microtool inside another Rust project, copy the unmodified
-source, optional `seqio` / `bedio` dependency, and companion conformance tests:
+When adopting or customizing a microtool inside another Rust project, prefer
+`moonwater vendor` to emit a ready-to-compile, zero-external-dependency layout
+offline (embedded in the standalone `moonwater` binary, including prebuilt
+GitHub Releases for `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
 
 ```bash
-# seq-detect uses std only (no seqio/bedio needed)
-moonwater copy moonwater.seq-detect \
-  --to ./src/moonwater \
-  --with-tests \
-  --json
+# List vendoreable tools and exact emitted files
+moonwater vendor --list
 
-# bedio-backed tools (bed-merge, bed-stats)
-moonwater copy moonwater.bed-merge \
-  --to ./src/moonwater \
-  --with-bedio \
-  --with-tests \
-  --json
+# seq-detect uses std only: emits seq_detect.rs (verbatim) + README.md
+moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 
-# seqio-backed tools (seq-filter, seq-kmer, seq-qual, seq-revcomp, seq-stats)
-moonwater copy moonwater.seq-kmer \
-  --to ./src/moonwater \
-  --with-seqio \
-  --with-tests \
-  --json
+# bedio-backed tools (bed-merge, bed-stats) emit standalone Cargo path crates
+moonwater vendor moonwater.bed-merge --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-bed-merge/Cargo.toml
+
+# seqio-backed tools emit standalone Cargo path crates (no workspace inheritance)
+moonwater vendor moonwater.seq-qual --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
 ```
 
-Preserve the provenance header in copied files; if you edit the copied source,
+Existing files are never overwritten unless `--force` is passed (otherwise
+`moonwater vendor` exits with code `2` and `"kind":"file_exists"`). If you only
+want raw source files plus conformance tests without standalone `Cargo.toml`
+manifests, `moonwater copy <tool-id> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests]`
+remains available.
+
+Preserve the provenance header in vendored/copied files; if you edit the source,
 update its provenance notice because upstream Moonwater conformance evidence
 applies only to the unmodified version.
 

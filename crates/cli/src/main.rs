@@ -7,6 +7,7 @@
 //!   moonwater check-recipe <recipe.json> [--json]
 //!   moonwater run-recipe <recipe.json> [--input FILE] [--output FILE]
 //!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
+//!   moonwater vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
 //!
 //! All errors are emitted as compact structured JSON on stderr with contract exit
 //! codes: 2 = input error, 3 = config/usage/recipe error, 4 = resource limit, 1 = I/O.
@@ -58,6 +59,9 @@ Commands:
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
 
+  vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
+      Emit a ready-to-compile, zero-dependency vendored layout (single file or Cargo path crates).
+
 Exit codes: 0=ok, 1=io_error, 2=input_error, 3=config_or_recipe_error, 4=limit_exceeded.
 Errors are emitted as structured JSON on stderr for deterministic recovery.
 ";
@@ -80,6 +84,7 @@ fn run_main() -> Result<ExitCode, CliError> {
         "check-recipe" => cmd_check_recipe(&args[1..]),
         "run-recipe" => cmd_run_recipe(&args[1..]),
         "copy" => cmd_copy(&args[1..]),
+        "vendor" => moonwater_cli::vendor::cmd_vendor(&args[1..]),
         other => Err(CliError::config(format!(
             "unknown command `{other}`; run `moonwater --help` for usage"
         ))),
