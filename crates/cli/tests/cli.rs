@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 6);
+    assert_eq!(arr.len(), 8);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -377,4 +377,124 @@ fn copy_writes_self_contained_source_bundle_and_refuses_overwrite_without_force(
     // Cleanup temp dirs.
     let _ = std::fs::remove_dir_all(&dest);
     let _ = std::fs::remove_dir_all(&detect_dest);
+}
+
+#[test]
+fn bed_tools_recipe_limits_and_copy_with_bedio() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let bed_fixture = repo_root.join("crates/bed-merge/fixtures/unsorted.bed");
+
+    // bed-merge via moonwater run
+    let merge_out = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bed-merge",
+            "--config",
+            r#"{"distance":5}"#,
+            "--input",
+            bed_fixture.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(merge_out.status.success());
+    assert_eq!(
+        std::str::from_utf8(&merge_out.stdout).unwrap(),
+        "chr1\t10\t40\nchr10\t5\t15\nchr2\t50\t100\n"
+    );
+
+    // bed-stats via moonwater run
+    let stats_out = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bed-stats",
+            "--config",
+            "{}",
+            "--input",
+            bed_fixture.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(stats_out.status.success());
+    assert_eq!(
+        std::str::from_utf8(&stats_out.stdout).unwrap().trim(),
+        r#"{"chromCount":3,"chromosomes":[{"chrom":"chr1","intervalCount":4,"mergedBases":25,"mergedIntervalCount":2,"totalBases":28},{"chrom":"chr10","intervalCount":1,"mergedBases":10,"mergedIntervalCount":1,"totalBases":10},{"chrom":"chr2","intervalCount":2,"mergedBases":45,"mergedIntervalCount":2,"totalBases":45}],"intervalCount":7,"maxLength":30,"medianLength":10,"mergedBases":80,"mergedIntervalCount":5,"minLength":3,"totalBases":83}"#
+    );
+
+    // --max-records limit -> exit code 4 with too_many_records
+    let limited = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bed-stats",
+            "--config",
+            "{}",
+            "--max-records",
+            "2",
+            "--input",
+            bed_fixture.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(limited.status.code(), Some(4));
+    let lim_err = parse_json(std::str::from_utf8(&limited.stderr).unwrap()).unwrap();
+    assert_eq!(
+        lim_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("too_many_records")
+    );
+
+    // check-recipe + run-recipe on recipes/bed-merge-and-stats.json
+    let recipe_path = repo_root.join("recipes/bed-merge-and-stats.json");
+    let check_out = moonwater_bin()
+        .args(["check-recipe", recipe_path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(check_out.status.success());
+
+    let run_out = moonwater_bin()
+        .args([
+            "run-recipe",
+            recipe_path.to_str().unwrap(),
+            "--input",
+            bed_fixture.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(run_out.status.success());
+    assert_eq!(
+        std::str::from_utf8(&run_out.stdout).unwrap().trim(),
+        r#"{"chromCount":3,"chromosomes":[{"chrom":"chr1","intervalCount":2,"mergedBases":25,"mergedIntervalCount":2,"totalBases":25},{"chrom":"chr10","intervalCount":1,"mergedBases":10,"mergedIntervalCount":1,"totalBases":10},{"chrom":"chr2","intervalCount":2,"mergedBases":45,"mergedIntervalCount":2,"totalBases":45}],"intervalCount":5,"maxLength":30,"medianLength":15,"mergedBases":80,"mergedIntervalCount":5,"minLength":10,"totalBases":80}"#
+    );
+
+    // copy moonwater.bed-merge --with-bedio --with-tests
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dest = std::env::temp_dir().join(format!("moonwater-copy-bed-{stamp}"));
+    let copy_out = moonwater_bin()
+        .args([
+            "copy",
+            "moonwater.bed-merge",
+            "--to",
+            dest.to_str().unwrap(),
+            "--with-bedio",
+            "--with-tests",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        copy_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&copy_out.stderr)
+    );
+    assert!(dest.join("bed_merge.rs").exists());
+    assert!(dest.join("bedio/src/lib.rs").exists());
+    assert!(dest.join("tests/bed_merge_conformance.rs").exists());
+    assert!(!dest.join("seqio").exists());
+    let _ = std::fs::remove_dir_all(&dest);
 }

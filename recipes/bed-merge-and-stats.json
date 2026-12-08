@@ -1,0 +1,40 @@
+{
+  "ref": {
+    "id": "moonwater.bed-merge-and-stats",
+    "version": "0.1.0"
+  },
+  "name": "Merge intervals and summarize",
+  "summary": "Two-step genomic interval recipe: sort and merge overlapping or book-ended BED3+ intervals with moonwater.bed-merge, then compute exact genome-wide and per-chromosome statistics with moonwater.bed-stats.",
+  "maturity": "experimental",
+  "steps": [
+    {
+      "id": "merge",
+      "tool": {
+        "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "config": {
+        "distance": 0
+      }
+    },
+    {
+      "id": "stats",
+      "tool": {
+        "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      },
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "merge",
+      "fromPort": "merged",
+      "toStep": "stats",
+      "toPort": "intervals"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "merge.merged and stats.intervals both declare type bytes version 1 with semantic contract semantic.intervals.plain-text-bed3. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

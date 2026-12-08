@@ -1,0 +1,9 @@
+# Unsorted BED3+ sample with overlaps, book-ended intervals, and gaps
+track name="demo_intervals" description="Moonwater bed-merge fixture"
+chr2	50	80	peak_b
+chr1	30	40	peak_a3
+chr1	10	20	peak_a1	100	+
+chr1	20	25	peak_a2
+chr1	15	18	nested
+chr10	5	15
+chr2	85	100
