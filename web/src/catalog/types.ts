@@ -129,7 +129,10 @@ export type Benchmark = {
   method: string;
   repetitions: string;
   variability: string;
-  status: 'not-measured' | 'illustrative';
+  status: 'not-measured' | 'illustrative' | 'measured';
+  result?: string;
+  peakMemory?: string;
+  artifactSize?: string;
   note?: string;
 };
 

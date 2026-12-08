@@ -136,4 +136,22 @@ describe('test catalog with development fixtures', () => {
       expect(result.errors.join('\n')).toContain('complexity.variables');
     }
   });
+
+  it('validates measured benchmarks and requires result on measured status', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    const bench = documents.benchmarks.find((item: { id: string }) => item.id === 'bench-seq-stats-unmeasured');
+    bench.status = 'measured';
+    bench.result = '142.3 MB/s median';
+    bench.peakMemory = '4.2 MiB median RSS';
+    bench.artifactSize = '68.1 KiB .wasm';
+    const valid = await validateCatalog(snapshot, documents);
+    expect(valid.ok ? [] : valid.errors).toEqual([]);
+
+    delete bench.result;
+    const missingResult = await validateCatalog(snapshot, documents);
+    expect(missingResult.ok).toBe(false);
+    if (!missingResult.ok) {
+      expect(missingResult.errors.join('\n')).toContain('result');
+    }
+  });
 });
