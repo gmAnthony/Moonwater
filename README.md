@@ -23,6 +23,7 @@ Moonwater is in early development:
 - **Experimental microtools & recipes**:
   - [`crates/bed-merge`](crates/bed-merge/README.md) (`moonwater.bed-merge` v0.1.0): exact deterministic BED3+ interval sorter and merger (`distance: 0..=1_000_000_000`, ASCII chromosome order).
   - [`crates/bed-stats`](crates/bed-stats/README.md) (`moonwater.bed-stats` v0.1.0): exact genome-wide and per-chromosome BED3+ interval statistics (`intervalCount`, `totalBases`, union `mergedBases`, `mergedIntervalCount`, `minLength`, exact discrete lower `medianLength`, `maxLength`).
+  - [`crates/gzip-decompress`](crates/gzip-decompress/README.md) (`moonwater.gzip-decompress` v0.1.0): exact streaming RFC 1952 gzip and BGZF decompression boundary adapter (`flate2` `rust_backend`, recorded in [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md); scientific-core crates remain strictly 0 external dependencies).
   - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v0.1.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
   - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`).
   - [`crates/seq-kmer`](crates/seq-kmer/README.md) (`moonwater.seq-kmer` v0.1.0): exact 2-bit-packed DNA/RNA canonical $k$-mer counter ($1 \le k \le 31$, explicit `skip`/`reject` ambiguous-base policy, `minCount`).
@@ -31,7 +32,7 @@ Moonwater is in early development:
   - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
   - Curated recipes [`recipes/bed-merge-and-stats.json`](recipes/bed-merge-and-stats.json), [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json), [`recipes/filter-revcomp-stats.json`](recipes/filter-revcomp-stats.json), and [`recipes/filter-and-kmer.json`](recipes/filter-and-kmer.json), verified across native CLI, `wasm32-wasip1`, WASM builds, and independent Python reference scripts under [`validation/`](validation/).
 - **Agent-first unified CLI & skill**:
-  - [`crates/cli`](crates/cli/README.md) (`moonwater`): single zero-dependency binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`), in-process recipe validation/execution (`check-recipe`, `run-recipe`), offline source copying (`copy --to --with-seqio --with-bedio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
+  - [`crates/cli`](crates/cli/README.md) (`moonwater`): single binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`), in-process recipe validation/execution (`check-recipe`, `run-recipe`), offline source copying (`copy --to --with-seqio --with-bedio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
   - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, recipe verification, and source copying.
 - **Companion catalog & workbench**: [`web/`](web/README.md) is a searchable
   catalog of versioned tool contracts with an inspectable **Source** tab and an
@@ -59,13 +60,13 @@ Moonwater is in early development:
 
 | Path | Role |
 | --- | --- |
-| `crates/` | Cargo workspace for Moonwater's Rust microtools, shared plumbing (`seqio`, `bedio`, `wasm-abi`), and unified `moonwater` CLI (`cli`) |
+| `crates/` | Cargo workspace for Moonwater's Rust microtools, shared plumbing (`seqio`, `bedio`, `wasm-abi`), optional I/O adapters (`gzip-decompress`), and unified `moonwater` CLI (`cli`) |
 | `recipes/` | Curated multi-step recipe manifests (`bed-merge-and-stats.json`, `filter-and-stats.json`, `filter-revcomp-stats.json`, `filter-and-kmer.json`) |
 | `benchmarks/` | Reproducible zero-dependency native & WebAssembly benchmark harness (`run_benchmarks.py`, `wasm_bench.mjs`) |
 | `skills/` | Agent skills (`skills/moonwater/SKILL.md`) for deterministic CLI and copy-paste adoption |
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog and WASM workbench (see [`web/README.md`](web/README.md)) |
-| `scripts/` | Catalog sealing (`seal-catalog.mjs`), Node WASI test runner (`wasi-runner.mjs`), and CI scripts (`scripts/ci/rust.sh`) |
+| `scripts/` | Catalog sealing (`seal-catalog.mjs`), Node WASI test runner (`wasi-runner.mjs`), dependency guard (`scripts/ci/check-deps.py`), and CI scripts (`scripts/ci/rust.sh`) |
 | `docs/` | Specifications, development guide, and decision records |
 
 ## Commands
@@ -75,6 +76,7 @@ From the repository root, with Rust and Node 22:
 ### Rust workspace & calibration module
 
 ```bash
+python3 scripts/ci/check-deps.py
 scripts/ci/rust.sh fmt
 scripts/ci/rust.sh clippy
 scripts/ci/rust.sh test

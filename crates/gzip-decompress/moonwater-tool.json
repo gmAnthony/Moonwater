@@ -1,0 +1,209 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.gzip-decompress",
+      "version": "0.1.0"
+    },
+    "name": "Gzip / BGZF decompress",
+    "summary": "Exact streaming RFC 1952 single-member gzip, concatenated multi-member gzip, and BGZF decompression boundary adapter with strict bomb-protection limits (ADR-0004).",
+    "domain": "io",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": ["io", "gzip", "bgzf", "decompress", "adapter", "wasm"],
+    "inputs": [
+      {
+        "name": "compressed",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.io.gzip-stream"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "decompressed",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.io.raw-bytes"
+      }
+    ],
+    "documentationRef": "doc.moonwater.gzip-decompress.0.1.0",
+    "configSchemaRef": "schema.moonwater.gzip-decompress.v1",
+    "resolvedDefaults": {}
+  },
+  "documentation": {
+    "id": "doc.moonwater.gzip-decompress.0.1.0",
+    "title": "Gzip / BGZF decompress 0.1.0",
+    "whenToUse": "Use it at the I/O boundary to decompress RFC 1952 gzip or multi-member BGZF streams (.fa.gz, .fq.gz, .bed.gz) into exact uncompressed bytes before passing them to Moonwater's zero-dependency sequence or interval microtools.",
+    "whenNotToUse": "Do not use it on bzip2, xz, zstd, or uncompressed plain-text inputs (inspect unknown streams with moonwater.seq-detect first), and do not expect it to validate downstream FASTA/FASTQ/BED syntax.",
+    "assumptions": [
+      "Input is a non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF stream starting with magic bytes 0x1f 0x8b.",
+      "Empty 0-byte input, truncated streams, corrupt DEFLATE payloads, CRC32/ISIZE mismatches, and trailing non-gzip garbage are rejected with exit code 2.",
+      "Output size is guarded incrementally against decompression bombs via max_output_bytes (1 GiB native default, 10 MiB browser WASM)."
+    ],
+    "limitations": [
+      "Optional boundary adapter depending on flate2 (rust_backend / miniz_oxide + crc32fast; 6 pure-Rust crates, 0 C dependencies) recorded under Constitution Article 10 in ADR-0004.",
+      "Does not decompress bzip2, xz, or zstd containers.",
+      "Component conformance is verified byte-for-byte against Python stdlib gzip on synthetic single-member and BGZF fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/gzip-decompress-v1.md",
+        "note": "Approved adapter contract for moonwater.gzip-decompress 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "docs/decisions/0004-gzip-decompression-adapter-dependency.md",
+        "note": "ADR-0004 recording the approved pure-Rust flate2 rust_backend optional adapter dependency."
+      },
+      {
+        "label": "validation/gzip-decompress/verify_reference.py",
+        "note": "Independent Python stdlib gzip reference verifier for single-member, BGZF, malformed, and bomb-limit cases."
+      }
+    ],
+    "complexity": {
+      "summary": "Linear streaming inflation over input and output bytes; constant auxiliary memory",
+      "time": "O(B_in + B_out)",
+      "space": "O(1)",
+      "variables": [
+        "B_in = compressed input bytes",
+        "B_out = decompressed output bytes (bounded by max_output_bytes)"
+      ],
+      "note": "Streaming CLI uses a fixed 64 KiB I/O chunk buffer plus the 32 KiB DEFLATE sliding window; WASM moonwater-abi-v1 linear memory materializes the input and output buffers up to max_output_bytes (10 MiB)."
+    },
+    "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.gzip-decompress.v1",
+    "version": "1",
+    "fields": []
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.io.gzip-stream",
+      "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
+    },
+    {
+      "id": "semantic.io.raw-bytes",
+      "summary": "Exact uncompressed byte stream recovered from an I/O decompression adapter without downstream format validation."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.gzip-decompress-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-gzip-decompress -- sample.fa.gz` or `moonwater run moonwater.gzip-decompress --config '{}' --input sample.fa.gz`, or verify via `python3 validation/gzip-decompress/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.gzip-decompress-v1",
+    "version": "1",
+    "name": "gzip-decompress v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against Python stdlib gzip in validation/gzip-decompress/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/gzip-decompress/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-gzip-decompress-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_gzip_decompress_wasm.wasm",
+    "assetName": "moonwater_gzip_decompress_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.gzip-decompress-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-gzip-decompress-sample-fa",
+      "label": "Single-member gzipped FASTA",
+      "inputPath": "fixtures/sample.fa.gz",
+      "assetName": "sample.fa.gz",
+      "inputMediaType": "application/gzip",
+      "config": {},
+      "expectedPath": "fixtures/expected-sample.fa",
+      "expectedAssetName": "expected-sample.fa",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-gzip-decompress-sample-fa",
+        "detailsAssetName": "evidence-sample-fa.json",
+        "referenceName": "python3-stdlib-gzip-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against Python stdlib gzip.decompress in validation/gzip-decompress/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-gzip-decompress-bgzf-multi",
+      "label": "Multi-member BGZF BED3 (with 28-byte EOF block)",
+      "inputPath": "fixtures/bgzf-multi.bed.gz",
+      "assetName": "bgzf-multi.bed.gz",
+      "inputMediaType": "application/gzip",
+      "config": {},
+      "expectedPath": "fixtures/expected-bgzf-multi.bed",
+      "expectedAssetName": "expected-bgzf-multi.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-gzip-decompress-bgzf-multi",
+        "detailsAssetName": "evidence-bgzf-multi.json",
+        "referenceName": "python3-stdlib-gzip-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte on genuine multi-member BGZF blocks (FEXTRA BC subfield + 28-byte EOF block) against Python stdlib gzip.decompress. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-gzip-decompress-plain-rejected",
+      "label": "Uncompressed plain text (rejected)",
+      "inputPath": "fixtures/invalid-plain.txt",
+      "assetName": "invalid-plain.txt",
+      "inputMediaType": "text/plain",
+      "config": {},
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-gzip-decompress-corrupt-crc",
+      "label": "Corrupted CRC32 trailer (rejected)",
+      "inputPath": "fixtures/invalid-corrupt-crc.gz",
+      "assetName": "invalid-corrupt-crc.gz",
+      "inputMediaType": "application/gzip",
+      "config": {},
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-gzip-decompress-unmeasured",
+      "workload": "Representative gzip/BGZF decompression throughput and peak memory benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

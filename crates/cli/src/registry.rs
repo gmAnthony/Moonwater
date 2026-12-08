@@ -101,6 +101,7 @@ pub struct ExecLimits {
     pub max_records: usize,
     pub max_distinct_kmers: usize,
     pub max_leading_empty_lines: u64,
+    pub max_output_bytes: usize,
 }
 
 impl Default for ExecLimits {
@@ -111,6 +112,7 @@ impl Default for ExecLimits {
             max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
             max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
+            max_output_bytes: moonwater_gzip_decompress::DEFAULT_MAX_OUTPUT_BYTES,
         }
     }
 }
@@ -130,6 +132,7 @@ pub struct ToolEntry {
     pub crate_name: &'static str,
     pub uses_seqio: bool,
     pub uses_bedio: bool,
+    pub external_dependencies: i64,
     pub manifest_json: &'static str,
     pub source_files: &'static [EmbeddedFile],
     pub test_files: &'static [EmbeddedFile],
@@ -225,6 +228,16 @@ const BED_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-stats/tests/stats.rs"),
 }];
 
+const GZIP_DECOMPRESS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "gzip_decompress.rs",
+    contents: include_str!("../../gzip-decompress/src/lib.rs"),
+}];
+
+const GZIP_DECOMPRESS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/gzip_decompress_conformance.rs",
+    contents: include_str!("../../gzip-decompress/tests/gzip.rs"),
+}];
+
 const SEQ_DETECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "seq_detect.rs",
     contents: include_str!("../../seq-detect/src/lib.rs"),
@@ -292,6 +305,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-bed-merge",
         uses_seqio: false,
         uses_bedio: true,
+        external_dependencies: 0,
         manifest_json: include_str!("../../bed-merge/moonwater-tool.json"),
         source_files: BED_MERGE_SOURCES,
         test_files: BED_MERGE_TESTS,
@@ -302,9 +316,21 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-bed-stats",
         uses_seqio: false,
         uses_bedio: true,
+        external_dependencies: 0,
         manifest_json: include_str!("../../bed-stats/moonwater-tool.json"),
         source_files: BED_STATS_SOURCES,
         test_files: BED_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.gzip-decompress",
+        version: "0.1.0",
+        crate_name: "moonwater-gzip-decompress",
+        uses_seqio: false,
+        uses_bedio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../gzip-decompress/moonwater-tool.json"),
+        source_files: GZIP_DECOMPRESS_SOURCES,
+        test_files: GZIP_DECOMPRESS_TESTS,
     },
     ToolEntry {
         id: "moonwater.seq-detect",
@@ -312,6 +338,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-seq-detect",
         uses_seqio: false,
         uses_bedio: false,
+        external_dependencies: 0,
         manifest_json: include_str!("../../seq-detect/moonwater-tool.json"),
         source_files: SEQ_DETECT_SOURCES,
         test_files: SEQ_DETECT_TESTS,
@@ -322,6 +349,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-seq-filter",
         uses_seqio: true,
         uses_bedio: false,
+        external_dependencies: 0,
         manifest_json: include_str!("../../seq-filter/moonwater-tool.json"),
         source_files: SEQ_FILTER_SOURCES,
         test_files: SEQ_FILTER_TESTS,
@@ -332,6 +360,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-seq-kmer",
         uses_seqio: true,
         uses_bedio: false,
+        external_dependencies: 0,
         manifest_json: include_str!("../../seq-kmer/moonwater-tool.json"),
         source_files: SEQ_KMER_SOURCES,
         test_files: SEQ_KMER_TESTS,
@@ -342,6 +371,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-seq-qual",
         uses_seqio: true,
         uses_bedio: false,
+        external_dependencies: 0,
         manifest_json: include_str!("../../seq-qual/moonwater-tool.json"),
         source_files: SEQ_QUAL_SOURCES,
         test_files: SEQ_QUAL_TESTS,
@@ -352,6 +382,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-seq-revcomp",
         uses_seqio: true,
         uses_bedio: false,
+        external_dependencies: 0,
         manifest_json: include_str!("../../seq-revcomp/moonwater-tool.json"),
         source_files: SEQ_REVCOMP_SOURCES,
         test_files: SEQ_REVCOMP_TESTS,
@@ -362,6 +393,7 @@ pub const TOOLS: &[ToolEntry] = &[
         crate_name: "moonwater-seq-stats",
         uses_seqio: true,
         uses_bedio: false,
+        external_dependencies: 0,
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
         test_files: SEQ_STATS_TESTS,
@@ -429,7 +461,10 @@ pub fn list_tools_json() -> Result<String, CliError> {
             "license".to_string(),
             JsonValue::String("MIT OR Apache-2.0".to_string()),
         );
-        summary.insert("externalDependencies".to_string(), JsonValue::Int(0));
+        summary.insert(
+            "externalDependencies".to_string(),
+            JsonValue::Int(entry.external_dependencies),
+        );
         items.push(JsonValue::Object(summary));
     }
     Ok(JsonValue::Array(items).to_canonical_string())
@@ -439,7 +474,7 @@ pub fn list_tools_json() -> Result<String, CliError> {
 pub fn list_tools_human() -> String {
     let mut out = String::new();
     out.push_str(
-        "ID                      VERSION  KIND       TIME            SPACE         SUMMARY\n",
+        "ID                         VERSION  KIND       TIME            SPACE         SUMMARY\n",
     );
     for entry in TOOLS {
         let parsed = parse_json(entry.manifest_json).ok();
@@ -488,7 +523,7 @@ pub fn list_tools_human() -> String {
             })
             .unwrap_or("-");
         out.push_str(&format!(
-            "{:<23} {:<8} {:<10} {:<15} {:<13} {}\n",
+            "{:<26} {:<8} {:<10} {:<15} {:<13} {}\n",
             entry.id, entry.version, kind, time, space, summary
         ));
     }
@@ -504,6 +539,11 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.gzip-decompress", "0.1.0") => {
+            moonwater_gzip_decompress::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.seq-detect", "0.1.0") => moonwater_seq_detect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -558,6 +598,16 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .write_all(&stats.to_canonical_json())
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.gzip-decompress", "0.1.0") => {
+            let config = moonwater_gzip_decompress::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
+            moonwater_gzip_decompress::decompress(reader, &mut writer, &config, &gz_limits)
+                .map_err(map_gzip_decompress_err)?;
+            writer
+                .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
         ("moonwater.seq-detect", "0.1.0") => {
@@ -627,9 +677,25 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
         _ => Err(CliError::config(format!(
-            "no executor wired for {}@{}",
+            "no runner wired for {}@{}",
             tool.id, tool.version
         ))),
+    }
+}
+
+fn map_gzip_decompress_err(err: moonwater_gzip_decompress::Error) -> CliError {
+    match err {
+        moonwater_gzip_decompress::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_gzip_decompress::Error::EmptyInput => {
+            CliError::input("empty_input", err.to_string(), None, None)
+        }
+        moonwater_gzip_decompress::Error::InvalidGzip(_) => {
+            CliError::input("invalid_gzip", err.to_string(), None, None)
+        }
+        moonwater_gzip_decompress::Error::OutputTooLarge { .. } => {
+            CliError::limit("output_too_large", err.to_string())
+        }
+        moonwater_gzip_decompress::Error::Io(e) => CliError::io(e.to_string()),
     }
 }
 
