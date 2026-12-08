@@ -13,7 +13,7 @@ Run from the repository root (requires Rust, Python 3.10+, and Node 22):
 # Fast smoke benchmark (~3 MB synthetic datasets, takes a few seconds)
 python3 benchmarks/run_benchmarks.py --preset quick
 
-# Standard workload (~84 MB FASTQ + ~50 MB FASTA), saving full JSON + Markdown
+# Standard workload (~75.5 MB FASTQ + ~32.2 MB FASTA + ~11.3 MB BED3 + gzip/BGZF), saving full JSON + Markdown
 python3 benchmarks/run_benchmarks.py \
   --preset standard \
   --out benchmarks/results/local-standard.json \
@@ -44,6 +44,12 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
 - **BED3+ interval pairs**: 24 human-like chromosomes (`chr1`..`chr22`, `chrX`,
   `chrY`) with hotspot clusters (~35–50% overlapping/touching) emitted in both
   shuffled and pre-sorted ASCII `(chrom, start, end)` order.
+- **Gzip & BGZF compressed streams**: deterministic level-6 single-member RFC 1952
+  gzip of the synthetic FASTQ workload and genuine multi-member BGZF (64 KiB
+  uncompressed blocks with `FEXTRA` `BC` subfields + final 28-byte empty BGZF EOF
+  block) of the unsorted BED3 workload. For WebAssembly runs, uncompressed inputs
+  are sliced at complete record/line boundaries to stay safely below the 10 MiB
+  `WASM_MAX_OUTPUT_BYTES` decompression-bomb ceiling.
 
 ## What is measured
 
@@ -51,20 +57,22 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
   - Wall-clock median, IQR, min, max, throughput in SI `MB/s` ($10^6$ B/s), and
     records/s in **warm OS page cache (in-RAM)** after warmup (includes OS
     process spawn and buffered file I/O; short-lived `seq-detect` CLI runs are
-    explicitly noted as startup-dominated).
+    explicitly noted as startup-dominated; `gzip-decompress` throughput is
+    reported on compressed input bytes).
   - Per-process Peak RSS via `ru_maxrss` (Linux KiB and macOS bytes normalized
     automatically). *Note: on Linux, `wait4(ru_maxrss)` has a lower bound equal
     to the spawning Python process's RSS (~15–17 MiB) when the Rust child uses
     less memory than Python; on `--preset standard`/`large` or on macOS, RSS
     above that floor reflects actual child growth.*
   - Release executable size on disk.
-  - Covers `moonwater-bed-merge`, `moonwater-bed-stats`, `moonwater-seq-detect`
-    (1 KB vs multi-MB to empirically check $O(1)$ scaling), `moonwater-seq-filter`,
-    `moonwater-seq-kmer` (uniform template pool + skewed ~1% error spectrum),
-    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`, and
-    in-process recipes (`recipes/bed-merge-and-stats.json`,
-    `recipes/filter-and-stats.json`, `recipes/filter-and-kmer.json`, and
-    `recipes/filter-revcomp-stats.json`).
+  - Covers all 9 shipped microtools—`moonwater-bed-merge`, `moonwater-bed-stats`,
+    `moonwater-gzip-decompress` (single-member gzip FASTQ + multi-member BGZF
+    BED3), `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
+    scaling), `moonwater-seq-filter`, `moonwater-seq-kmer` (uniform template pool
+    + skewed ~1% error spectrum), `moonwater-seq-qual`, `moonwater-seq-revcomp`,
+    and `moonwater-seq-stats`—plus in-process recipes
+    (`recipes/bed-merge-and-stats.json`, `recipes/filter-and-stats.json`,
+    `recipes/filter-and-kmer.json`, and `recipes/filter-revcomp-stats.json`).
 - **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
   - Cold `WebAssembly.compile` time (`compileMs`).
   - Host allocation + buffer copy into WASM linear memory (`copyInMs`).
@@ -72,7 +80,7 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     3 V8 tier-up warmup runs (Liftoff → TurboFan steady state).
   - Output extraction + `mw_dealloc` (`copyOutMs`, plus end-to-end `MB/s`).
   - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
-    and verification of `0` host imports.
+    and verification of `0` host imports across all 9 WASM modules.
 
 ## Publishing measured results into the catalog
 

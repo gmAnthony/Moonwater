@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
-Measures representative synthetic FASTA/FASTQ and BED3+ workloads across:
+Measures representative synthetic FASTA/FASTQ, BED3+, and gzip/BGZF workloads across:
   - Native release binaries (`moonwater-bed-merge`, `moonwater-bed-stats`,
-    `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
-    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
-    and `moonwater run-recipe`)
+    `moonwater-gzip-decompress`, `moonwater-seq-detect`, `moonwater-seq-filter`,
+    `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
+    `moonwater-seq-stats`, and `moonwater run-recipe`)
   - WebAssembly `moonwater-abi-v1` modules via Node.js (`benchmarks/wasm_bench.mjs`),
     separating cold compilation, host-to-WASM copy, pure execution, and output copy
   - Optional reference baselines (`--compare-references`: Python stdlib + `seqkit -j 1` if installed)
@@ -30,10 +30,12 @@ import os
 import platform
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -291,6 +293,106 @@ def generate_bed_pair(
         "bytes": sorted_path.stat().st_size,
     }
     return unsorted_meta, sorted_meta
+
+
+# Keep WASM gzip-decompress inputs safely below WASM_MAX_OUTPUT_BYTES (10 MiB).
+WASM_GZIP_MAX_RAW_BYTES = 9 * 1024 * 1024
+
+
+def _slice_complete_fastq(raw_bytes: bytes, max_bytes: int) -> tuple[bytes, int]:
+    """Return a prefix of complete 4-line FASTQ records <= `max_bytes`, plus record count."""
+    if len(raw_bytes) <= max_bytes:
+        return raw_bytes, raw_bytes.count(b"\n") // 4
+    pos = 0
+    records = 0
+    while True:
+        next_pos = pos
+        for _ in range(4):
+            nl = raw_bytes.find(b"\n", next_pos)
+            if nl == -1:
+                return raw_bytes[:pos], records
+            next_pos = nl + 1
+        if next_pos > max_bytes:
+            return raw_bytes[:pos], records
+        pos = next_pos
+        records += 1
+
+
+def _slice_complete_lines(raw_bytes: bytes, max_bytes: int) -> tuple[bytes, int]:
+    """Return a prefix of complete newline-terminated lines <= `max_bytes`, plus line count."""
+    if len(raw_bytes) <= max_bytes:
+        return raw_bytes, raw_bytes.count(b"\n")
+    cut = raw_bytes.rfind(b"\n", 0, max_bytes)
+    if cut == -1:
+        return b"", 0
+    sliced = raw_bytes[: cut + 1]
+    return sliced, sliced.count(b"\n")
+
+
+def _bgzf_block(chunk: bytes, level: int = 6) -> bytes:
+    """Encode a single RFC 1952 BGZF block (FEXTRA BC subfield, MTIME=0, OS=255)."""
+    comp = zlib.compressobj(level, zlib.DEFLATED, -zlib.MAX_WBITS)
+    cdata = comp.compress(chunk) + comp.flush()
+    bsize = 18 + len(cdata) + 8 - 1  # total BGZF block size minus 1
+    if bsize > 0xFFFF:
+        raise ValueError(f"BGZF block exceeded 65536 bytes (BSIZE={bsize})")
+    header = struct.pack(
+        "<BBBBIBBHBBHH",
+        0x1F,
+        0x8B,
+        8,    # CM = DEFLATE
+        4,    # FLG = FEXTRA
+        0,    # MTIME = 0
+        0,    # XFL = 0
+        255,  # OS = unknown (BGZF convention)
+        6,    # XLEN = 6
+        0x42, # SI1 = 'B'
+        0x43, # SI2 = 'C'
+        2,    # SLEN = 2
+        bsize,
+    )
+    crc = zlib.crc32(chunk) & 0xFFFFFFFF
+    trailer = struct.pack("<II", crc, len(chunk))
+    return header + cdata + trailer
+
+
+def generate_bgzf(
+    path: Path,
+    raw_bytes: bytes,
+    block_size: int = 65_280,
+    *,
+    records: int = 0,
+) -> dict[str, int]:
+    """Write a deterministic multi-member BGZF stream with a final 28-byte empty EOF block."""
+    blocks = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        for off in range(0, len(raw_bytes), block_size):
+            fh.write(_bgzf_block(raw_bytes[off : off + block_size]))
+            blocks += 1
+        # Standard 28-byte empty BGZF EOF marker.
+        fh.write(_bgzf_block(b""))
+    return {
+        "records": records if records > 0 else blocks,
+        "bases": len(raw_bytes),
+        "bytes": path.stat().st_size,
+        "blocks": blocks,
+    }
+
+
+def _compress_file_gzip(src_path: Path, dst_path: Path, compresslevel: int = 6) -> int:
+    """Stream-compress `src_path` to a deterministic RFC 1952 single-member gzip file."""
+    total_raw = 0
+    with src_path.open("rb") as src_fh, dst_path.open("wb", buffering=1024 * 1024) as dst_fh:
+        with gzip.GzipFile(
+            filename="", mode="wb", compresslevel=compresslevel, fileobj=dst_fh, mtime=0
+        ) as gz_fh:
+            while True:
+                chunk = src_fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                gz_fh.write(chunk)
+                total_raw += len(chunk)
+    return total_raw
 
 
 # ---------------------------------------------------------------------------
@@ -786,12 +888,17 @@ def _metrics(
     return out
 
 
-CATALOG_TOOL_PREFIXES = ("moonwater.seq-", "moonwater.bed-")
+CATALOG_TOOL_PREFIXES = ("moonwater.seq-", "moonwater.bed-", "moonwater.gzip-")
 
 
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
     if tid.startswith("moonwater.bed-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} intervals, {rec['inputBases']:,} bp span)"
+    if tid.startswith("moonwater.gzip-"):
+        return (
+            f"{rec['inputBytes'] / 1e6:.2f} MB compressed "
+            f"({rec['inputBases'] / 1e6:.2f} MB uncompressed)"
+        )
     return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} bases)"
 
 
@@ -1063,7 +1170,7 @@ def parse_args() -> argparse.Namespace:
         "--only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-merge,bed-stats,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,recipes.",
+        help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,recipes.",
     )
     p.add_argument("--out", type=Path, default=None, help="Write full JSON report to this path.")
     p.add_argument(
@@ -1110,6 +1217,7 @@ def main() -> int:
         else {
             "bed-merge",
             "bed-stats",
+            "gzip-decompress",
             "seq-detect",
             "seq-filter",
             "seq-kmer",
@@ -1149,12 +1257,30 @@ def main() -> int:
 
         bed_unsorted_path = tmp_dir / "intervals_unsorted.bed"
         bed_sorted_path = tmp_dir / "intervals_sorted.bed"
-        if selected & {"bed-merge", "bed-stats", "recipes"}:
+        if selected & {"bed-merge", "bed-stats", "gzip-decompress", "recipes"}:
             bed_unsorted_meta, bed_sorted_meta = generate_bed_pair(
                 bed_unsorted_path, bed_sorted_path, cfg["bed_intervals"], args.seed + 4
             )
         else:
             bed_unsorted_meta, bed_sorted_meta = {}, {}
+
+        gzip_fastq_path = tmp_dir / "short_reads.fq.gz"
+        bgzf_bed_path = tmp_dir / "intervals_unsorted.bed.gz"
+        if "gzip-decompress" in selected:
+            fastq_raw_len = _compress_file_gzip(fastq_path, gzip_fastq_path, compresslevel=6)
+            gzip_fastq_meta = {
+                "records": fastq_meta["records"],
+                "bases": fastq_raw_len,
+                "bytes": gzip_fastq_path.stat().st_size,
+            }
+            bgzf_bed_meta = generate_bgzf(
+                bgzf_bed_path,
+                bed_unsorted_path.read_bytes(),
+                records=bed_unsorted_meta["records"],
+            )
+        else:
+            gzip_fastq_meta = {}
+            bgzf_bed_meta = {}
 
         detect_small_path = tmp_dir / "detect_small.fa"
         detect_small_meta = generate_fasta(detect_small_path, 1, args.seed + 2)
@@ -1167,6 +1293,8 @@ def main() -> int:
         wasm_kmer_skewed_path = tmp_dir / "wasm_skewed_reads.fq"
         wasm_bed_unsorted_path = tmp_dir / "wasm_intervals_unsorted.bed"
         wasm_bed_sorted_path = tmp_dir / "wasm_intervals_sorted.bed"
+        wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
+        wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
         if not args.skip_wasm:
             wasm_fastq_meta = generate_fastq(wasm_fastq_path, cfg["wasm_fastq_reads"], args.seed + 10)
             wasm_fasta_meta = generate_fasta(wasm_fasta_path, cfg["wasm_fasta_contigs"], args.seed + 11)
@@ -1177,7 +1305,7 @@ def main() -> int:
                 if "seq-kmer" in selected
                 else {}
             )
-            if selected & {"bed-merge", "bed-stats"}:
+            if selected & {"bed-merge", "bed-stats", "gzip-decompress"}:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = generate_bed_pair(
                     wasm_bed_unsorted_path,
                     wasm_bed_sorted_path,
@@ -1186,12 +1314,37 @@ def main() -> int:
                 )
             else:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = {}, {}
+            if "gzip-decompress" in selected:
+                wasm_fastq_raw, wasm_gz_fastq_records = _slice_complete_fastq(
+                    wasm_fastq_path.read_bytes(), WASM_GZIP_MAX_RAW_BYTES
+                )
+                wasm_gzip_fastq_path.write_bytes(
+                    gzip.compress(wasm_fastq_raw, compresslevel=6, mtime=0)
+                )
+                wasm_gzip_fastq_meta = {
+                    "records": wasm_gz_fastq_records,
+                    "bases": len(wasm_fastq_raw),
+                    "bytes": wasm_gzip_fastq_path.stat().st_size,
+                }
+                wasm_bed_raw, wasm_bgzf_bed_records = _slice_complete_lines(
+                    wasm_bed_unsorted_path.read_bytes(), WASM_GZIP_MAX_RAW_BYTES
+                )
+                wasm_bgzf_bed_meta = generate_bgzf(
+                    wasm_bgzf_bed_path,
+                    wasm_bed_raw,
+                    records=wasm_bgzf_bed_records,
+                )
+            else:
+                wasm_gzip_fastq_meta = {}
+                wasm_bgzf_bed_meta = {}
         else:
             wasm_fastq_meta = {}
             wasm_fasta_meta = {}
             wasm_kmer_skewed_meta = {}
             wasm_bed_unsorted_meta = {}
             wasm_bed_sorted_meta = {}
+            wasm_gzip_fastq_meta = {}
+            wasm_bgzf_bed_meta = {}
 
         native_results: list[dict[str, Any]] = []
         wasm_results: list[dict[str, Any]] = []
@@ -1776,6 +1929,62 @@ def main() -> int:
                         wasm_warmup,
                         reps,
                         note="Same 24-chrom clustered BED3 intervals pre-sorted in ASCII (chrom, start, end) order.",
+                    )
+                )
+
+        # --- moonwater.gzip-decompress ---
+        if "gzip-decompress" in selected:
+            bin_gzip = native_dir / "moonwater-gzip-decompress"
+            native_results.append(
+                bench_native(
+                    "gzip-decompress FASTQ (single-member gzip)",
+                    "moonwater.gzip-decompress",
+                    [str(bin_gzip), str(gzip_fastq_path)],
+                    gzip_fastq_meta,
+                    bin_gzip,
+                    warmup,
+                    reps,
+                    note="Single-member RFC 1952 gzip (level 6); throughput reported on compressed input bytes.",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "gzip-decompress BED3 (multi-member BGZF)",
+                    "moonwater.gzip-decompress",
+                    [str(bin_gzip), str(bgzf_bed_path)],
+                    bgzf_bed_meta,
+                    bin_gzip,
+                    warmup,
+                    reps,
+                    note="Multi-member BGZF (64 KiB blocks + 28-byte EOF block); throughput reported on compressed input bytes.",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_gzip = wasm_dir / "moonwater_gzip_decompress_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "gzip-decompress FASTQ (single-member gzip)",
+                        "moonwater.gzip-decompress",
+                        wasm_gzip,
+                        wasm_gzip_fastq_path,
+                        wasm_gzip_fastq_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="Single-member RFC 1952 gzip (level 6); throughput reported on compressed input bytes (output capped under 10 MiB WASM limit).",
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "gzip-decompress BED3 (multi-member BGZF)",
+                        "moonwater.gzip-decompress",
+                        wasm_gzip,
+                        wasm_bgzf_bed_path,
+                        wasm_bgzf_bed_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="Multi-member BGZF (64 KiB blocks + 28-byte EOF block); throughput reported on compressed input bytes (output capped under 10 MiB WASM limit).",
                     )
                 )
 
