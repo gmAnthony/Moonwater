@@ -134,6 +134,24 @@ export type Benchmark = {
   peakMemory?: string;
   artifactSize?: string;
   note?: string;
+  metrics?: BenchmarkMetrics;
+};
+
+/** Machine-readable numbers behind a measured benchmark, used for display. */
+export type BenchmarkMetrics = {
+  target: 'native' | 'wasm';
+  /** Short workload label without the tool name, e.g. "FASTQ (len>=120, N<=2)". */
+  case: string;
+  inputBytes: number;
+  inputRecords: number;
+  medianSeconds: number;
+  iqrSeconds: number;
+  /** Omitted when the tool reads only a fixed-size prefix of its input. */
+  throughputBytesPerSecond?: number;
+  peakMemoryBytes: number;
+  peakMemoryKind: 'rss' | 'wasm-linear-memory';
+  artifactBytes: number;
+  runs: number;
 };
 
 export type ComparisonPolicy = {

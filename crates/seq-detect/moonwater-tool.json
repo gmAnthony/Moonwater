@@ -240,7 +240,19 @@
       "peakMemory": "1.4 MiB (1,507,328 B) median RSS (max 1.4 MiB (1,507,328 B))",
       "artifactSize": "375.0 KiB (384,000 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "small FASTA",
+        "inputBytes": 2637,
+        "inputRecords": 1,
+        "medianSeconds": 0.00373,
+        "iqrSeconds": 0.00552,
+        "peakMemoryBytes": 1507328,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 384000,
+        "runs": 7
+      }
     },
     {
       "id": "bench-seq-detect-native-large-fasta-o-1-scaling",
@@ -256,7 +268,19 @@
       "peakMemory": "1.4 MiB (1,507,328 B) median RSS (max 1.4 MiB (1,507,328 B))",
       "artifactSize": "375.0 KiB (384,000 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "large FASTA",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianSeconds": 0.00314,
+        "iqrSeconds": 0.00053,
+        "peakMemoryBytes": 1507328,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 384000,
+        "runs": 7
+      }
     },
     {
       "id": "bench-seq-detect-native-gzip-magic",
@@ -272,7 +296,19 @@
       "peakMemory": "1.5 MiB (1,523,712 B) median RSS (max 1.5 MiB (1,523,712 B))",
       "artifactSize": "375.0 KiB (384,000 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "gzip magic",
+        "inputBytes": 1307,
+        "inputRecords": 1,
+        "medianSeconds": 0.00233,
+        "iqrSeconds": 0.00019,
+        "peakMemoryBytes": 1523712,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 384000,
+        "runs": 7
+      }
     },
     {
       "id": "bench-seq-detect-wasm-small-fasta",
@@ -288,7 +324,19 @@
       "peakMemory": "1.1 MiB (1,179,648 B) WASM linear memory",
       "artifactSize": "46.2 KiB (47,273 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "small FASTA",
+        "inputBytes": 2637,
+        "inputRecords": 1,
+        "medianSeconds": 0.0,
+        "iqrSeconds": 0.0,
+        "peakMemoryBytes": 1179648,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 47273,
+        "runs": 7
+      }
     },
     {
       "id": "bench-seq-detect-wasm-large-fasta-copy-vs-core",
@@ -304,7 +352,19 @@
       "peakMemory": "7.3 MiB (7,667,712 B) WASM linear memory",
       "artifactSize": "46.2 KiB (47,273 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "large FASTA (copy vs core)",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianSeconds": 0.00017,
+        "iqrSeconds": 1e-05,
+        "peakMemoryBytes": 7667712,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 47273,
+        "runs": 7
+      }
     }
   ],
   "scientificValidation": {
