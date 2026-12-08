@@ -26,7 +26,9 @@ cargo run -p moonwater-cli -- check-recipe recipes/filter-and-stats.json --json
 cargo run -p moonwater-cli -- run-recipe recipes/filter-and-stats.json \
   --input crates/seq-filter/fixtures/contigs.fa
 
-# 5. Copy clean, zero-dependency Rust source (+ seqio + conformance tests) into your repo
+# 5. Copy raw source (+ seqio + conformance tests) or vendor ready-to-compile crates offline
 cargo run -p moonwater-cli -- copy moonwater.seq-stats \
   --to ./vendor/moonwater --with-seqio --with-tests --json
+cargo run -p moonwater-cli -- vendor --list
+cargo run -p moonwater-cli -- vendor moonwater.seq-qual --out ./vendor/moonwater
 ```

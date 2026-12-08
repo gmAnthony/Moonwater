@@ -7,6 +7,7 @@
 
 pub mod json;
 pub mod registry;
+pub mod vendor;
 
 pub use registry::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,

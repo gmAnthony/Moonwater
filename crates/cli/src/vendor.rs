@@ -1,0 +1,640 @@
+//! Self-contained, offline `shadcn/ui`-style vendoring (`moonwater vendor`) for
+//! Project Moonwater microtools.
+//!
+//! All shipped scientific-core sources and crate manifests are embedded at
+//! compile time via `include_str!` so a standalone `moonwater` binary can emit
+//! ready-to-compile, zero-external-dependency source layouts with no network or
+//! repository checkout required.
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use crate::json::JsonValue;
+use crate::registry::{CliError, EXIT_OK};
+
+const VENDOR_USAGE: &str = "\
+Usage:
+  moonwater vendor --list [--json]
+  moonwater vendor <tool-id[@version]> --out <DIR> [--force] [--json]
+
+Emit a zero-external-dependency, immediately compilable vendored copy of a
+Moonwater microtool (MIT OR Apache-2.0) into <DIR> without network access.
+
+Layouts:
+  single-file  Pure-std tools (moonwater.seq-detect) emit <DIR>/seq_detect.rs
+               verbatim plus a short README.md showing `mod seq_detect;` usage.
+  path-crates  seqio-backed tools emit standalone Cargo path crates under
+               <DIR>/moonwater-seqio/ and <DIR>/<crate>/ that build with
+               `cargo check` / `cargo test` outside the Moonwater workspace.
+
+Options:
+  --list         List vendoreable tools and the exact files emitted for each
+  --out <DIR>    Destination directory for vendored files
+  --force        Overwrite existing destination files (default: refuse, exit 2)
+  --json         Emit machine-readable canonical JSON on stdout
+  -h, --help     Show this help message
+";
+
+/// Vendoring layout strategy for a microtool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VendorLayout {
+    /// Zero-crate-dependency tool emitted as a single `.rs` module + `README.md`.
+    SingleFile,
+    /// `moonwater-seqio`-backed tool emitted as standalone Cargo path crates.
+    PathCrates,
+}
+
+impl VendorLayout {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            VendorLayout::SingleFile => "single-file",
+            VendorLayout::PathCrates => "path-crates",
+        }
+    }
+}
+
+/// One embedded file relative to a vendored crate root.
+#[derive(Debug, Clone, Copy)]
+struct EmbeddedSource {
+    rel_path: &'static str,
+    contents: &'static str,
+}
+
+/// Static vendoring metadata for one built-in Moonwater microtool.
+#[derive(Debug, Clone, Copy)]
+pub struct VendorTool {
+    pub id: &'static str,
+    pub version: &'static str,
+    pub crate_name: &'static str,
+    pub lib_name: &'static str,
+    pub layout: VendorLayout,
+    cargo_toml: &'static str,
+    lib_rs: &'static str,
+}
+
+/// One materialized file ready to be written into `<out_dir>/<rel_path>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VendorFile {
+    pub rel_path: String,
+    pub contents: String,
+}
+
+const SEQIO_CARGO_TOML: &str = include_str!("../../seqio/Cargo.toml");
+
+const SEQIO_SOURCES: &[EmbeddedSource] = &[
+    EmbeddedSource {
+        rel_path: "src/lib.rs",
+        contents: include_str!("../../seqio/src/lib.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/error.rs",
+        contents: include_str!("../../seqio/src/error.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/fasta.rs",
+        contents: include_str!("../../seqio/src/fasta.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/fastq.rs",
+        contents: include_str!("../../seqio/src/fastq.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/line.rs",
+        contents: include_str!("../../seqio/src/line.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/record.rs",
+        contents: include_str!("../../seqio/src/record.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/write.rs",
+        contents: include_str!("../../seqio/src/write.rs"),
+    },
+];
+
+/// All registered Moonwater microtools supported by `moonwater vendor`.
+pub const VENDOR_TOOLS: &[VendorTool] = &[
+    VendorTool {
+        id: "moonwater.seq-detect",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-detect",
+        lib_name: "moonwater_seq_detect",
+        layout: VendorLayout::SingleFile,
+        cargo_toml: include_str!("../../seq-detect/Cargo.toml"),
+        lib_rs: include_str!("../../seq-detect/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.seq-filter",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-filter",
+        lib_name: "moonwater_seq_filter",
+        layout: VendorLayout::PathCrates,
+        cargo_toml: include_str!("../../seq-filter/Cargo.toml"),
+        lib_rs: include_str!("../../seq-filter/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.seq-kmer",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-kmer",
+        lib_name: "moonwater_seq_kmer",
+        layout: VendorLayout::PathCrates,
+        cargo_toml: include_str!("../../seq-kmer/Cargo.toml"),
+        lib_rs: include_str!("../../seq-kmer/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.seq-qual",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-qual",
+        lib_name: "moonwater_seq_qual",
+        layout: VendorLayout::PathCrates,
+        cargo_toml: include_str!("../../seq-qual/Cargo.toml"),
+        lib_rs: include_str!("../../seq-qual/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.seq-revcomp",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-revcomp",
+        lib_name: "moonwater_seq_revcomp",
+        layout: VendorLayout::PathCrates,
+        cargo_toml: include_str!("../../seq-revcomp/Cargo.toml"),
+        lib_rs: include_str!("../../seq-revcomp/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.seq-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-stats",
+        lib_name: "moonwater_seq_stats",
+        layout: VendorLayout::PathCrates,
+        cargo_toml: include_str!("../../seq-stats/Cargo.toml"),
+        lib_rs: include_str!("../../seq-stats/src/lib.rs"),
+    },
+];
+
+/// Look up a vendoreable tool by `"id"` or `"id@version"`.
+pub fn find_vendor_tool(spec: &str) -> Result<&'static VendorTool, CliError> {
+    if let Some((id, version)) = spec.split_once('@') {
+        VENDOR_TOOLS
+            .iter()
+            .find(|t| t.id == id && t.version == version)
+            .ok_or_else(|| {
+                CliError::config(format!(
+                    "unknown tool `{id}@{version}`; run `moonwater vendor --list` for vendoreable tools"
+                ))
+            })
+    } else {
+        VENDOR_TOOLS.iter().find(|t| t.id == spec).ok_or_else(|| {
+            CliError::config(format!(
+                "unknown tool `{spec}`; run `moonwater vendor --list` for vendoreable tools"
+            ))
+        })
+    }
+}
+
+/// Convert a workspace crate's `Cargo.toml` into a standalone library manifest
+/// that compiles outside the Moonwater workspace with zero external crates.
+///
+/// - Replaces workspace-inherited `edition`, `license`, and `publish` fields.
+/// - Rewrites internal `moonwater-seqio = { path = "../seqio" }` to point at
+///   `../moonwater-seqio`.
+/// - Strips `[[bin]]` targets because only `src/lib.rs` is vendored.
+pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut skipping_bin = false;
+
+    for line in workspace_toml.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[[bin]]" {
+            skipping_bin = true;
+            // Drop any immediately preceding blank separator left for [[bin]].
+            while out_lines.last().is_some_and(|l| l.is_empty()) {
+                out_lines.pop();
+            }
+            continue;
+        }
+        if skipping_bin {
+            if trimmed.starts_with('[') || trimmed.starts_with('#') {
+                skipping_bin = false;
+                if !out_lines.is_empty() {
+                    out_lines.push(String::new());
+                }
+            } else {
+                continue;
+            }
+        }
+
+        let rewritten = match trimmed {
+            "edition.workspace = true" => "edition = \"2021\"".to_string(),
+            "license.workspace = true" => "license = \"MIT OR Apache-2.0\"".to_string(),
+            "publish.workspace = true" => "publish = false".to_string(),
+            "moonwater-seqio = { path = \"../seqio\" }" => {
+                "moonwater-seqio = { path = \"../moonwater-seqio\" }".to_string()
+            }
+            _ => line.to_string(),
+        };
+        out_lines.push(rewritten);
+    }
+
+    while out_lines.last().is_some_and(|l| l.is_empty()) {
+        out_lines.pop();
+    }
+    let mut result = out_lines.join("\n");
+    result.push('\n');
+    result
+}
+
+fn single_file_readme(tool: &VendorTool) -> String {
+    format!(
+        "# Vendored `{id}` (`{version}`)\n\
+         \n\
+         - **License:** `MIT OR Apache-2.0`\n\
+         - **Dependencies:** none (`std` only; 0 external dependencies)\n\
+         - **Safety:** `#![forbid(unsafe_code)]`\n\
+         \n\
+         ## Usage\n\
+         \n\
+         Copy `seq_detect.rs` into your Rust crate (for example `src/seq_detect.rs`)\n\
+         and declare it as a module:\n\
+         \n\
+         ```rust\n\
+         mod seq_detect;\n\
+         \n\
+         use seq_detect::{{detect_format, Config, Limits}};\n\
+         \n\
+         fn main() -> Result<(), seq_detect::Error> {{\n\
+             let sample: &[u8] = b\">contig1\\nACGT\\n\";\n\
+             let det = detect_format(sample, &Config::default(), &Limits::default())?;\n\
+             println!(\"{{}}\", String::from_utf8_lossy(&det.to_canonical_json()));\n\
+             Ok(())\n\
+         }}\n\
+         ```\n\
+         \n\
+         Or check it standalone with `rustc --edition 2021 --crate-type lib seq_detect.rs`.\n\
+         \n\
+         ## Provenance\n\
+         \n\
+         `seq_detect.rs` is emitted verbatim from Moonwater `{id}@{version}`.\n\
+         If you modify it, update its provenance header—upstream Moonwater\n\
+         conformance evidence applies only to the unmodified `{version}` source.\n",
+        id = tool.id,
+        version = tool.version,
+    )
+}
+
+/// Build the exact list of relative paths and file contents emitted for `tool`.
+pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
+    match tool.layout {
+        VendorLayout::SingleFile => vec![
+            VendorFile {
+                rel_path: "seq_detect.rs".to_string(),
+                contents: tool.lib_rs.to_string(),
+            },
+            VendorFile {
+                rel_path: "README.md".to_string(),
+                contents: single_file_readme(tool),
+            },
+        ],
+        VendorLayout::PathCrates => {
+            let mut files = Vec::with_capacity(SEQIO_SOURCES.len() + 3);
+            files.push(VendorFile {
+                rel_path: "moonwater-seqio/Cargo.toml".to_string(),
+                contents: standalone_cargo_toml(SEQIO_CARGO_TOML),
+            });
+            for src in SEQIO_SOURCES {
+                files.push(VendorFile {
+                    rel_path: format!("moonwater-seqio/{}", src.rel_path),
+                    contents: src.contents.to_string(),
+                });
+            }
+            files.push(VendorFile {
+                rel_path: format!("{}/Cargo.toml", tool.crate_name),
+                contents: standalone_cargo_toml(tool.cargo_toml),
+            });
+            files.push(VendorFile {
+                rel_path: format!("{}/src/lib.rs", tool.crate_name),
+                contents: tool.lib_rs.to_string(),
+            });
+            files
+        }
+    }
+}
+
+/// Return the exact relative file paths emitted for `tool`.
+pub fn vendor_file_paths(tool: &VendorTool) -> Vec<String> {
+    vendor_files(tool).into_iter().map(|f| f.rel_path).collect()
+}
+
+/// Human-readable listing for `moonwater vendor --list`.
+pub fn list_vendor_human() -> String {
+    let mut out = String::new();
+    for tool in VENDOR_TOOLS {
+        out.push_str(&format!(
+            "{}@{} [{}]\n",
+            tool.id,
+            tool.version,
+            tool.layout.as_str()
+        ));
+        for path in vendor_file_paths(tool) {
+            out.push_str(&format!("  {path}\n"));
+        }
+    }
+    out
+}
+
+/// Canonical JSON listing for `moonwater vendor --list --json`.
+pub fn list_vendor_json() -> String {
+    let items = VENDOR_TOOLS
+        .iter()
+        .map(|tool| {
+            let mut map = BTreeMap::new();
+            map.insert(
+                "crateName".to_string(),
+                JsonValue::String(tool.crate_name.to_string()),
+            );
+            map.insert("externalDependencies".to_string(), JsonValue::Int(0));
+            map.insert(
+                "files".to_string(),
+                JsonValue::Array(
+                    vendor_file_paths(tool)
+                        .into_iter()
+                        .map(JsonValue::String)
+                        .collect(),
+                ),
+            );
+            map.insert("id".to_string(), JsonValue::String(tool.id.to_string()));
+            map.insert(
+                "layout".to_string(),
+                JsonValue::String(tool.layout.as_str().to_string()),
+            );
+            map.insert(
+                "license".to_string(),
+                JsonValue::String("MIT OR Apache-2.0".to_string()),
+            );
+            map.insert(
+                "version".to_string(),
+                JsonValue::String(tool.version.to_string()),
+            );
+            JsonValue::Object(map)
+        })
+        .collect();
+    JsonValue::Array(items).to_canonical_string()
+}
+
+/// Materialize a vendored copy of `tool` into `out_dir`.
+///
+/// Refuses to overwrite any existing file with exit code 2 (`file_exists`)
+/// unless `force` is `true`. All destination paths are checked before writing
+/// so refusal leaves no partial writes.
+pub fn vendor_tool(
+    tool: &VendorTool,
+    out_dir: &Path,
+    force: bool,
+) -> Result<Vec<PathBuf>, CliError> {
+    let files = vendor_files(tool);
+    let plan: Vec<(PathBuf, String)> = files
+        .into_iter()
+        .map(|f| (out_dir.join(&f.rel_path), f.contents))
+        .collect();
+
+    if !force {
+        for (path, _) in &plan {
+            if path.exists() {
+                return Err(CliError::input(
+                    "file_exists",
+                    format!(
+                        "destination `{}` already exists; pass --force to overwrite",
+                        path.display()
+                    ),
+                    None,
+                    None,
+                ));
+            }
+        }
+    }
+
+    let mut written = Vec::with_capacity(plan.len());
+    for (path, contents) in plan {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                CliError::io(format!("failed to create `{}`: {e}", parent.display()))
+            })?;
+        }
+        std::fs::write(&path, contents)
+            .map_err(|e| CliError::io(format!("failed to write `{}`: {e}", path.display())))?;
+        written.push(path);
+    }
+    Ok(written)
+}
+
+/// Entrypoint for `moonwater vendor ...`.
+pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut tool_spec: Option<String> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut list_only = false;
+    let mut force = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{VENDOR_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--list" => list_only = true,
+            "--out" => {
+                i += 1;
+                let dir = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--out requires a destination directory"))?;
+                out_dir = Some(PathBuf::from(dir));
+            }
+            "--force" => force = true,
+            "--json" => as_json = true,
+            other if other.starts_with('-') => {
+                return Err(CliError::config(format!(
+                    "unknown option `{other}` for `vendor`"
+                )));
+            }
+            spec => {
+                if tool_spec.is_some() {
+                    return Err(CliError::config("`vendor` takes at most one tool id"));
+                }
+                tool_spec = Some(spec.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    if list_only {
+        if tool_spec.is_some() || out_dir.is_some() || force {
+            return Err(CliError::config(
+                "`--list` cannot be combined with `<tool-id>`, `--out`, or `--force`",
+            ));
+        }
+        if as_json {
+            println!("{}", list_vendor_json());
+        } else {
+            print!("{}", list_vendor_human());
+        }
+        return Ok(ExitCode::from(EXIT_OK));
+    }
+
+    let spec = tool_spec
+        .ok_or_else(|| CliError::config("`vendor` requires `<tool-id[@version]>` or `--list`"))?;
+    let dest = out_dir.ok_or_else(|| CliError::config("`vendor` requires `--out <DIR>`"))?;
+    let tool = find_vendor_tool(&spec)?;
+    let written = vendor_tool(tool, &dest, force)?;
+
+    if as_json {
+        let mut out = BTreeMap::new();
+        out.insert(
+            "crateName".to_string(),
+            JsonValue::String(tool.crate_name.to_string()),
+        );
+        out.insert("externalDependencies".to_string(), JsonValue::Int(0));
+        out.insert(
+            "files".to_string(),
+            JsonValue::Array(
+                written
+                    .iter()
+                    .map(|p| JsonValue::String(p.display().to_string()))
+                    .collect(),
+            ),
+        );
+        out.insert(
+            "layout".to_string(),
+            JsonValue::String(tool.layout.as_str().to_string()),
+        );
+        out.insert(
+            "license".to_string(),
+            JsonValue::String("MIT OR Apache-2.0".to_string()),
+        );
+        out.insert(
+            "provenanceNotice".to_string(),
+            JsonValue::String(
+                "Upstream Moonwater conformance evidence applies only to the unmodified vendored version."
+                    .to_string(),
+            ),
+        );
+        out.insert(
+            "tool".to_string(),
+            JsonValue::String(format!("{}@{}", tool.id, tool.version)),
+        );
+        println!("{}", JsonValue::Object(out).to_canonical_string());
+    } else {
+        println!(
+            "Vendored {}@{} ({}, MIT OR Apache-2.0, 0 external crates):",
+            tool.id,
+            tool.version,
+            tool.layout.as_str()
+        );
+        for path in &written {
+            println!("  {}", path.display());
+        }
+        match tool.layout {
+            VendorLayout::SingleFile => {
+                println!(
+                    "Next: add `mod seq_detect;` (see {})",
+                    dest.join("README.md").display()
+                );
+            }
+            VendorLayout::PathCrates => {
+                let crate_dir = dest.join(tool.crate_name);
+                println!(
+                    "Next: add `{} = {{ path = \"{}\" }}` to your Cargo.toml",
+                    tool.crate_name,
+                    crate_dir.display()
+                );
+                println!(
+                    "Verify: cargo test --manifest-path {}",
+                    crate_dir.join("Cargo.toml").display()
+                );
+            }
+        }
+    }
+
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::parse_json;
+    use crate::registry::TOOLS;
+
+    #[test]
+    fn vendor_registry_covers_every_registered_tool() {
+        assert_eq!(VENDOR_TOOLS.len(), TOOLS.len());
+        for entry in TOOLS {
+            let vtool = find_vendor_tool(entry.id).expect("tool should be vendoreable");
+            assert_eq!(vtool.version, entry.version);
+            assert_eq!(vtool.crate_name, entry.crate_name);
+            let pinned = find_vendor_tool(&format!("{}@{}", entry.id, entry.version)).unwrap();
+            assert_eq!(pinned.id, entry.id);
+        }
+        assert!(find_vendor_tool("moonwater.unknown").is_err());
+        assert!(find_vendor_tool("moonwater.seq-qual@9.9.9").is_err());
+    }
+
+    #[test]
+    fn standalone_manifests_have_no_workspace_inheritance_or_bin_targets() {
+        let seqio_manifest = standalone_cargo_toml(SEQIO_CARGO_TOML);
+        assert!(!seqio_manifest.contains(".workspace"));
+        assert!(!seqio_manifest.contains("[[bin]]"));
+        assert!(seqio_manifest.contains("edition = \"2021\""));
+        assert!(seqio_manifest.contains("license = \"MIT OR Apache-2.0\""));
+
+        for tool in VENDOR_TOOLS {
+            let files = vendor_files(tool);
+            match tool.layout {
+                VendorLayout::SingleFile => {
+                    assert_eq!(files.len(), 2);
+                    assert_eq!(files[0].rel_path, "seq_detect.rs");
+                    assert!(files[0].contents.contains("#![forbid(unsafe_code)]"));
+                    assert!(files[0].contents.contains("Provenance notice:"));
+                    assert_eq!(files[1].rel_path, "README.md");
+                    assert!(files[1].contents.contains("mod seq_detect;"));
+                }
+                VendorLayout::PathCrates => {
+                    let tool_toml = files
+                        .iter()
+                        .find(|f| f.rel_path == format!("{}/Cargo.toml", tool.crate_name))
+                        .expect("tool Cargo.toml");
+                    assert!(!tool_toml.contents.contains(".workspace"));
+                    assert!(!tool_toml.contents.contains("[[bin]]"));
+                    assert!(tool_toml.contents.contains("edition = \"2021\""));
+                    assert!(tool_toml
+                        .contents
+                        .contains("license = \"MIT OR Apache-2.0\""));
+                    assert!(tool_toml
+                        .contents
+                        .contains("moonwater-seqio = { path = \"../moonwater-seqio\" }"));
+
+                    let tool_lib = files
+                        .iter()
+                        .find(|f| f.rel_path == format!("{}/src/lib.rs", tool.crate_name))
+                        .expect("tool src/lib.rs");
+                    assert!(tool_lib.contents.contains("#![forbid(unsafe_code)]"));
+                    assert!(tool_lib.contents.contains("Provenance notice:"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn list_vendor_formats_all_tools_and_paths() {
+        let human = list_vendor_human();
+        assert!(human.contains("moonwater.seq-detect@0.1.0 [single-file]"));
+        assert!(human.contains("seq_detect.rs"));
+        assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-seq-qual/Cargo.toml"));
+        assert!(human.contains("moonwater-seqio/Cargo.toml"));
+
+        let parsed = parse_json(&list_vendor_json()).unwrap();
+        let arr = parsed.as_array().unwrap();
+        assert_eq!(arr.len(), VENDOR_TOOLS.len());
+    }
+}
