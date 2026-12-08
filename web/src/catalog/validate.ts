@@ -174,7 +174,8 @@ export async function validateCatalog(
     const compPath = `${path}.complexity`;
     const comp = record(row.complexity, compPath, errors);
     if (!comp) continue;
-    allow(comp, compPath, ['time', 'space', 'variables', 'note'], errors);
+    allow(comp, compPath, ['summary', 'time', 'space', 'variables', 'note'], errors);
+    if (comp.summary !== undefined) stringField(comp, compPath, 'summary', errors);
     stringField(comp, compPath, 'time', errors);
     stringField(comp, compPath, 'space', errors);
     stringField(comp, compPath, 'note', errors);

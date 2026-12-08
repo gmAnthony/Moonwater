@@ -18,7 +18,7 @@ import {
 import type { Asset, ConfigSchema, Example, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
-import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
+import { CodeBlock, ComplexityBadges, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
@@ -117,6 +117,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
           <Badge variant="outline">{tool.ref.version}</Badge>
           <StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge>
+          <ComplexityBadges complexity={doc?.complexity} to={contractHref(search)} />
           <span>{pinned ? 'Pinned version' : 'Default version'} {tool.ref.version}</span>
           {!pinned ? (
             <span>
@@ -270,9 +271,9 @@ function MetaRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Section({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+function Section({ title, description, children, id }: { title: string; description?: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <section className="space-y-3">
+    <section id={id} className="scroll-mt-20 space-y-3">
       <div className="space-y-1">
         <SectionHeading>{title}</SectionHeading>
         {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
@@ -338,11 +339,12 @@ function ContractPanel({
       <PortTable title="Inputs" ports={tool.inputs} />
       <PortTable title="Outputs" ports={tool.outputs} />
       {complexity ? (
-        <Section title="Complexity" description="Analytical time and memory scaling contract (separate from measured benchmarks).">
+        <Section title="Complexity" id="complexity" description="Analytical time and memory scaling contract (separate from measured benchmarks).">
           <div className="rounded-lg border">
             <Table>
               <caption className="sr-only">Time and space complexity</caption>
               <TableBody>
+                {complexity.summary ? <TableRow><TableHead scope="row" className="w-36">Summary</TableHead><TableCell className="whitespace-normal">{complexity.summary}</TableCell></TableRow> : null}
                 <TableRow><TableHead scope="row" className="w-36">Time</TableHead><TableCell className="font-mono text-[0.8125rem]">{complexity.time}</TableCell></TableRow>
                 <TableRow><TableHead scope="row">Space (RAM)</TableHead><TableCell className="font-mono text-[0.8125rem]">{complexity.space}</TableCell></TableRow>
                 <TableRow>
@@ -766,6 +768,12 @@ function useAssetText(asset: Asset | undefined, maxChars = 8000): string {
 
 function readTab(value: string | null): Tab {
   return TABS.includes(value as Tab) ? value as Tab : 'overview';
+}
+
+function contractHref(search: URLSearchParams): string {
+  const next = new URLSearchParams(search);
+  next.set('tab', 'contract');
+  return `?${next.toString()}`;
 }
 
 function versionHref(tool: ToolVersion, search: URLSearchParams): string {

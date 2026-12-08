@@ -9,7 +9,7 @@
         "version": "0.1.0"
       },
       "name": "Sequence filter",
-      "summary": "Exact O(1)-record-memory streaming filter for plain-text FASTA and FASTQ by inclusive length bounds and case-insensitive N count.",
+      "summary": "Exact streaming filter for plain-text FASTA and FASTQ by inclusive length bounds and case-insensitive N count.",
       "domain": "sequence",
       "kind": "transform",
       "maturity": "experimental",
