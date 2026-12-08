@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-seq-qual-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 cdylib wrapper for moonwater-seq-qual."
+
+[lib]
+name = "moonwater_seq_qual_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-seq-qual = { path = "../seq-qual" }
+moonwater-seqio = { path = "../seqio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

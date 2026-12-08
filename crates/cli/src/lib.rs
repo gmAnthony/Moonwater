@@ -76,6 +76,37 @@ mod tests {
             String::from_utf8(det_out).unwrap().trim(),
             r#"{"bytesInspected":1,"compression":null,"format":"fasta","leadingEmptyLines":0}"#
         );
+
+        let qual = find_tool("moonwater.seq-qual@0.1.0").unwrap();
+        let mut qual_out = Vec::new();
+        run_tool(
+            qual,
+            br#"{"encoding":"phred33"}"#,
+            &b"@r1\nACGT\n+\n!5?I\n"[..],
+            &mut qual_out,
+            &ExecLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(qual_out).unwrap().trim(),
+            r#"{"emptyRecordCount":0,"encoding":"phred33","maxQ":40,"medianQ":20,"minQ":0,"q20Bases":3,"q30Bases":2,"qHistogram":[{"count":1,"q":0},{"count":1,"q":20},{"count":1,"q":30},{"count":1,"q":40}],"recordCount":1,"sumQ":90,"totalBases":4}"#
+        );
+
+        let kmer_recipe =
+            check_recipe(include_str!("../../../recipes/filter-and-kmer.json")).unwrap();
+        assert_eq!(kmer_recipe.ordered_steps.len(), 2);
+        let mut kmer_out = Vec::new();
+        run_recipe(
+            &kmer_recipe,
+            &input[..],
+            &mut kmer_out,
+            &ExecLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(kmer_out).unwrap().trim(),
+            r#"{"alphabet":"dna","canonical":true,"distinctKmers":6,"emittedKmers":4,"k":4,"kmers":[{"count":2,"kmer":"ACGT"},{"count":2,"kmer":"CGTA"},{"count":2,"kmer":"CTAG"},{"count":4,"kmer":"GCTA"}],"minCount":2,"recordCount":2,"skippedBases":0,"totalKmers":12}"#
+        );
     }
 
     #[test]

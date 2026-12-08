@@ -1,0 +1,267 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.seq-kmer",
+      "version": "0.1.0"
+    },
+    "name": "Sequence k-mer counter",
+    "summary": "Exact 2-bit-packed DNA/RNA canonical k-mer counter (1 <= k <= 31) for plain-text FASTA and FASTQ with explicit ambiguous-base handling and deterministic lexicographical JSON output.",
+    "domain": "sequence",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": ["sequence", "fasta", "fastq", "kmer", "dna", "rna", "canonical", "wasm"],
+    "inputs": [
+      {
+        "name": "sequences",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "kmers",
+        "type": { "id": "moonwater.seq-kmer.counts", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.exact-kmer-counts-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.seq-kmer.0.1.0",
+    "configSchemaRef": "schema.moonwater.seq-kmer.v1",
+    "resolvedDefaults": {
+      "alphabet": "dna",
+      "ambiguousBasePolicy": "skip",
+      "canonical": true,
+      "format": "fasta",
+      "k": 21,
+      "minCount": 1
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.seq-kmer.0.1.0",
+    "title": "Sequence k-mer counter 0.1.0",
+    "whenToUse": "Use it to compute exact canonical or strand-specific DNA/RNA k-mer counts (1 <= k <= 31) over plain-text FASTA or FASTQ streams without approximate sketching, or copy crates/seq-kmer/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not use for k > 31, compressed (.gz/.bz2/.xz/.zst) inputs directly (inspect with moonwater.seq-detect and decompress first), or out-of-core counting of billions of distinct k-mers beyond RAM.",
+    "assumptions": [
+      "Input is plain-text FASTA or four-line unwrapped FASTQ conforming to moonwater-seqio.",
+      "Bases are encoded case-insensitively in 2-bit representation (A=00, C=01, G=10, T/U=11); numeric u64 order matches exact lexicographical ASCII order.",
+      "Under ambiguousBasePolicy=skip (default), sequence bytes outside the 4-base DNA/RNA alphabet reset the sliding k-mer window and increment skippedBases; under reject, any such byte fails with exit code 2.",
+      "When canonical=true, each k-mer is collapsed with its reverse-complement taking the lexicographically smaller form (min(fwd, rc))."
+    ],
+    "limitations": [
+      "Distinct k-mers are held in an in-memory HashMap<u64, u64> bounded by max_distinct_kmers (10M native, 500k browser WASM).",
+      "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/seq-kmer-v1.md",
+        "note": "Approved scientific contract for moonwater.seq-kmer 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/seq-kmer/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone seq-kmer and the composed filter-and-kmer recipe."
+      }
+    ],
+    "complexity": {
+      "summary": "Linear streaming rolling 2-bit scan plus final sort over distinct k-mers; memory proportional to distinct k-mers",
+      "time": "O(B + U log U)",
+      "space": "O(L_max + U)",
+      "variables": [
+        "B = total input bytes",
+        "L_max = largest single record in bytes",
+        "U = distinct valid k-mers observed (<= min(totalKmers, 4^k), bounded by max_distinct_kmers)"
+      ],
+      "note": "Rolling 2-bit updates run in O(1) time per base over one reused record buffer (bounded by max_record_bytes); distinct k-mer counts are stored in a hash map and sorted lexicographically once at EOF."
+    },
+    "markdown": "Exact 2-bit-packed DNA/RNA k-mer counter microtool (`moonwater-seq-kmer`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: consumes `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly downstream of `moonwater.seq-filter` and `moonwater.seq-revcomp`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.seq-kmer.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": ["fasta", "fastq"],
+        "default": "fasta"
+      },
+      {
+        "name": "alphabet",
+        "kind": "enum",
+        "values": ["dna", "rna"],
+        "default": "dna"
+      },
+      {
+        "name": "k",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 31,
+        "default": 21
+      },
+      {
+        "name": "canonical",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "ambiguousBasePolicy",
+        "kind": "enum",
+        "values": ["skip", "reject"],
+        "default": "skip"
+      },
+      {
+        "name": "minCount",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 1
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fasta-or-fastq",
+      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.exact-kmer-counts-v1",
+      "summary": "Exact canonical JSON k-mer count table from moonwater.seq-kmer v0.1.0 (lexicographically sorted uppercase k-mers, exact integer counts, totalKmers, distinctKmers, emittedKmers, skippedBases)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.seq-kmer.counts",
+      "version": "1",
+      "name": "moonwater.seq-kmer.counts",
+      "summary": "Exact canonical JSON k-mer count table emitted by moonwater.seq-kmer v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.seq-kmer-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-seq-kmer -- --format fasta --k 3 < input.fa` or `moonwater run moonwater.seq-kmer --config '{\"format\":\"fasta\",\"alphabet\":\"dna\",\"k\":3,\"canonical\":true,\"ambiguousBasePolicy\":\"skip\",\"minCount\":1}' --input input.fa`, or verify via `python3 validation/seq-kmer/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.seq-kmer-v1",
+    "version": "1",
+    "name": "seq-kmer v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/seq-kmer/verify_reference.py, naive string oracle, and canonical revcomp invariance tests. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/seq-kmer/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-seq-kmer-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_seq_kmer_wasm.wasm",
+    "assetName": "moonwater_seq_kmer_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.seq-kmer-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-seq-kmer-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-seq-kmer-dna-canonical",
+      "label": "Canonical DNA 3-mers skipping N (FASTA)",
+      "inputPath": "fixtures/sample-dna.fa",
+      "assetName": "sample-dna.fa",
+      "config": {
+        "alphabet": "dna",
+        "ambiguousBasePolicy": "skip",
+        "canonical": true,
+        "format": "fasta",
+        "k": 3,
+        "minCount": 1
+      },
+      "expectedPath": "fixtures/expected-sample-dna.json",
+      "expectedAssetName": "expected-sample-dna.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-kmer-dna-canonical",
+        "detailsAssetName": "evidence-dna.json",
+        "referenceName": "moonwater-seq-kmer-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-kmer/verify_reference.py on mixed-case DNA FASTA with N window reset. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-kmer-rna-stranded",
+      "label": "Strand-specific RNA 3-mers (FASTQ)",
+      "inputPath": "fixtures/sample-rna.fq",
+      "assetName": "sample-rna.fq",
+      "config": {
+        "alphabet": "rna",
+        "ambiguousBasePolicy": "skip",
+        "canonical": false,
+        "format": "fastq",
+        "k": 3,
+        "minCount": 1
+      },
+      "expectedPath": "fixtures/expected-sample-rna.json",
+      "expectedAssetName": "expected-sample-rna.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-kmer-rna-stranded",
+        "detailsAssetName": "evidence-rna.json",
+        "referenceName": "moonwater-seq-kmer-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-kmer/verify_reference.py on strand-specific RNA FASTQ. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-kmer-invalid-n-reject",
+      "label": "Ambiguous base N under reject policy (rejected)",
+      "inputPath": "fixtures/invalid-n-reject.fa",
+      "assetName": "invalid-n-reject.fa",
+      "config": {
+        "alphabet": "dna",
+        "ambiguousBasePolicy": "reject",
+        "canonical": true,
+        "format": "fasta",
+        "k": 3,
+        "minCount": 1
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-seq-kmer-unmeasured",
+      "workload": "Representative exact DNA/RNA k-mer counting throughput and memory benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

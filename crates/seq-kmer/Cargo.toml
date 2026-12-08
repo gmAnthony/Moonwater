@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-seq-kmer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact 2-bit packed DNA/RNA canonical k-mer counter (1 <= k <= 31) for plain-text FASTA and FASTQ."
+
+[lib]
+name = "moonwater_seq_kmer"
+
+[[bin]]
+name = "moonwater-seq-kmer"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-seqio = { path = "../seqio" }

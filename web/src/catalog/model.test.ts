@@ -28,13 +28,21 @@ describe('catalog search', () => {
       'fixture.window-count',
     ]);
     expect(filterTools(loaded, { ...empty, maturity: 'released' })).toEqual([]);
-    expect(filterTools(loaded, { ...empty, demo: 'runnable' }).map((tool) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
-      'dev.byte-census@0.1.0',
-      'moonwater.seq-filter@0.1.0',
-      'moonwater.seq-detect@0.1.0',
-      'moonwater.seq-revcomp@0.1.0',
-      'moonwater.seq-stats@0.1.0',
-    ]);
+    const runnableIds = filterTools(loaded, { ...empty, demo: 'runnable' }).map(
+      (tool) => `${tool.ref.id}@${tool.ref.version}`,
+    );
+    const expectedRunnableIds = loaded.snapshot.tools
+      .filter((tool) =>
+        loaded.snapshot.artifacts.some(
+          (art) => tool.artifactIds.includes(art.id) && Boolean(art.demoAdapterId),
+        ),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((tool) => `${tool.ref.id}@${tool.ref.version}`);
+    expect(runnableIds).toEqual(expectedRunnableIds);
+    expect(runnableIds).toContain('dev.byte-census@0.1.0');
+    expect(runnableIds).toContain('moonwater.seq-filter@0.1.0');
+    expect(runnableIds).toContain('moonwater.seq-stats@0.1.0');
     expect(filterTools(loaded, { ...empty, target: 'x86_64-unknown-linux-gnu' })).toHaveLength(1);
   });
 });

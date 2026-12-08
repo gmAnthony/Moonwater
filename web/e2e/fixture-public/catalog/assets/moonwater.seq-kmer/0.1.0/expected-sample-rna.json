@@ -1,0 +1,1 @@
+{"alphabet":"rna","canonical":false,"distinctKmers":4,"emittedKmers":4,"k":3,"kmers":[{"count":2,"kmer":"AUG"},{"count":1,"kmer":"CAU"},{"count":1,"kmer":"GCA"},{"count":1,"kmer":"UGC"}],"minCount":1,"recordCount":1,"skippedBases":0,"totalKmers":5}

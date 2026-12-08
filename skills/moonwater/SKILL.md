@@ -28,6 +28,8 @@ Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
 ```bash
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
+moonwater describe moonwater.seq-kmer --json
+moonwater describe moonwater.seq-qual --json
 moonwater describe moonwater.seq-revcomp --json
 moonwater describe moonwater.seq-stats --json
 ```
@@ -47,6 +49,10 @@ moonwater run moonwater.seq-stats \
   --config '{"format":"fasta"}' \
   --input sample.fa
 
+moonwater run moonwater.seq-qual \
+  --config '{"encoding":"phred33"}' \
+  --input reads.fq
+
 moonwater run moonwater.seq-filter \
   --config '{"format":"fastq","minLength":50,"maxLength":1000000000,"maxNBases":2,"lineWidth":0}' \
   --input reads.fq \
@@ -56,11 +62,15 @@ moonwater run moonwater.seq-revcomp \
   --config '{"format":"fasta","alphabet":"dna","unknownBytePolicy":"reject","lineWidth":0}' \
   --input contigs.fa \
   --output revcomp.fa
+
+moonwater run moonwater.seq-kmer \
+  --config '{"format":"fasta","alphabet":"dna","k":21,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}' \
+  --input contigs.fa
 ```
 
 Execution limits (`--max-record-bytes`, `--max-records`,
-`--max-leading-empty-lines`) bound memory and work without altering scientific
-results.
+`--max-distinct-kmers`, `--max-leading-empty-lines`) bound memory and work
+without altering scientific results.
 
 ## 3. Validate and run multi-step recipes in-process
 
@@ -73,6 +83,9 @@ moonwater run-recipe recipes/filter-and-stats.json --input contigs.fa
 
 moonwater check-recipe recipes/filter-revcomp-stats.json --json
 moonwater run-recipe recipes/filter-revcomp-stats.json --input contigs.fa
+
+moonwater check-recipe recipes/filter-and-kmer.json --json
+moonwater run-recipe recipes/filter-and-kmer.json --input contigs.fa
 ```
 
 Note: structural/contract compatibility (`"composition":"compatible"`) does
@@ -90,8 +103,8 @@ moonwater copy moonwater.seq-detect \
   --with-tests \
   --json
 
-# seq-stats, seq-filter, and seq-revcomp depend only on internal moonwater-seqio
-moonwater copy moonwater.seq-revcomp \
+# seqio-backed tools (seq-filter, seq-kmer, seq-qual, seq-revcomp, seq-stats)
+moonwater copy moonwater.seq-kmer \
   --to ./src/moonwater \
   --with-seqio \
   --with-tests \
@@ -110,9 +123,9 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_alphabet_byte`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
+| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
 | `3` | Invalid config, unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config or recipe |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `too_many_records`, `too_many_leading_empty_lines`) | Raise `--max-record-bytes` / `--max-records` / `--max-leading-empty-lines` explicitly or report the bound |
+| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`) | Raise `--max-record-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules

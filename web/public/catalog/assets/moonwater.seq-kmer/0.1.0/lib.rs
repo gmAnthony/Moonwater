@@ -1,0 +1,772 @@
+//! Moonwater Microtool: `moonwater.seq-kmer`
+//! Version: `0.1.0`
+//! Contract: `specs/tools/seq-kmer-v1.md` (Numerical profile: Exact)
+//! License: `MIT OR Apache-2.0`
+//! Dependencies: `moonwater-seqio` (internal, 0 external dependencies)
+//!
+//! Provenance notice: This module is designed to be inspected and copied
+//! directly into your own codebase. If you modify this file, update its
+//! provenance identifier—upstream Moonwater conformance evidence applies only
+//! to the unmodified `0.1.0` implementation.
+//!
+//! # Example
+//!
+//! ```
+//! use moonwater_seq_kmer::{
+//!     count_kmers, Alphabet, AmbiguousBasePolicy, Config, Format, Limits,
+//! };
+//!
+//! let fasta: &[u8] = b">c1\nACGTnTTT\n>c2\naaa\n";
+//! let config = Config {
+//!     format: Format::Fasta,
+//!     alphabet: Alphabet::Dna,
+//!     k: 3,
+//!     canonical: true,
+//!     ambiguous_base_policy: AmbiguousBasePolicy::Skip,
+//!     min_count: 1,
+//! };
+//! let result = count_kmers(fasta, &config, &Limits::default())?;
+//! assert_eq!(result.total_kmers, 4);
+//! assert_eq!(result.distinct_kmers, 2);
+//! assert_eq!(result.skipped_bases, 1);
+//! assert_eq!(result.kmers[0].kmer, "AAA");
+//! assert_eq!(result.kmers[0].count, 2);
+//! assert_eq!(result.kmers[1].kmer, "ACG");
+//! assert_eq!(result.kmers[1].count, 2);
+//! # Ok::<(), moonwater_seq_kmer::Error>(())
+//! ```
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+use std::fmt::{self, Write as _};
+use std::io::BufRead;
+
+use moonwater_seqio::{
+    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord, FastqReader,
+    FastqRecord, ReaderLimits,
+};
+
+/// Input sequence format. Explicit scientific choice—never guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Fasta,
+    Fastq,
+}
+
+impl Format {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Format::Fasta => "fasta",
+            Format::Fastq => "fastq",
+        }
+    }
+}
+
+/// 4-base nucleic-acid alphabet. Explicit scientific choice—never guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alphabet {
+    /// DNA (`A/C/G/T`, case-insensitive).
+    Dna,
+    /// RNA (`A/C/G/U`, case-insensitive).
+    Rna,
+}
+
+impl Alphabet {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Alphabet::Dna => "dna",
+            Alphabet::Rna => "rna",
+        }
+    }
+
+    const fn decode_bases(self) -> [u8; 4] {
+        match self {
+            Alphabet::Dna => *b"ACGT",
+            Alphabet::Rna => *b"ACGU",
+        }
+    }
+}
+
+/// Policy for sequence bytes outside the 4-base alphabet (`N`, IUPAC ambiguity codes, gaps, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmbiguousBasePolicy {
+    /// Break k-mer windows across ambiguous bases (standard Jellyfish/KMC behavior).
+    Skip,
+    /// Fail immediately with `Error::InvalidBase` (exit code 2).
+    Reject,
+}
+
+impl AmbiguousBasePolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            AmbiguousBasePolicy::Skip => "skip",
+            AmbiguousBasePolicy::Reject => "reject",
+        }
+    }
+}
+
+/// Scientific configuration for `moonwater.seq-kmer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Config {
+    pub format: Format,
+    pub alphabet: Alphabet,
+    /// Exact k-mer length (`1..=31`).
+    pub k: usize,
+    /// Collapse each k-mer with its reverse-complement, retaining the lexicographically smaller form.
+    pub canonical: bool,
+    pub ambiguous_base_policy: AmbiguousBasePolicy,
+    /// Inclusive minimum occurrence count required for emission in `kmers`.
+    pub min_count: u64,
+}
+
+impl Config {
+    pub const MAX_K: usize = 31;
+    pub const MAX_MIN_COUNT: u64 = 1_000_000_000;
+
+    /// Validate scientific configuration invariants.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.k == 0 || self.k > Self::MAX_K {
+            return Err(Error::InvalidConfig(format!(
+                "k must be an integer from 1 through {}",
+                Self::MAX_K
+            )));
+        }
+        if self.min_count == 0 || self.min_count > Self::MAX_MIN_COUNT {
+            return Err(Error::InvalidConfig(format!(
+                "minCount must be an integer from 1 through {}",
+                Self::MAX_MIN_COUNT
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            format: Format::Fasta,
+            alphabet: Alphabet::Dna,
+            k: 21,
+            canonical: true,
+            ambiguous_base_policy: AmbiguousBasePolicy::Skip,
+            min_count: 1,
+        }
+    }
+}
+
+/// Execution limits (Article 4 & 6). Bound memory without changing scientific results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Maximum bytes held for a single record by `moonwater-seqio`.
+    pub max_record_bytes: usize,
+    /// Maximum distinct k-mer keys held in the in-memory count map.
+    pub max_distinct_kmers: usize,
+}
+
+impl Limits {
+    /// Default cap on distinct k-mers for native execution.
+    pub const DEFAULT_MAX_DISTINCT_KMERS: usize = 10_000_000;
+
+    pub const fn new(max_record_bytes: usize, max_distinct_kmers: usize) -> Self {
+        Self {
+            max_record_bytes,
+            max_distinct_kmers,
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self::new(
+            ReaderLimits::DEFAULT_MAX_RECORD_BYTES,
+            Self::DEFAULT_MAX_DISTINCT_KMERS,
+        )
+    }
+}
+
+/// One emitted k-mer entry (uppercase ASCII string + exact occurrence count).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KmerEntry {
+    pub kmer: String,
+    pub count: u64,
+}
+
+/// Exact k-mer counting result emitted by `moonwater.seq-kmer`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KmerCounts {
+    pub alphabet: Alphabet,
+    pub k: usize,
+    pub canonical: bool,
+    pub min_count: u64,
+    pub record_count: u64,
+    pub total_kmers: u64,
+    pub distinct_kmers: u64,
+    pub emitted_kmers: u64,
+    pub skipped_bases: u64,
+    pub kmers: Vec<KmerEntry>,
+}
+
+impl KmerCounts {
+    /// Serialize as canonical UTF-8 JSON (lexicographically sorted keys, `kmers`
+    /// array sorted ascending by uppercase `kmer`, no trailing newline).
+    pub fn to_canonical_json(&self) -> Vec<u8> {
+        let mut out = String::with_capacity(256 + self.kmers.len() * (self.k + 24));
+        let _ = write!(
+            out,
+            "{{\"alphabet\":\"{}\",\"canonical\":{},\"distinctKmers\":{},\"emittedKmers\":{},\"k\":{},\"kmers\":[",
+            self.alphabet.as_str(),
+            if self.canonical { "true" } else { "false" },
+            self.distinct_kmers,
+            self.emitted_kmers,
+            self.k,
+        );
+        for (i, entry) in self.kmers.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"count\":{},\"kmer\":\"{}\"}}",
+                entry.count, entry.kmer
+            );
+        }
+        let _ = write!(
+            out,
+            "],\"minCount\":{},\"recordCount\":{},\"skippedBases\":{},\"totalKmers\":{}}}",
+            self.min_count, self.record_count, self.skipped_bases, self.total_kmers
+        );
+        out.into_bytes()
+    }
+}
+
+/// Structured error returned by `moonwater.seq-kmer`.
+#[derive(Debug)]
+pub enum Error {
+    /// Malformed FASTA/FASTQ input, compressed input, or underlying I/O error.
+    SeqIo(SeqIoError),
+    /// Sequence byte outside the 4-base DNA/RNA alphabet under `AmbiguousBasePolicy::Reject`.
+    InvalidBase {
+        alphabet: Alphabet,
+        byte: u8,
+        record: u64,
+        position: usize,
+    },
+    /// Distinct k-mer count exceeded `Limits::max_distinct_kmers`.
+    TooManyDistinctKmers { limit: usize },
+    /// Cumulative k-mer count overflowed `u64`.
+    CountOverflow,
+    /// Invalid scientific configuration JSON.
+    InvalidConfig(String),
+}
+
+impl Error {
+    /// Returns `true` when the failure was caused by an execution resource or arithmetic limit.
+    pub fn is_limit(&self) -> bool {
+        match self {
+            Error::TooManyDistinctKmers { .. } | Error::CountOverflow => true,
+            Error::SeqIo(err) => matches!(err.kind(), SeqIoErrorKind::RecordTooLarge { .. }),
+            Error::InvalidBase { .. } | Error::InvalidConfig(_) => false,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::SeqIo(err) => write!(f, "{err}"),
+            Error::InvalidBase {
+                alphabet,
+                byte,
+                record,
+                position,
+            } => write!(
+                f,
+                "base '{}' (0x{byte:02X}) at record {record} position {position} is outside the 4-base {} alphabet",
+                *byte as char,
+                alphabet.as_str()
+            ),
+            Error::TooManyDistinctKmers { limit } => {
+                write!(f, "distinct k-mer count exceeds execution limit ({limit})")
+            }
+            Error::CountOverflow => write!(f, "k-mer count overflowed u64"),
+            Error::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::SeqIo(err) => Some(err),
+            Error::InvalidBase { .. }
+            | Error::TooManyDistinctKmers { .. }
+            | Error::CountOverflow
+            | Error::InvalidConfig(_) => None,
+        }
+    }
+}
+
+impl From<SeqIoError> for Error {
+    fn from(err: SeqIoError) -> Self {
+        Error::SeqIo(err)
+    }
+}
+
+const fn build_base_table(t_or_u: u8) -> [u8; 256] {
+    let mut table = [0xFFu8; 256];
+    table[b'A' as usize] = 0;
+    table[b'a' as usize] = 0;
+    table[b'C' as usize] = 1;
+    table[b'c' as usize] = 1;
+    table[b'G' as usize] = 2;
+    table[b'g' as usize] = 2;
+    table[t_or_u as usize] = 3;
+    table[(t_or_u + 32) as usize] = 3;
+    table
+}
+
+const DNA_BASE_TABLE: [u8; 256] = build_base_table(b'T');
+const RNA_BASE_TABLE: [u8; 256] = build_base_table(b'U');
+
+/// Decode a 2-bit packed `u64` k-mer into uppercase ASCII (`A/C/G/T` or `A/C/G/U`).
+pub fn decode_kmer(packed: u64, k: usize, alphabet: Alphabet) -> String {
+    let bases = alphabet.decode_bases();
+    let mut bytes = Vec::with_capacity(k);
+    for i in (0..k).rev() {
+        let code = ((packed >> (2 * i)) & 0b11) as usize;
+        bytes.push(bases[code]);
+    }
+    // SAFETY-free UTF-8 conversion: all bytes are ASCII `A`, `C`, `G`, `T`, or `U`.
+    String::from_utf8(bytes).expect("ASCII k-mer bytes are valid UTF-8")
+}
+
+struct KmerAccumulator {
+    table: &'static [u8; 256],
+    alphabet: Alphabet,
+    k: usize,
+    mask: u64,
+    rc_shift: usize,
+    canonical: bool,
+    policy: AmbiguousBasePolicy,
+    max_distinct_kmers: usize,
+    counts: HashMap<u64, u64>,
+    record_count: u64,
+    total_kmers: u64,
+    skipped_bases: u64,
+}
+
+impl KmerAccumulator {
+    fn new(config: &Config, limits: &Limits) -> Self {
+        let table = match config.alphabet {
+            Alphabet::Dna => &DNA_BASE_TABLE,
+            Alphabet::Rna => &RNA_BASE_TABLE,
+        };
+        let mask = (1u64 << (2 * config.k)) - 1;
+        let rc_shift = 2 * (config.k - 1);
+        Self {
+            table,
+            alphabet: config.alphabet,
+            k: config.k,
+            mask,
+            rc_shift,
+            canonical: config.canonical,
+            policy: config.ambiguous_base_policy,
+            max_distinct_kmers: limits.max_distinct_kmers,
+            counts: HashMap::new(),
+            record_count: 0,
+            total_kmers: 0,
+            skipped_bases: 0,
+        }
+    }
+
+    fn push_record(&mut self, seq: &[u8]) -> Result<(), Error> {
+        let record_idx = self.record_count;
+        let mut fwd: u64 = 0;
+        let mut rc: u64 = 0;
+        let mut valid_run: usize = 0;
+
+        for (position, &byte) in seq.iter().enumerate() {
+            let code = self.table[byte as usize];
+            if code == 0xFF {
+                match self.policy {
+                    AmbiguousBasePolicy::Skip => {
+                        fwd = 0;
+                        rc = 0;
+                        valid_run = 0;
+                        self.skipped_bases += 1;
+                        continue;
+                    }
+                    AmbiguousBasePolicy::Reject => {
+                        return Err(Error::InvalidBase {
+                            alphabet: self.alphabet,
+                            byte,
+                            record: record_idx,
+                            position,
+                        });
+                    }
+                }
+            }
+
+            let c = u64::from(code);
+            fwd = ((fwd << 2) | c) & self.mask;
+            rc = (rc >> 2) | ((c ^ 3) << self.rc_shift);
+            valid_run += 1;
+
+            if valid_run >= self.k {
+                let key = if self.canonical { fwd.min(rc) } else { fwd };
+                self.total_kmers = self
+                    .total_kmers
+                    .checked_add(1)
+                    .ok_or(Error::CountOverflow)?;
+                if let Some(slot) = self.counts.get_mut(&key) {
+                    *slot = slot.checked_add(1).ok_or(Error::CountOverflow)?;
+                } else {
+                    if self.counts.len() >= self.max_distinct_kmers {
+                        return Err(Error::TooManyDistinctKmers {
+                            limit: self.max_distinct_kmers,
+                        });
+                    }
+                    self.counts.insert(key, 1);
+                }
+            }
+        }
+
+        self.record_count += 1;
+        Ok(())
+    }
+
+    fn finish(self, min_count: u64) -> KmerCounts {
+        let distinct_kmers = self.counts.len() as u64;
+        let mut pairs: Vec<(u64, u64)> = self
+            .counts
+            .into_iter()
+            .filter(|&(_, count)| count >= min_count)
+            .collect();
+        // Because A=00 < C=01 < G=10 < T/U=11, numeric u64 order equals exact lexicographical ASCII order.
+        pairs.sort_unstable_by_key(|&(packed, _)| packed);
+        let kmers: Vec<KmerEntry> = pairs
+            .into_iter()
+            .map(|(packed, count)| KmerEntry {
+                kmer: decode_kmer(packed, self.k, self.alphabet),
+                count,
+            })
+            .collect();
+        let emitted_kmers = kmers.len() as u64;
+        KmerCounts {
+            alphabet: self.alphabet,
+            k: self.k,
+            canonical: self.canonical,
+            min_count,
+            record_count: self.record_count,
+            total_kmers: self.total_kmers,
+            distinct_kmers,
+            emitted_kmers,
+            skipped_bases: self.skipped_bases,
+            kmers,
+        }
+    }
+}
+
+/// Count exact 2-bit-packed DNA or RNA k-mers (`1 <= k <= 31`) over plain-text
+/// FASTA or FASTQ in `O(B + U log U)` time and `O(L_max + U)` space.
+pub fn count_kmers<R: BufRead>(
+    reader: R,
+    config: &Config,
+    limits: &Limits,
+) -> Result<KmerCounts, Error> {
+    config.validate()?;
+    let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+    let mut acc = KmerAccumulator::new(config, limits);
+
+    match config.format {
+        Format::Fasta => {
+            let mut r = FastaReader::with_limits(reader, reader_limits);
+            let mut rec = FastaRecord::default();
+            while r.read_record(&mut rec)? {
+                acc.push_record(&rec.seq)?;
+            }
+        }
+        Format::Fastq => {
+            let mut r = FastqReader::with_limits(reader, reader_limits);
+            let mut rec = FastqRecord::default();
+            while r.read_record(&mut rec)? {
+                acc.push_record(&rec.seq)?;
+            }
+        }
+    }
+
+    Ok(acc.finish(config.min_count))
+}
+
+/// Parse scientific configuration JSON for `moonwater.seq-kmer`.
+///
+/// Requires `format`, `alphabet`, `k`, `canonical`, `ambiguousBasePolicy`, and
+/// `minCount`. Rejects unknown keys, duplicate keys, nested values, and trailing bytes.
+pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Error::InvalidConfig("config is not valid UTF-8".to_string()))?;
+    let mut p = JsonParser { s: text, i: 0 };
+    p.skip_ws();
+    p.expect('{')?;
+    p.skip_ws();
+    if p.peek() == Some('}') {
+        return Err(Error::InvalidConfig(
+            "config is missing format, alphabet, k, canonical, ambiguousBasePolicy, and minCount"
+                .to_string(),
+        ));
+    }
+
+    let mut format: Option<Format> = None;
+    let mut alphabet: Option<Alphabet> = None;
+    let mut k: Option<usize> = None;
+    let mut canonical: Option<bool> = None;
+    let mut policy: Option<AmbiguousBasePolicy> = None;
+    let mut min_count: Option<u64> = None;
+
+    loop {
+        p.skip_ws();
+        let key = p.parse_string()?;
+        p.skip_ws();
+        p.expect(':')?;
+        p.skip_ws();
+        match key.as_str() {
+            "format" => {
+                if format.is_some() {
+                    return Err(Error::InvalidConfig("duplicate field `format`".to_string()));
+                }
+                let val = p.parse_string()?;
+                format = Some(match val.as_str() {
+                    "fasta" => Format::Fasta,
+                    "fastq" => Format::Fastq,
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unsupported format `{other}`; expected `fasta` or `fastq`"
+                        )));
+                    }
+                });
+            }
+            "alphabet" => {
+                if alphabet.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `alphabet`".to_string(),
+                    ));
+                }
+                let val = p.parse_string()?;
+                alphabet = Some(match val.as_str() {
+                    "dna" => Alphabet::Dna,
+                    "rna" => Alphabet::Rna,
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unsupported alphabet `{other}`; expected `dna` or `rna`"
+                        )));
+                    }
+                });
+            }
+            "k" => {
+                if k.is_some() {
+                    return Err(Error::InvalidConfig("duplicate field `k`".to_string()));
+                }
+                let raw = p.parse_u64()?;
+                let val = usize::try_from(raw)
+                    .map_err(|_| Error::InvalidConfig("k exceeds platform usize".into()))?;
+                k = Some(val);
+            }
+            "canonical" => {
+                if canonical.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `canonical`".to_string(),
+                    ));
+                }
+                canonical = Some(p.parse_bool()?);
+            }
+            "ambiguousBasePolicy" => {
+                if policy.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `ambiguousBasePolicy`".to_string(),
+                    ));
+                }
+                let val = p.parse_string()?;
+                policy = Some(match val.as_str() {
+                    "skip" => AmbiguousBasePolicy::Skip,
+                    "reject" => AmbiguousBasePolicy::Reject,
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unsupported ambiguousBasePolicy `{other}`; expected `skip` or `reject`"
+                        )));
+                    }
+                });
+            }
+            "minCount" => {
+                if min_count.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `minCount`".to_string(),
+                    ));
+                }
+                min_count = Some(p.parse_u64()?);
+            }
+            other => {
+                return Err(Error::InvalidConfig(format!(
+                    "unknown config field `{other}`"
+                )));
+            }
+        }
+        p.skip_ws();
+        match p.peek() {
+            Some(',') => p.i += 1,
+            Some('}') => {
+                p.i += 1;
+                break;
+            }
+            _ => {
+                return Err(Error::InvalidConfig(
+                    "expected `,` or `}` in config object".to_string(),
+                ));
+            }
+        }
+    }
+
+    p.skip_ws();
+    if p.i != p.s.len() {
+        return Err(Error::InvalidConfig(
+            "unexpected trailing content after JSON object".to_string(),
+        ));
+    }
+
+    let config = Config {
+        format: format.ok_or_else(|| Error::InvalidConfig("missing required `format`".into()))?,
+        alphabet: alphabet
+            .ok_or_else(|| Error::InvalidConfig("missing required `alphabet`".into()))?,
+        k: k.ok_or_else(|| Error::InvalidConfig("missing required `k`".into()))?,
+        canonical: canonical
+            .ok_or_else(|| Error::InvalidConfig("missing required `canonical`".into()))?,
+        ambiguous_base_policy: policy
+            .ok_or_else(|| Error::InvalidConfig("missing required `ambiguousBasePolicy`".into()))?,
+        min_count: min_count
+            .ok_or_else(|| Error::InvalidConfig("missing required `minCount`".into()))?,
+    };
+    config.validate()?;
+    Ok(config)
+}
+
+struct JsonParser<'a> {
+    s: &'a str,
+    i: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn peek(&self) -> Option<char> {
+        self.s[self.i..].chars().next()
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(c) = self.peek() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r') {
+                self.i += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn expect(&mut self, expected: char) -> Result<(), Error> {
+        match self.peek() {
+            Some(c) if c == expected => {
+                self.i += c.len_utf8();
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(format!(
+                "expected `{expected}` in JSON config"
+            ))),
+        }
+    }
+
+    fn parse_bool(&mut self) -> Result<bool, Error> {
+        let rest = &self.s[self.i..];
+        if rest.starts_with("true") {
+            self.i += 4;
+            Ok(true)
+        } else if rest.starts_with("false") {
+            self.i += 5;
+            Ok(false)
+        } else {
+            Err(Error::InvalidConfig(
+                "expected boolean `true` or `false` in JSON config".to_string(),
+            ))
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, Error> {
+        self.expect('"')?;
+        let mut out = String::new();
+        while let Some(c) = self.peek() {
+            self.i += c.len_utf8();
+            match c {
+                '"' => return Ok(out),
+                '\\' => {
+                    let Some(esc) = self.peek() else {
+                        return Err(Error::InvalidConfig("unterminated escape in JSON".into()));
+                    };
+                    self.i += esc.len_utf8();
+                    match esc {
+                        '"' => out.push('"'),
+                        '\\' => out.push('\\'),
+                        '/' => out.push('/'),
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
+                        _ => {
+                            return Err(Error::InvalidConfig(
+                                "unsupported JSON string escape".into(),
+                            ));
+                        }
+                    }
+                }
+                c if (c as u32) < 0x20 => {
+                    return Err(Error::InvalidConfig(
+                        "unescaped control character in JSON string".into(),
+                    ));
+                }
+                c => out.push(c),
+            }
+        }
+        Err(Error::InvalidConfig(
+            "unterminated JSON string in config".to_string(),
+        ))
+    }
+
+    fn parse_u64(&mut self) -> Result<u64, Error> {
+        let start = self.i;
+        if self.peek() == Some('-') {
+            return Err(Error::InvalidConfig(
+                "integer config field must be non-negative".to_string(),
+            ));
+        }
+        while let Some(c) = self.peek() {
+            if c.is_ascii_digit() {
+                self.i += 1;
+            } else {
+                break;
+            }
+        }
+        if self.i == start {
+            return Err(Error::InvalidConfig(
+                "expected non-negative integer in JSON config".to_string(),
+            ));
+        }
+        let digits = &self.s[start..self.i];
+        if digits.len() > 1 && digits.starts_with('0') {
+            return Err(Error::InvalidConfig(
+                "leading zeros are not allowed in JSON integers".to_string(),
+            ));
+        }
+        if matches!(self.peek(), Some('.' | 'e' | 'E')) {
+            return Err(Error::InvalidConfig(
+                "floating-point numbers are not allowed for integer fields".to_string(),
+            ));
+        }
+        digits
+            .parse::<u64>()
+            .map_err(|_| Error::InvalidConfig("integer config value overflowed u64".to_string()))
+    }
+}

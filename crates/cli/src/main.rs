@@ -44,6 +44,7 @@ Commands:
         --output <FILE>                Output file path (default: stdout, or `-`)
         --max-record-bytes <BYTES>     Execution limit per record
         --max-records <COUNT>          Execution limit on record count
+        --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
 
   check-recipe <recipe.json> [--json]
@@ -51,7 +52,7 @@ Commands:
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear recipe in-process (no temp files or shell pipes).
-      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-records <COUNT>
+      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -234,6 +235,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
             }
+            "--max-distinct-kmers" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-distinct-kmers requires an integer"))?;
+                limits.max_distinct_kmers = raw.parse::<usize>().map_err(|_| {
+                    CliError::config(format!("invalid --max-distinct-kmers `{raw}`"))
+                })?;
+            }
             "--max-leading-empty-lines" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| {
@@ -366,6 +376,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_records = raw
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            "--max-distinct-kmers" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-distinct-kmers requires an integer"))?;
+                limits.max_distinct_kmers = raw.parse::<usize>().map_err(|_| {
+                    CliError::config(format!("invalid --max-distinct-kmers `{raw}`"))
+                })?;
             }
             other if other.starts_with('-') => {
                 return Err(CliError::config(format!(

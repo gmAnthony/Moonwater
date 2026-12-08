@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/seq-qual/verify_reference.py on Phred+33 FASTQ with empty read and @-leading quality line. Component conformance only."}

@@ -49,9 +49,10 @@ seed (`--seed 20261208`) so large test files are never committed to Git.
     above that floor reflects actual child growth.*
   - Release executable size on disk.
   - Covers `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
-    scaling), `moonwater-seq-filter`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, and in-process recipes (`recipes/filter-and-stats.json`
-    and `recipes/filter-revcomp-stats.json`).
+    scaling), `moonwater-seq-filter`, `moonwater-seq-kmer`,
+    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`, and
+    in-process recipes (`recipes/filter-and-stats.json`,
+    `recipes/filter-and-kmer.json`, and `recipes/filter-revcomp-stats.json`).
 - **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
   - Cold `WebAssembly.compile` time (`compileMs`).
   - Host allocation + buffer copy into WASM linear memory (`copyInMs`).

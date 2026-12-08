@@ -98,6 +98,7 @@ impl CliError {
 pub struct ExecLimits {
     pub max_record_bytes: usize,
     pub max_records: usize,
+    pub max_distinct_kmers: usize,
     pub max_leading_empty_lines: u64,
 }
 
@@ -106,6 +107,7 @@ impl Default for ExecLimits {
         Self {
             max_record_bytes: moonwater_seqio::ReaderLimits::DEFAULT_MAX_RECORD_BYTES,
             max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
+            max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
         }
     }
@@ -189,6 +191,26 @@ const SEQ_FILTER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../seq-filter/tests/filter.rs"),
 }];
 
+const SEQ_KMER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_kmer.rs",
+    contents: include_str!("../../seq-kmer/src/lib.rs"),
+}];
+
+const SEQ_KMER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_kmer_conformance.rs",
+    contents: include_str!("../../seq-kmer/tests/kmer.rs"),
+}];
+
+const SEQ_QUAL_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_qual.rs",
+    contents: include_str!("../../seq-qual/src/lib.rs"),
+}];
+
+const SEQ_QUAL_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_qual_conformance.rs",
+    contents: include_str!("../../seq-qual/tests/qual.rs"),
+}];
+
 const SEQ_REVCOMP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "seq_revcomp.rs",
     contents: include_str!("../../seq-revcomp/src/lib.rs"),
@@ -227,6 +249,24 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../seq-filter/moonwater-tool.json"),
         source_files: SEQ_FILTER_SOURCES,
         test_files: SEQ_FILTER_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.seq-kmer",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-kmer",
+        uses_seqio: true,
+        manifest_json: include_str!("../../seq-kmer/moonwater-tool.json"),
+        source_files: SEQ_KMER_SOURCES,
+        test_files: SEQ_KMER_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.seq-qual",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-qual",
+        uses_seqio: true,
+        manifest_json: include_str!("../../seq-qual/moonwater-tool.json"),
+        source_files: SEQ_QUAL_SOURCES,
+        test_files: SEQ_QUAL_TESTS,
     },
     ToolEntry {
         id: "moonwater.seq-revcomp",
@@ -384,6 +424,12 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.seq-filter", "0.1.0") => moonwater_seq_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.seq-kmer", "0.1.0") => moonwater_seq_kmer::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.seq-qual", "0.1.0") => moonwater_seq_qual::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.seq-revcomp", "0.1.0") => moonwater_seq_revcomp::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -426,6 +472,31 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_seq_filter_err)
         }
+        ("moonwater.seq-kmer", "0.1.0") => {
+            let config = moonwater_seq_kmer::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let kmer_limits =
+                moonwater_seq_kmer::Limits::new(limits.max_record_bytes, limits.max_distinct_kmers);
+            let counts = moonwater_seq_kmer::count_kmers(reader, &config, &kmer_limits)
+                .map_err(map_seq_kmer_err)?;
+            writer
+                .write_all(&counts.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.seq-qual", "0.1.0") => {
+            let config = moonwater_seq_qual::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let qual_limits = moonwater_seq_qual::Limits::new(limits.max_record_bytes);
+            let summary = moonwater_seq_qual::compute_qual_summary(reader, &config, &qual_limits)
+                .map_err(map_seq_qual_err)?;
+            writer
+                .write_all(&summary.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.seq-revcomp", "0.1.0") => {
             let config = moonwater_seq_revcomp::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -461,6 +532,33 @@ fn map_seq_detect_err(err: moonwater_seq_detect::Error) -> CliError {
             CliError::limit("too_many_leading_empty_lines", err.to_string())
         }
         moonwater_seq_detect::Error::Io(io_err) => CliError::io(io_err.to_string()),
+    }
+}
+
+fn map_seq_kmer_err(err: moonwater_seq_kmer::Error) -> CliError {
+    match err {
+        moonwater_seq_kmer::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_kmer::Error::InvalidBase { record, .. } => {
+            CliError::input("invalid_base", err.to_string(), None, Some(record))
+        }
+        moonwater_seq_kmer::Error::TooManyDistinctKmers { .. } => {
+            CliError::limit("too_many_distinct_kmers", err.to_string())
+        }
+        moonwater_seq_kmer::Error::CountOverflow => {
+            CliError::limit("count_overflow", err.to_string())
+        }
+        moonwater_seq_kmer::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
+    }
+}
+
+fn map_seq_qual_err(err: moonwater_seq_qual::Error) -> CliError {
+    match err {
+        moonwater_seq_qual::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_qual::Error::InvalidQualityScore { record, .. } => {
+            CliError::input("invalid_quality_score", err.to_string(), None, Some(record))
+        }
+        moonwater_seq_qual::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_seq_qual::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
     }
 }
 
