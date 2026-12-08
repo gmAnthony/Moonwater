@@ -591,6 +591,19 @@ def _fmt_bytes(n: int) -> str:
     return f"{n} B"
 
 
+def _slugify(text: str) -> str:
+    out: list[str] = []
+    prev_dash = False
+    for ch in text.lower():
+        if ch.isalnum():
+            out.append(ch)
+            prev_dash = False
+        elif not prev_dash:
+            out.append("-")
+            prev_dash = True
+    return "".join(out).strip("-")
+
+
 def build_catalog_snippets(
     provenance: dict[str, Any],
     native_results: list[dict[str, Any]],
@@ -605,12 +618,12 @@ def build_catalog_snippets(
         if not tid.startswith("moonwater.seq-"):
             continue
         short = tid.removeprefix("moonwater.")
-        slug = rec["label"].lower().replace(" ", "-").replace("(", "").replace(")", "").replace("/", "-")
-        slug = "".join(ch for ch in slug if ch.isalnum() or ch == "-").strip("-")
+        slug = _slugify(rec["label"].removeprefix(short).strip())
+        bench_id = f"bench-{short}-native-{slug}"[:76].rstrip("-")
         tp_text = f"{rec['throughputMBs']} MB/s (10^6 B/s)" if rec["throughputMBs"] is not None else "n/a"
         rec_text = f", {rec['recordsPerSec']:,.0f} rec/s" if rec["recordsPerSec"] is not None else ""
         entry = {
-            "id": f"bench-{short}-native-{slug}"[:76],
+            "id": bench_id,
             "workload": f"{rec['label']} (preset={preset})",
             "inputSize": f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} bases)",
             "machine": provenance["machine"],
@@ -632,12 +645,12 @@ def build_catalog_snippets(
         if not tid.startswith("moonwater.seq-"):
             continue
         short = tid.removeprefix("moonwater.")
-        slug = rec["label"].lower().replace(" ", "-").replace("(", "").replace(")", "").replace("/", "-")
-        slug = "".join(ch for ch in slug if ch.isalnum() or ch == "-").strip("-")
+        slug = _slugify(rec["label"].removeprefix(short).strip())
+        bench_id = f"bench-{short}-wasm-{slug}"[:76].rstrip("-")
         ex_tp = f"{rec['executeThroughputMBs']} MB/s core" if rec["executeThroughputMBs"] is not None else "n/a"
         tot_tp = f"{rec['totalThroughputMBs']} MB/s end-to-end" if rec["totalThroughputMBs"] is not None else "n/a"
         entry = {
-            "id": f"bench-{short}-wasm-{slug}"[:76],
+            "id": bench_id,
             "workload": f"{rec['label']} [WASM moonwater-abi-v1] (preset={preset})",
             "inputSize": f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} bases)",
             "machine": provenance["machine"],
@@ -655,6 +668,30 @@ def build_catalog_snippets(
         by_tool.setdefault(tid, []).append(entry)
 
     return by_tool
+
+
+def apply_catalog_benchmarks(catalog_benchmarks: dict[str, list[dict[str, Any]]]) -> list[Path]:
+    """Update `benchmarks` in each matching `crates/*/moonwater-tool.json` manifest."""
+    updated: list[Path] = []
+    crates_dir = REPO_ROOT / "crates"
+    seen_ids: set[str] = set()
+    for manifest_path in sorted(crates_dir.glob("*/moonwater-tool.json")):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        tool_id = manifest.get("tool", {}).get("ref", {}).get("id")
+        if tool_id not in catalog_benchmarks:
+            continue
+        entries = catalog_benchmarks[tool_id]
+        if not entries:
+            continue
+        for entry in entries:
+            bid = entry["id"]
+            if bid in seen_ids:
+                raise RuntimeError(f"duplicate benchmark id generated: {bid}")
+            seen_ids.add(bid)
+        manifest["benchmarks"] = entries
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        updated.append(manifest_path)
+    return updated
 
 
 # ---------------------------------------------------------------------------
@@ -814,11 +851,36 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--markdown", type=Path, default=None, help="Write Markdown table report to this path."
     )
+    p.add_argument(
+        "--apply-to-manifests",
+        action="store_true",
+        help="Write measured catalogBenchmarks directly into matching crates/*/moonwater-tool.json files.",
+    )
+    p.add_argument(
+        "--apply-from",
+        type=Path,
+        default=None,
+        help="Apply catalogBenchmarks from a previously saved JSON report without re-running benchmarks.",
+    )
     return p.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+
+    if args.apply_from is not None:
+        saved = json.loads(args.apply_from.read_text(encoding="utf-8"))
+        catalog_benchmarks = saved.get("catalogBenchmarks")
+        if not isinstance(catalog_benchmarks, dict) or not catalog_benchmarks:
+            raise RuntimeError(f"no catalogBenchmarks found in {args.apply_from}")
+        updated = apply_catalog_benchmarks(catalog_benchmarks)
+        for path in updated:
+            print(f"[bench] Updated {path.relative_to(REPO_ROOT)}")
+        print(
+            "[bench] Next: commit and open a PR — .github/workflows/seal.yml will automatically re-seal the catalog."
+        )
+        return 0
+
     cfg = dict(PRESETS[args.preset])
     warmup = args.warmup if args.warmup is not None else cfg["warmup"]
     reps = args.reps if args.reps is not None else cfg["reps"]
@@ -1222,6 +1284,14 @@ def main() -> int:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text(md, encoding="utf-8")
         print(f"[bench] Wrote Markdown report to {args.markdown}", file=sys.stderr)
+    if args.apply_to_manifests:
+        updated = apply_catalog_benchmarks(report["catalogBenchmarks"])
+        for path in updated:
+            print(f"[bench] Updated {path.relative_to(REPO_ROOT)}", file=sys.stderr)
+        print(
+            "[bench] Next: commit and open a PR — .github/workflows/seal.yml will automatically re-seal the catalog.",
+            file=sys.stderr,
+        )
 
     return 0
 

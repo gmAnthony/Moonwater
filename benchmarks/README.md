@@ -63,12 +63,21 @@ seed (`--seed 20261208`) so large test files are never committed to Git.
 ## Publishing measured results into the catalog
 
 Per Constitution Article 9, **do not publish timings from noisy shared CI
-runners as official catalog budgets**. Instead:
+runners as official catalog budgets**. From a quiet local machine, publishing
+takes one command:
 
-1. Run `--preset standard` (or `large`) on a quiet, dedicated machine with
-   `--out benchmarks/results/<machine>.json`.
-2. Inspect the `catalogBenchmarks` section of the output JSON: it contains
-   schema-compliant `Benchmark` objects (`status: "measured"`) ready to copy
-   into each tool's `crates/<tool>/moonwater-tool.json`.
-3. Open a PR—`.github/workflows/seal.yml` will automatically re-seal the web
-   catalog with the recorded measurements.
+```bash
+# Run standard benchmarks and write measured entries directly into crates/*/moonwater-tool.json
+npm run bench:publish
+# (equivalent to: python3 benchmarks/run_benchmarks.py --preset standard --apply-to-manifests)
+```
+
+Or apply a previously saved JSON report without re-running:
+
+```bash
+python3 benchmarks/run_benchmarks.py --apply-from benchmarks/results/local.json
+```
+
+Then commit the updated `crates/*/moonwater-tool.json` manifests on a branch
+and open a PR—`.github/workflows/seal.yml` will automatically rebuild WASM,
+re-seal the web catalog, and run CI validation.
