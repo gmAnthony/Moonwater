@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 4);
+    assert_eq!(arr.len(), 6);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -87,6 +87,58 @@ fn run_executes_tool_with_json_config_and_returns_structured_errors() {
     assert_eq!(
         std::str::from_utf8(&det_out.stdout).unwrap().trim(),
         r#"{"bytesInspected":2,"compression":"gzip","format":"compressed","leadingEmptyLines":0}"#
+    );
+
+    // seq-qual on Phred+33 FASTQ
+    let mut qual_child = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.seq-qual",
+            "--config",
+            r#"{"encoding":"phred33"}"#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    qual_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"@r1\nACGT\n+\n!5?I\n")
+        .unwrap();
+    let qual_out = qual_child.wait_with_output().unwrap();
+    assert!(qual_out.status.success());
+    assert_eq!(
+        std::str::from_utf8(&qual_out.stdout).unwrap().trim(),
+        r#"{"emptyRecordCount":0,"encoding":"phred33","maxQ":40,"medianQ":20,"minQ":0,"q20Bases":3,"q30Bases":2,"qHistogram":[{"count":1,"q":0},{"count":1,"q":20},{"count":1,"q":30},{"count":1,"q":40}],"recordCount":1,"sumQ":90,"totalBases":4}"#
+    );
+
+    // seq-kmer on DNA FASTA with canonical=true
+    let mut kmer_child = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.seq-kmer",
+            "--config",
+            r#"{"format":"fasta","alphabet":"dna","k":3,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}"#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    kmer_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b">c1\nACGTnTTT\n>c2\naaa\n")
+        .unwrap();
+    let kmer_out = kmer_child.wait_with_output().unwrap();
+    assert!(kmer_out.status.success());
+    assert_eq!(
+        std::str::from_utf8(&kmer_out.stdout).unwrap().trim(),
+        r#"{"alphabet":"dna","canonical":true,"distinctKmers":2,"emittedKmers":2,"k":3,"kmers":[{"count":2,"kmer":"AAA"},{"count":2,"kmer":"ACG"}],"minCount":1,"recordCount":2,"skippedBases":1,"totalKmers":4}"#
     );
 
     // seq-revcomp on DNA FASTQ (reverses sequence & quality)
@@ -200,9 +252,22 @@ fn check_recipe_and_run_recipe_execute_multi_step_recipes_in_process() {
     let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
     let fixture_path = repo_root.join("crates/seq-filter/fixtures/contigs.fa");
 
-    for (recipe_file, expected_steps) in [
-        ("recipes/filter-and-stats.json", 2usize),
-        ("recipes/filter-revcomp-stats.json", 3usize),
+    for (recipe_file, expected_steps, expected_out) in [
+        (
+            "recipes/filter-and-stats.json",
+            2usize,
+            r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#,
+        ),
+        (
+            "recipes/filter-revcomp-stats.json",
+            3usize,
+            r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#,
+        ),
+        (
+            "recipes/filter-and-kmer.json",
+            2usize,
+            r#"{"alphabet":"dna","canonical":true,"distinctKmers":6,"emittedKmers":4,"k":4,"kmers":[{"count":2,"kmer":"ACGT"},{"count":2,"kmer":"CGTA"},{"count":2,"kmer":"CTAG"},{"count":4,"kmer":"GCTA"}],"minCount":2,"recordCount":2,"skippedBases":0,"totalKmers":12}"#,
+        ),
     ] {
         let recipe_path = repo_root.join(recipe_file);
         let check_out = moonwater_bin()
@@ -236,7 +301,7 @@ fn check_recipe_and_run_recipe_execute_multi_step_recipes_in_process() {
         assert!(run_out.status.success());
         assert_eq!(
             std::str::from_utf8(&run_out.stdout).unwrap().trim(),
-            r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
+            expected_out
         );
     }
 }

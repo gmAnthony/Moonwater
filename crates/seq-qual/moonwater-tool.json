@@ -1,0 +1,230 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.seq-qual",
+      "version": "0.1.0"
+    },
+    "name": "Sequence quality summary",
+    "summary": "Exact O(1)-record-memory streaming Phred33/Phred64 FASTQ quality summary (min/median/max Q, exact sumQ, Q20/Q30 counts, and sparse Q histogram).",
+    "domain": "sequence",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": ["sequence", "fastq", "quality", "phred", "qc", "q30", "wasm"],
+    "inputs": [
+      {
+        "name": "reads",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fastq"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "qual",
+        "type": { "id": "moonwater.seq-qual.summary", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.exact-quality-summary-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.seq-qual.0.1.0",
+    "configSchemaRef": "schema.moonwater.seq-qual.v1",
+    "resolvedDefaults": {
+      "encoding": "phred33"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.seq-qual.0.1.0",
+    "title": "Sequence quality summary 0.1.0",
+    "whenToUse": "Use it to compute exact Phred quality summary statistics (min/median/max Q, sumQ, Q20/Q30 base counts, and sparse Q histogram) over plain-text FASTQ streams with explicit Phred33 or Phred64 encoding, or copy crates/seq-qual/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it for quality trimming or read filtering.",
+    "assumptions": [
+      "Input is four-line unwrapped plain-text FASTQ conforming to moonwater-seqio.",
+      "Phred encoding (phred33 or phred64) is configured explicitly and never auto-guessed; quality bytes below the configured ASCII offset are rejected.",
+      "Canonical JSON emits exact integers (including sumQ for drift-free downstream meanQ = sumQ / totalBases) and explicit null for minQ/medianQ/maxQ when totalBases == 0.",
+      "medianQ is the exact discrete lower median: smallest integer q where 2 * sum_{i <= q} count[i] >= totalBases."
+    ],
+    "limitations": [
+      "O(1) record memory (single reused FASTQ record buffer bounded by max_record_bytes plus a fixed 2 KiB stack histogram).",
+      "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/seq-qual-v1.md",
+        "note": "Approved scientific contract for moonwater.seq-qual 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/seq-qual/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone seq-qual."
+      }
+    ],
+    "complexity": {
+      "summary": "Linear streaming scan over FASTQ bytes; constant histogram memory plus one record buffer",
+      "time": "O(B)",
+      "space": "O(L_max)",
+      "variables": [
+        "B = total input bytes",
+        "L_max = largest single FASTQ record in bytes"
+      ],
+      "note": "Truly streaming: branchless 256-entry stack histogram over one reused FASTQ record buffer (bounded by max_record_bytes); final summary scans at most 94 Phred bins in O(1)."
+    },
+    "markdown": "Streaming FASTQ Phred quality summary microtool (`moonwater-seq-qual`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `sumQ`, `q20Bases`, `q30Bases`, `minQ`, `medianQ`, `maxQ`, and sparse `qHistogram` with zero floating-point drift."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.seq-qual.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "encoding",
+        "kind": "enum",
+        "values": ["phred33", "phred64"],
+        "default": "phred33"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fastq",
+      "summary": "Plain-text four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.exact-quality-summary-v1",
+      "summary": "Exact canonical JSON Phred quality summary from moonwater.seq-qual v0.1.0 (exact integer counts, sumQ, discrete lower medianQ, sparse qHistogram, explicit null on empty)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.seq-qual.summary",
+      "version": "1",
+      "name": "moonwater.seq-qual.summary",
+      "summary": "Exact canonical JSON Phred quality summary emitted by moonwater.seq-qual v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.seq-qual-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-seq-qual -- --encoding phred33 < reads.fq` or `moonwater run moonwater.seq-qual --config '{\"encoding\":\"phred33\"}' --input reads.fq`, or verify via `python3 validation/seq-qual/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.seq-qual-v1",
+    "version": "1",
+    "name": "seq-qual v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/seq-qual/verify_reference.py and hand-derived exact fixtures. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/seq-qual/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-seq-qual-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_seq_qual_wasm.wasm",
+    "assetName": "moonwater_seq_qual_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.seq-qual-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-seq-qual-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-seq-qual-phred33",
+      "label": "Multi-read Phred+33 sample with empty read",
+      "inputPath": "fixtures/sample-phred33.fq",
+      "assetName": "sample-phred33.fq",
+      "config": { "encoding": "phred33" },
+      "expectedPath": "fixtures/expected-sample-phred33.json",
+      "expectedAssetName": "expected-sample-phred33.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-qual-phred33",
+        "detailsAssetName": "evidence-phred33.json",
+        "referenceName": "moonwater-seq-qual-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-qual/verify_reference.py on Phred+33 FASTQ with empty read and @-leading quality line. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-qual-phred64",
+      "label": "Legacy Phred+64 read (even lower-median boundary)",
+      "inputPath": "fixtures/sample-phred64.fq",
+      "assetName": "sample-phred64.fq",
+      "config": { "encoding": "phred64" },
+      "expectedPath": "fixtures/expected-sample-phred64.json",
+      "expectedAssetName": "expected-sample-phred64.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-qual-phred64",
+        "detailsAssetName": "evidence-phred64.json",
+        "referenceName": "moonwater-seq-qual-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-qual/verify_reference.py on Phred+64 FASTQ. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-qual-empty",
+      "label": "Empty FASTQ yields explicit null summary fields",
+      "inputPath": "fixtures/empty.fq",
+      "assetName": "empty.fq",
+      "config": { "encoding": "phred33" },
+      "expectedPath": "fixtures/expected-empty.json",
+      "expectedAssetName": "expected-empty.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-seq-qual-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "moonwater-seq-qual-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-qual/verify_reference.py confirming explicit null minQ/medianQ/maxQ on empty FASTQ. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-qual-invalid-phred64",
+      "label": "Phred+33 quality byte rejected under phred64 (rejected)",
+      "inputPath": "fixtures/invalid-phred64.fq",
+      "assetName": "invalid-phred64.fq",
+      "config": { "encoding": "phred64" },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-seq-qual-unmeasured",
+      "workload": "Representative streaming FASTQ Phred quality summary benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

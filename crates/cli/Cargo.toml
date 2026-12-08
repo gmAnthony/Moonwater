@@ -17,6 +17,8 @@ path = "src/main.rs"
 [dependencies]
 moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }
+moonwater-seq-kmer = { path = "../seq-kmer" }
+moonwater-seq-qual = { path = "../seq-qual" }
 moonwater-seq-revcomp = { path = "../seq-revcomp" }
 moonwater-seq-stats = { path = "../seq-stats" }
 moonwater-seqio = { path = "../seqio" }
