@@ -15,7 +15,7 @@ import {
   selectExpectation,
   toolVersions,
 } from '../catalog/model.ts';
-import type { Asset, ConfigSchema, Example, ToolDoc, ToolVersion } from '../catalog/types.ts';
+import type { Asset, ConfigSchema, Example, Port, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
@@ -131,8 +131,11 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
           <Info />
           <AlertDescription>
             {isFixtureRecord
-              ? 'Development fixture. Not a released Moonwater tool. Not scientifically validated.'
-              : 'Experimental Moonwater microtool in a development snapshot. Not a released version. Not scientifically validated.'}
+              ? 'Development fixture. Not a released Moonwater tool. '
+              : 'Experimental Moonwater microtool in a development snapshot. Not a released version. '}
+            {validation?.state === 'provided-with-scope'
+              ? `Scientifically validated within this scope: ${validation.scope ?? 'not stated'}.`
+              : 'Not scientifically validated.'}
           </AlertDescription>
         </Alert>
         {tool.maturity === 'deprecated' ? (
@@ -151,7 +154,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
               ))}
             </TabsList>
             <TabsContent value={tab} className="pt-2">
-              {tab === 'overview' && doc ? <Overview doc={doc} tool={tool} validation={validation?.state ?? 'not-provided'} /> : null}
+              {tab === 'overview' && doc ? <Overview doc={doc} tool={tool} /> : null}
               {tab === 'contract' && schema ? (
                 <ContractPanel tool={tool} doc={doc} schema={schema} config={config} onChange={setConfig} onInvalid={setFormInvalid} />
               ) : null}
@@ -194,10 +197,6 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
               <CardTitle className="text-sm">This version</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4 px-5">
-              <p className="text-sm">
-                <span className="text-muted-foreground">Scientific validation:</span>{' '}
-                <Mono>{validation?.state ?? 'not-provided'}</Mono>
-              </p>
               <div className="flex flex-col gap-2">
                 {runnable && artifact ? (
                   <Button
@@ -277,14 +276,13 @@ function BulletList({ items }: { items: string[] }) {
   return <ul className="list-disc space-y-1.5 pl-5 text-sm leading-6 marker:text-muted-foreground">{items.map((item) => <li key={item}>{item}</li>)}</ul>;
 }
 
-function Overview({ doc, tool, validation }: { doc: ToolDoc; tool: ToolVersion; validation: string }) {
+function Overview({ doc, tool }: { doc: ToolDoc; tool: ToolVersion }) {
   return (
     <div className="max-w-3xl space-y-8">
       <p className="text-[0.9375rem] leading-7">{doc.whenToUse}</p>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <MetaTile label="Inputs" value={tool.inputs.map((port) => port.name).join(', ') || 'none'} />
-        <MetaTile label="Outputs" value={tool.outputs.map((port) => port.name).join(', ') || 'none'} />
-        <MetaTile label="Scientific validation" value={validation} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <PortCard label="Inputs" ports={tool.inputs} />
+        <PortCard label="Outputs" ports={tool.outputs} />
       </div>
       <Section title="When not to use it"><p className="text-sm leading-6">{doc.whenNotToUse}</p></Section>
       <Section title="Assumptions"><BulletList items={doc.assumptions} /></Section>
@@ -297,12 +295,25 @@ function Overview({ doc, tool, validation }: { doc: ToolDoc; tool: ToolVersion; 
   );
 }
 
-function MetaTile({ label, value }: { label: string; value: string }) {
+function PortCard({ label, ports }: { label: string; ports: Port[] }) {
   return (
-    <div className="rounded-lg border p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 font-mono text-[0.8125rem]">{value}</p>
-    </div>
+    <Card className="gap-0 py-0 shadow-none">
+      <Link
+        to="?tab=contract"
+        className="block rounded-xl p-3 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <p className="text-xs text-muted-foreground">{label}</p>
+        {ports.length === 0 ? <p className="mt-1 font-mono text-[0.8125rem]">none</p> : null}
+        <ul className="mt-1 space-y-1.5">
+          {ports.map((port) => (
+            <li key={port.name}>
+              <p className="font-mono text-[0.8125rem]">{port.name}</p>
+              <p className="break-all font-mono text-xs text-muted-foreground">{port.type.id} v{port.type.version}</p>
+            </li>
+          ))}
+        </ul>
+      </Link>
+    </Card>
   );
 }
 

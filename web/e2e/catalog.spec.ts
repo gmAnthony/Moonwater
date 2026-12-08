@@ -55,7 +55,7 @@ test('offers Read contract for a planned tool and a recorded fixture', async ({ 
   await expect(page).toHaveURL(/tab=contract/);
   await page.goto('/tools/fixture.window-count/versions/0.1.0?tab=validation');
   await expect(page.getByText('Component conformance: passed-with-documented-divergences.')).toBeVisible();
-  await expect(page.getByText('Scientific validation: not-provided')).toBeVisible();
+  await expect(page.getByText('Not scientifically validated.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run example' })).toHaveCount(0);
 });
 
@@ -232,6 +232,15 @@ test('explains complexity in plain language with the formulas in a tooltip', asy
   await summary.click();
   await expect(page).toHaveURL(/tab=contract/);
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
+});
+
+test('shows input and output types on the overview and links them to the contract', async ({ page }) => {
+  await page.goto('/tools/moonwater.seq-detect');
+  const outputs = page.getByRole('link', { name: /^Outputs detection moonwater\.seq-detect\.result v1$/ });
+  await expect(outputs).toBeVisible();
+  await expect(page.getByText('Scientific validation', { exact: true })).toHaveCount(0);
+  await outputs.click();
+  await expect(page).toHaveURL(/tab=contract/);
 });
 
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
