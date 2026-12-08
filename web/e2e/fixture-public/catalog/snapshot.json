@@ -688,6 +688,78 @@
     },
     {
       "ref": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "name": "VCF variant statistics",
+      "summary": "Exact streaming genome-wide and per-chromosome VCF 4.x variant statistics (SNPs, Ts/Tv, indels, MNPs, multiallelics, PASS, samples) as canonical JSON.",
+      "domain": "variants",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "variants",
+        "vcf",
+        "snp",
+        "indel",
+        "titv",
+        "stats",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "variants",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.plain-text-vcf4"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "stats",
+          "type": {
+            "id": "moonwater.vcf-stats.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.exact-summary-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.vcf-stats.0.1.0",
+      "configSchemaRef": "schema.moonwater.vcf-stats.v1",
+      "resolvedDefaults": {},
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.vcf-stats/0.1.0/lib.rs",
+          "sha256": "e8167291589b3739d2cbfe404cc50652268c77249aead9d3b827ad216e2a6223",
+          "bytes": 13833,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-vcf-stats-sample",
+        "ex-vcf-stats-header-only",
+        "ex-vcf-stats-missing-header",
+        "ex-vcf-stats-pos-zero"
+      ],
+      "evidenceIds": [
+        "ev-vcf-stats-sample",
+        "ev-vcf-stats-header-only"
+      ],
+      "benchmarkIds": [
+        "bench-vcf-stats-unmeasured"
+      ],
+      "artifactIds": [
+        "art-vcf-stats-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "dev.byte-census",
         "version": "0.1.0"
       },
@@ -1067,6 +1139,25 @@
         "licenseRef": "license.moonwater-core"
       },
       "buildManifestRef": "manifest.seq-stats-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-vcf-stats-wasm",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/moonwater_vcf_stats_wasm.wasm",
+        "sha256": "c91e8d5fbdf0e2d2048b7d7f0c6647c7db13f75fae4b304d007875c471f10768",
+        "bytes": 90037,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.vcf-stats-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -2060,6 +2151,100 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-seq-stats-wasm"
+    },
+    {
+      "id": "ex-vcf-stats-sample",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "label": "Multi-chromosome multi-sample VCF 4.2 with SNPs, Ts/Tv, indels, MNPs, multiallelics, and symbolic alleles",
+      "input": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/sample.vcf",
+        "sha256": "db97aee6b2637e1a477d950cfa704e5664b695ab96da7c85df126a35b4bda293",
+        "bytes": 715,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/expected-sample.json",
+        "sha256": "d92907b6daf75092053a90be3bb334e8b1df1aecae4bd42e792e955073b592a3",
+        "bytes": 629,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-vcf-stats-wasm"
+    },
+    {
+      "id": "ex-vcf-stats-header-only",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "label": "Header-only multi-sample VCF preserves sampleCount with zero records",
+      "input": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/header-only.vcf",
+        "sha256": "19b26bbc1fd6214884e80b1ec4390fc7cbd713110ebf732cdc50f7d997545752",
+        "bytes": 109,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/expected-header-only.json",
+        "sha256": "b01754632ea037832fb86239ce1c791b13a621e333819afdffc2e1f959d32b3f",
+        "bytes": 181,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-vcf-stats-wasm"
+    },
+    {
+      "id": "ex-vcf-stats-missing-header",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "label": "Missing #CHROM column header rejected (rejected)",
+      "input": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/invalid-missing-header.vcf",
+        "sha256": "9c148da2dc1ee0e469b7726105cbf5bc21de3275233bd1f96ab841adbe181a7f",
+        "bytes": 46,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-stats-wasm"
+    },
+    {
+      "id": "ex-vcf-stats-pos-zero",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "label": "Zero 1-based position POS=0 rejected (rejected)",
+      "input": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/invalid-pos-zero.vcf",
+        "sha256": "4bf7f3d51ee7f2d00672e6d9d4491d08dde450d0855354feb6c9614d0eaaad29",
+        "bytes": 83,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-stats-wasm"
     },
     {
       "id": "ex-census-exact",
@@ -3142,6 +3327,72 @@
         "path": "assets/moonwater.seq-stats/0.1.0/evidence-empty.json",
         "sha256": "6eb13dd9e41043cde81f5e0395856a491cd2a76151ce1da4049cbac68ecf7289",
         "bytes": 188,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-stats-sample",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "c91e8d5fbdf0e2d2048b7d7f0c6647c7db13f75fae4b304d007875c471f10768",
+      "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "fixtureSha256": "db97aee6b2637e1a477d950cfa704e5664b695ab96da7c85df126a35b4bda293",
+      "expectedSha256": "d92907b6daf75092053a90be3bb334e8b1df1aecae4bd42e792e955073b592a3",
+      "reference": {
+        "name": "moonwater-vcf-stats-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-stats-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-stats-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/evidence-sample.json",
+        "sha256": "8bda1da304af59a3af8d86c79728496d87e52f8a0f8f77c5baaa1c8862153c1f",
+        "bytes": 215,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-stats-header-only",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "c91e8d5fbdf0e2d2048b7d7f0c6647c7db13f75fae4b304d007875c471f10768",
+      "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "fixtureSha256": "19b26bbc1fd6214884e80b1ec4390fc7cbd713110ebf732cdc50f7d997545752",
+      "expectedSha256": "b01754632ea037832fb86239ce1c791b13a621e333819afdffc2e1f959d32b3f",
+      "reference": {
+        "name": "moonwater-vcf-stats-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-stats-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-stats-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-stats/0.1.0/evidence-header-only.json",
+        "sha256": "86fdbff1fe974e2f831d67bb9265b500827484272686bfd4a74f2e3e088b1b51",
+        "bytes": 202,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

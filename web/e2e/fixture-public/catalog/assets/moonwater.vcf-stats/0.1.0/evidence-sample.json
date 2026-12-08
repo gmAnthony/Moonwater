@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-stats/verify_reference.py on multi-chromosome multi-sample VCF 4.2 covering all allele classes and filter states. Component conformance only."}
