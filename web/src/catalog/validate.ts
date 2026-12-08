@@ -192,8 +192,9 @@ export async function validateCatalog(
     if (!row) continue;
     allow(row, path, [
       'id', 'subject', 'workload', 'inputSize', 'machine', 'threads', 'buildSettings',
-      'method', 'repetitions', 'variability', 'status', 'result', 'peakMemory', 'artifactSize', 'note',
+      'method', 'repetitions', 'variability', 'status', 'result', 'peakMemory', 'artifactSize', 'note', 'metrics',
     ], errors);
+    if (row.metrics !== undefined) benchmarkMetrics(row.metrics, `${path}.metrics`, errors);
     if (!['not-measured', 'illustrative', 'measured'].includes(String(row.status))) {
       errors.push(`${path}.status must be not-measured, illustrative, or measured`);
     }
@@ -559,4 +560,22 @@ function allow(row: Record<string, unknown>, path: string, allowed: string[], er
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function benchmarkMetrics(value: unknown, path: string, errors: string[]) {
+  const row = record(value, path, errors);
+  if (!row) return;
+  const numbers = ['inputBytes', 'inputRecords', 'medianNanoseconds', 'iqrNanoseconds', 'peakMemoryBytes', 'artifactBytes', 'runs'];
+  allow(row, path, ['target', 'case', 'throughputBytesPerSecond', 'peakMemoryKind', ...numbers], errors);
+  if (row.target !== 'native' && row.target !== 'wasm') errors.push(`${path}.target must be native or wasm`);
+  if (row.peakMemoryKind !== 'rss' && row.peakMemoryKind !== 'wasm-linear-memory') {
+    errors.push(`${path}.peakMemoryKind must be rss or wasm-linear-memory`);
+  }
+  stringField(row, path, 'case', errors);
+  for (const key of numbers) nonNegative(row[key], `${path}.${key}`, errors);
+  if (row.throughputBytesPerSecond !== undefined) nonNegative(row.throughputBytesPerSecond, `${path}.throughputBytesPerSecond`, errors);
+}
+
+function nonNegative(value: unknown, path: string, errors: string[]) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) errors.push(`${path} must be a non-negative number`);
 }

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-stats/verify_reference.py confirming explicit null minLength/medianLength/maxLength on empty BED. Component conformance only."}

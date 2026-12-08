@@ -108,6 +108,23 @@ mod tests {
             String::from_utf8(kmer_out).unwrap().trim(),
             r#"{"alphabet":"dna","canonical":true,"distinctKmers":6,"emittedKmers":4,"k":4,"kmers":[{"count":2,"kmer":"ACGT"},{"count":2,"kmer":"CGTA"},{"count":2,"kmer":"CTAG"},{"count":4,"kmer":"GCTA"}],"minCount":2,"recordCount":2,"skippedBases":0,"totalKmers":12}"#
         );
+
+        let bed_input = include_bytes!("../../bed-merge/fixtures/unsorted.bed");
+        let bed_recipe =
+            check_recipe(include_str!("../../../recipes/bed-merge-and-stats.json")).unwrap();
+        assert_eq!(bed_recipe.ordered_steps.len(), 2);
+        let mut bed_out = Vec::new();
+        run_recipe(
+            &bed_recipe,
+            &bed_input[..],
+            &mut bed_out,
+            &ExecLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(bed_out).unwrap().trim(),
+            r#"{"chromCount":3,"chromosomes":[{"chrom":"chr1","intervalCount":2,"mergedBases":25,"mergedIntervalCount":2,"totalBases":25},{"chrom":"chr10","intervalCount":1,"mergedBases":10,"mergedIntervalCount":1,"totalBases":10},{"chrom":"chr2","intervalCount":2,"mergedBases":45,"mergedIntervalCount":2,"totalBases":45}],"intervalCount":5,"maxLength":30,"medianLength":15,"mergedBases":80,"mergedIntervalCount":5,"minLength":10,"totalBases":80}"#
+        );
     }
 
     #[test]

@@ -605,6 +605,45 @@ def _slugify(text: str) -> str:
     return "".join(out).strip("-")
 
 
+# Tools whose work depends on a fixed-size prefix of the input rather than its
+# full length. Throughput (bytes per second) is meaningless for them, so the
+# catalog metrics omit it.
+PREFIX_ONLY_TOOLS = {"moonwater.seq-detect"}
+
+
+def _metrics(
+    *,
+    target: str,
+    case: str,
+    rec: dict[str, Any],
+    median_ms: float,
+    iqr_ms: float,
+    peak_bytes: int,
+    peak_kind: str,
+    artifact_bytes: int,
+) -> dict[str, Any]:
+    """Machine-readable numbers for the catalog `Benchmark.metrics` field.
+
+    Integers only: the CLI embeds manifests through an exact JSON parser that
+    rejects floating-point numbers.
+    """
+    out: dict[str, Any] = {
+        "target": target,
+        "case": case,
+        "inputBytes": rec["inputBytes"],
+        "inputRecords": rec["inputRecords"],
+        "medianNanoseconds": round(median_ms * 1e6),
+        "iqrNanoseconds": round(iqr_ms * 1e6),
+        "peakMemoryBytes": peak_bytes,
+        "peakMemoryKind": peak_kind,
+        "artifactBytes": artifact_bytes,
+        "runs": rec["reps"],
+    }
+    if rec["toolId"] not in PREFIX_ONLY_TOOLS and median_ms > 0:
+        out["throughputBytesPerSecond"] = round(rec["inputBytes"] / (median_ms / 1e3))
+    return out
+
+
 def build_catalog_snippets(
     provenance: dict[str, Any],
     native_results: list[dict[str, Any]],
@@ -638,6 +677,16 @@ def build_catalog_snippets(
             "artifactSize": f"{_fmt_bytes(rec['binaryBytes'])} native binary",
             "status": "measured",
             "note": f"Recorded at git {provenance['gitCommit']} on {provenance['recordedAt']}.",
+            "metrics": _metrics(
+                target="native",
+                case=rec["label"].removeprefix(short).strip(),
+                rec=rec,
+                median_ms=rec["medianMs"],
+                iqr_ms=rec["iqrMs"],
+                peak_bytes=rec["medianPeakRssBytes"],
+                peak_kind="rss",
+                artifact_bytes=rec["binaryBytes"],
+            ),
         }
         by_tool.setdefault(tid, []).append(entry)
 
@@ -665,6 +714,17 @@ def build_catalog_snippets(
             "artifactSize": f"{_fmt_bytes(rec['wasmBytes'])} .wasm ({rec['hostImports']} host imports)",
             "status": "measured",
             "note": f"Recorded at git {provenance['gitCommit']} on {provenance['recordedAt']}.",
+            # End-to-end time (copy-in + execute + copy-out) is what a browser user waits for.
+            "metrics": _metrics(
+                target="wasm",
+                case=rec["label"].removeprefix(short).strip(),
+                rec=rec,
+                median_ms=rec["totalMedianMs"],
+                iqr_ms=rec["totalIqrMs"],
+                peak_bytes=rec["wasmLinearMemoryBytes"],
+                peak_kind="wasm-linear-memory",
+                artifact_bytes=rec["wasmBytes"],
+            ),
         }
         by_tool.setdefault(tid, []).append(entry)
 
@@ -955,7 +1015,7 @@ def main() -> int:
             )
             native_results.append(
                 bench_native(
-                    "seq-detect large FASTA (O(1) scaling)",
+                    "seq-detect large FASTA",
                     "moonwater.seq-detect",
                     [str(bin_detect), str(fasta_path)],
                     fasta_meta,

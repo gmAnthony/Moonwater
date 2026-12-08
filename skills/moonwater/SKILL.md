@@ -26,6 +26,8 @@ Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
 `complexity`, and examples):
 
 ```bash
+moonwater describe moonwater.bed-merge --json
+moonwater describe moonwater.bed-stats --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
 moonwater describe moonwater.seq-kmer --json
@@ -40,6 +42,17 @@ Never guess CLI flags—construct the exact JSON object declared in
 `configSchema` and pass it via `--config` (or `--config-file`):
 
 ```bash
+# Sort and merge BED3+ genomic intervals
+moonwater run moonwater.bed-merge \
+  --config '{"distance":0}' \
+  --input intervals.bed \
+  --output merged.bed
+
+# Compute exact genome-wide and per-chromosome BED3+ statistics
+moonwater run moonwater.bed-stats \
+  --config '{}' \
+  --input intervals.bed
+
 # Detect unknown input format before choosing downstream config
 moonwater run moonwater.seq-detect \
   --config '{}' \
@@ -68,7 +81,7 @@ moonwater run moonwater.seq-kmer \
   --input contigs.fa
 ```
 
-Execution limits (`--max-record-bytes`, `--max-records`,
+Execution limits (`--max-record-bytes`, `--max-line-bytes`, `--max-records`,
 `--max-distinct-kmers`, `--max-leading-empty-lines`) bound memory and work
 without altering scientific results.
 
@@ -78,6 +91,9 @@ Validate pinned versions, step configs, and port type + semantic-contract
 compatibility before running on large inputs:
 
 ```bash
+moonwater check-recipe recipes/bed-merge-and-stats.json --json
+moonwater run-recipe recipes/bed-merge-and-stats.json --input intervals.bed
+
 moonwater check-recipe recipes/filter-and-stats.json --json
 moonwater run-recipe recipes/filter-and-stats.json --input contigs.fa
 
@@ -105,6 +121,10 @@ moonwater vendor --list
 # seq-detect uses std only: emits seq_detect.rs (verbatim) + README.md
 moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 
+# bedio-backed tools (bed-merge, bed-stats) emit standalone Cargo path crates
+moonwater vendor moonwater.bed-merge --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-bed-merge/Cargo.toml
+
 # seqio-backed tools emit standalone Cargo path crates (no workspace inheritance)
 moonwater vendor moonwater.seq-qual --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
@@ -113,7 +133,7 @@ cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
 Existing files are never overwritten unless `--force` is passed (otherwise
 `moonwater vendor` exits with code `2` and `"kind":"file_exists"`). If you only
 want raw source files plus conformance tests without standalone `Cargo.toml`
-manifests, `moonwater copy <tool-id> --to <DIR> [--with-seqio] [--with-tests]`
+manifests, `moonwater copy <tool-id> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests]`
 remains available.
 
 Preserve the provenance header in vendored/copied files; if you edit the source,
@@ -128,9 +148,9 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
+| `2` | Scientific/format input error (e.g. `compressed_input`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
 | `3` | Invalid config, unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config or recipe |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`) | Raise `--max-record-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
+| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules

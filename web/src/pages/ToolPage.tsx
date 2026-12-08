@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Pl
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { configErrors } from '../catalog/config.ts';
+import { hasMetrics } from '../catalog/benchmark-format.ts';
 import { canonicalJson } from '../catalog/hash.ts';
 import { catalogAssetUrl } from '../catalog/validate.ts';
 import {
@@ -16,6 +17,7 @@ import {
   toolVersions,
 } from '../catalog/model.ts';
 import type { Asset, ConfigSchema, Example, Port, ToolDoc, ToolVersion } from '../catalog/types.ts';
+import { BenchmarkTable } from '../components/BenchmarkTable.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
@@ -624,6 +626,8 @@ function BenchmarksPanel({ tool }: { tool: ToolVersion }) {
   if (state.status !== 'ready') return null;
   const records = state.catalog.documents.benchmarks.filter((item) => tool.benchmarkIds.includes(item.id));
   if (records.length === 0) return <EmptyPanel>Not measured. This version has no benchmark records.</EmptyPanel>;
+  const measured = records.filter(hasMetrics);
+  const others = records.filter((item) => !hasMetrics(item));
   const fields = [
     'workload',
     'result',
@@ -639,7 +643,8 @@ function BenchmarksPanel({ tool }: { tool: ToolVersion }) {
   ] as const;
   return (
     <div className="space-y-6">
-      {records.map((item) => (
+      {measured.length > 0 ? <BenchmarkTable records={measured} /> : null}
+      {others.map((item) => (
         <article key={item.id} className="space-y-3">
           <div className="flex items-center gap-2">
             <SectionHeading>

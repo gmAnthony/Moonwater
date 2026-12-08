@@ -6,7 +6,7 @@
 //!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--input FILE] [--output FILE]
 //!   moonwater check-recipe <recipe.json> [--json]
 //!   moonwater run-recipe <recipe.json> [--input FILE] [--output FILE]
-//!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-tests] [--force] [--json]
+//!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
 //!   moonwater vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
 //!
 //! All errors are emitted as compact structured JSON on stderr with contract exit
@@ -43,8 +43,9 @@ Commands:
       Options:
         --input <FILE>                 Input file path (default: stdin, or `-`)
         --output <FILE>                Output file path (default: stdout, or `-`)
-        --max-record-bytes <BYTES>     Execution limit per record
-        --max-records <COUNT>          Execution limit on record count
+        --max-record-bytes <BYTES>     Execution limit per sequence record
+        --max-line-bytes <BYTES>       Execution limit per BED line (default: 1048576)
+        --max-records <COUNT>          Execution limit on record/interval count
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
 
@@ -53,9 +54,9 @@ Commands:
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear recipe in-process (no temp files or shell pipes).
-      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>
+      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>
 
-  copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-tests] [--force] [--json]
+  copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
 
   vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
@@ -169,6 +170,11 @@ fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
                 "  copy:     moonwater copy {} --to ./src/moonwater --with-seqio",
                 tool.id
             );
+        } else if tool.uses_bedio {
+            println!(
+                "  copy:     moonwater copy {} --to ./src/moonwater --with-bedio",
+                tool.id
+            );
         } else {
             println!(
                 "  copy:     moonwater copy {} --to ./src/moonwater",
@@ -230,6 +236,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_record_bytes = raw
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-record-bytes `{raw}`")))?;
+            }
+            "--max-line-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-line-bytes requires an integer"))?;
+                limits.max_line_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-line-bytes `{raw}`")))?;
             }
             "--max-records" => {
                 i += 1;
@@ -373,6 +388,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-record-bytes `{raw}`")))?;
             }
+            "--max-line-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-line-bytes requires an integer"))?;
+                limits.max_line_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-line-bytes `{raw}`")))?;
+            }
             "--max-records" => {
                 i += 1;
                 let raw = args
@@ -425,6 +449,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
     let mut tool_spec: Option<String> = None;
     let mut dest_dir: Option<PathBuf> = None;
     let mut with_seqio = false;
+    let mut with_bedio = false;
     let mut with_tests = false;
     let mut force = false;
     let mut as_json = false;
@@ -440,6 +465,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
                 dest_dir = Some(PathBuf::from(dir));
             }
             "--with-seqio" => with_seqio = true,
+            "--with-bedio" => with_bedio = true,
             "--with-tests" => with_tests = true,
             "--force" => force = true,
             "--json" => as_json = true,
@@ -462,7 +488,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
         tool_spec.ok_or_else(|| CliError::config("`copy` requires `<tool-id[@version]>`"))?;
     let dest = dest_dir.ok_or_else(|| CliError::config("`copy` requires `--to <DIR>`"))?;
     let tool = find_tool(&spec)?;
-    let written = copy_tool_source(tool, &dest, with_seqio, with_tests, force)?;
+    let written = copy_tool_source(tool, &dest, with_seqio, with_bedio, with_tests, force)?;
 
     if as_json {
         let mut out = BTreeMap::new();

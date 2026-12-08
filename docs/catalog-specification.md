@@ -202,6 +202,18 @@ measurement method, repetitions, and variability. Missing benchmarks say Not
 measured. Development placeholders say Illustrative data. A browser stopwatch
 result is not a comparable published benchmark.
 
+Measured records may carry a numeric `metrics` object (integers only; `target` native or
+wasm, `case`, `inputBytes`, `inputRecords`, `medianNanoseconds`, `iqrNanoseconds`,
+optional `throughputBytesPerSecond`, `peakMemoryBytes`, `peakMemoryKind` rss or
+wasm-linear-memory, `artifactBytes`, `runs`), written by
+`benchmarks/run_benchmarks.py`. Records with metrics render as one comparison
+table (workload, input, median time with IQR, throughput, peak memory) with the
+shared setup stated once and the full method in a collapsed "How this was
+measured" section. Throughput is omitted for tools that read only a fixed
+prefix of their input (for example seq-detect), because bytes per second is not
+meaningful there. Records without metrics keep the field-by-field layout. No
+benchmark chart until there are enough measured points to show a trend.
+
 ### Downloads
 
 List only artifacts actually available for that tool version: target

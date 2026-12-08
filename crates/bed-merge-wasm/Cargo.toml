@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-bed-merge-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 cdylib wrapper for moonwater-bed-merge."
+
+[lib]
+name = "moonwater_bed_merge_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bed-merge = { path = "../bed-merge" }
+moonwater-bedio = { path = "../bedio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

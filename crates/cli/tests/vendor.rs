@@ -58,6 +58,8 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     );
     let stdout = String::from_utf8(human.stdout).unwrap();
     for tool_id in [
+        "moonwater.bed-merge",
+        "moonwater.bed-stats",
         "moonwater.seq-detect",
         "moonwater.seq-filter",
         "moonwater.seq-kmer",
@@ -68,6 +70,8 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
     }
     assert!(stdout.contains("seq_detect.rs"));
+    assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
     assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
 
@@ -78,7 +82,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 6);
+    assert_eq!(arr.len(), 8);
 }
 
 #[test]
@@ -297,11 +301,13 @@ fn vendor_seq_qual_emits_standalone_path_crates_that_pass_cargo_test_and_enforce
 }
 
 #[test]
-fn vendor_all_remaining_seqio_tools_compile_standalone_offline() {
-    let tmp = TempDir::new("all-seqio");
+fn vendor_all_remaining_path_crate_tools_compile_standalone_offline() {
+    let tmp = TempDir::new("all-path-crates");
     let target_dir = tmp.path().join("target");
 
     for (tool_id, crate_name, crate_dir) in [
+        ("moonwater.bed-merge", "moonwater-bed-merge", "bed-merge"),
+        ("moonwater.bed-stats", "moonwater-bed-stats", "bed-stats"),
         ("moonwater.seq-filter", "moonwater-seq-filter", "seq-filter"),
         ("moonwater.seq-kmer", "moonwater-seq-kmer", "seq-kmer"),
         (
