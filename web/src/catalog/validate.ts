@@ -186,6 +186,24 @@ export async function validateCatalog(
   }
   indexIds(docs.configSchemas, 'documents.configSchemas', claim, errors);
   indexIds(docs.benchmarks, 'documents.benchmarks', claim, errors);
+  for (const [index, entry] of docs.benchmarks.entries()) {
+    const path = `documents.benchmarks[${index}]`;
+    const row = record(entry, path, errors);
+    if (!row) continue;
+    allow(row, path, [
+      'id', 'subject', 'workload', 'inputSize', 'machine', 'threads', 'buildSettings',
+      'method', 'repetitions', 'variability', 'status', 'result', 'peakMemory', 'artifactSize', 'note',
+    ], errors);
+    if (!['not-measured', 'illustrative', 'measured'].includes(String(row.status))) {
+      errors.push(`${path}.status must be not-measured, illustrative, or measured`);
+    }
+    if (row.status === 'measured') {
+      stringField(row, path, 'result', errors);
+    }
+    if (row.result !== undefined) stringField(row, path, 'result', errors);
+    if (row.peakMemory !== undefined) stringField(row, path, 'peakMemory', errors);
+    if (row.artifactSize !== undefined) stringField(row, path, 'artifactSize', errors);
+  }
   indexIds(docs.comparisonPolicies, 'documents.comparisonPolicies', claim, errors);
   indexIds(docs.suites, 'documents.suites', claim, errors);
   indexIds(docs.manifests, 'documents.manifests', claim, errors);

@@ -623,25 +623,46 @@ function BenchmarksPanel({ tool }: { tool: ToolVersion }) {
   if (state.status !== 'ready') return null;
   const records = state.catalog.documents.benchmarks.filter((item) => tool.benchmarkIds.includes(item.id));
   if (records.length === 0) return <EmptyPanel>Not measured. This version has no benchmark records.</EmptyPanel>;
+  const fields = [
+    'workload',
+    'result',
+    'peakMemory',
+    'artifactSize',
+    'inputSize',
+    'machine',
+    'threads',
+    'buildSettings',
+    'method',
+    'repetitions',
+    'variability',
+  ] as const;
   return (
     <div className="space-y-6">
       {records.map((item) => (
         <article key={item.id} className="space-y-3">
           <div className="flex items-center gap-2">
-            <SectionHeading>{item.status === 'illustrative' ? 'Illustrative data' : 'Not measured'}</SectionHeading>
-            <Badge variant="muted">{item.status}</Badge>
+            <SectionHeading>
+              {item.status === 'measured'
+                ? 'Measured benchmark'
+                : item.status === 'illustrative'
+                  ? 'Illustrative data'
+                  : 'Not measured'}
+            </SectionHeading>
+            <Badge variant={item.status === 'measured' ? 'success' : 'muted'}>{item.status}</Badge>
           </div>
           {item.note ? <p className="text-sm text-muted-foreground">{item.note}</p> : null}
           <div className="rounded-lg border">
             <Table>
               <caption className="sr-only">Benchmark fields</caption>
               <TableBody>
-                {(['workload', 'inputSize', 'machine', 'threads', 'buildSettings', 'method', 'repetitions', 'variability'] as const).map((key) => (
-                  <TableRow key={key}>
-                    <TableHead scope="row" className="w-36 font-mono">{key}</TableHead>
-                    <TableCell className="whitespace-normal">{item[key]}</TableCell>
-                  </TableRow>
-                ))}
+                {fields
+                  .filter((key) => item[key] !== undefined)
+                  .map((key) => (
+                    <TableRow key={key}>
+                      <TableHead scope="row" className="w-36 font-mono">{key}</TableHead>
+                      <TableCell className="whitespace-normal">{item[key]}</TableCell>
+                    </TableRow>
+                  ))}
               </TableBody>
             </Table>
           </div>

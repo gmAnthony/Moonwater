@@ -54,7 +54,8 @@ Moonwater is in early development:
 | Path | Role |
 | --- | --- |
 | `crates/` | Cargo workspace for Moonwater's Rust microtools, shared plumbing (`seqio`, `wasm-abi`), and unified `moonwater` CLI (`cli`) |
-| `recipes/` | Curated multi-step recipe manifests (`filter-and-stats.json`) |
+| `recipes/` | Curated multi-step recipe manifests (`filter-and-stats.json`, `filter-revcomp-stats.json`) |
+| `benchmarks/` | Reproducible zero-dependency native & WebAssembly benchmark harness (`run_benchmarks.py`, `wasm_bench.mjs`) |
 | `skills/` | Agent skills (`skills/moonwater/SKILL.md`) for deterministic CLI and copy-paste adoption |
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog and WASM workbench (see [`web/README.md`](web/README.md)) |

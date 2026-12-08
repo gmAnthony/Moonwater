@@ -1,0 +1,74 @@
+# Project Moonwater Benchmark Harness
+
+Zero-dependency, reproducible benchmark suite measuring **elapsed time**,
+**throughput**, **variability (median + IQR)**, **peak memory (RSS / WASM
+linear memory)**, **artifact size**, and **WASM compile/copy/execute breakdown**
+in accordance with [CONSTITUTION.md](../CONSTITUTION.md) (Article 9).
+
+## Quick start
+
+Run from the repository root (requires Rust, Python 3.10+, and Node 22):
+
+```bash
+# Fast smoke benchmark (~3 MB synthetic datasets, takes a few seconds)
+python3 benchmarks/run_benchmarks.py --preset quick
+
+# Standard workload (~84 MB FASTQ + ~50 MB FASTA), saving full JSON + Markdown
+python3 benchmarks/run_benchmarks.py \
+  --preset standard \
+  --out benchmarks/results/local-standard.json \
+  --markdown benchmarks/results/local-standard.md
+
+# Compare workspace default opt-level="z" against native opt-level=3
+python3 benchmarks/run_benchmarks.py --preset standard --native-opt-level 3 --skip-wasm
+
+# Include pure-Python stdlib baselines (and single-threaded `seqkit -j 1` if installed)
+python3 benchmarks/run_benchmarks.py --preset standard --compare-references
+```
+
+## Presets
+
+| Preset | Native FASTQ | Native FASTA | WASM FASTQ | WASM FASTA | Warmup + Reps |
+| --- | --- | --- | --- | --- | --- |
+| `quick` | 10k reads (~3.4 MB) | 400 contigs (~3.2 MB) | 5k reads (~1.7 MB) | 250 contigs (~2.0 MB) | 1 + 5 |
+| `standard` | 250k reads (~84 MB) | 5k contigs (~50 MB) | 30k reads (~10 MB) | 1k contigs (~10 MB) | 1 + 7 |
+| `large` | 1M reads (~336 MB) | 20k contigs (~200 MB) | 50k reads (~17 MB) | 1.5k contigs (~15 MB) | 1 + 7 |
+
+All workloads are generated on the fly in a temporary directory from a fixed
+seed (`--seed 20261208`) so large test files are never committed to Git.
+
+## What is measured
+
+- **Native CLI (`os.wait4` + `time.perf_counter_ns`):**
+  - Wall-clock median, IQR, min, max, throughput in SI `MB/s` ($10^6$ B/s), and
+    records/s.
+  - Per-process Peak RSS via `ru_maxrss` (Linux KiB and macOS bytes normalized
+    automatically). *Note: on Linux, `wait4(ru_maxrss)` has a lower bound equal
+    to the spawning Python process's RSS (~15–17 MiB) when the Rust child uses
+    less memory than Python; on `--preset standard`/`large` or on macOS, RSS
+    above that floor reflects actual child growth.*
+  - Release executable size on disk.
+  - Covers `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
+    scaling), `moonwater-seq-filter`, `moonwater-seq-revcomp`,
+    `moonwater-seq-stats`, and in-process recipes (`recipes/filter-and-stats.json`
+    and `recipes/filter-revcomp-stats.json`).
+- **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
+  - Cold `WebAssembly.compile` time (`compileMs`).
+  - Host allocation + buffer copy into WASM linear memory (`copyInMs`).
+  - Pure `mw_execute` core time (`executeMs`, plus core `MB/s`).
+  - Output extraction + `mw_dealloc` (`copyOutMs`, plus end-to-end `MB/s`).
+  - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
+    and verification of `0` host imports.
+
+## Publishing measured results into the catalog
+
+Per Constitution Article 9, **do not publish timings from noisy shared CI
+runners as official catalog budgets**. Instead:
+
+1. Run `--preset standard` (or `large`) on a quiet, dedicated machine with
+   `--out benchmarks/results/<machine>.json`.
+2. Inspect the `catalogBenchmarks` section of the output JSON: it contains
+   schema-compliant `Benchmark` objects (`status: "measured"`) ready to copy
+   into each tool's `crates/<tool>/moonwater-tool.json`.
+3. Open a PR—`.github/workflows/seal.yml` will automatically re-seal the web
+   catalog with the recorded measurements.
