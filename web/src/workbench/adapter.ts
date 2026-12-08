@@ -189,7 +189,11 @@ function parsePreview(text: string): unknown {
 function formatErrorDetail(text: string): string {
   try {
     const parsed = JSON.parse(text) as { message?: unknown; kind?: unknown; line?: unknown; record?: unknown };
-    if (typeof parsed.message === 'string') return parsed.message;
+    if (typeof parsed.message === 'string') {
+      return typeof parsed.kind === 'string' && parsed.kind.length > 0
+        ? `[${parsed.kind}] ${parsed.message}`
+        : parsed.message;
+    }
   } catch {
     // Fall back to raw text.
   }

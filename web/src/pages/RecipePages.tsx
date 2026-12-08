@@ -37,10 +37,19 @@ import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
+import { Checkbox } from '../components/ui/checkbox.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { configuredBuildService } from '../future/boundaries.ts';
+import {
+  GZIP_DECOMPRESS_TOOL_ID,
+  findGzipDecompressArtifact,
+  formatGzipDecompressionNotice,
+  hasGzipExtension,
+  hasGzipMagic,
+  isBinaryUpload,
+} from '../workbench/gzipBoundary.ts';
 import { sitePolicy } from '../workbench/policy.ts';
 import {
   formatByteCount,
@@ -148,6 +157,8 @@ function RecipeDetailPage({
   const plan = useMemo(() => resolveRecipePipeline(catalog, recipe), [catalog, recipe]);
   const resolvedSteps = useMemo(() => (plan.ok ? plan.steps : []), [plan]);
   const presets = useMemo(() => (plan.ok ? recipeInputPresets(catalog, plan.steps) : []), [catalog, plan]);
+  const gzipArtifact = useMemo(() => findGzipDecompressArtifact(catalog), [catalog]);
+  const canOptInGzip = Boolean(plan.ok && gzipArtifact && resolvedSteps[0]?.tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
   const runner = useRecipeRunner(resolvedSteps);
 
   const [selectedPresetId, setSelectedPresetId] = useState<string>(() => presets[0]?.exampleId ?? '');
@@ -155,7 +166,9 @@ function RecipeDetailPage({
   const [loadedPresetKey, setLoadedPresetKey] = useState<string | null>(null);
   const [inputBytes, setInputBytes] = useState<Uint8Array>(() => new Uint8Array(0));
   const [inputText, setInputText] = useState('');
+  const [inputIsBinary, setInputIsBinary] = useState(false);
   const [inputTooLargeForEditor, setInputTooLargeForEditor] = useState(false);
+  const [decompressGzip, setDecompressGzip] = useState(false);
   const [inputSource, setInputSource] = useState<InputSource>(() =>
     presets[0]
       ? { kind: 'preset', label: presets[0].asset.path.split('/').pop() ?? presets[0].label, exampleId: presets[0].exampleId }
@@ -179,13 +192,16 @@ function RecipeDetailPage({
     void fetchCatalogAsset(selectedPreset.asset, controller.signal)
       .then((bytes) => {
         if (controller.signal.aborted) return;
-        const tooLarge = bytes.byteLength > sitePolicy.previewBudgetBytes;
+        const label = selectedPreset.asset.path.split('/').pop() ?? selectedPreset.label;
+        const binary = isBinaryUpload(label, bytes);
+        const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
         setInputBytes(bytes);
+        setInputIsBinary(binary);
         setInputTooLargeForEditor(tooLarge);
-        setInputText(tooLarge ? '' : new TextDecoder().decode(bytes));
+        setInputText(binary || tooLarge ? '' : new TextDecoder().decode(bytes));
         setInputSource({
           kind: 'preset',
-          label: selectedPreset.asset.path.split('/').pop() ?? selectedPreset.label,
+          label,
           exampleId: selectedPreset.exampleId,
         });
         setInputError(null);
@@ -216,6 +232,8 @@ function RecipeDetailPage({
   function handlePresetChange(exampleId: string) {
     setSelectedPresetId(exampleId);
     setPresetReloadSeq((count) => count + 1);
+    setInputIsBinary(false);
+    setDecompressGzip(false);
     setCopyState('idle');
     runner.reset();
   }
@@ -225,12 +243,15 @@ function RecipeDetailPage({
       setSelectedPresetId(presets[0].exampleId);
     }
     setPresetReloadSeq((count) => count + 1);
+    setInputIsBinary(false);
+    setDecompressGzip(false);
     setCopyState('idle');
     runner.reset();
   }
 
   function handleTextChange(nextText: string) {
     setInputText(nextText);
+    setInputIsBinary(false);
     setInputTooLargeForEditor(false);
     const encoded = new TextEncoder().encode(nextText);
     setInputBytes(encoded);
@@ -251,10 +272,12 @@ function RecipeDetailPage({
     try {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
-      const tooLarge = bytes.byteLength > sitePolicy.previewBudgetBytes;
+      const binary = isBinaryUpload(file.name, bytes);
+      const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
       setInputBytes(bytes);
+      setInputIsBinary(binary);
       setInputTooLargeForEditor(tooLarge);
-      setInputText(tooLarge ? '' : new TextDecoder().decode(bytes));
+      setInputText(binary || tooLarge ? '' : new TextDecoder().decode(bytes));
       setInputSource({ kind: 'file', filename: file.name });
       setInputError(null);
       setCopyState('idle');
@@ -268,7 +291,9 @@ function RecipeDetailPage({
     if (!plan.ok || busy || presetLoading || inputError) return;
     setCopyState('idle');
     setPrettyOutput(false);
-    void runner.run(inputBytes);
+    void runner.run(inputBytes, {
+      gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
+    });
   }
 
   async function handleCopyFinalOutput() {
@@ -302,6 +327,7 @@ function RecipeDetailPage({
       totalElapsedMs: runner.state.totalElapsedMs ?? null,
       inputBytes: runner.state.inputBytes ?? inputBytes.byteLength,
       inputSha256: runner.state.inputSha256 ?? null,
+      decompression: runner.state.decompression ?? null,
       finalOutputBytes: runner.state.finalOutputBytes?.byteLength ?? null,
       finalOutputSha256: runner.state.finalOutputSha256 ?? null,
       steps: runner.state.steps.map((step) => ({
@@ -323,6 +349,12 @@ function RecipeDetailPage({
   }
 
   const lastStep = resolvedSteps[resolvedSteps.length - 1];
+  const showGzipHint = Boolean(
+    canOptInGzip
+    && !decompressGzip
+    && inputSource.kind === 'file'
+    && (hasGzipExtension(inputSource.filename) || hasGzipMagic(inputBytes)),
+  );
 
   return (
     <article className="max-w-4xl space-y-8">
@@ -416,7 +448,7 @@ function RecipeDetailPage({
                     type="file"
                     aria-label="Upload local sequence file"
                     className="hidden"
-                    accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.txt,text/plain"
+                    accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
                     onChange={(event) => {
                       void handleFileUpload(event.target.files?.[0]);
                       event.target.value = '';
@@ -445,7 +477,37 @@ function RecipeDetailPage({
                 </div>
               </div>
 
-              {inputTooLargeForEditor ? (
+              {inputIsBinary ? (
+                <div
+                  data-testid="recipe-binary-file-indicator"
+                  className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground"
+                >
+                  <p className="font-medium text-foreground">
+                    Binary file loaded:{' '}
+                    <Mono>
+                      {inputSource.kind === 'file'
+                        ? inputSource.filename
+                        : inputSource.kind === 'preset'
+                          ? inputSource.label
+                          : 'binary input'}
+                    </Mono>{' '}
+                    ({formatByteCount(inputBytes.byteLength)})
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    disabled={busy}
+                    onClick={() => handleTextChange('')}
+                  >
+                    Switch to text input
+                  </Button>
+                </div>
+              ) : inputTooLargeForEditor ? (
                 <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
                   <p>
                     Loaded <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono> directly into memory for execution. Inline editing is disabled above 1 MiB to keep the browser responsive.
@@ -474,11 +536,36 @@ function RecipeDetailPage({
                     disabled={busy || presetLoading}
                     value={presetLoading ? 'Loading verified catalog fixture…' : inputText}
                     onChange={(event) => handleTextChange(event.target.value)}
-                    placeholder="Paste plain-text FASTA or FASTQ records here…"
+                    placeholder="Paste plain-text FASTA, FASTQ, or BED records here…"
                     className="w-full rounded-md border border-input bg-background p-3 font-mono text-[0.8125rem] leading-relaxed text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
                   />
                 </div>
               )}
+
+              {canOptInGzip ? (
+                <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
+                  <Checkbox
+                    id="recipe-decompress-gzip"
+                    checked={decompressGzip}
+                    disabled={busy}
+                    onCheckedChange={(checked) => setDecompressGzip(checked === true)}
+                  />
+                  <div className="space-y-1 text-sm leading-snug">
+                    <label htmlFor="recipe-decompress-gzip" className="cursor-pointer font-medium">
+                      Input is gzip / BGZF (decompress first with <Mono>moonwater.gzip-decompress</Mono>)
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Explicit opt-in only. Runs the verified <Mono>moonwater.gzip-decompress</Mono> WASM module in the isolated worker before step 1.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              {showGzipHint && inputSource.kind === 'file' ? (
+                <p data-testid="recipe-gzip-hint" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  This file appears to be gzip/BGZF-compressed (<Mono>{inputSource.filename}</Mono>). Moonwater never auto-decompresses silently — check the gzip / BGZF option above to decompress it before step 1.
+                </p>
+              ) : null}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>
@@ -537,6 +624,23 @@ function RecipeDetailPage({
             </span>
           ) : null}
         </div>
+        {plan.ok && runner.state.decompression ? (
+          <div
+            data-testid="recipe-gzip-decompression-notice"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge kind="pass">gzip</StatusBadge>
+              <span className="text-foreground">
+                {formatGzipDecompressionNotice(runner.state.decompression)}
+              </span>
+            </div>
+            <span className="truncate font-mono">
+              Decompressed SHA-256:{' '}
+              <Mono className="text-foreground">{runner.state.decompression.decompressedSha256.slice(0, 16)}…</Mono>
+            </span>
+          </div>
+        ) : null}
         <ol className="space-y-3">
           {plan.ok
             ? resolvedSteps.map((step, index) => (

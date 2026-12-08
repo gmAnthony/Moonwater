@@ -3,9 +3,9 @@
 //! Subcommands:
 //!   moonwater list [--json]
 //!   moonwater describe <tool-id[@version]> [--json]
-//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--input FILE] [--output FILE]
+//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--decompress gzip] [--input FILE] [--output FILE]
 //!   moonwater check-recipe <recipe.json> [--json]
-//!   moonwater run-recipe <recipe.json> [--input FILE] [--output FILE]
+//!   moonwater run-recipe <recipe.json> [--decompress gzip] [--input FILE] [--output FILE]
 //!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
 //!   moonwater vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
 //!
@@ -16,14 +16,14 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Cursor, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use moonwater_cli::json::{parse_json, JsonValue};
 use moonwater_cli::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
-    run_tool, validated_recipe_json, CliError, ExecLimits, EXIT_OK,
+    run_tool, validate_tool_config, validated_recipe_json, CliError, ExecLimits, EXIT_OK,
 };
 
 const USAGE: &str = "\
@@ -43,19 +43,20 @@ Commands:
       Options:
         --input <FILE>                 Input file path (default: stdin, or `-`)
         --output <FILE>                Output file path (default: stdout, or `-`)
+        --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
-        --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress)
+        --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress / --decompress gzip)
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear recipe in-process (no temp files or shell pipes).
-      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
+      Options: --input <FILE>, --output <FILE>, --decompress <CODEC>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -192,6 +193,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let mut config_file: Option<String> = None;
     let mut input_path: Option<String> = None;
     let mut output_path: Option<String> = None;
+    let mut decompress: Option<DecompressCodec> = None;
     let mut limits = ExecLimits::default();
 
     let mut i = 0;
@@ -228,6 +230,13 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                         .ok_or_else(|| CliError::config("--output requires a path"))?
                         .clone(),
                 );
+            }
+            "--decompress" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--decompress requires a codec (gzip)"))?;
+                decompress = Some(parse_decompress_codec(raw)?);
             }
             "--max-record-bytes" => {
                 i += 1;
@@ -301,6 +310,12 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let spec = tool_spec.ok_or_else(|| CliError::config("`run` requires `<tool-id[@version]>`"))?;
     let tool = find_tool(&spec)?;
 
+    if decompress == Some(DecompressCodec::Gzip) && tool.id == "moonwater.gzip-decompress" {
+        return Err(CliError::config(
+            "cannot combine --decompress gzip with moonwater.gzip-decompress",
+        ));
+    }
+
     let config_bytes: Vec<u8> = match (config_inline, config_file) {
         (Some(raw), None) => raw.into_bytes(),
         (None, Some(path)) => std::fs::read(&path)
@@ -317,9 +332,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         }
     };
 
+    if decompress.is_some() {
+        validate_tool_config(tool, &config_bytes)?;
+    }
+
     with_io(
         input_path.as_deref(),
         output_path.as_deref(),
+        decompress,
+        &limits,
         |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
     )?;
     Ok(ExitCode::from(EXIT_OK))
@@ -368,6 +389,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut path: Option<String> = None;
     let mut input_path: Option<String> = None;
     let mut output_path: Option<String> = None;
+    let mut decompress: Option<DecompressCodec> = None;
     let mut limits = ExecLimits::default();
 
     let mut i = 0;
@@ -388,6 +410,13 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                         .ok_or_else(|| CliError::config("--output requires a path"))?
                         .clone(),
                 );
+            }
+            "--decompress" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--decompress requires a codec (gzip)"))?;
+                decompress = Some(parse_decompress_codec(raw)?);
             }
             "--max-record-bytes" => {
                 i += 1;
@@ -456,9 +485,22 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
     let validated = check_recipe(&text)?;
 
+    if decompress == Some(DecompressCodec::Gzip)
+        && validated
+            .ordered_steps
+            .first()
+            .is_some_and(|step| step.tool.id == "moonwater.gzip-decompress")
+    {
+        return Err(CliError::config(
+            "cannot combine --decompress gzip with a recipe starting with moonwater.gzip-decompress",
+        ));
+    }
+
     with_io(
         input_path.as_deref(),
         output_path.as_deref(),
+        decompress,
+        &limits,
         |reader, writer| run_recipe(&validated, reader, writer, &limits),
     )?;
     Ok(ExitCode::from(EXIT_OK))
@@ -545,7 +587,43 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
     Ok(ExitCode::from(EXIT_OK))
 }
 
-fn with_io<F>(input_path: Option<&str>, output_path: Option<&str>, f: F) -> Result<(), CliError>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecompressCodec {
+    Gzip,
+}
+
+fn parse_decompress_codec(raw: &str) -> Result<DecompressCodec, CliError> {
+    match raw {
+        "gzip" => Ok(DecompressCodec::Gzip),
+        other => Err(CliError::config(format!(
+            "unsupported --decompress codec `{other}`; supported codecs: gzip"
+        ))),
+    }
+}
+
+fn map_gzip_boundary_err(err: moonwater_gzip_decompress::Error) -> CliError {
+    match err {
+        moonwater_gzip_decompress::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_gzip_decompress::Error::EmptyInput => {
+            CliError::input("empty_input", err.to_string(), None, None)
+        }
+        moonwater_gzip_decompress::Error::InvalidGzip(_) => {
+            CliError::input("invalid_gzip", err.to_string(), None, None)
+        }
+        moonwater_gzip_decompress::Error::OutputTooLarge { .. } => {
+            CliError::limit("output_too_large", err.to_string())
+        }
+        moonwater_gzip_decompress::Error::Io(e) => CliError::io(e.to_string()),
+    }
+}
+
+fn with_io<F>(
+    input_path: Option<&str>,
+    output_path: Option<&str>,
+    decompress: Option<DecompressCodec>,
+    limits: &ExecLimits,
+    f: F,
+) -> Result<(), CliError>
 where
     F: FnOnce(&mut dyn io::BufRead, &mut dyn Write) -> Result<(), CliError>,
 {
@@ -554,16 +632,54 @@ where
 
     let mut file_reader;
     let mut stdin_lock;
-    let reader: &mut dyn io::BufRead = match input_path {
-        None | Some("-") => {
-            stdin_lock = stdin.lock();
-            &mut stdin_lock
-        }
-        Some(path) => {
-            let file = File::open(path)
-                .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-            file_reader = BufReader::new(file);
-            &mut file_reader
+    let mut decompressed_cursor;
+    let reader: &mut dyn io::BufRead = match decompress {
+        None => match input_path {
+            None | Some("-") => {
+                stdin_lock = stdin.lock();
+                &mut stdin_lock
+            }
+            Some(path) => {
+                let file = File::open(path)
+                    .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
+                file_reader = BufReader::new(file);
+                &mut file_reader
+            }
+        },
+        Some(DecompressCodec::Gzip) => {
+            // Stream-decompress and validate the complete RFC 1952 / BGZF stream
+            // (magic, DEFLATE payload, CRC32/ISIZE, no trailing garbage, and bomb
+            // guard) before opening output or invoking downstream tools so partial
+            // or corrupt bytes can never leak on decompression failure.
+            let gz_config = moonwater_gzip_decompress::Config {};
+            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
+            let mut decompressed = Vec::new();
+            match input_path {
+                None | Some("-") => {
+                    let lock = stdin.lock();
+                    moonwater_gzip_decompress::decompress(
+                        lock,
+                        &mut decompressed,
+                        &gz_config,
+                        &gz_limits,
+                    )
+                    .map_err(map_gzip_boundary_err)?;
+                }
+                Some(path) => {
+                    let file = File::open(path)
+                        .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
+                    let buf_reader = BufReader::new(file);
+                    moonwater_gzip_decompress::decompress(
+                        buf_reader,
+                        &mut decompressed,
+                        &gz_config,
+                        &gz_limits,
+                    )
+                    .map_err(map_gzip_boundary_err)?;
+                }
+            }
+            decompressed_cursor = Cursor::new(decompressed);
+            &mut decompressed_cursor
         }
     };
 

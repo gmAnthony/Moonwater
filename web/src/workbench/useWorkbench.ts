@@ -6,6 +6,11 @@ import type { ExpectationChoice } from '../catalog/model.ts';
 import type { Artifact, Asset, Ref } from '../catalog/types.ts';
 import { compareOutput, previewOutput, type Comparison } from './compare.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
+import {
+  GZIP_DECOMPRESS_ABI,
+  GZIP_DECOMPRESS_TOOL_ID,
+  type GzipDecompressionSummary,
+} from './gzipBoundary.ts';
 import { assertAssetBudget } from './limits.ts';
 import { capTimeout, sitePolicy } from './policy.ts';
 
@@ -25,6 +30,7 @@ export type WorkbenchView = {
   summary: string;
   failure?: FailureKind;
   comparison?: Comparison;
+  decompression?: GzipDecompressionSummary;
   preview: string;
   previewTruncated: boolean;
   warnings: string[];
@@ -35,17 +41,25 @@ export type WorkbenchView = {
   outputSha256?: string;
 };
 
+export type LocalRunInput = {
+  kind: 'local';
+  filename: string;
+  bytes: Uint8Array;
+};
+
 export type RunInput = {
   snapshotId: string;
   tool: Ref;
   exampleId: string;
   artifact: Artifact;
   input: Asset;
+  localInput?: LocalRunInput;
   moduleAsset: Asset;
   config: Record<string, unknown>;
   expectation: ExpectationChoice;
   policy?: ComparisonPolicy;
   timeoutMs?: number;
+  gzipDecompressArtifact?: Artifact;
 };
 
 type WorkerResponse =
@@ -93,48 +107,122 @@ export function useWorkbench() {
     let timer = 0;
     setView({ ...idleView, phase: 'preparing', summary: 'Preparing example. Fetching catalog assets.' });
     try {
+      if (input.gzipDecompressArtifact && input.tool.id === GZIP_DECOMPRESS_TOOL_ID) {
+        throw new WorkbenchError(
+          'config',
+          'Cannot combine opt-in gzip decompression with moonwater.gzip-decompress.',
+        );
+      }
+
       const configBytes = new TextEncoder().encode(canonicalJson(input.config));
       const expectedDeclared = input.expectation.kind === 'compare' ? input.expectation.asset.bytes : 0;
       const adapterId = input.artifact.demoAdapterId;
+      const declaredInputBytes = input.localInput ? input.localInput.bytes.byteLength : input.input.bytes;
+      const declaredModuleBytes = input.moduleAsset.bytes + (input.gzipDecompressArtifact?.asset.bytes ?? 0);
+
       assertAssetBudget({
-        inputBytes: input.input.bytes,
-        moduleBytes: input.moduleAsset.bytes,
+        inputBytes: declaredInputBytes,
+        moduleBytes: declaredModuleBytes,
         expectedBytes: expectedDeclared,
-        configBytes: configBytes.byteLength,
-        adapterId,
+        configBytes: input.gzipDecompressArtifact ? 2 : configBytes.byteLength,
+        adapterId: input.gzipDecompressArtifact ? GZIP_DECOMPRESS_ABI : adapterId,
       });
-      const [fixture, moduleBytes, expectedBytes] = await Promise.all([
-        fetchCatalogAsset(input.input, abort.signal),
+
+      const [fixture, moduleBytes, expectedBytes, gzipModuleBytes] = await Promise.all([
+        input.localInput ? Promise.resolve(input.localInput.bytes) : fetchCatalogAsset(input.input, abort.signal),
         fetchCatalogAsset(input.moduleAsset, abort.signal),
         input.expectation.kind === 'compare' ? fetchCatalogAsset(input.expectation.asset, abort.signal) : Promise.resolve(undefined),
+        input.gzipDecompressArtifact ? fetchCatalogAsset(input.gzipDecompressArtifact.asset, abort.signal) : Promise.resolve(undefined),
       ]);
       if (runSeq.current !== runId) return;
+
+      const actualModuleBytes = moduleBytes.byteLength + (gzipModuleBytes?.byteLength ?? 0);
       assertAssetBudget({
         inputBytes: fixture.byteLength,
-        moduleBytes: moduleBytes.byteLength,
+        moduleBytes: actualModuleBytes,
         expectedBytes: expectedBytes?.byteLength ?? 0,
-        configBytes: configBytes.byteLength,
-        adapterId,
+        configBytes: input.gzipDecompressArtifact ? 2 : configBytes.byteLength,
+        adapterId: input.gzipDecompressArtifact ? GZIP_DECOMPRESS_ABI : adapterId,
       });
+
       const worker = new Worker(new URL('./calibration.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
+
+      let toolInputBytes = fixture;
+      let decompression: GzipDecompressionSummary | undefined;
+
+      const startTimer = () => {
+        if (timer !== 0) return;
+        timer = window.setTimeout(() => {
+          if (runSeq.current !== runId) return;
+          runSeq.current += 1;
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+          abort.abort();
+          setView({ ...idleView, phase: 'timed-out', summary: 'Timed out. The worker was terminated.' });
+        }, capTimeout(input.timeoutMs));
+      };
+
+      if (input.gzipDecompressArtifact && gzipModuleBytes) {
+        const gzCopy = gzipModuleBytes.slice();
+        worker.postMessage(
+          { type: 'prepare', runId, adapterId: GZIP_DECOMPRESS_ABI, moduleBytes: gzCopy.buffer },
+          [gzCopy.buffer],
+        );
+        const gzPrepared = await nextMessage(worker, runId, abort.signal);
+        if (runSeq.current !== runId) return;
+        if (gzPrepared.type === 'error') throw new WorkbenchError(gzPrepared.failure, gzPrepared.message);
+
+        setView({ ...idleView, phase: 'running', summary: 'Decompressing gzip / BGZF input in a worker.' });
+        startTimer();
+        const decompressStart = performance.now();
+        const compressedCopy = fixture.slice();
+        worker.postMessage(
+          { type: 'execute', runId, inputBytes: compressedCopy.buffer, config: {} },
+          [compressedCopy.buffer],
+        );
+        const gzResult = await nextMessage(worker, runId, abort.signal);
+        const decompressElapsedMs = Math.max(0, performance.now() - decompressStart);
+        if (runSeq.current !== runId) return;
+        if (gzResult.type === 'error') throw new WorkbenchError(gzResult.failure, gzResult.message);
+        if (gzResult.type !== 'result') {
+          throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+        }
+
+        const decompressed = new Uint8Array(gzResult.outputBytes);
+        assertAssetBudget({
+          inputBytes: decompressed.byteLength,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: expectedBytes?.byteLength ?? 0,
+          configBytes: configBytes.byteLength,
+          adapterId,
+        });
+        const decompressedSha256 = await sha256Hex(decompressed);
+        if (runSeq.current !== runId) return;
+        decompression = {
+          artifactId: input.gzipDecompressArtifact.id,
+          artifactSha256: input.gzipDecompressArtifact.asset.sha256,
+          inputBytes: fixture.byteLength,
+          outputBytes: decompressed.byteLength,
+          elapsedMs: decompressElapsedMs,
+          decompressedSha256,
+        };
+        toolInputBytes = decompressed;
+      }
+
       const moduleCopy = moduleBytes.slice();
       worker.postMessage({ type: 'prepare', runId, adapterId, moduleBytes: moduleCopy.buffer }, [moduleCopy.buffer]);
       const prepared = await nextMessage(worker, runId, abort.signal);
       if (runSeq.current !== runId) return;
       if (prepared.type === 'error') throw new WorkbenchError(prepared.failure, prepared.message);
-      setView({ ...idleView, phase: 'ready', summary: 'Ready. Starting execution.' });
-      await Promise.resolve();
-      if (runSeq.current !== runId) return;
-      setView({ ...idleView, phase: 'running', summary: 'Running in a worker.' });
-      timer = window.setTimeout(() => {
+      if (!decompression) {
+        setView({ ...idleView, phase: 'ready', summary: 'Ready. Starting execution.' });
+        await Promise.resolve();
         if (runSeq.current !== runId) return;
-        runSeq.current += 1;
-        worker.terminate();
-        abort.abort();
-        setView({ ...idleView, phase: 'timed-out', summary: 'Timed out. The worker was terminated.' });
-      }, capTimeout(input.timeoutMs));
-      const inputCopy = fixture.slice();
+      }
+      setView({ ...idleView, phase: 'running', summary: 'Running in a worker.', decompression });
+      startTimer();
+      const inputCopy = toolInputBytes.slice();
       worker.postMessage({ type: 'execute', runId, inputBytes: inputCopy.buffer, config: input.config }, [inputCopy.buffer]);
       const result = await nextMessage(worker, runId, abort.signal);
       window.clearTimeout(timer);
@@ -143,30 +231,40 @@ export function useWorkbench() {
       workerRef.current = null;
       if (result.type === 'error') throw new WorkbenchError(result.failure, result.message);
       if (result.type !== 'result') throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
-      setView({ ...idleView, phase: 'comparing', summary: 'Comparing with the published expected output.', warnings: result.warnings });
+      setView({
+        ...idleView,
+        phase: 'comparing',
+        summary: 'Comparing with the published expected output.',
+        decompression,
+        warnings: result.warnings,
+      });
       const output = new Uint8Array(result.outputBytes);
       const comparison = finishComparison(input, expectedBytes, output);
       const preview = previewOutput(output, sitePolicy.previewBudgetBytes);
-      const [outputSha256, configSha256] = await Promise.all([
+      const [outputSha256, configSha256, fixtureSha256] = await Promise.all([
         sha256Hex(output),
         sha256Hex(new TextEncoder().encode(canonicalJson(input.config))),
+        input.localInput ? sha256Hex(fixture) : Promise.resolve(input.input.sha256),
       ]);
       if (runSeq.current !== runId) return;
       setView({
         phase: 'completed',
         summary: `Completed. ${comparison.summary}`,
         comparison,
+        decompression,
         preview: preview.text,
         previewTruncated: preview.truncated,
         warnings: result.warnings,
         snapshotId: input.snapshotId,
         artifactSha256: input.moduleAsset.sha256,
-        fixtureSha256: input.input.sha256,
+        fixtureSha256,
         configSha256,
         outputSha256,
       });
     } catch (error) {
       window.clearTimeout(timer);
+      workerRef.current?.terminate();
+      workerRef.current = null;
       if (runSeq.current !== runId) return;
       if (error instanceof DOMException && error.name === 'AbortError') return;
       const failure = error instanceof WorkbenchError ? error.failure : 'preparation';
