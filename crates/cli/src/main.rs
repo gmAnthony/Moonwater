@@ -625,25 +625,15 @@ fn with_io<F>(
     f: F,
 ) -> Result<(), CliError>
 where
-    F: FnOnce(&mut dyn io::BufRead, &mut dyn Write) -> Result<(), CliError>,
+    F: FnOnce(Box<dyn io::BufRead + Send>, &mut (dyn Write + Send)) -> Result<(), CliError>,
 {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-
-    let mut file_reader;
-    let mut stdin_lock;
-    let mut decompressed_cursor;
-    let reader: &mut dyn io::BufRead = match decompress {
+    let reader: Box<dyn io::BufRead + Send> = match decompress {
         None => match input_path {
-            None | Some("-") => {
-                stdin_lock = stdin.lock();
-                &mut stdin_lock
-            }
+            None | Some("-") => Box::new(BufReader::new(io::stdin())),
             Some(path) => {
                 let file = File::open(path)
                     .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                file_reader = BufReader::new(file);
-                &mut file_reader
+                Box::new(BufReader::new(file))
             }
         },
         Some(DecompressCodec::Gzip) => {
@@ -656,6 +646,7 @@ where
             let mut decompressed = Vec::new();
             match input_path {
                 None | Some("-") => {
+                    let stdin = io::stdin();
                     let lock = stdin.lock();
                     moonwater_gzip_decompress::decompress(
                         lock,
@@ -678,27 +669,20 @@ where
                     .map_err(map_gzip_boundary_err)?;
                 }
             }
-            decompressed_cursor = Cursor::new(decompressed);
-            &mut decompressed_cursor
+            Box::new(Cursor::new(decompressed))
         }
     };
 
-    let mut file_writer;
-    let mut stdout_writer;
-    let writer: &mut dyn Write = match output_path {
-        None | Some("-") => {
-            stdout_writer = BufWriter::new(stdout.lock());
-            &mut stdout_writer
-        }
+    let mut writer: Box<dyn Write + Send> = match output_path {
+        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
         Some(path) => {
             let file = File::create(path)
                 .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
-            file_writer = BufWriter::new(file);
-            &mut file_writer
+            Box::new(BufWriter::new(file))
         }
     };
 
-    f(reader, writer)?;
+    f(reader, writer.as_mut())?;
     writer
         .flush()
         .map_err(|e| CliError::io(format!("failed to flush output: {e}")))
