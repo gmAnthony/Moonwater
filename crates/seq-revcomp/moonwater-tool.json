@@ -1,0 +1,261 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.seq-revcomp",
+      "version": "0.1.0"
+    },
+    "name": "Sequence reverse-complement",
+    "summary": "Exact O(1)-record-memory streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
+    "domain": "sequence",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": ["sequence", "fasta", "fastq", "revcomp", "iupac", "dna", "rna", "wasm"],
+    "inputs": [
+      {
+        "name": "sequences",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "revcomp",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      }
+    ],
+    "documentationRef": "doc.moonwater.seq-revcomp.0.1.0",
+    "configSchemaRef": "schema.moonwater.seq-revcomp.v1",
+    "resolvedDefaults": {
+      "alphabet": "dna",
+      "format": "fasta",
+      "lineWidth": 0,
+      "unknownBytePolicy": "reject"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.seq-revcomp.0.1.0",
+    "title": "Sequence reverse-complement 0.1.0",
+    "whenToUse": "Use it to stream-compute exact DNA or RNA IUPAC reverse-complements over plain-text FASTA or FASTQ streams with case preservation and lockstep FASTQ quality reversal, or copy crates/seq-revcomp/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly (inspect with moonwater.seq-detect and decompress first), and do not use it on protein/amino-acid sequences.",
+    "assumptions": [
+      "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
+      "Alphabet is explicit (dna maps A<->T and rejects U under reject; rna maps A<->U and rejects T under reject); full 30-symbol IUPAC ambiguity tables preserve ASCII case.",
+      "FASTQ quality strings are reversed byte-for-byte in lockstep with their sequences without Phred offset decoding.",
+      "Output preserves original record order and verbatim headers while normalizing line breaks to LF and FASTQ separators to bare `+`."
+    ],
+    "limitations": [
+      "O(1) record memory (single reused buffer bounded by max_record_bytes).",
+      "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/seq-revcomp-v1.md",
+        "note": "Approved scientific contract for moonwater.seq-revcomp 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/seq-revcomp/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone seq-revcomp, involution, and the 3-step filter-revcomp-stats recipe."
+      }
+    ],
+    "complexity": {
+      "time": "O(B)",
+      "space": "O(L_max)",
+      "variables": [
+        "B = total input bytes",
+        "L_max = largest single record in bytes"
+      ],
+      "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes; complement and reversal execute in-place in linear time."
+    },
+    "markdown": "Streaming DNA/RNA IUPAC reverse-complement microtool (`moonwater-seq-revcomp`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting cleanly with `moonwater.seq-filter` and `moonwater.seq-stats`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.seq-revcomp.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": ["fasta", "fastq"],
+        "default": "fasta"
+      },
+      {
+        "name": "alphabet",
+        "kind": "enum",
+        "values": ["dna", "rna"],
+        "default": "dna"
+      },
+      {
+        "name": "unknownBytePolicy",
+        "kind": "enum",
+        "values": ["reject", "keep"],
+        "default": "reject"
+      },
+      {
+        "name": "lineWidth",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000,
+        "default": 0
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fasta-or-fastq",
+      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.seq-revcomp-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-seq-revcomp -- --format fasta --alphabet dna < input.fa` or `moonwater run moonwater.seq-revcomp --config '{\"format\":\"fasta\",\"alphabet\":\"dna\",\"unknownBytePolicy\":\"reject\",\"lineWidth\":0}' < input.fa`, or verify via `python3 validation/seq-revcomp/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.seq-revcomp-v1",
+    "version": "1",
+    "name": "seq-revcomp v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/seq-revcomp/verify_reference.py, involution checks, and hand-derived exact fixtures. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/seq-revcomp/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-seq-revcomp-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_seq_revcomp_wasm.wasm",
+    "assetName": "moonwater_seq_revcomp_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.seq-revcomp-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-seq-revcomp-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-seq-revcomp-dna-fasta",
+      "label": "Reverse-complement all 30 DNA IUPAC symbols (FASTA)",
+      "inputPath": "fixtures/dna-iupac.fa",
+      "assetName": "dna-iupac.fa",
+      "config": {
+        "alphabet": "dna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-dna-iupac.fa",
+      "expectedAssetName": "expected-dna-iupac.fa",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-seq-revcomp-dna-fasta",
+        "detailsAssetName": "evidence-dna-fasta.json",
+        "referenceName": "moonwater-seq-revcomp-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-revcomp/verify_reference.py on all 30 DNA IUPAC symbols (upper/lower) plus empty sequence. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-revcomp-fastq",
+      "label": "Reverse-complement DNA reads with lockstep quality reversal (FASTQ)",
+      "inputPath": "fixtures/reads.fq",
+      "assetName": "reads.fq",
+      "config": {
+        "alphabet": "dna",
+        "format": "fastq",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-reads.fq",
+      "expectedAssetName": "expected-reads.fq",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-seq-revcomp-fastq",
+        "detailsAssetName": "evidence-fastq.json",
+        "referenceName": "moonwater-seq-revcomp-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-revcomp/verify_reference.py on multi-read FASTQ including quality reversal and @-leading quality scores. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-revcomp-rna-fasta",
+      "label": "Reverse-complement RNA sequence (A <-> U, FASTA)",
+      "inputPath": "fixtures/rna-sample.fa",
+      "assetName": "rna-sample.fa",
+      "config": {
+        "alphabet": "rna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-rna-sample.fa",
+      "expectedAssetName": "expected-rna-sample.fa",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-seq-revcomp-rna-fasta",
+        "detailsAssetName": "evidence-rna-fasta.json",
+        "referenceName": "moonwater-seq-revcomp-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-revcomp/verify_reference.py on RNA IUPAC complement. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-revcomp-invalid-dna-uracil",
+      "label": "Uracil in DNA alphabet under reject policy (rejected)",
+      "inputPath": "fixtures/invalid-dna-uracil.fa",
+      "assetName": "invalid-dna-uracil.fa",
+      "config": {
+        "alphabet": "dna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-seq-revcomp-unmeasured",
+      "workload": "Representative streaming FASTA/FASTQ reverse-complement throughput benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

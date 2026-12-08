@@ -98,6 +98,7 @@ impl CliError {
 pub struct ExecLimits {
     pub max_record_bytes: usize,
     pub max_records: usize,
+    pub max_leading_empty_lines: u64,
 }
 
 impl Default for ExecLimits {
@@ -105,6 +106,7 @@ impl Default for ExecLimits {
         Self {
             max_record_bytes: moonwater_seqio::ReaderLimits::DEFAULT_MAX_RECORD_BYTES,
             max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
+            max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
         }
     }
 }
@@ -122,6 +124,7 @@ pub struct ToolEntry {
     pub id: &'static str,
     pub version: &'static str,
     pub crate_name: &'static str,
+    pub uses_seqio: bool,
     pub manifest_json: &'static str,
     pub source_files: &'static [EmbeddedFile],
     pub test_files: &'static [EmbeddedFile],
@@ -166,14 +169,14 @@ const SEQIO_FILES: &[EmbeddedFile] = &[
     },
 ];
 
-const SEQ_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
-    rel_path: "seq_stats.rs",
-    contents: include_str!("../../seq-stats/src/lib.rs"),
+const SEQ_DETECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_detect.rs",
+    contents: include_str!("../../seq-detect/src/lib.rs"),
 }];
 
-const SEQ_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
-    rel_path: "tests/seq_stats_conformance.rs",
-    contents: include_str!("../../seq-stats/tests/stats.rs"),
+const SEQ_DETECT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_detect_conformance.rs",
+    contents: include_str!("../../seq-detect/tests/detect.rs"),
 }];
 
 const SEQ_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -186,19 +189,59 @@ const SEQ_FILTER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../seq-filter/tests/filter.rs"),
 }];
 
+const SEQ_REVCOMP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_revcomp.rs",
+    contents: include_str!("../../seq-revcomp/src/lib.rs"),
+}];
+
+const SEQ_REVCOMP_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_revcomp_conformance.rs",
+    contents: include_str!("../../seq-revcomp/tests/revcomp.rs"),
+}];
+
+const SEQ_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_stats.rs",
+    contents: include_str!("../../seq-stats/src/lib.rs"),
+}];
+
+const SEQ_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_stats_conformance.rs",
+    contents: include_str!("../../seq-stats/tests/stats.rs"),
+}];
+
 pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.seq-detect",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-detect",
+        uses_seqio: false,
+        manifest_json: include_str!("../../seq-detect/moonwater-tool.json"),
+        source_files: SEQ_DETECT_SOURCES,
+        test_files: SEQ_DETECT_TESTS,
+    },
     ToolEntry {
         id: "moonwater.seq-filter",
         version: "0.1.0",
         crate_name: "moonwater-seq-filter",
+        uses_seqio: true,
         manifest_json: include_str!("../../seq-filter/moonwater-tool.json"),
         source_files: SEQ_FILTER_SOURCES,
         test_files: SEQ_FILTER_TESTS,
     },
     ToolEntry {
+        id: "moonwater.seq-revcomp",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-revcomp",
+        uses_seqio: true,
+        manifest_json: include_str!("../../seq-revcomp/moonwater-tool.json"),
+        source_files: SEQ_REVCOMP_SOURCES,
+        test_files: SEQ_REVCOMP_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.seq-stats",
         version: "0.1.0",
         crate_name: "moonwater-seq-stats",
+        uses_seqio: true,
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
         test_files: SEQ_STATS_TESTS,
@@ -335,10 +378,16 @@ pub fn list_tools_human() -> String {
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     match (tool.id, tool.version) {
-        ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
+        ("moonwater.seq-detect", "0.1.0") => moonwater_seq_detect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.seq-filter", "0.1.0") => moonwater_seq_filter::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.seq-revcomp", "0.1.0") => moonwater_seq_revcomp::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         _ => Err(CliError::config(format!(
@@ -357,6 +406,34 @@ pub fn run_tool<R: BufRead, W: Write>(
     limits: &ExecLimits,
 ) -> Result<(), CliError> {
     match (tool.id, tool.version) {
+        ("moonwater.seq-detect", "0.1.0") => {
+            let config = moonwater_seq_detect::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let detect_limits = moonwater_seq_detect::Limits::new(limits.max_leading_empty_lines);
+            let det = moonwater_seq_detect::detect_format(reader, &config, &detect_limits)
+                .map_err(map_seq_detect_err)?;
+            writer
+                .write_all(&det.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.seq-filter", "0.1.0") => {
+            let config = moonwater_seq_filter::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let filter_limits = moonwater_seq_filter::Limits::new(limits.max_record_bytes);
+            moonwater_seq_filter::filter_sequences(reader, writer, &config, &filter_limits)
+                .map(|_| ())
+                .map_err(map_seq_filter_err)
+        }
+        ("moonwater.seq-revcomp", "0.1.0") => {
+            let config = moonwater_seq_revcomp::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let revcomp_limits = moonwater_seq_revcomp::Limits::new(limits.max_record_bytes);
+            moonwater_seq_revcomp::revcomp_sequences(reader, writer, &config, &revcomp_limits)
+                .map(|_| ())
+                .map_err(map_seq_revcomp_err)
+        }
         ("moonwater.seq-stats", "0.1.0") => {
             let config = moonwater_seq_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -370,18 +447,20 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.seq-filter", "0.1.0") => {
-            let config = moonwater_seq_filter::parse_config(config_json)
-                .map_err(|e| CliError::config(e.to_string()))?;
-            let filter_limits = moonwater_seq_filter::Limits::new(limits.max_record_bytes);
-            moonwater_seq_filter::filter_sequences(reader, writer, &config, &filter_limits)
-                .map(|_| ())
-                .map_err(map_seq_filter_err)
-        }
         _ => Err(CliError::config(format!(
             "no executor wired for {}@{}",
             tool.id, tool.version
         ))),
+    }
+}
+
+fn map_seq_detect_err(err: moonwater_seq_detect::Error) -> CliError {
+    match err {
+        moonwater_seq_detect::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_detect::Error::TooManyLeadingEmptyLines { .. } => {
+            CliError::limit("too_many_leading_empty_lines", err.to_string())
+        }
+        moonwater_seq_detect::Error::Io(io_err) => CliError::io(io_err.to_string()),
     }
 }
 
@@ -402,6 +481,16 @@ fn map_seq_filter_err(err: moonwater_seq_filter::Error) -> CliError {
     match err {
         moonwater_seq_filter::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_seq_filter::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
+    }
+}
+
+fn map_seq_revcomp_err(err: moonwater_seq_revcomp::Error) -> CliError {
+    match err {
+        moonwater_seq_revcomp::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_revcomp::Error::InvalidAlphabetByte { record, .. } => {
+            CliError::input("invalid_alphabet_byte", err.to_string(), None, Some(record))
+        }
+        moonwater_seq_revcomp::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
     }
 }
 
@@ -820,7 +909,7 @@ pub fn copy_tool_source(
     for file in tool.source_files {
         plan.push((file, dest_dir.join(file.rel_path)));
     }
-    if with_seqio {
+    if with_seqio && tool.uses_seqio {
         for file in SEQIO_FILES {
             plan.push((file, dest_dir.join(file.rel_path)));
         }

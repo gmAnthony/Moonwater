@@ -18,10 +18,12 @@ Moonwater is in early development:
   zero-dependency streaming FASTA and FASTQ readers and writers for native and
   WebAssembly targets, and `crates/wasm-abi` isolates the `moonwater-abi-v1`
   linear-memory FFI boundary.
-- **Experimental microtools & first recipe**:
-  - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
+- **Experimental microtools & recipes**:
+  - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v0.1.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
   - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`).
-  - [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) (`moonwater.filter-and-stats` v0.1.0): two-step recipe piping `moonwater.seq-filter` into `moonwater.seq-stats`, verified across native CLI, `wasm32-wasip1`, browser WASM, and independent Python reference scripts under [`validation/`](validation/).
+  - [`crates/seq-revcomp`](crates/seq-revcomp/README.md) (`moonwater.seq-revcomp` v0.1.0): exact $O(1)$-record-memory streaming DNA/RNA IUPAC reverse-complement with case preservation and lockstep FASTQ quality reversal.
+  - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
+  - Curated recipes [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) and [`recipes/filter-revcomp-stats.json`](recipes/filter-revcomp-stats.json), verified across native CLI, `wasm32-wasip1`, WASM builds, and independent Python reference scripts under [`validation/`](validation/).
 - **Agent-first unified CLI & skill**:
   - [`crates/cli`](crates/cli/README.md) (`moonwater`): single zero-dependency binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`), in-process recipe validation/execution (`check-recipe`, `run-recipe`), and offline source copying (`copy --to --with-seqio --with-tests`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
   - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, recipe verification, and source copying.

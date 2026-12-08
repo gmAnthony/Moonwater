@@ -40,10 +40,11 @@ Commands:
   run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [OPTIONS]
       Execute one microtool using its exact scientific JSON configuration.
       Options:
-        --input <FILE>              Input file path (default: stdin, or `-`)
-        --output <FILE>             Output file path (default: stdout, or `-`)
-        --max-record-bytes <BYTES>  Execution limit per record
-        --max-records <COUNT>       Execution limit on record count
+        --input <FILE>                 Input file path (default: stdin, or `-`)
+        --output <FILE>                Output file path (default: stdout, or `-`)
+        --max-record-bytes <BYTES>     Execution limit per record
+        --max-records <COUNT>          Execution limit on record count
+        --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
@@ -157,10 +158,17 @@ fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
             "  run:      moonwater run {} --config '<JSON>' < input",
             tool.id
         );
-        println!(
-            "  copy:     moonwater copy {} --to ./src/moonwater --with-seqio",
-            tool.id
-        );
+        if tool.uses_seqio {
+            println!(
+                "  copy:     moonwater copy {} --to ./src/moonwater --with-seqio",
+                tool.id
+            );
+        } else {
+            println!(
+                "  copy:     moonwater copy {} --to ./src/moonwater",
+                tool.id
+            );
+        }
     }
     Ok(ExitCode::from(EXIT_OK))
 }
@@ -225,6 +233,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_records = raw
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            "--max-leading-empty-lines" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-leading-empty-lines requires an integer")
+                })?;
+                limits.max_leading_empty_lines = raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
+                })?;
             }
             other if other.starts_with('-') => {
                 return Err(CliError::config(format!(

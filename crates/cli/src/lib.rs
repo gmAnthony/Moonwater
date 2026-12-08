@@ -51,6 +51,31 @@ mod tests {
             String::from_utf8(out).unwrap().trim(),
             r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
         );
+
+        let three_step =
+            check_recipe(include_str!("../../../recipes/filter-revcomp-stats.json")).unwrap();
+        assert_eq!(three_step.ordered_steps.len(), 3);
+        let mut out3 = Vec::new();
+        run_recipe(&three_step, &input[..], &mut out3, &ExecLimits::default()).unwrap();
+        assert_eq!(
+            String::from_utf8(out3).unwrap().trim(),
+            r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
+        );
+
+        let detect = find_tool("moonwater.seq-detect@0.1.0").unwrap();
+        let mut det_out = Vec::new();
+        run_tool(
+            detect,
+            b"{}",
+            &input[..],
+            &mut det_out,
+            &ExecLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(det_out).unwrap().trim(),
+            r#"{"bytesInspected":1,"compression":null,"format":"fasta","leadingEmptyLines":0}"#
+        );
     }
 
     #[test]
