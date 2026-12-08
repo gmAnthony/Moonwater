@@ -3,7 +3,8 @@
 
 Measures representative synthetic FASTA/FASTQ workloads across:
   - Native release binaries (`moonwater-seq-detect`, `moonwater-seq-filter`,
-    `moonwater-seq-revcomp`, `moonwater-seq-stats`, and `moonwater run-recipe`)
+    `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
+    `moonwater-seq-stats`, and `moonwater run-recipe`)
   - WebAssembly `moonwater-abi-v1` modules via Node.js (`benchmarks/wasm_bench.mjs`),
     separating cold compilation, host-to-WASM copy, pure execution, and output copy
   - Optional reference baselines (`--compare-references`: Python stdlib + `seqkit -j 1` if installed)
@@ -845,7 +846,7 @@ def parse_args() -> argparse.Namespace:
         "--only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: seq-detect,seq-filter,seq-revcomp,seq-stats,recipes.",
+        help="Comma-separated subset of suites: seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,recipes.",
     )
     p.add_argument("--out", type=Path, default=None, help="Write full JSON report to this path.")
     p.add_argument(
@@ -888,7 +889,15 @@ def main() -> int:
     selected = (
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
-        else {"seq-detect", "seq-filter", "seq-revcomp", "seq-stats", "recipes"}
+        else {
+            "seq-detect",
+            "seq-filter",
+            "seq-kmer",
+            "seq-qual",
+            "seq-revcomp",
+            "seq-stats",
+            "recipes",
+        }
     )
 
     if args.skip_build:
@@ -1213,6 +1222,134 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.seq-qual ---
+        if "seq-qual" in selected:
+            bin_qual = native_dir / "moonwater-seq-qual"
+            native_results.append(
+                bench_native(
+                    "seq-qual FASTQ (phred33)",
+                    "moonwater.seq-qual",
+                    [str(bin_qual), "--encoding", "phred33", str(fastq_path)],
+                    fastq_meta,
+                    bin_qual,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_qual = wasm_dir / "moonwater_seq_qual_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "seq-qual FASTQ (phred33)",
+                        "moonwater.seq-qual",
+                        wasm_qual,
+                        wasm_fastq_path,
+                        wasm_fastq_meta,
+                        {"encoding": "phred33"},
+                        warmup,
+                        reps,
+                    )
+                )
+
+        # --- moonwater.seq-kmer ---
+        if "seq-kmer" in selected:
+            bin_kmer = native_dir / "moonwater-seq-kmer"
+            native_results.append(
+                bench_native(
+                    "seq-kmer FASTQ (DNA k=21 canonical)",
+                    "moonwater.seq-kmer",
+                    [
+                        str(bin_kmer),
+                        "--format",
+                        "fastq",
+                        "--alphabet",
+                        "dna",
+                        "--k",
+                        "21",
+                        "--canonical",
+                        "true",
+                        "--ambiguous-base",
+                        "skip",
+                        "--min-count",
+                        "2",
+                        str(fastq_path),
+                    ],
+                    fastq_meta,
+                    bin_kmer,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "seq-kmer FASTA (DNA k=21 canonical)",
+                    "moonwater.seq-kmer",
+                    [
+                        str(bin_kmer),
+                        "--format",
+                        "fasta",
+                        "--alphabet",
+                        "dna",
+                        "--k",
+                        "21",
+                        "--canonical",
+                        "true",
+                        "--ambiguous-base",
+                        "skip",
+                        "--min-count",
+                        "2",
+                        str(fasta_path),
+                    ],
+                    fasta_meta,
+                    bin_kmer,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_kmer = wasm_dir / "moonwater_seq_kmer_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "seq-kmer FASTQ (DNA k=21 canonical)",
+                        "moonwater.seq-kmer",
+                        wasm_kmer,
+                        wasm_fastq_path,
+                        wasm_fastq_meta,
+                        {
+                            "alphabet": "dna",
+                            "ambiguousBasePolicy": "skip",
+                            "canonical": True,
+                            "format": "fastq",
+                            "k": 21,
+                            "minCount": 2,
+                        },
+                        warmup,
+                        reps,
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "seq-kmer FASTA (DNA k=21 canonical)",
+                        "moonwater.seq-kmer",
+                        wasm_kmer,
+                        wasm_fasta_path,
+                        wasm_fasta_meta,
+                        {
+                            "alphabet": "dna",
+                            "ambiguousBasePolicy": "skip",
+                            "canonical": True,
+                            "format": "fasta",
+                            "k": 21,
+                            "minCount": 2,
+                        },
+                        warmup,
+                        reps,
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         if "recipes" in selected:
             bin_cli = native_dir / "moonwater"
@@ -1224,6 +1361,24 @@ def main() -> int:
                         str(bin_cli),
                         "run-recipe",
                         str(REPO_ROOT / "recipes" / "filter-and-stats.json"),
+                        "--input",
+                        str(fasta_path),
+                    ],
+                    fasta_meta,
+                    bin_cli,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "recipe filter-and-kmer (2-step FASTA)",
+                    "moonwater.filter-and-kmer",
+                    [
+                        str(bin_cli),
+                        "run-recipe",
+                        str(REPO_ROOT / "recipes" / "filter-and-kmer.json"),
                         "--input",
                         str(fasta_path),
                     ],
