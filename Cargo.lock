@@ -94,6 +94,8 @@ dependencies = [
  "moonwater-seq-revcomp",
  "moonwater-seq-stats",
  "moonwater-seqio",
+ "moonwater-vcf-stats",
+ "moonwater-vcfio",
 ]
 
 [[package]]
@@ -205,6 +207,26 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seqio"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-vcf-stats"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-stats-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-stats",
+ "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcfio"
 version = "0.1.0"
 
 [[package]]

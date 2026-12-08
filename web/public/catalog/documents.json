@@ -36,6 +36,10 @@
     {
       "id": "moonwater.seq-stats",
       "defaultVersion": "0.1.0"
+    },
+    {
+      "id": "moonwater.vcf-stats",
+      "defaultVersion": "0.1.0"
     }
   ],
   "documentation": [
@@ -381,6 +385,45 @@
         "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 stores one u64 length per record (8 bytes/record, ~400 MiB at 50M records; bounded by max_records)."
       },
       "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
+    },
+    {
+      "id": "doc.moonwater.vcf-stats.0.1.0",
+      "title": "VCF variant statistics 0.1.0",
+      "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or copy crates/vcf-stats/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) streams directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, genotype-level allele frequencies, or variant normalization/left-alignment.",
+      "assumptions": [
+        "Input is plain-text VCF 4.x conforming to moonwater-vcfio: compressed signatures rejected at byte 0, 0-byte input rejected, first non-empty line declares ##fileformat=VCFv..., and #CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO header precedes all data lines.",
+        "Each comma-separated ALT allele is classified deterministically (case-insensitive for standard A/C/G/T): 1-base substitutions into SNP (Ts: A<->G or C<->T; Tv: other), unequal-length A/C/G/T alleles into INDEL, equal-length (>1) A/C/G/T substitutions into MNP, and non-variant '.', symbolic '<...>', '*', breakends, IUPAC/N bases, or REF==ALT into OTHER.",
+        "Records with more than one comma-separated ALT allele increment multiallelicCount by 1; records with exact FILTER == \"PASS\" increment passCount by 1.",
+        "Canonical JSON emits exact integers only (no floats); callers derive Ti/Tv = tsCount / tvCount and passRate = passCount / recordCount with zero floating-point drift."
+      ],
+      "limitations": [
+        "Classifies VCF records as written without left-alignment, multiallelic decomposition, or genotype inspection.",
+        "Shipped core has 0 external dependencies (internal moonwater-vcfio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference verifier and randomized invariant tests on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/vcf-stats-v1.md",
+          "note": "Approved scientific contract for moonwater.vcf-stats 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/vcf-stats/verify_reference.py",
+          "note": "Independent Python reference verifier for standalone vcf-stats."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass streaming scan over VCF lines; memory scales with line length and distinct chromosomes",
+        "time": "O(B + C log C)",
+        "space": "O(L_max + C)",
+        "variables": [
+          "B = total input bytes",
+          "L_max = maximum line length in bytes",
+          "C = distinct chromosomes"
+        ],
+        "note": "Streams plain-text VCF 4.x records in O(1) work per record with one reused record buffer and fixed per-chromosome counters, then sorts the C distinct chromosomes ascending by ASCII name; bounded by max_line_bytes and max_records."
+      },
+      "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
     }
   ],
   "configSchemas": [
@@ -576,6 +619,11 @@
           "default": "fasta"
         }
       ]
+    },
+    {
+      "id": "schema.moonwater.vcf-stats.v1",
+      "version": "1",
+      "fields": []
     }
   ],
   "benchmarks": [
@@ -1382,6 +1430,23 @@
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
       }
+    },
+    {
+      "id": "bench-vcf-stats-unmeasured",
+      "workload": "VCF 4.x streaming variant summary statistics",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Formal native and WASM benchmarks have not been recorded yet.",
+      "subject": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      }
     }
   ],
   "comparisonPolicies": [
@@ -1454,6 +1519,12 @@
       "version": "1",
       "name": "seq-stats v1 independent reference suite",
       "note": "Cross-checked byte-for-byte against validation/seq-stats/verify_reference.py and hand-derived exact fixtures. Component conformance only."
+    },
+    {
+      "id": "suite.vcf-stats-v1",
+      "version": "1",
+      "name": "vcf-stats v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/vcf-stats/verify_reference.py and randomized invariant tests. Component conformance only."
     }
   ],
   "manifests": [
@@ -1492,6 +1563,10 @@
     {
       "id": "manifest.seq-stats-wasm.0.1.0",
       "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.vcf-stats-wasm.0.1.0",
+      "summary": "Release build of moonwater-vcf-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     }
   ],
   "provenance": [
@@ -1557,6 +1632,14 @@
     {
       "id": "semantic.sequence.exact-summary-v1",
       "summary": "Exact canonical JSON summary from moonwater.seq-stats v0.1.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries)."
+    },
+    {
+      "id": "semantic.variants.plain-text-vcf4",
+      "summary": "Plain-text tab-separated VCF 4.x variant records conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, printable ASCII CHROM/REF/ALT/FILTER, compressed/empty input rejected)."
+    },
+    {
+      "id": "semantic.variants.exact-summary-v1",
+      "summary": "Exact canonical JSON variant summary from moonwater.vcf-stats v0.1.0 (exact integer counts for samples, records, PASS, SNPs, Ts/Tv, indels, MNPs, multiallelic sites, other alleles, and ASCII-sorted per-chromosome breakdown)."
     }
   ],
   "typeDocs": [
@@ -1595,6 +1678,12 @@
       "version": "1",
       "name": "moonwater.seq-stats.summary",
       "summary": "Exact canonical JSON summary emitted by moonwater.seq-stats v0.1.0."
+    },
+    {
+      "id": "moonwater.vcf-stats.summary",
+      "version": "1",
+      "name": "moonwater.vcf-stats.summary",
+      "summary": "Exact canonical JSON variant summary emitted by moonwater.vcf-stats v0.1.0."
     }
   ],
   "commandDocs": [
@@ -1633,6 +1722,10 @@
     {
       "id": "doc.command.seq-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-seq-stats -- --format fasta < input.fa` or verify against the independent Python oracle via `python3 validation/seq-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.vcf-stats-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-vcf-stats -- < variants.vcf` or `moonwater run moonwater.vcf-stats --config '{}' --input variants.vcf`, or verify via `python3 validation/vcf-stats/verify_reference.py`."
     }
   ],
   "adapters": [
@@ -1910,6 +2003,13 @@
     {
       "subject": {
         "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.vcf-stats",
         "version": "0.1.0"
       },
       "state": "not-provided"

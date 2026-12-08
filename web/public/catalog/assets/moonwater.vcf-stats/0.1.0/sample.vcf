@@ -1,0 +1,15 @@
+##fileformat=VCFv4.2
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Total Depth">
+##FILTER=<ID=LowQual,Description="Low quality">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1	S2	S3
+chr2	100	rs1	A	G	99	PASS	DP=30	GT	0/1	0/0	1/1
+chr2	200	rs2	C	A	12	LowQual	DP=5	GT	0/1	0/0	0/0
+chr1	50	rs3	t	c	80	PASS	DP=45	GT	1/1	0/1	0/0
+chr1	75	rs4	AT	A	60	PASS	DP=20	GT	0/1	0/0	0/0
+chr1	90	rs5	A	G,T,ATG,*	75	PASS	DP=50	GT	1/2	0/3	0/4
+chr1	120	rs6	AC	GT	35	.	DP=18	GT	0/1	0/1	0/0
+chr1	150	.	G	.	50	PASS	DP=25	GT	0/0	0/0	0/0
+chr10	10	sv1	A	<DEL>	90	PASS	DP=40	GT	0/1	0/0	0/0
+chr10	20	.	N	A	15	LowQual	DP=8	GT	0/1	0/0	0/0
+chr10	30	.	G	G	40	PASS	DP=12	GT	0/0	0/0	0/0
