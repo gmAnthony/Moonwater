@@ -5,6 +5,78 @@
   "tools": [
     {
       "ref": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "name": "Sequence format detect",
+      "summary": "Exact O(1)-space leading-byte format detector classifying streams as FASTA, FASTQ, compressed (gzip/bzip2/xz/zstd), empty, or unknown.",
+      "domain": "sequence",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "sequence",
+        "fasta",
+        "fastq",
+        "detect",
+        "compression",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "bytes",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.raw-bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "detection",
+          "type": {
+            "id": "moonwater.seq-detect.result",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.format-detection-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.seq-detect.0.1.0",
+      "configSchemaRef": "schema.moonwater.seq-detect.v1",
+      "resolvedDefaults": {},
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.seq-detect/0.1.0/lib.rs",
+          "sha256": "3ef20f68d2d1f11a6bddf497859b7731a0c1a3fbcf8d950985b9a9fb9df4db1a",
+          "bytes": 12195,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-seq-detect-fasta",
+        "ex-seq-detect-fastq",
+        "ex-seq-detect-gzip",
+        "ex-seq-detect-unknown"
+      ],
+      "evidenceIds": [
+        "ev-seq-detect-fasta",
+        "ev-seq-detect-fastq",
+        "ev-seq-detect-gzip",
+        "ev-seq-detect-unknown"
+      ],
+      "benchmarkIds": [
+        "bench-seq-detect-unmeasured"
+      ],
+      "artifactIds": [
+        "art-seq-detect-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
       },
@@ -76,6 +148,84 @@
       ],
       "artifactIds": [
         "art-seq-filter-wasm"
+      ]
+    },
+    {
+      "ref": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "name": "Sequence reverse-complement",
+      "summary": "Exact O(1)-record-memory streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
+      "domain": "sequence",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "sequence",
+        "fasta",
+        "fastq",
+        "revcomp",
+        "iupac",
+        "dna",
+        "rna",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "sequences",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "revcomp",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+        }
+      ],
+      "documentationRef": "doc.moonwater.seq-revcomp.0.1.0",
+      "configSchemaRef": "schema.moonwater.seq-revcomp.v1",
+      "resolvedDefaults": {
+        "alphabet": "dna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.seq-revcomp/0.1.0/lib.rs",
+          "sha256": "d3871a6822527141e4376853af83ea668e510a5edb9d44ede1c9031e14225157",
+          "bytes": 20197,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-seq-revcomp-dna-fasta",
+        "ex-seq-revcomp-fastq",
+        "ex-seq-revcomp-rna-fasta",
+        "ex-seq-revcomp-invalid-dna-uracil"
+      ],
+      "evidenceIds": [
+        "ev-seq-revcomp-dna-fasta",
+        "ev-seq-revcomp-fastq",
+        "ev-seq-revcomp-rna-fasta"
+      ],
+      "benchmarkIds": [
+        "bench-seq-revcomp-unmeasured"
+      ],
+      "artifactIds": [
+        "art-seq-revcomp-wasm"
       ]
     },
     {
@@ -365,6 +515,25 @@
   ],
   "artifacts": [
     {
+      "id": "art-seq-detect-wasm",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.seq-detect/0.1.0/moonwater_seq_detect_wasm.wasm",
+        "sha256": "34617c6af4b19d0f367d157f60f01995f0759938c804c8cdc0322db773d62606",
+        "bytes": 47273,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.seq-detect-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
       "id": "art-seq-filter-wasm",
       "subject": {
         "id": "moonwater.seq-filter",
@@ -374,13 +543,32 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.seq-filter/0.1.0/moonwater_seq_filter_wasm.wasm",
-        "sha256": "6274b2638ec6294251dbc96797ebe6c0d592f2306ba65d01006a035767cea67f",
-        "bytes": 74696,
+        "sha256": "72cfd4d17800c47816be1e1b2e87bfc715169ffe73655930a95fe06ef8b47445",
+        "bytes": 72260,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
       "buildManifestRef": "manifest.seq-filter-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-seq-revcomp-wasm",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/moonwater_seq_revcomp_wasm.wasm",
+        "sha256": "17949b23c851325fd8c33e3f16f1ae98f09c9dd384d49dd98d8252577c06777b",
+        "bytes": 74875,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.seq-revcomp-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -393,8 +581,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm",
-        "sha256": "1add484705277bb40afe13d71475881ed29c469bab02a42f4fe271ecf9ce2394",
-        "bytes": 81407,
+        "sha256": "924b741924b8507060400e516e6e68994cf211757e38f0103a64d4760546195b",
+        "bytes": 79427,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -412,8 +600,8 @@
       "interface": "calibration-abi-v1",
       "asset": {
         "path": "assets/dev.byte-census/0.1.0/module.wasm",
-        "sha256": "7d93b47d3a2502d2f672eda29cc5f1985d6fcae1f1394b03b5e7ce6d38aa4493",
-        "bytes": 47344,
+        "sha256": "623bd23f1f401b6b79ec89c8902073d8b62844a56a02e8a86f6968dd7d7edab6",
+        "bytes": 45305,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.calibration-fixture"
@@ -440,6 +628,118 @@
     }
   ],
   "examples": [
+    {
+      "id": "ex-seq-detect-fasta",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "label": "Detect plain-text FASTA (1 byte inspected)",
+      "input": {
+        "path": "assets/moonwater.seq-detect/0.1.0/sample.fa",
+        "sha256": "6489accadea069271e3140851ae832d5fcc4e850f4c6f13da63c7bbe8935599a",
+        "bytes": 23,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-detect/0.1.0/expected-sample-fa.json",
+        "sha256": "9e690d042093790368ce6568eb9af3dd32997d6f85895e0ad4d9affc4e061552",
+        "bytes": 78,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-seq-detect-wasm"
+    },
+    {
+      "id": "ex-seq-detect-fastq",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "label": "Detect FASTQ after leading empty line",
+      "input": {
+        "path": "assets/moonwater.seq-detect/0.1.0/sample.fq",
+        "sha256": "6768b4daf1948c1973a199f1b86756e1f7a50ae2f99bc12eda00a82cf0b42005",
+        "bytes": 21,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-detect/0.1.0/expected-sample-fq.json",
+        "sha256": "6c9e5942fd9da803e4717dcfee40bf08b179f98e342b19dc29821c90a6c2f347",
+        "bytes": 78,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-seq-detect-wasm"
+    },
+    {
+      "id": "ex-seq-detect-gzip",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "label": "Detect gzip-compressed stream",
+      "input": {
+        "path": "assets/moonwater.seq-detect/0.1.0/sample.fa.gz",
+        "sha256": "6d5efa04469e65710f7048d253d2024104a90c058f07b05e01e2484df9e61543",
+        "bytes": 40,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-detect/0.1.0/expected-sample-gz.json",
+        "sha256": "ac125901259c6a1ff70b221c8951e833f54b31f019b5adfbecb1b429be67e8d1",
+        "bytes": 85,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-seq-detect-wasm"
+    },
+    {
+      "id": "ex-seq-detect-unknown",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "label": "Classify non-FASTA/FASTQ text as unknown",
+      "input": {
+        "path": "assets/moonwater.seq-detect/0.1.0/unknown.txt",
+        "sha256": "6a793272e441a6c36dce0f99b0c1f8cecf3ad425ac903f98ef803f8a8c0a82cb",
+        "bytes": 38,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {},
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-detect/0.1.0/expected-unknown.json",
+        "sha256": "1dc9089759066f1c09d2d60bbe3f95715ab42befae42921a48fa594bb7ee976b",
+        "bytes": 80,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-seq-detect-wasm"
+    },
     {
       "id": "ex-seq-filter-fasta",
       "subject": {
@@ -532,6 +832,129 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-seq-filter-wasm"
+    },
+    {
+      "id": "ex-seq-revcomp-dna-fasta",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "label": "Reverse-complement all 30 DNA IUPAC symbols (FASTA)",
+      "input": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/dna-iupac.fa",
+        "sha256": "4fe7d0a8991e148e816ce71bd5cc98b982fdd07e215f73beec9996fc92439f0d",
+        "bytes": 89,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "alphabet": "dna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/expected-dna-iupac.fa",
+        "sha256": "0119e90d57373ea481e00ab3ab3b51af410633bc45ca1a392389bd805bb12ee3",
+        "bytes": 89,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-seq-revcomp-wasm"
+    },
+    {
+      "id": "ex-seq-revcomp-fastq",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "label": "Reverse-complement DNA reads with lockstep quality reversal (FASTQ)",
+      "input": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/reads.fq",
+        "sha256": "4d7868c0a37511e197e645b15adc785255c3e151ad57b3a0fb347cdcc6b99019",
+        "bytes": 95,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "alphabet": "dna",
+        "format": "fastq",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/expected-reads.fq",
+        "sha256": "e7db28850e6afb53534ab4e34e0d28bcf5114878a76cacfaf03d5857053c1c34",
+        "bytes": 82,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-seq-revcomp-wasm"
+    },
+    {
+      "id": "ex-seq-revcomp-rna-fasta",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "label": "Reverse-complement RNA sequence (A <-> U, FASTA)",
+      "input": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/rna-sample.fa",
+        "sha256": "e12e41ecd37bdaa01cbe1adf5110b1cc243f3f8dbd868510c162dba4851e8bf4",
+        "bytes": 14,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "alphabet": "rna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/expected-rna-sample.fa",
+        "sha256": "9083cfa26e50f49a269e8ba29a1168a11661d892a0814b2d220b3410105891f9",
+        "bytes": 14,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-seq-revcomp-wasm"
+    },
+    {
+      "id": "ex-seq-revcomp-invalid-dna-uracil",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "label": "Uracil in DNA alphabet under reject policy (rejected)",
+      "input": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/invalid-dna-uracil.fa",
+        "sha256": "33271c7f1cfc1e9d2f1eeafdf982a93fb80900484454673bf2e6fdf0904c5554",
+        "bytes": 21,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "alphabet": "dna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-seq-revcomp-wasm"
     },
     {
       "id": "ex-seq-stats-fasta",
@@ -906,12 +1329,144 @@
   ],
   "evidence": [
     {
+      "id": "ev-seq-detect-fasta",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "34617c6af4b19d0f367d157f60f01995f0759938c804c8cdc0322db773d62606",
+      "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "fixtureSha256": "6489accadea069271e3140851ae832d5fcc4e850f4c6f13da63c7bbe8935599a",
+      "expectedSha256": "9e690d042093790368ce6568eb9af3dd32997d6f85895e0ad4d9affc4e061552",
+      "reference": {
+        "name": "moonwater-seq-detect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-detect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-detect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-detect/0.1.0/evidence-fasta.json",
+        "sha256": "5bc3e0fe24fb262e374d42ccf3bb40175d2259c2b23338b3653d7f08ffc24434",
+        "bytes": 149,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-detect-fastq",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "34617c6af4b19d0f367d157f60f01995f0759938c804c8cdc0322db773d62606",
+      "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "fixtureSha256": "6768b4daf1948c1973a199f1b86756e1f7a50ae2f99bc12eda00a82cf0b42005",
+      "expectedSha256": "6c9e5942fd9da803e4717dcfee40bf08b179f98e342b19dc29821c90a6c2f347",
+      "reference": {
+        "name": "moonwater-seq-detect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-detect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-detect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-detect/0.1.0/evidence-fastq.json",
+        "sha256": "46cb0afe10ca67aa487c2b419cbd32c383e481ff30599d19f8a45c2db80bd3c4",
+        "bytes": 163,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-detect-gzip",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "34617c6af4b19d0f367d157f60f01995f0759938c804c8cdc0322db773d62606",
+      "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "fixtureSha256": "6d5efa04469e65710f7048d253d2024104a90c058f07b05e01e2484df9e61543",
+      "expectedSha256": "ac125901259c6a1ff70b221c8951e833f54b31f019b5adfbecb1b429be67e8d1",
+      "reference": {
+        "name": "moonwater-seq-detect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-detect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-detect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-detect/0.1.0/evidence-gzip.json",
+        "sha256": "386932cae36c1228bbef921ce83fb816de6afad540d951d3278ac06504e1b1fc",
+        "bytes": 159,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-detect-unknown",
+      "subject": {
+        "id": "moonwater.seq-detect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "34617c6af4b19d0f367d157f60f01995f0759938c804c8cdc0322db773d62606",
+      "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "fixtureSha256": "6a793272e441a6c36dce0f99b0c1f8cecf3ad425ac903f98ef803f8a8c0a82cb",
+      "expectedSha256": "1dc9089759066f1c09d2d60bbe3f95715ab42befae42921a48fa594bb7ee976b",
+      "reference": {
+        "name": "moonwater-seq-detect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-detect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-detect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-detect/0.1.0/evidence-unknown.json",
+        "sha256": "fd5f0694530c27f52cc6ed0a900949fcc4dbdb41c4ee25cd54b7cb5c134ffe79",
+        "bytes": 150,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
       "id": "ev-seq-filter-fasta",
       "subject": {
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
       },
-      "artifactSha256": "6274b2638ec6294251dbc96797ebe6c0d592f2306ba65d01006a035767cea67f",
+      "artifactSha256": "72cfd4d17800c47816be1e1b2e87bfc715169ffe73655930a95fe06ef8b47445",
       "configSha256": "458ab43468e3db58f53a3e7f2d7cc21cdfefffa2d8730400327f9dda6b6960e7",
       "fixtureSha256": "b75535f08c5c14915446b6db83e64ce2ba79fc9306f54f99c5a369b33f022421",
       "expectedSha256": "fbeae79d0fe3fe96ae9e8f7e6839e51855a39937cd43aef08148b668b72c1a91",
@@ -944,7 +1499,7 @@
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
       },
-      "artifactSha256": "6274b2638ec6294251dbc96797ebe6c0d592f2306ba65d01006a035767cea67f",
+      "artifactSha256": "72cfd4d17800c47816be1e1b2e87bfc715169ffe73655930a95fe06ef8b47445",
       "configSha256": "67733c35823fb51f0b71b232a849ccba08f0f8adfe64794f698a442dab8e4384",
       "fixtureSha256": "f00a9b1b2072526835a92ee0beb9785fb9bac0b04af56d9998abe53712e11267",
       "expectedSha256": "b546cac7e21bfd5fcb5b591b1528fceb4e7edc5d92c0032a00d682723a6bcb04",
@@ -972,12 +1527,111 @@
       }
     },
     {
+      "id": "ev-seq-revcomp-dna-fasta",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "17949b23c851325fd8c33e3f16f1ae98f09c9dd384d49dd98d8252577c06777b",
+      "configSha256": "ef633b7c68423d1039426a834a03fcafc4eed857eed0ef5b28750a13c2e2928e",
+      "fixtureSha256": "4fe7d0a8991e148e816ce71bd5cc98b982fdd07e215f73beec9996fc92439f0d",
+      "expectedSha256": "0119e90d57373ea481e00ab3ab3b51af410633bc45ca1a392389bd805bb12ee3",
+      "reference": {
+        "name": "moonwater-seq-revcomp-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-revcomp-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-revcomp-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/evidence-dna-fasta.json",
+        "sha256": "c092fa22a0896d81eec4f89d4bff4db9f45e1ee5a35580d330a1bd9973697ff6",
+        "bytes": 192,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-revcomp-fastq",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "17949b23c851325fd8c33e3f16f1ae98f09c9dd384d49dd98d8252577c06777b",
+      "configSha256": "23b018fa1b7ab070fa50b0fba0b396e7aaaab44ce8f0e7734376a12709d03d05",
+      "fixtureSha256": "4d7868c0a37511e197e645b15adc785255c3e151ad57b3a0fb347cdcc6b99019",
+      "expectedSha256": "e7db28850e6afb53534ab4e34e0d28bcf5114878a76cacfaf03d5857053c1c34",
+      "reference": {
+        "name": "moonwater-seq-revcomp-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-revcomp-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-revcomp-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/evidence-fastq.json",
+        "sha256": "0036a3b994a2b65d43fec8f255295afa540f36fba6643027017a3b1d347368c0",
+        "bytes": 206,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-revcomp-rna-fasta",
+      "subject": {
+        "id": "moonwater.seq-revcomp",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "17949b23c851325fd8c33e3f16f1ae98f09c9dd384d49dd98d8252577c06777b",
+      "configSha256": "6aa38512684a5ac81f674b783da7e7e7c79ea4ceb026f3f04937f9e08761557b",
+      "fixtureSha256": "e12e41ecd37bdaa01cbe1adf5110b1cc243f3f8dbd868510c162dba4851e8bf4",
+      "expectedSha256": "9083cfa26e50f49a269e8ba29a1168a11661d892a0814b2d220b3410105891f9",
+      "reference": {
+        "name": "moonwater-seq-revcomp-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-revcomp-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-revcomp-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-revcomp/0.1.0/evidence-rna-fasta.json",
+        "sha256": "ec4a6574744340e55cbcdbc2c13be87e19c0ea1d0afe7040be7f7380e96ba677",
+        "bytes": 154,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
       "id": "ev-seq-stats-fasta",
       "subject": {
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "1add484705277bb40afe13d71475881ed29c469bab02a42f4fe271ecf9ce2394",
+      "artifactSha256": "924b741924b8507060400e516e6e68994cf211757e38f0103a64d4760546195b",
       "configSha256": "cff1392b4ed4a4e3f8305d22ce8c648a827dcd871614a9ef2bf6e81ffa679fce",
       "fixtureSha256": "aa01f9e7739d7a82675effbf8bd38c68a7daeacff358e0acd1e01e4143dedb68",
       "expectedSha256": "826617587a1c6dc91966551c87124a29b1905902dba6fad530a8dc27dba44179",
@@ -1010,7 +1664,7 @@
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "1add484705277bb40afe13d71475881ed29c469bab02a42f4fe271ecf9ce2394",
+      "artifactSha256": "924b741924b8507060400e516e6e68994cf211757e38f0103a64d4760546195b",
       "configSha256": "7a5788a447711b80553cd684426e6c6a642c8d4a27a71ab97396edbdf5bf4c7f",
       "fixtureSha256": "66eb978412eee6d6494d3bc3494b2e56459408ee2e5f4c7361da85d39e4b24a3",
       "expectedSha256": "dd0093af3188b684ceaa8ecb9ec77c328e3e2157bb0d5bd65fc8d1b1cd1d27d1",
@@ -1043,7 +1697,7 @@
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "1add484705277bb40afe13d71475881ed29c469bab02a42f4fe271ecf9ce2394",
+      "artifactSha256": "924b741924b8507060400e516e6e68994cf211757e38f0103a64d4760546195b",
       "configSha256": "cff1392b4ed4a4e3f8305d22ce8c648a827dcd871614a9ef2bf6e81ffa679fce",
       "fixtureSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "expectedSha256": "7c028b8a518b394feeede3040a931e1e424f4c52d326a97178bec08527799384",
@@ -1076,7 +1730,7 @@
         "id": "dev.byte-census",
         "version": "0.1.0"
       },
-      "artifactSha256": "7d93b47d3a2502d2f672eda29cc5f1985d6fcae1f1394b03b5e7ce6d38aa4493",
+      "artifactSha256": "623bd23f1f401b6b79ec89c8902073d8b62844a56a02e8a86f6968dd7d7edab6",
       "configSha256": "71a72d7721e9820cfcda5a37067a120e01cf8360a5d785e629cae5e29e1c77ce",
       "fixtureSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
       "expectedSha256": "d66b52eeb9514860c66cc68f6981fcdf227f3ce304097ec95bbb9e1c359239f6",
@@ -1109,7 +1763,7 @@
         "id": "dev.byte-census",
         "version": "0.1.0"
       },
-      "artifactSha256": "7d93b47d3a2502d2f672eda29cc5f1985d6fcae1f1394b03b5e7ce6d38aa4493",
+      "artifactSha256": "623bd23f1f401b6b79ec89c8902073d8b62844a56a02e8a86f6968dd7d7edab6",
       "configSha256": "71a72d7721e9820cfcda5a37067a120e01cf8360a5d785e629cae5e29e1c77ce",
       "fixtureSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
       "expectedSha256": "d825c8f8338bcd2cdb40afb1d619738dbf792aba05e7d5ba162748e6d327c54f",
