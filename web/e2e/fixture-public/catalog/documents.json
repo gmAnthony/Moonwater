@@ -10,6 +10,14 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.seq-kmer",
+      "defaultVersion": "0.1.0"
+    },
+    {
+      "id": "moonwater.seq-qual",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.seq-revcomp",
       "defaultVersion": "0.1.0"
     },
@@ -103,6 +111,83 @@
         "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes, independent of total input size."
       },
       "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
+    },
+    {
+      "id": "doc.moonwater.seq-kmer.0.1.0",
+      "title": "Sequence k-mer counter 0.1.0",
+      "whenToUse": "Use it to compute exact canonical or strand-specific DNA/RNA k-mer counts (1 <= k <= 31) over plain-text FASTA or FASTQ streams without approximate sketching, or copy crates/seq-kmer/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not use for k > 31, compressed (.gz/.bz2/.xz/.zst) inputs directly (inspect with moonwater.seq-detect and decompress first), or out-of-core counting of billions of distinct k-mers beyond RAM.",
+      "assumptions": [
+        "Input is plain-text FASTA or four-line unwrapped FASTQ conforming to moonwater-seqio.",
+        "Bases are encoded case-insensitively in 2-bit representation (A=00, C=01, G=10, T/U=11); numeric u64 order matches exact lexicographical ASCII order.",
+        "Under ambiguousBasePolicy=skip (default), sequence bytes outside the 4-base DNA/RNA alphabet reset the sliding k-mer window and increment skippedBases; under reject, any such byte fails with exit code 2.",
+        "When canonical=true, each k-mer is collapsed with its reverse-complement taking the lexicographically smaller form (min(fwd, rc))."
+      ],
+      "limitations": [
+        "Distinct k-mers are held in an in-memory HashMap<u64, u64> bounded by max_distinct_kmers (10M native, 500k browser WASM).",
+        "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/seq-kmer-v1.md",
+          "note": "Approved scientific contract for moonwater.seq-kmer 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/seq-kmer/verify_reference.py",
+          "note": "Independent Python reference verifier for standalone seq-kmer and the composed filter-and-kmer recipe."
+        }
+      ],
+      "complexity": {
+        "summary": "Linear streaming rolling 2-bit scan plus final sort over distinct k-mers; memory proportional to distinct k-mers",
+        "time": "O(B + U log U)",
+        "space": "O(L_max + U)",
+        "variables": [
+          "B = total input bytes",
+          "L_max = largest single record in bytes",
+          "U = distinct valid k-mers observed (<= min(totalKmers, 4^k), bounded by max_distinct_kmers)"
+        ],
+        "note": "Rolling 2-bit updates run in O(1) time per base over one reused record buffer (bounded by max_record_bytes); distinct k-mer counts are stored in a hash map and sorted lexicographically once at EOF."
+      },
+      "markdown": "Exact 2-bit-packed DNA/RNA k-mer counter microtool (`moonwater-seq-kmer`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: consumes `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly downstream of `moonwater.seq-filter` and `moonwater.seq-revcomp`."
+    },
+    {
+      "id": "doc.moonwater.seq-qual.0.1.0",
+      "title": "Sequence quality summary 0.1.0",
+      "whenToUse": "Use it to compute exact Phred quality summary statistics (min/median/max Q, sumQ, Q20/Q30 base counts, and sparse Q histogram) over plain-text FASTQ streams with explicit Phred33 or Phred64 encoding, or copy crates/seq-qual/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it for quality trimming or read filtering.",
+      "assumptions": [
+        "Input is four-line unwrapped plain-text FASTQ conforming to moonwater-seqio.",
+        "Phred encoding (phred33 or phred64) is configured explicitly and never auto-guessed; quality bytes below the configured ASCII offset are rejected.",
+        "Canonical JSON emits exact integers (including sumQ for drift-free downstream meanQ = sumQ / totalBases) and explicit null for minQ/medianQ/maxQ when totalBases == 0.",
+        "medianQ is the exact discrete lower median: smallest integer q where 2 * sum_{i <= q} count[i] >= totalBases."
+      ],
+      "limitations": [
+        "O(1) record memory (single reused FASTQ record buffer bounded by max_record_bytes plus a fixed 2 KiB stack histogram).",
+        "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/seq-qual-v1.md",
+          "note": "Approved scientific contract for moonwater.seq-qual 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/seq-qual/verify_reference.py",
+          "note": "Independent Python reference verifier for standalone seq-qual."
+        }
+      ],
+      "complexity": {
+        "summary": "Linear streaming scan over FASTQ bytes; constant histogram memory plus one record buffer",
+        "time": "O(B)",
+        "space": "O(L_max)",
+        "variables": [
+          "B = total input bytes",
+          "L_max = largest single FASTQ record in bytes"
+        ],
+        "note": "Truly streaming: branchless 256-entry stack histogram over one reused FASTQ record buffer (bounded by max_record_bytes); final summary scans at most 94 Phred bins in O(1)."
+      },
+      "markdown": "Streaming FASTQ Phred quality summary microtool (`moonwater-seq-qual`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `sumQ`, `q20Bases`, `q30Bases`, `minQ`, `medianQ`, `maxQ`, and sparse `qHistogram` with zero floating-point drift."
     },
     {
       "id": "doc.moonwater.seq-revcomp.0.1.0",
@@ -315,6 +400,73 @@
       ]
     },
     {
+      "id": "schema.moonwater.seq-kmer.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "fasta",
+            "fastq"
+          ],
+          "default": "fasta"
+        },
+        {
+          "name": "alphabet",
+          "kind": "enum",
+          "values": [
+            "dna",
+            "rna"
+          ],
+          "default": "dna"
+        },
+        {
+          "name": "k",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 31,
+          "default": 21
+        },
+        {
+          "name": "canonical",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "ambiguousBasePolicy",
+          "kind": "enum",
+          "values": [
+            "skip",
+            "reject"
+          ],
+          "default": "skip"
+        },
+        {
+          "name": "minCount",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 1
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.seq-qual.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "encoding",
+          "kind": "enum",
+          "values": [
+            "phred33",
+            "phred64"
+          ],
+          "default": "phred33"
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.seq-revcomp.v1",
       "version": "1",
       "fields": [
@@ -468,6 +620,38 @@
       }
     },
     {
+      "id": "bench-seq-kmer-unmeasured",
+      "workload": "Representative exact DNA/RNA k-mer counting throughput and memory benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "subject": {
+        "id": "moonwater.seq-kmer",
+        "version": "0.1.0"
+      }
+    },
+    {
+      "id": "bench-seq-qual-unmeasured",
+      "workload": "Representative streaming FASTQ Phred quality summary benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "subject": {
+        "id": "moonwater.seq-qual",
+        "version": "0.1.0"
+      }
+    },
+    {
       "id": "bench-seq-revcomp-unmeasured",
       "workload": "Representative streaming FASTA/FASTQ reverse-complement throughput benchmark (pending)",
       "inputSize": "Not measured",
@@ -570,6 +754,18 @@
       "note": "Cross-checked byte-for-byte against validation/seq-filter/verify_reference.py and hand-derived exact fixtures. Component conformance only."
     },
     {
+      "id": "suite.seq-kmer-v1",
+      "version": "1",
+      "name": "seq-kmer v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/seq-kmer/verify_reference.py, naive string oracle, and canonical revcomp invariance tests. Component conformance only."
+    },
+    {
+      "id": "suite.seq-qual-v1",
+      "version": "1",
+      "name": "seq-qual v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/seq-qual/verify_reference.py and hand-derived exact fixtures. Component conformance only."
+    },
+    {
       "id": "suite.seq-revcomp-v1",
       "version": "1",
       "name": "seq-revcomp v1 independent reference suite",
@@ -602,6 +798,14 @@
     {
       "id": "manifest.seq-filter-wasm.0.1.0",
       "summary": "Release build of moonwater-seq-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.seq-kmer-wasm.0.1.0",
+      "summary": "Release build of moonwater-seq-kmer-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.seq-qual-wasm.0.1.0",
+      "summary": "Release build of moonwater-seq-qual-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-revcomp-wasm.0.1.0",
@@ -658,6 +862,18 @@
       "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
     },
     {
+      "id": "semantic.sequence.exact-kmer-counts-v1",
+      "summary": "Exact canonical JSON k-mer count table from moonwater.seq-kmer v0.1.0 (lexicographically sorted uppercase k-mers, exact integer counts, totalKmers, distinctKmers, emittedKmers, skippedBases)."
+    },
+    {
+      "id": "semantic.sequence.plain-text-fastq",
+      "summary": "Plain-text four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.exact-quality-summary-v1",
+      "summary": "Exact canonical JSON Phred quality summary from moonwater.seq-qual v0.1.0 (exact integer counts, sumQ, discrete lower medianQ, sparse qHistogram, explicit null on empty)."
+    },
+    {
       "id": "semantic.sequence.exact-summary-v1",
       "summary": "Exact canonical JSON summary from moonwater.seq-stats v0.1.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries)."
     },
@@ -692,6 +908,18 @@
       "summary": "Exact canonical JSON classification emitted by moonwater.seq-detect v0.1.0."
     },
     {
+      "id": "moonwater.seq-kmer.counts",
+      "version": "1",
+      "name": "moonwater.seq-kmer.counts",
+      "summary": "Exact canonical JSON k-mer count table emitted by moonwater.seq-kmer v0.1.0."
+    },
+    {
+      "id": "moonwater.seq-qual.summary",
+      "version": "1",
+      "name": "moonwater.seq-qual.summary",
+      "summary": "Exact canonical JSON Phred quality summary emitted by moonwater.seq-qual v0.1.0."
+    },
+    {
       "id": "moonwater.seq-stats.summary",
       "version": "1",
       "name": "moonwater.seq-stats.summary",
@@ -724,6 +952,14 @@
     {
       "id": "doc.command.seq-filter-v1",
       "markdown": "Run locally with `cargo run -p moonwater-seq-filter -- --format fasta --min-length 5 --max-n-bases 2 < input.fa` or verify standalone and piped recipe behavior via `python3 validation/seq-filter/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.seq-kmer-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-seq-kmer -- --format fasta --k 3 < input.fa` or `moonwater run moonwater.seq-kmer --config '{\"format\":\"fasta\",\"alphabet\":\"dna\",\"k\":3,\"canonical\":true,\"ambiguousBasePolicy\":\"skip\",\"minCount\":1}' --input input.fa`, or verify via `python3 validation/seq-kmer/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.seq-qual-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-seq-qual -- --encoding phred33 < reads.fq` or `moonwater run moonwater.seq-qual --config '{\"encoding\":\"phred33\"}' --input reads.fq`, or verify via `python3 validation/seq-qual/verify_reference.py`."
     },
     {
       "id": "doc.command.seq-revcomp-v1",
@@ -761,6 +997,57 @@
     }
   ],
   "recipes": [
+    {
+      "ref": {
+        "id": "moonwater.filter-and-kmer",
+        "version": "0.1.0"
+      },
+      "name": "Filter sequences and count canonical k-mers",
+      "summary": "Two-step recipe: filter plain-text FASTA contigs by length and N-count with moonwater.seq-filter, then count exact canonical DNA 4-mers (minCount >= 2) with moonwater.seq-kmer.",
+      "maturity": "experimental",
+      "steps": [
+        {
+          "id": "filter",
+          "tool": {
+            "id": "moonwater.seq-filter",
+            "version": "0.1.0"
+          },
+          "config": {
+            "format": "fasta",
+            "lineWidth": 0,
+            "maxLength": 1000000000,
+            "maxNBases": 2,
+            "minLength": 5
+          }
+        },
+        {
+          "id": "kmer",
+          "tool": {
+            "id": "moonwater.seq-kmer",
+            "version": "0.1.0"
+          },
+          "config": {
+            "alphabet": "dna",
+            "ambiguousBasePolicy": "skip",
+            "canonical": true,
+            "format": "fasta",
+            "k": 4,
+            "minCount": 2
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "filter",
+          "fromPort": "filtered",
+          "toStep": "kmer",
+          "toPort": "sequences"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "filter.filtered and kmer.sequences both declare type bytes version 1 with semantic contract semantic.sequence.plain-text-fasta-or-fastq, and both steps are pinned to format=fasta. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+      "scientificValidation": "not-provided"
+    },
     {
       "ref": {
         "id": "moonwater.filter-and-stats",
@@ -943,6 +1230,20 @@
     },
     {
       "subject": {
+        "id": "moonwater.seq-kmer",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.seq-qual",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.seq-revcomp",
         "version": "0.1.0"
       },
@@ -951,6 +1252,13 @@
     {
       "subject": {
         "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.filter-and-kmer",
         "version": "0.1.0"
       },
       "state": "not-provided"

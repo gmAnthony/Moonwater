@@ -1,0 +1,1 @@
+{"emptyRecordCount":1,"encoding":"phred33","maxQ":40,"medianQ":40,"minQ":0,"q20Bases":9,"q30Bases":8,"qHistogram":[{"count":1,"q":0},{"count":1,"q":20},{"count":1,"q":30},{"count":1,"q":31},{"count":6,"q":40}],"recordCount":3,"sumQ":321,"totalBases":10}
