@@ -1,0 +1,547 @@
+"""Typed data models matching Moonwater's exact canonical JSON contracts.
+
+All result models preserve explicit ``None`` (JSON ``null``) for undefined
+summary statistics (for example ``min_length``, ``max_length``, ``n50``,
+``l50`` on empty inputs) and never coerce ``None`` to ``0``.
+
+Execution settings (:class:`ExecLimits`) are strictly separated from scientific
+configuration per Constitution Articles 4 and 5: limits guard memory and
+output bounds without ever altering scientific results of valid inputs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal, TypedDict
+
+SeqFormat = Literal["fasta", "fastq"]
+Alphabet = Literal["dna", "rna"]
+PhredEncoding = Literal["phred33", "phred64"]
+UnknownBytePolicy = Literal["reject", "keep"]
+AmbiguousBasePolicy = Literal["skip", "reject"]
+DetectedFormat = Literal["fasta", "fastq", "compressed", "empty", "unknown"]
+CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
+VendorLayout = Literal["single-file", "path-crates"]
+
+
+def _require_int(data: Mapping[str, Any], key: str) -> int:
+    val = data[key]
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise TypeError(f"expected integer for {key!r}, got {type(val).__name__}")
+    return val
+
+
+def _optional_int(data: Mapping[str, Any], key: str) -> int | None:
+    val = data[key]
+    if val is None:
+        return None
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise TypeError(f"expected integer or None for {key!r}, got {type(val).__name__}")
+    return val
+
+
+def _require_bool(data: Mapping[str, Any], key: str) -> bool:
+    val = data[key]
+    if not isinstance(val, bool):
+        raise TypeError(f"expected bool for {key!r}, got {type(val).__name__}")
+    return val
+
+
+def _require_str(data: Mapping[str, Any], key: str) -> str:
+    val = data[key]
+    if not isinstance(val, str):
+        raise TypeError(f"expected str for {key!r}, got {type(val).__name__}")
+    return val
+
+
+@dataclass(frozen=True)
+class ExecLimits:
+    """Explicit execution resource limits (never alter valid scientific outputs).
+
+    Fields left as ``None`` defer to the ``moonwater`` CLI's built-in defaults.
+    """
+
+    max_record_bytes: int | None = None
+    max_line_bytes: int | None = None
+    max_records: int | None = None
+    max_distinct_kmers: int | None = None
+    max_leading_empty_lines: int | None = None
+    max_output_bytes: int | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "max_record_bytes",
+            "max_line_bytes",
+            "max_records",
+            "max_distinct_kmers",
+            "max_leading_empty_lines",
+            "max_output_bytes",
+        ):
+            val = getattr(self, field_name)
+            if val is not None and (not isinstance(val, int) or isinstance(val, bool)):
+                raise TypeError(
+                    f"ExecLimits.{field_name} must be an int or None, got {type(val).__name__}"
+                )
+
+    def to_cli_args(self) -> list[str]:
+        """Render non-``None`` execution limits as ``moonwater`` CLI flags."""
+        args: list[str] = []
+        flag_map = (
+            ("--max-record-bytes", self.max_record_bytes),
+            ("--max-line-bytes", self.max_line_bytes),
+            ("--max-records", self.max_records),
+            ("--max-distinct-kmers", self.max_distinct_kmers),
+            ("--max-leading-empty-lines", self.max_leading_empty_lines),
+            ("--max-output-bytes", self.max_output_bytes),
+        )
+        for flag, value in flag_map:
+            if value is not None:
+                args.extend((flag, str(value)))
+        return args
+
+
+@dataclass(frozen=True)
+class SeqDetectResult:
+    """Exact result of ``moonwater.seq-detect`` v0.1.0."""
+
+    format: DetectedFormat
+    compression: CompressionCodec | None
+    bytes_inspected: int
+    leading_empty_lines: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SeqDetectResult:
+        raw_comp = data["compression"]
+        if raw_comp is not None and not isinstance(raw_comp, str):
+            raise TypeError(
+                f"expected str or None for 'compression', got {type(raw_comp).__name__}"
+            )
+        return cls(
+            format=_require_str(data, "format"),  # type: ignore[arg-type]
+            compression=raw_comp,  # type: ignore[arg-type]
+            bytes_inspected=_require_int(data, "bytesInspected"),
+            leading_empty_lines=_require_int(data, "leadingEmptyLines"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bytesInspected": self.bytes_inspected,
+            "compression": self.compression,
+            "format": self.format,
+            "leadingEmptyLines": self.leading_empty_lines,
+        }
+
+
+@dataclass(frozen=True)
+class BaseCounts:
+    """Exact case-insensitive base counts from ``moonwater.seq-stats`` v0.1.0."""
+
+    a: int
+    c: int
+    g: int
+    t: int
+    u: int
+    n: int
+    other: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BaseCounts:
+        return cls(
+            a=_require_int(data, "a"),
+            c=_require_int(data, "c"),
+            g=_require_int(data, "g"),
+            t=_require_int(data, "t"),
+            u=_require_int(data, "u"),
+            n=_require_int(data, "n"),
+            other=_require_int(data, "other"),
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "a": self.a,
+            "c": self.c,
+            "g": self.g,
+            "n": self.n,
+            "other": self.other,
+            "t": self.t,
+            "u": self.u,
+        }
+
+
+@dataclass(frozen=True)
+class SeqStatsResult:
+    """Exact result of ``moonwater.seq-stats`` v0.1.0."""
+
+    record_count: int
+    empty_record_count: int
+    total_bases: int
+    min_length: int | None
+    max_length: int | None
+    n50: int | None
+    l50: int | None
+    base_counts: BaseCounts
+    gc_bases: int
+    called_bases: int
+
+    @property
+    def mean_length(self) -> float | None:
+        """Derived ratio ``total_bases / record_count`` (outside canonical JSON)."""
+        if self.record_count == 0:
+            return None
+        return self.total_bases / self.record_count
+
+    @property
+    def gc_fraction_total(self) -> float | None:
+        """Derived ratio ``gc_bases / total_bases`` (outside canonical JSON)."""
+        if self.total_bases == 0:
+            return None
+        return self.gc_bases / self.total_bases
+
+    @property
+    def gc_fraction_called(self) -> float | None:
+        """Derived ratio ``gc_bases / called_bases`` (outside canonical JSON)."""
+        if self.called_bases == 0:
+            return None
+        return self.gc_bases / self.called_bases
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SeqStatsResult:
+        raw_counts = data["baseCounts"]
+        if not isinstance(raw_counts, Mapping):
+            raise TypeError(f"expected mapping for 'baseCounts', got {type(raw_counts).__name__}")
+        return cls(
+            record_count=_require_int(data, "recordCount"),
+            empty_record_count=_require_int(data, "emptyRecordCount"),
+            total_bases=_require_int(data, "totalBases"),
+            min_length=_optional_int(data, "minLength"),
+            max_length=_optional_int(data, "maxLength"),
+            n50=_optional_int(data, "n50"),
+            l50=_optional_int(data, "l50"),
+            base_counts=BaseCounts.from_dict(raw_counts),
+            gc_bases=_require_int(data, "gcBases"),
+            called_bases=_require_int(data, "calledBases"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "baseCounts": self.base_counts.to_dict(),
+            "calledBases": self.called_bases,
+            "emptyRecordCount": self.empty_record_count,
+            "gcBases": self.gc_bases,
+            "l50": self.l50,
+            "maxLength": self.max_length,
+            "minLength": self.min_length,
+            "n50": self.n50,
+            "recordCount": self.record_count,
+            "totalBases": self.total_bases,
+        }
+
+
+@dataclass(frozen=True)
+class QualHistogramBin:
+    """One sparse histogram entry in :class:`SeqQualResult`."""
+
+    q: int
+    count: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> QualHistogramBin:
+        return cls(
+            q=_require_int(data, "q"),
+            count=_require_int(data, "count"),
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {"count": self.count, "q": self.q}
+
+
+@dataclass(frozen=True)
+class SeqQualResult:
+    """Exact result of ``moonwater.seq-qual`` v0.1.0."""
+
+    encoding: PhredEncoding
+    record_count: int
+    empty_record_count: int
+    total_bases: int
+    sum_q: int
+    min_q: int | None
+    max_q: int | None
+    median_q: int | None
+    q20_bases: int
+    q30_bases: int
+    q_histogram: tuple[QualHistogramBin, ...]
+
+    @property
+    def mean_q(self) -> float | None:
+        """Derived ratio ``sum_q / total_bases`` (outside canonical JSON)."""
+        if self.total_bases == 0:
+            return None
+        return self.sum_q / self.total_bases
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SeqQualResult:
+        raw_hist = data["qHistogram"]
+        if not isinstance(raw_hist, list):
+            raise TypeError(f"expected list for 'qHistogram', got {type(raw_hist).__name__}")
+        return cls(
+            encoding=_require_str(data, "encoding"),  # type: ignore[arg-type]
+            record_count=_require_int(data, "recordCount"),
+            empty_record_count=_require_int(data, "emptyRecordCount"),
+            total_bases=_require_int(data, "totalBases"),
+            sum_q=_require_int(data, "sumQ"),
+            min_q=_optional_int(data, "minQ"),
+            max_q=_optional_int(data, "maxQ"),
+            median_q=_optional_int(data, "medianQ"),
+            q20_bases=_require_int(data, "q20Bases"),
+            q30_bases=_require_int(data, "q30Bases"),
+            q_histogram=tuple(QualHistogramBin.from_dict(item) for item in raw_hist),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "emptyRecordCount": self.empty_record_count,
+            "encoding": self.encoding,
+            "maxQ": self.max_q,
+            "medianQ": self.median_q,
+            "minQ": self.min_q,
+            "q20Bases": self.q20_bases,
+            "q30Bases": self.q30_bases,
+            "qHistogram": [entry.to_dict() for entry in self.q_histogram],
+            "recordCount": self.record_count,
+            "sumQ": self.sum_q,
+            "totalBases": self.total_bases,
+        }
+
+
+@dataclass(frozen=True)
+class KmerCount:
+    """One exact k-mer frequency entry in :class:`SeqKmerResult`."""
+
+    kmer: str
+    count: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> KmerCount:
+        return cls(
+            kmer=_require_str(data, "kmer"),
+            count=_require_int(data, "count"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"count": self.count, "kmer": self.kmer}
+
+
+@dataclass(frozen=True)
+class SeqKmerResult:
+    """Exact result of ``moonwater.seq-kmer`` v0.1.0."""
+
+    alphabet: Alphabet
+    canonical: bool
+    k: int
+    min_count: int
+    record_count: int
+    total_kmers: int
+    distinct_kmers: int
+    emitted_kmers: int
+    skipped_bases: int
+    kmers: tuple[KmerCount, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SeqKmerResult:
+        raw_kmers = data["kmers"]
+        if not isinstance(raw_kmers, list):
+            raise TypeError(f"expected list for 'kmers', got {type(raw_kmers).__name__}")
+        return cls(
+            alphabet=_require_str(data, "alphabet"),  # type: ignore[arg-type]
+            canonical=_require_bool(data, "canonical"),
+            k=_require_int(data, "k"),
+            min_count=_require_int(data, "minCount"),
+            record_count=_require_int(data, "recordCount"),
+            total_kmers=_require_int(data, "totalKmers"),
+            distinct_kmers=_require_int(data, "distinctKmers"),
+            emitted_kmers=_require_int(data, "emittedKmers"),
+            skipped_bases=_require_int(data, "skippedBases"),
+            kmers=tuple(KmerCount.from_dict(item) for item in raw_kmers),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "alphabet": self.alphabet,
+            "canonical": self.canonical,
+            "distinctKmers": self.distinct_kmers,
+            "emittedKmers": self.emitted_kmers,
+            "k": self.k,
+            "kmers": [entry.to_dict() for entry in self.kmers],
+            "minCount": self.min_count,
+            "recordCount": self.record_count,
+            "skippedBases": self.skipped_bases,
+            "totalKmers": self.total_kmers,
+        }
+
+
+@dataclass(frozen=True)
+class ChromBedStats:
+    """Per-chromosome exact interval summary in :class:`BedStatsResult`."""
+
+    chrom: str
+    interval_count: int
+    total_bases: int
+    merged_bases: int
+    merged_interval_count: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ChromBedStats:
+        return cls(
+            chrom=_require_str(data, "chrom"),
+            interval_count=_require_int(data, "intervalCount"),
+            total_bases=_require_int(data, "totalBases"),
+            merged_bases=_require_int(data, "mergedBases"),
+            merged_interval_count=_require_int(data, "mergedIntervalCount"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chrom": self.chrom,
+            "intervalCount": self.interval_count,
+            "mergedBases": self.merged_bases,
+            "mergedIntervalCount": self.merged_interval_count,
+            "totalBases": self.total_bases,
+        }
+
+
+@dataclass(frozen=True)
+class BedStatsResult:
+    """Exact result of ``moonwater.bed-stats`` v0.1.0."""
+
+    chrom_count: int
+    chromosomes: tuple[ChromBedStats, ...]
+    interval_count: int
+    total_bases: int
+    merged_bases: int
+    merged_interval_count: int
+    min_length: int | None
+    median_length: int | None
+    max_length: int | None
+
+    @property
+    def mean_length(self) -> float | None:
+        """Derived ratio ``total_bases / interval_count`` (outside canonical JSON)."""
+        if self.interval_count == 0:
+            return None
+        return self.total_bases / self.interval_count
+
+    @property
+    def mean_merged_length(self) -> float | None:
+        """Derived ratio ``merged_bases / merged_interval_count`` (outside canonical JSON)."""
+        if self.merged_interval_count == 0:
+            return None
+        return self.merged_bases / self.merged_interval_count
+
+    @property
+    def redundancy_ratio(self) -> float | None:
+        """Derived ratio ``total_bases / merged_bases`` (outside canonical JSON)."""
+        if self.merged_bases == 0:
+            return None
+        return self.total_bases / self.merged_bases
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BedStatsResult:
+        raw_chroms = data["chromosomes"]
+        if not isinstance(raw_chroms, list):
+            raise TypeError(f"expected list for 'chromosomes', got {type(raw_chroms).__name__}")
+        return cls(
+            chrom_count=_require_int(data, "chromCount"),
+            chromosomes=tuple(ChromBedStats.from_dict(item) for item in raw_chroms),
+            interval_count=_require_int(data, "intervalCount"),
+            total_bases=_require_int(data, "totalBases"),
+            merged_bases=_require_int(data, "mergedBases"),
+            merged_interval_count=_require_int(data, "mergedIntervalCount"),
+            min_length=_optional_int(data, "minLength"),
+            median_length=_optional_int(data, "medianLength"),
+            max_length=_optional_int(data, "maxLength"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chromCount": self.chrom_count,
+            "chromosomes": [entry.to_dict() for entry in self.chromosomes],
+            "intervalCount": self.interval_count,
+            "maxLength": self.max_length,
+            "medianLength": self.median_length,
+            "mergedBases": self.merged_bases,
+            "mergedIntervalCount": self.merged_interval_count,
+            "minLength": self.min_length,
+            "totalBases": self.total_bases,
+        }
+
+
+class ToolRefDict(TypedDict):
+    id: str
+    version: str
+
+
+class RecipeStepCheckDict(TypedDict):
+    id: str
+    tool: str
+
+
+class RecipeCheckResult(TypedDict):
+    """Canonical JSON report returned by ``moonwater check-recipe --json``."""
+
+    ok: bool
+    composition: str
+    recipe: ToolRefDict
+    scientificValidation: str
+    steps: list[RecipeStepCheckDict]
+
+
+class VendorListEntry(TypedDict):
+    """One tool entry returned by ``moonwater vendor --list --json``."""
+
+    id: str
+    version: str
+    crateName: str
+    layout: VendorLayout
+    license: str
+    externalDependencies: int
+    files: list[str]
+
+
+class VendorResult(TypedDict):
+    """Canonical JSON report returned by ``moonwater vendor <tool> --out <dir> --json``."""
+
+    tool: str
+    crateName: str
+    layout: VendorLayout
+    license: str
+    externalDependencies: int
+    files: list[str]
+    provenanceNotice: str
+
+
+__all__ = [
+    "Alphabet",
+    "AmbiguousBasePolicy",
+    "BaseCounts",
+    "BedStatsResult",
+    "ChromBedStats",
+    "CompressionCodec",
+    "DetectedFormat",
+    "ExecLimits",
+    "KmerCount",
+    "PhredEncoding",
+    "QualHistogramBin",
+    "RecipeCheckResult",
+    "RecipeStepCheckDict",
+    "SeqDetectResult",
+    "SeqFormat",
+    "SeqKmerResult",
+    "SeqQualResult",
+    "SeqStatsResult",
+    "ToolRefDict",
+    "UnknownBytePolicy",
+    "VendorLayout",
+    "VendorListEntry",
+    "VendorResult",
+]

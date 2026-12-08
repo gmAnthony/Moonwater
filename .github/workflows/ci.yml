@@ -134,3 +134,33 @@ jobs:
             web/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  python:
+    name: Python (zero-dependency interface)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Build moonwater CLI
+        run: cargo build --locked -p moonwater-cli --bin moonwater
+
+      - name: Compile-check Python package
+        run: python3 -m py_compile python/moonwater/*.py python/tests/test_moonwater.py
+
+      - name: Test Python interface
+        env:
+          PYTHONPATH: python
+          MOONWATER_BIN: ${{ github.workspace }}/target/debug/moonwater
+        run: |
+          python3 --version
+          python3 -m unittest discover -s python/tests -v
