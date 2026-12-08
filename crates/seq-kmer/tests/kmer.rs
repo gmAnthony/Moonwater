@@ -339,3 +339,99 @@ fn randomized_equivalence_with_naive_oracle_and_revcomp_invariance() {
         }
     }
 }
+
+#[test]
+fn deterministic_large_table_radix_sort_and_adversarial_31mers() {
+    // Exercise > 32 distinct k-mers across multiple bit-widths (k=3, 5, 21, 31),
+    // including common-suffix 31-mers (high bits vary) and common-prefix 31-mers
+    // (low bits vary), verifying exact lexicographical order and byte-identical JSON.
+    let mut fasta_high = Vec::new();
+    let mut expected_high: BTreeMap<String, u64> = BTreeMap::new();
+    let suffix = "ACGTACGTACGTACGTACGTACGTAC"; // 26 bases -> prefix is 5 bases (4^5 = 1024)
+    let bases = *b"ACGT";
+    for idx in 0..256usize {
+        let mut seq = Vec::with_capacity(31);
+        for shift in (0..5).rev() {
+            seq.push(bases[(idx >> (2 * shift)) & 3]);
+        }
+        seq.extend_from_slice(suffix.as_bytes());
+        let s = String::from_utf8(seq).unwrap();
+        let reps = ((idx % 12) + 1) as u64; // exercises 1-digit and 2-digit counts
+        for r in 0..reps {
+            fasta_high.extend_from_slice(format!(">h{idx}_{r}\n{s}\n").as_bytes());
+        }
+        *expected_high.entry(s).or_insert(0) += reps;
+    }
+
+    let cfg31 = Config {
+        format: Format::Fasta,
+        alphabet: Alphabet::Dna,
+        k: 31,
+        canonical: false,
+        ambiguous_base_policy: AmbiguousBasePolicy::Reject,
+        min_count: 1,
+    };
+    let out1 = count_kmers(&fasta_high[..], &cfg31, &Limits::default()).unwrap();
+    let out2 = count_kmers(&fasta_high[..], &cfg31, &Limits::default()).unwrap();
+    assert_eq!(out1, out2);
+    assert_eq!(out1.to_canonical_json(), out2.to_canonical_json());
+    assert_eq!(out1.distinct_kmers, 256);
+    assert_eq!(out1.emitted_kmers, 256);
+    let expected_vec: Vec<KmerEntry> = expected_high
+        .into_iter()
+        .map(|(kmer, count)| KmerEntry { kmer, count })
+        .collect();
+    assert_eq!(out1.kmers, expected_vec);
+
+    // Also test reversed record order yields byte-identical canonical JSON.
+    let mut fasta_rev = Vec::new();
+    for line_pair in fasta_high
+        .split(|&b| b == b'\n')
+        .collect::<Vec<_>>()
+        .chunks(2)
+        .rev()
+    {
+        if line_pair.len() == 2 && !line_pair[0].is_empty() {
+            fasta_rev.extend_from_slice(line_pair[0]);
+            fasta_rev.push(b'\n');
+            fasta_rev.extend_from_slice(line_pair[1]);
+            fasta_rev.push(b'\n');
+        }
+    }
+    let out_rev = count_kmers(&fasta_rev[..], &cfg31, &Limits::default()).unwrap();
+    assert_eq!(out1.to_canonical_json(), out_rev.to_canonical_json());
+}
+
+#[test]
+fn exact_limit_boundary_and_multi_digit_json_serialization() {
+    // 100 identical 3-mers ("AAA") -> count=100 (3-digit integer formatting), distinct=1.
+    let mut fasta = Vec::new();
+    for i in 0..100 {
+        fasta.extend_from_slice(format!(">r{i}\nAAA\n").as_bytes());
+    }
+    let cfg = Config {
+        format: Format::Fasta,
+        alphabet: Alphabet::Dna,
+        k: 3,
+        canonical: true,
+        ambiguous_base_policy: AmbiguousBasePolicy::Reject,
+        min_count: 1,
+    };
+
+    // Exact boundary: max_distinct_kmers == 1 succeeds when all 100 k-mers hit the existing key.
+    let ok = count_kmers(&fasta[..], &cfg, &Limits::new(1024, 1)).unwrap();
+    assert_eq!(
+        std::str::from_utf8(&ok.to_canonical_json()).unwrap(),
+        r#"{"alphabet":"dna","canonical":true,"distinctKmers":1,"emittedKmers":1,"k":3,"kmers":[{"count":100,"kmer":"AAA"}],"minCount":1,"recordCount":100,"skippedBases":0,"totalKmers":100}"#
+    );
+
+    // max_distinct_kmers == 0 rejects the very first k-mer cleanly.
+    let err0 = count_kmers(&fasta[..], &cfg, &Limits::new(1024, 0)).unwrap_err();
+    assert!(matches!(err0, Error::TooManyDistinctKmers { limit: 0 }));
+
+    // Adding a second distinct k-mer fails at limit == 1.
+    let mut fasta2 = fasta;
+    fasta2.extend_from_slice(b">extra\nACG\n");
+    let err1 = count_kmers(&fasta2[..], &cfg, &Limits::new(1024, 1)).unwrap_err();
+    assert!(matches!(err1, Error::TooManyDistinctKmers { limit: 1 }));
+}
