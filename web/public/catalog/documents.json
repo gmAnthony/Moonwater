@@ -2,6 +2,10 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.seq-stats",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "dev.byte-census",
       "defaultVersion": "0.1.0"
     },
@@ -15,6 +19,34 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.seq-stats.0.1.0",
+      "title": "Sequence stats 0.1.0",
+      "whenToUse": "Use it to compute exact, auditable summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) over plain-text FASTA or FASTQ streams, or copy crates/seq-stats/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, do not expect automatic FASTA/FASTQ format guessing, and do not use it for Phred quality-score statistics.",
+      "assumptions": [
+        "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
+        "Base composition is tallied case-insensitively across A, C, G, T, U, N, and other printable ASCII sequence bytes.",
+        "Canonical JSON emits exact integers and explicit null for undefined statistics (minLength/maxLength when recordCount == 0; n50/l50 when totalBases == 0).",
+        "Exact integer N50/L50 sorts sequence lengths descending and selects the smallest prefix where 2 * cumulative_length >= totalBases."
+      ],
+      "limitations": [
+        "Exact N50/L50 stores one u64 length per record (bounded by max_records).",
+        "Shipped core has 0 external dependencies (uses internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/seq-stats-v1.md",
+          "note": "Approved scientific contract for moonwater.seq-stats 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/seq-stats/verify_reference.py",
+          "note": "Independent Python reference verifier used for publisher-recorded conformance cases."
+        }
+      ],
+      "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
+    },
     {
       "id": "doc.dev.byte-census.0.1.0",
       "title": "Byte census calibration 0.1.0",
@@ -101,6 +133,21 @@
   ],
   "configSchemas": [
     {
+      "id": "schema.moonwater.seq-stats.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "fasta",
+            "fastq"
+          ],
+          "default": "fasta"
+        }
+      ]
+    },
+    {
       "id": "schema.dev.byte-census.v1",
       "version": "1",
       "fields": [
@@ -167,6 +214,22 @@
   ],
   "benchmarks": [
     {
+      "id": "bench-seq-stats-unmeasured",
+      "subject": {
+        "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "workload": "Representative FASTA/FASTQ throughput and peak memory benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    },
+    {
       "id": "bench-census-unmeasured",
       "subject": {
         "id": "dev.byte-census",
@@ -225,6 +288,12 @@
   ],
   "suites": [
     {
+      "id": "suite.seq-stats-v1",
+      "version": "1",
+      "name": "seq-stats v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/seq-stats/verify_reference.py and hand-derived exact fixtures. Component conformance only."
+    },
+    {
       "id": "suite.calibration",
       "version": "1",
       "name": "Calibration fixture cases",
@@ -239,8 +308,12 @@
   ],
   "manifests": [
     {
+      "id": "manifest.seq-stats-wasm.0.1.0",
+      "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+    },
+    {
       "id": "manifest.census-wasm.0.1.0",
-      "summary": "Release build of the calibration crate for wasm32-unknown-unknown. rustc 1.83.0 (90b35a623 2024-11-26). Not published to a package registry."
+      "summary": "Release build of the calibration crate for wasm32-unknown-unknown. rustc 1.100.0 (0ef1bc386 2026-11-09). Not published to a package registry."
     },
     {
       "id": "manifest.census-note.0.0.1",
@@ -256,6 +329,11 @@
   ],
   "licenses": [
     {
+      "id": "license.moonwater-core",
+      "name": "MIT OR Apache-2.0",
+      "text": "Moonwater core microtools are dual-licensed MIT OR Apache-2.0 (ADR-0001). Modifying copied source invalidates upstream Moonwater conformance evidence until re-validated."
+    },
+    {
       "id": "license.calibration-fixture",
       "name": "MIT OR Apache-2.0",
       "text": "The calibration crate is dual-licensed MIT OR Apache-2.0. That license is not a scientific endorsement."
@@ -267,6 +345,14 @@
     }
   ],
   "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fasta-or-fastq",
+      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.exact-summary-v1",
+      "summary": "Exact canonical JSON summary from moonwater.seq-stats v0.1.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries)."
+    },
     {
       "id": "semantic.calibration.bytes",
       "summary": "Uninterpreted octets. No alphabet, coordinate system, or missing-data convention."
@@ -292,6 +378,12 @@
       "summary": "Opaque byte sequence."
     },
     {
+      "id": "moonwater.seq-stats.summary",
+      "version": "1",
+      "name": "moonwater.seq-stats.summary",
+      "summary": "Exact canonical JSON summary emitted by moonwater.seq-stats v0.1.0."
+    },
+    {
       "id": "calibration.census",
       "version": "1",
       "name": "calibration.census",
@@ -312,6 +404,10 @@
   ],
   "commandDocs": [
     {
+      "id": "doc.command.seq-stats-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-seq-stats -- --format fasta < input.fa` or verify against the independent Python oracle via `python3 validation/seq-stats/verify_reference.py`."
+    },
+    {
       "id": "doc.command.calibration-v1",
       "markdown": "No shell command is published. The workbench calls the wasm export `execute`. Do not infer a Cargo, pip, R, or npm package name."
     },
@@ -321,6 +417,14 @@
     }
   ],
   "adapters": [
+    {
+      "id": "moonwater-abi-v1",
+      "supportedAbi": "moonwater-abi-v1",
+      "supportedTargets": [
+        "wasm32-browser"
+      ],
+      "summary": "Reviewed site adapter for zero-import, dynamically allocated Moonwater v1 WASM microtools."
+    },
     {
       "id": "calibration-abi-v1",
       "supportedAbi": "calibration-abi-v1",
@@ -386,6 +490,13 @@
     }
   ],
   "scientificValidation": [
+    {
+      "subject": {
+        "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
     {
       "subject": {
         "id": "dev.byte-census",

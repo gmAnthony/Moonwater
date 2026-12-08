@@ -3,6 +3,7 @@ import type { Artifact, Asset, Catalog, Example, ToolVersion } from './types.ts'
 
 export const implementedAdapters: Record<string, { abi: string; targets: readonly string[] }> = {
   'calibration-abi-v1': { abi: 'calibration-abi-v1', targets: ['wasm32-browser'] },
+  'moonwater-abi-v1': { abi: 'moonwater-abi-v1', targets: ['wasm32-browser'] },
 };
 
 export function refKey(ref: { id: string; version: string }): string {
@@ -120,15 +121,21 @@ export function selectExpectation(
   const current = canonicalJson(config);
   const selectedResolved = canonicalJson({ ...defaults, ...selected.config });
   if (current === selectedResolved) return expectationFromExample(selected, 'This example has no published expected output.');
-  const matches = examples.filter((example) => canonicalJson({ ...defaults, ...example.config }) === current && example.expected);
+  const matches = examples.filter(
+    (example) =>
+      example.input.sha256 === selected.input.sha256
+      && canonicalJson({ ...defaults, ...example.config }) === current
+      && example.expected,
+  );
   const hashes = [...new Set(matches.map((example) => example.expected?.sha256))];
+  const policies = [...new Set(matches.map((example) => example.comparisonPolicyRef))];
   if (matches.length === 0) {
     return {
       kind: 'not-applicable',
       summary: 'Configuration does not match a published expected output. The site did not compute a new expected result.',
     };
   }
-  if (hashes.length !== 1) {
+  if (hashes.length !== 1 || policies.length !== 1) {
     return {
       kind: 'unavailable',
       summary: 'More than one published expected output matches this configuration. Comparison is unavailable.',

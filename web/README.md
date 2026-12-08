@@ -1,3 +1,70 @@
-# Catalog app
+# Moonwater Catalog (`web/`)
 
-The Vite app lives in this directory. Setup, the fixture boundary, and the test commands are in the repository README.
+A searchable catalog of versioned Moonwater tool contracts, with an interactive
+WebAssembly workbench. It is a discovery and inspection site for microtool
+records, not a hosted analysis service and not a UI component Storybook. See
+[`docs/catalog-specification.md`](../docs/catalog-specification.md) for the full
+specification.
+
+The current development snapshot is `dev-2026-12-07`. It contains the first
+experimental Moonwater microtool (`moonwater.seq-stats` 0.1.0) alongside clearly
+labeled development fixtures. No tool in this snapshot is marked `released`, and
+none are scientifically validated.
+
+## What actually runs
+
+- [`crates/seq-stats`](../crates/seq-stats/README.md) (compiled via
+  `crates/seq-stats-wasm` to `wasm32-unknown-unknown`) runs through the reviewed
+  `moonwater-abi-v1` adapter with zero host imports (`{}`) and dynamic linear
+  memory allocation, and exposes its copyable Rust source in the **Source** tab.
+- [`calibration/`](../calibration/README.md) is a non-biological Rust crate
+  compiled to `wasm32-unknown-unknown` running through `calibration-abi-v1` to
+  exercise exact match, deliberate mismatch, unimplemented policy, input
+  rejection, trap, cancel, and timeout paths.
+
+Both modules load in a dedicated worker, verify SHA-256 and byte size before
+execution, and can be canceled or timed out.
+
+These records are labeled fixtures and have no runnable module:
+
+- `fixture.plan-only` is planned. The page offers the contract, not a run or a download.
+- `fixture.window-count` has illustrative evidence and a recorded example. Nothing executes it.
+- `dev.byte-census` 0.0.1 is deprecated. Its note file is not offered for download because redistribution is unknown.
+- `fixture.linear-notes` is a curated recipe. Composition compatibility is structural. There is no build service and no compiled pipeline.
+
+## Commands
+
+Run from the repository root (with Node 22 and Rust):
+
+```bash
+cargo build --release --target wasm32-unknown-unknown --manifest-path calibration/Cargo.toml
+npm install --prefix web
+npm run seal
+npm test
+npm run lint
+npm run dev
+npm run build
+npm run test:e2e
+```
+
+`npm run dev` serves the Vite app. `npm run test:e2e` builds the static site and
+runs Playwright against `vite preview` on `http://127.0.0.1:4173`, using the
+Chrome channel. The preview process sends the Content Security Policy, including
+`wasm-unsafe-eval` so Chrome can compile the WASM module (that token does not
+allow JavaScript `eval`). The dev server does not send the policy because Vite's
+client needs a websocket. A static host should apply `web/deploy-headers.txt`.
+
+`npm run seal` rewrites `web/public/catalog/` from the release WASM file and
+fixture bytes. Do not hand-edit that directory.
+
+## Tested browser
+
+Google Chrome 156.0.8078.47, Linux, through Playwright's Chrome channel. Other
+browsers are not claimed.
+
+## Privacy
+
+The site has no accounts, database, analytics, remote fonts, or upload control.
+URLs store the tool, version, tab, example id, and catalog filters. They do not
+store fixture bytes or parameter values. Run inputs and outputs are not written
+to browser storage.

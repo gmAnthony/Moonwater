@@ -6,6 +6,7 @@ export function assertAssetBudget(parts: {
   moduleBytes: number;
   expectedBytes: number;
   configBytes?: number;
+  adapterId?: string;
 }): void {
   if (parts.inputBytes > sitePolicy.maxInputBytes) {
     throw new WorkbenchError('limit', 'Input exceeds the 5 MiB browser policy limit. Execution was not started.');
@@ -13,7 +14,8 @@ export function assertAssetBudget(parts: {
   if (parts.inputBytes + parts.moduleBytes + parts.expectedBytes > sitePolicy.maxModuleAndAssetsBytes) {
     throw new WorkbenchError('limit', 'Assets exceed the 50 MiB browser policy limit. Execution was not started.');
   }
-  if (parts.configBytes !== undefined && parts.inputBytes + parts.configBytes > sitePolicy.moduleArenaBytes) {
+  const calibrationArena = !parts.adapterId || parts.adapterId === 'calibration-abi-v1';
+  if (calibrationArena && parts.configBytes !== undefined && parts.inputBytes + parts.configBytes > sitePolicy.moduleArenaBytes) {
     throw new WorkbenchError('limit', 'Input exceeds the calibration module arena (64 KiB). Execution was not started.');
   }
 }

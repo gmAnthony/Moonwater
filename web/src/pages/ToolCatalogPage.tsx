@@ -22,7 +22,7 @@ export function ToolCatalogPage() {
       <div className="mw-measure">
         <h1 className="mw-title">Tools</h1>
         <p className="mw-muted mt-2">
-          Search versioned contracts, evidence, and downloads. A runnable demo is a reviewed calibration module, not a scientific result.
+          Search versioned contracts, copyable source, evidence, and downloads. Browser runs execute locally on small fixtures and do not replace scientific validation.
         </p>
       </div>
       {state.catalog.snapshot.tools.length === 0 ? <p className="mw-prose">This snapshot has no tools.</p> : null}
@@ -46,6 +46,7 @@ export function ToolCatalogPage() {
                 const next = new URLSearchParams(params);
                 next.delete('example');
                 next.set('tab', 'overview');
+                const isFixture = tool.ref.id.startsWith('dev.') || tool.ref.id.startsWith('fixture.');
                 return (
                   <tr key={`${tool.ref.id}@${tool.ref.version}`}>
                     <td><Link className="mw-link font-medium" to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?${next.toString()}`}><Highlight text={tool.name} query={filters.query} /></Link></td>
@@ -53,7 +54,7 @@ export function ToolCatalogPage() {
                     <td><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></td>
                     <td>{tool.domain}</td>
                     <td>{tool.kind}</td>
-                    <td>{versionIsRunnable(state.catalog, tool) ? 'Runnable fixture' : 'No runnable demo'}</td>
+                    <td>{versionIsRunnable(state.catalog, tool) ? (isFixture ? 'Runnable fixture' : 'Runnable WASM') : 'No runnable demo'}</td>
                   </tr>
                 );
               })}

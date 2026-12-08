@@ -23,7 +23,7 @@ import { downloadJson } from '../components/download.ts';
 import { capTimeout, sitePolicy } from '../workbench/policy.ts';
 import { useWorkbench } from '../workbench/useWorkbench.ts';
 
-const TABS = ['overview', 'contract', 'examples', 'validation', 'benchmarks', 'downloads'] as const;
+const TABS = ['overview', 'contract', 'source', 'examples', 'validation', 'benchmarks', 'downloads'] as const;
 type Tab = (typeof TABS)[number];
 
 export function ToolPage() {
@@ -78,6 +78,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     : undefined;
   const budget = catalog.documents.executionBudgets.find((item) => item.exampleId === selected?.id)?.timeoutMs;
   const validation = catalog.documents.scientificValidation.find((item) => refKey(item.subject) === refKey(tool.ref));
+  const isFixtureRecord = tool.ref.id.startsWith('dev.') || tool.ref.id.startsWith('fixture.');
 
   function setTab(next: Tab) {
     const params = new URLSearchParams(search);
@@ -96,7 +97,11 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
 
   return (
     <div className="space-y-4">
-      <p className="mw-callout">Development fixture. Not a released Moonwater tool. Not scientifically validated.</p>
+      <p className="mw-callout">
+        {isFixtureRecord
+          ? 'Development fixture. Not a released Moonwater tool. Not scientifically validated.'
+          : 'Experimental Moonwater microtool in a development snapshot. Not a released version. Not scientifically validated.'}
+      </p>
       {tool.maturity === 'deprecated' ? (
         <p className="mw-callout mw-callout-fail">Deprecated. Historical records on this version do not apply to other releases.</p>
       ) : null}
@@ -136,6 +141,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
             {tab === 'contract' && schema ? (
               <ContractPanel tool={tool} schema={schema} config={config} onChange={setConfig} onInvalid={setFormInvalid} />
             ) : null}
+            {tab === 'source' ? <SourcePanel tool={tool} /> : null}
             {tab === 'examples' ? (
               <ExamplesPanel
                 examples={examples}
@@ -268,8 +274,84 @@ function ContractPanel({
       <ParameterForm schema={schema} config={config} resetKey={refKey(tool.ref)} onChange={onChange} onInvalid={onInvalid} />
       <button type="button" className="mw-btn-text" onClick={() => downloadJson(`${tool.ref.id}-${tool.ref.version}-defaults.json`, tool.resolvedDefaults)}>Export defaults</button>
       <h2 className="mw-section">Execution settings</h2>
-      <p className="mw-prose">Site policy caps a run at {sitePolicy.executeTimeoutMs / 1000} seconds, inputs at 5 MiB, and module plus assets at 50 MiB. These are not scientific parameters. The calibration arena is 64 KiB.</p>
+      <p className="mw-prose">
+        Site policy caps a browser run at {sitePolicy.executeTimeoutMs / 1000} seconds, inputs at 5 MiB, and module plus assets at 50 MiB.
+        These are execution settings, not scientific parameters.
+        {tool.ref.id === 'dev.byte-census' ? ' The calibration arena is 64 KiB.' : ''}
+      </p>
     </div>
+  );
+}
+
+function SourcePanel({ tool }: { tool: ToolVersion }) {
+  const state = useCatalog();
+  if (state.status !== 'ready') return null;
+  const files = tool.sourceFiles ?? [];
+  if (files.length === 0) {
+    return <p className="mw-prose">No copyable source files are published for this version.</p>;
+  }
+  return (
+    <div className="mw-prose space-y-5">
+      <p>
+        Inspect and copy the exact versioned Rust source directly into your project. Upstream Moonwater conformance evidence applies only to the unmodified version{' '}
+        <span className="mw-numeric">{tool.ref.version}</span>.
+      </p>
+      {files.map((asset) => {
+        const license = asset.licenseRef
+          ? state.catalog.documents.licenses.find((item) => item.id === asset.licenseRef)
+          : undefined;
+        return <SourceFileCard key={asset.path} asset={asset} licenseName={license?.name} />;
+      })}
+    </div>
+  );
+}
+
+function SourceFileCard({ asset, licenseName }: { asset: Asset; licenseName?: string }) {
+  const filename = asset.path.split('/').pop() ?? asset.path;
+  const text = useAssetText(asset, sitePolicy.previewBudgetBytes);
+  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const ready = asset.redistribution === 'allowed' && text !== 'Loading fixture.' && !text.startsWith('Asset ');
+
+  async function copySource() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied('copied');
+    } catch {
+      setCopied('failed');
+    }
+  }
+
+  return (
+    <article className="mw-panel space-y-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="mw-section mw-numeric">{filename}</h2>
+          <p className="mw-muted">
+            <span className="mw-numeric">{asset.bytes} bytes</span>
+            {licenseName ? ` · ${licenseName}` : ''}
+            {' · SHA-256 '}
+            <span className="mw-numeric">{asset.sha256}</span>
+          </p>
+        </div>
+        {asset.redistribution === 'allowed' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="mw-btn mw-btn-primary"
+              disabled={!ready}
+              onClick={() => void copySource()}
+            >
+              {copied === 'copied' ? 'Copied source' : 'Copy source'}
+            </button>
+            <a className="mw-link" href={catalogAssetUrl(asset.path)} download={filename}>
+              Download {filename}
+            </a>
+          </div>
+        ) : null}
+      </div>
+      {copied === 'failed' ? <p className="mw-muted">Clipboard access was unavailable. Use Download {filename} instead.</p> : null}
+      <pre aria-label={`Source code for ${filename}`} className="mw-code max-h-[32rem] overflow-auto">{text}</pre>
+    </article>
   );
 }
 
@@ -510,7 +592,7 @@ function EvidenceNote({ asset }: { asset: Asset }) {
   return <p className="mt-2">{note}</p>;
 }
 
-function useAssetText(asset: Asset | undefined): string {
+function useAssetText(asset: Asset | undefined, maxChars = 8000): string {
   const path = asset?.path ?? '';
   const sha = asset?.sha256 ?? '';
   const allowed = asset?.redistribution === 'allowed';
@@ -518,12 +600,12 @@ function useAssetText(asset: Asset | undefined): string {
   useEffect(() => {
     if (!asset || !allowed) return;
     let cancelled = false;
-    const key = `${path}:${sha}`;
+    const key = `${path}:${sha}:${maxChars}`;
     fetchCatalogAsset(asset)
       .then((bytes) => {
         if (cancelled) return;
         const raw = new TextDecoder().decode(bytes);
-        setLoaded({ key, text: raw.length > 8000 ? `${raw.slice(0, 8000)}\n… Preview truncated.` : raw });
+        setLoaded({ key, text: raw.length > maxChars ? `${raw.slice(0, maxChars)}\n… Preview truncated.` : raw });
       })
       .catch((error: unknown) => {
         if (!cancelled) setLoaded({ key, text: error instanceof Error ? error.message : 'Preview failed to load.' });
@@ -531,10 +613,10 @@ function useAssetText(asset: Asset | undefined): string {
     return () => {
       cancelled = true;
     };
-  }, [asset, path, sha, allowed]);
+  }, [asset, path, sha, allowed, maxChars]);
   if (!asset) return '';
   if (!allowed) return 'Public distribution is disabled until redistribution is reviewed.';
-  const key = `${path}:${sha}`;
+  const key = `${path}:${sha}:${maxChars}`;
   if (!loaded || loaded.key !== key) return 'Loading fixture.';
   return loaded.text;
 }

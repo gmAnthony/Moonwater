@@ -32,7 +32,7 @@ jobs:
       - name: Install pinned Rust toolchain
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
-            --component rustfmt,clippy --target wasm32-unknown-unknown
+            --component rustfmt,clippy --target wasm32-unknown-unknown,wasm32-wasip1
           rustup default "$RUST_TOOLCHAIN"
           rustc --version
           cargo --version
@@ -48,6 +48,14 @@ jobs:
 
       - name: Build (wasm32-unknown-unknown)
         run: scripts/ci/rust.sh wasm
+
+      - name: Test (wasm32-wasip1 under Node WASI)
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/scripts/wasi-runner.mjs"
+        run: cargo test --target wasm32-wasip1 --workspace --locked
+
+      - name: Reference verification (seq-stats)
+        run: python3 validation/seq-stats/verify_reference.py
 
   web:
     name: Web (lint, unit, build, Playwright)

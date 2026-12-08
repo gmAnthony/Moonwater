@@ -1,0 +1,13 @@
+[package]
+name = "moonwater-wasm-abi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Isolated linear-memory FFI runtime for moonwater-abi-v1 WebAssembly modules."
+
+[lib]
+name = "moonwater_wasm_abi"
+
+# Zero dependencies (Constitution, Article 10).
+[dependencies]

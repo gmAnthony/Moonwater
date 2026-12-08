@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CalibrationAdapter } from './adapter.ts';
+import { CalibrationAdapter, MoonwaterAbiV1Adapter } from './adapter.ts';
 import { compareOutput, previewOutput } from './compare.ts';
 import { WorkbenchError } from './errors.ts';
 import { assertAssetBudget } from './limits.ts';
@@ -35,6 +35,45 @@ describe('calibration adapter', () => {
       label: 'census',
       op: 'trap',
     })).rejects.toBeInstanceOf(WorkbenchError);
+    adapter.dispose();
+  });
+});
+
+describe('moonwater-abi-v1 adapter', () => {
+  it('executes moonwater.seq-stats WASM on FASTA/FASTQ, handles >64 KiB inputs, and maps malformed input errors', async () => {
+    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm'));
+    const fastaInput = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/0.1.0/mixed-contigs.fa'));
+    const fastaExpected = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/0.1.0/expected-mixed-contigs.json'));
+    const adapter = new MoonwaterAbiV1Adapter();
+    await adapter.prepare(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
+
+    const result = await adapter.execute(
+      fastaInput.buffer.slice(fastaInput.byteOffset, fastaInput.byteOffset + fastaInput.byteLength),
+      { format: 'fasta' },
+    );
+    expect(new Uint8Array(result.outputBytes)).toEqual(new Uint8Array(fastaExpected));
+
+    // Confirm inputs larger than the 64 KiB calibration arena work under moonwater-abi-v1.
+    const bigFasta = new TextEncoder().encode(`>big\n${'ACGT'.repeat(25_000)}\n`);
+    expect(bigFasta.byteLength).toBeGreaterThan(sitePolicy.moduleArenaBytes);
+    expect(() => assertAssetBudget({
+      inputBytes: bigFasta.byteLength,
+      moduleBytes: wasm.byteLength,
+      expectedBytes: 0,
+      configBytes: 18,
+      adapterId: 'moonwater-abi-v1',
+    })).not.toThrow();
+    const bigResult = await adapter.execute(bigFasta.buffer, { format: 'fasta' });
+    expect((bigResult.preview as { totalBases: number }).totalBases).toBe(100_000);
+
+    await expect(
+      adapter.execute(new TextEncoder().encode('@r1\nACGT\n+\n!!\n').buffer, { format: 'fastq' }),
+    ).rejects.toMatchObject({ failure: 'input' });
+
+    await expect(
+      adapter.execute(new TextEncoder().encode('>a\nA\n').buffer, { format: 'bam' }),
+    ).rejects.toMatchObject({ failure: 'config' });
+
     adapter.dispose();
   });
 });

@@ -95,11 +95,13 @@ export function useWorkbench() {
     try {
       const configBytes = new TextEncoder().encode(canonicalJson(input.config));
       const expectedDeclared = input.expectation.kind === 'compare' ? input.expectation.asset.bytes : 0;
+      const adapterId = input.artifact.demoAdapterId;
       assertAssetBudget({
         inputBytes: input.input.bytes,
         moduleBytes: input.moduleAsset.bytes,
         expectedBytes: expectedDeclared,
         configBytes: configBytes.byteLength,
+        adapterId,
       });
       const [fixture, moduleBytes, expectedBytes] = await Promise.all([
         fetchCatalogAsset(input.input, abort.signal),
@@ -111,11 +113,13 @@ export function useWorkbench() {
         inputBytes: fixture.byteLength,
         moduleBytes: moduleBytes.byteLength,
         expectedBytes: expectedBytes?.byteLength ?? 0,
+        configBytes: configBytes.byteLength,
+        adapterId,
       });
       const worker = new Worker(new URL('./calibration.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
       const moduleCopy = moduleBytes.slice();
-      worker.postMessage({ type: 'prepare', runId, moduleBytes: moduleCopy.buffer }, [moduleCopy.buffer]);
+      worker.postMessage({ type: 'prepare', runId, adapterId, moduleBytes: moduleCopy.buffer }, [moduleCopy.buffer]);
       const prepared = await nextMessage(worker, runId, abort.signal);
       if (runSeq.current !== runId) return;
       if (prepared.type === 'error') throw new WorkbenchError(prepared.failure, prepared.message);

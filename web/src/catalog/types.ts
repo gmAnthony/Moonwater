@@ -31,6 +31,7 @@ export type ToolVersion = {
   documentationRef: string;
   configSchemaRef: string;
   resolvedDefaults: Record<string, unknown>;
+  sourceFiles?: Asset[];
   exampleIds: string[];
   evidenceIds: string[];
   benchmarkIds: string[];

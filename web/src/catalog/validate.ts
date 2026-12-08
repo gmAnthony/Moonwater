@@ -71,11 +71,12 @@ export async function validateCatalog(
     ids.add(id);
   };
 
+  const assets: { path: string; asset: Record<string, unknown> }[] = [];
   for (const [index, tool] of tools.entries()) {
     const path = `snapshot.tools[${index}]`;
     const row = record(tool, path, errors);
     if (!row) continue;
-    allow(row, path, ['ref', 'name', 'summary', 'domain', 'kind', 'maturity', 'tags', 'inputs', 'outputs', 'documentationRef', 'configSchemaRef', 'resolvedDefaults', 'exampleIds', 'evidenceIds', 'benchmarkIds', 'artifactIds'], errors);
+    allow(row, path, ['ref', 'name', 'summary', 'domain', 'kind', 'maturity', 'tags', 'inputs', 'outputs', 'documentationRef', 'configSchemaRef', 'resolvedDefaults', 'sourceFiles', 'exampleIds', 'evidenceIds', 'benchmarkIds', 'artifactIds'], errors);
     const ref = readRef(row.ref, `${path}.ref`, errors);
     if (ref) claim(`${ref.id}@${ref.version}`, path, false);
     stringField(row, path, 'name', errors);
@@ -90,13 +91,18 @@ export async function validateCatalog(
     stringField(row, path, 'documentationRef', errors);
     stringField(row, path, 'configSchemaRef', errors);
     if (!isRecord(row.resolvedDefaults)) errors.push(`${path}.resolvedDefaults must be an object`);
+    if (row.sourceFiles !== undefined) {
+      for (const [srcIndex, src] of array(row.sourceFiles, `${path}.sourceFiles`, errors).entries()) {
+        const checked = checkAsset(src, `${path}.sourceFiles[${srcIndex}]`, errors);
+        if (checked) assets.push({ path: `${path}.sourceFiles[${srcIndex}]`, asset: checked });
+      }
+    }
     stringList(row.exampleIds, `${path}.exampleIds`, errors);
     stringList(row.evidenceIds, `${path}.evidenceIds`, errors);
     stringList(row.benchmarkIds, `${path}.benchmarkIds`, errors);
     stringList(row.artifactIds, `${path}.artifactIds`, errors);
   }
 
-  const assets: { path: string; asset: Record<string, unknown> }[] = [];
   const rememberAsset = (asset: unknown, path: string) => {
     const row = checkAsset(asset, path, errors);
     if (row) assets.push({ path, asset: row });
@@ -263,6 +269,9 @@ function checkReferences(catalog: Catalog, errors: string[]) {
     for (const port of [...tool.inputs, ...tool.outputs]) {
       if (!types.has(refKey(port.type))) errors.push(`${key} port ${port.name} type ${refKey(port.type)} is missing`);
       if (!semantics.has(port.semanticContractRef)) errors.push(`${key} port ${port.name} semantic contract is missing`);
+    }
+    for (const src of tool.sourceFiles ?? []) {
+      if (src.licenseRef && !licenses.has(src.licenseRef)) errors.push(`${key} source file license ${src.licenseRef} is missing`);
     }
   }
 

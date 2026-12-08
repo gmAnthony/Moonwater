@@ -143,12 +143,14 @@ impl<R: BufRead> FastqReader<R> {
                 Some(b'@') => break,
                 Some(_) => {}
             }
-            if !self.started {
-                let (prefix, n) = line::peek_prefix::<R, 6>(&mut self.inner)
+            if !self.started && !matches!(next, Some(b'\n' | b'\r')) {
+                self.line = 1;
+                let (prefix, n) = line::read_prefix::<R, 6>(&mut self.inner)
                     .map_err(|e| self.io_err(e, false))?;
                 if line::looks_compressed(&prefix[..n]) {
                     return Err(Error::new(ErrorKind::CompressedInput, Some(1), None));
                 }
+                return Err(self.err(ErrorKind::MissingHeader, false));
             }
             self.line += 1;
             self.scratch.clear();

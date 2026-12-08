@@ -39,14 +39,25 @@ pub(crate) fn peek<R: BufRead>(r: &mut R) -> io::Result<Option<u8>> {
     Ok(fill(r)?.first().copied())
 }
 
-/// Look at up to `N` leading bytes without consuming them. May return fewer if
-/// the reader's buffer holds fewer.
-pub(crate) fn peek_prefix<R: BufRead, const N: usize>(r: &mut R) -> io::Result<([u8; N], usize)> {
-    let buf = fill(r)?;
-    let n = buf.len().min(N);
+/// Read up to `N` leading bytes across as many buffer refills as needed.
+///
+/// Only called once the first byte is already known to be invalid, so reading
+/// these bytes never disturbs valid input and makes compressed-format detection
+/// independent of the underlying `BufRead` buffer capacity.
+pub(crate) fn read_prefix<R: BufRead, const N: usize>(r: &mut R) -> io::Result<([u8; N], usize)> {
     let mut out = [0u8; N];
-    out[..n].copy_from_slice(&buf[..n]);
-    Ok((out, n))
+    let mut total = 0;
+    while total < N {
+        let buf = fill(r)?;
+        if buf.is_empty() {
+            break;
+        }
+        let take = buf.len().min(N - total);
+        out[total..total + take].copy_from_slice(&buf[..take]);
+        r.consume(take);
+        total += take;
+    }
+    Ok((out, total))
 }
 
 pub(crate) fn consume_one<R: BufRead>(r: &mut R) {
@@ -94,18 +105,13 @@ pub(crate) fn read_line<R: BufRead>(
 
 /// Signatures of compressed formats this crate refuses to parse as text.
 pub(crate) fn looks_compressed(prefix: &[u8]) -> bool {
-    // Only called when the first byte cannot start a record, so this changes
-    // which error is reported, never whether input is accepted. A prefix cut
-    // short by a small buffer counts when at least two bytes agree.
-    const SIGS: [&[u8]; 3] = [
+    const SIGS: [&[u8]; 4] = [
         &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
         &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
         &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
     ];
-    SIGS.iter().any(|sig| {
-        let n = sig.len().min(prefix.len());
-        n >= 2 && prefix[..n] == sig[..n]
-    }) || prefix.starts_with(b"BZh")
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
 }
 
 /// Index of the first byte outside `0x21..=0x7E`, if any.

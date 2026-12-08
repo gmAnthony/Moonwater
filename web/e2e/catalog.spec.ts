@@ -198,6 +198,28 @@ test('moves tool sections with the keyboard', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'contract' })).toBeFocused();
 });
 
+test('runs moonwater.seq-stats in the browser and exposes copyable Rust source', async ({ page }) => {
+  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=source');
+  await expect(page.getByRole('heading', { name: 'Sequence stats' })).toBeVisible();
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('#![forbid(unsafe_code)]');
+  await expect(page.getByRole('button', { name: 'Copy source' })).toBeEnabled();
+
+  await page.getByRole('tab', { name: 'examples' }).click();
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('"n50":8');
+  await expect(page.getByLabel('Observed output')).toContainText('"gcBases":8');
+
+  await page.locator('#example-select').selectOption({ label: 'Multi-read sample with empty read (FASTQ)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('"emptyRecordCount":1');
+
+  await page.locator('#example-select').selectOption({ label: 'Malformed FASTQ length mismatch (rejected)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
+});
+
 async function openCensus(page: Page) {
   await page.goto(census);
   await expect(page.getByRole('heading', { name: 'Byte census calibration' })).toBeVisible();

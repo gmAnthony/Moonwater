@@ -9,11 +9,16 @@ const wasmPath = join(
   root,
   'calibration/target/wasm32-unknown-unknown/release/calibration.wasm',
 );
+const seqStatsWasmPath = join(
+  root,
+  'target/wasm32-unknown-unknown/release/moonwater_seq_stats_wasm.wasm',
+);
+const seqStatsSourcePath = join(root, 'crates/seq-stats/src/lib.rs');
 const outDir = join(root, 'web/public/catalog');
 const spinIterations = 4294967295;
 
-const snapshotId = 'dev-2026-10-27';
-const publishedAt = '2026-10-27T23:00:00.000Z';
+const snapshotId = 'dev-2026-12-07';
+const publishedAt = '2026-12-07T21:30:00.000Z';
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -64,7 +69,35 @@ async function runModule(wasm, input, config) {
   return { status, output };
 }
 
+async function runMoonwaterAbiV1(wasm, input, config) {
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const exports = instance.exports;
+  if (exports.mw_abi_version() !== 1) {
+    throw new Error(`unexpected mw_abi_version ${exports.mw_abi_version()}`);
+  }
+  const inputBytes = Buffer.isBuffer(input) ? input : Buffer.from(input);
+  const configBytes = Buffer.from(canonicalJson(config));
+  const inputPtr = exports.mw_alloc(inputBytes.length);
+  const configPtr = exports.mw_alloc(configBytes.length);
+  if (inputBytes.length > 0) {
+    new Uint8Array(exports.memory.buffer, inputPtr, inputBytes.length).set(inputBytes);
+  }
+  if (configBytes.length > 0) {
+    new Uint8Array(exports.memory.buffer, configPtr, configBytes.length).set(configBytes);
+  }
+  const status = exports.mw_execute(inputPtr, inputBytes.length, configPtr, configBytes.length);
+  const outLen = exports.mw_output_len();
+  const output = outLen > 0
+    ? Buffer.from(new Uint8Array(exports.memory.buffer, exports.mw_output_ptr(), outLen))
+    : Buffer.alloc(0);
+  if (configBytes.length > 0) exports.mw_dealloc(configPtr, configBytes.length);
+  if (inputBytes.length > 0) exports.mw_dealloc(inputPtr, inputBytes.length);
+  return { status, output };
+}
+
 const wasm = readFileSync(wasmPath);
+const seqStatsWasm = readFileSync(seqStatsWasmPath);
+const seqStatsSource = readFileSync(seqStatsSourcePath);
 const rustc = execSync('rustc --version', { encoding: 'utf8' }).trim();
 
 const exactConfig = { headBytes: 2, iterations: 0, label: 'census', op: 'byte_length' };
@@ -82,6 +115,63 @@ const mismatched = JSON.parse(exactOutput.toString());
 mismatched.byteLength = 999;
 const mismatchOutput = Buffer.from(canonicalJson(mismatched));
 const windowExpected = Buffer.from(canonicalJson({ illustrative: true, rows: 2 }));
+
+// Independent hand-derived & Python-verified expected outputs for moonwater.seq-stats 0.1.0.
+// Sealing verifies the compiled WASM module matches these independent goldens exactly.
+const seqStatsFastaInput = '>contig1 gc-rich with gap\nGGCCNNNNNN\n>contig2\nACGTacgt\n>contig3\nAAUU\n>contig4\nRY-\n';
+const seqStatsFastaExpected = Buffer.from(canonicalJson({
+  baseCounts: { a: 4, c: 4, g: 4, n: 6, other: 3, t: 2, u: 2 },
+  calledBases: 16,
+  emptyRecordCount: 0,
+  gcBases: 8,
+  l50: 2,
+  maxLength: 10,
+  minLength: 3,
+  n50: 8,
+  recordCount: 4,
+  totalBases: 25,
+}));
+const seqStatsFastqInput = '@read1\nACGTACGT\n+\nIIIIIIII\n@read2\nGGCCNN\n+read2\n@@!!##\n@read3\n\n+\n\n';
+const seqStatsFastqExpected = Buffer.from(canonicalJson({
+  baseCounts: { a: 2, c: 4, g: 4, n: 2, other: 0, t: 2, u: 0 },
+  calledBases: 12,
+  emptyRecordCount: 1,
+  gcBases: 8,
+  l50: 1,
+  maxLength: 8,
+  minLength: 0,
+  n50: 8,
+  recordCount: 3,
+  totalBases: 14,
+}));
+const seqStatsEmptyExpected = Buffer.from(canonicalJson({
+  baseCounts: { a: 0, c: 0, g: 0, n: 0, other: 0, t: 0, u: 0 },
+  calledBases: 0,
+  emptyRecordCount: 0,
+  gcBases: 0,
+  l50: null,
+  maxLength: null,
+  minLength: null,
+  n50: null,
+  recordCount: 0,
+  totalBases: 0,
+}));
+const seqStatsMalformedFastqInput = '@read1\nACGTACGT\n+\nIIII\n';
+
+for (const [name, data, cfg, expected] of [
+  ['seq-stats fasta', seqStatsFastaInput, { format: 'fasta' }, seqStatsFastaExpected],
+  ['seq-stats fastq', seqStatsFastqInput, { format: 'fastq' }, seqStatsFastqExpected],
+  ['seq-stats empty', '', { format: 'fasta' }, seqStatsEmptyExpected],
+]) {
+  const run = await runMoonwaterAbiV1(seqStatsWasm, data, cfg);
+  if (run.status !== 0 || !run.output.equals(expected)) {
+    throw new Error(`${name} WASM output diverged from independent golden: status=${run.status} got=${run.output.toString()}`);
+  }
+}
+const malformedRun = await runMoonwaterAbiV1(seqStatsWasm, seqStatsMalformedFastqInput, { format: 'fastq' });
+if (malformedRun.status !== 2) {
+  throw new Error(`seq-stats malformed fastq expected status 2, got ${malformedRun.status}`);
+}
 
 const files = new Map();
 function add(record) {
@@ -167,6 +257,70 @@ const oldExpected = add(asset(
   'license.fixture-text',
 ));
 
+const seqStatsWasmAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm',
+  seqStatsWasm,
+  'application/wasm',
+  'allowed',
+  'license.moonwater-core',
+));
+const seqStatsSourceAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/lib.rs',
+  seqStatsSource,
+  'text/plain',
+  'allowed',
+  'license.moonwater-core',
+));
+const seqStatsFastaAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/mixed-contigs.fa',
+  seqStatsFastaInput,
+  'text/plain',
+  'allowed',
+  'license.fixture-text',
+));
+const seqStatsFastaExpectedAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/expected-mixed-contigs.json',
+  seqStatsFastaExpected,
+  'application/json',
+  'allowed',
+  'license.fixture-text',
+));
+const seqStatsFastqAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/sample-reads.fq',
+  seqStatsFastqInput,
+  'text/plain',
+  'allowed',
+  'license.fixture-text',
+));
+const seqStatsFastqExpectedAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/expected-sample-reads.json',
+  seqStatsFastqExpected,
+  'application/json',
+  'allowed',
+  'license.fixture-text',
+));
+const seqStatsEmptyAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/empty.fa',
+  '',
+  'text/plain',
+  'allowed',
+  'license.fixture-text',
+));
+const seqStatsEmptyExpectedAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/expected-empty.json',
+  seqStatsEmptyExpected,
+  'application/json',
+  'allowed',
+  'license.fixture-text',
+));
+const seqStatsMalformedFastqAsset = add(asset(
+  'assets/moonwater.seq-stats/0.1.0/malformed-length.fq',
+  seqStatsMalformedFastqInput,
+  'text/plain',
+  'allowed',
+  'license.fixture-text',
+));
+
 function details(path, value) {
   return add(asset(path, canonicalJson(value), 'application/json', 'allowed', 'license.fixture-text'));
 }
@@ -187,13 +341,25 @@ const detailsOld = details('assets/dev.byte-census/0.0.1/evidence.json', {
   divergences: [{ path: '/', reason: 'Kept with the deprecated version only.' }],
   note: 'Historical illustrative record for deprecated version 0.0.1. It does not apply to 0.1.0. No native executable exists for this version.',
 });
+const detailsSeqStatsFasta = details('assets/moonwater.seq-stats/0.1.0/evidence-fasta.json', {
+  divergences: [],
+  note: 'Verified byte-for-byte against the independent Python reference verifier (validation/seq-stats/verify_reference.py) and hand-derived counts for mixed DNA/RNA/gapped contigs. Component conformance only; not whole-workflow scientific validation.',
+});
+const detailsSeqStatsFastq = details('assets/moonwater.seq-stats/0.1.0/evidence-fastq.json', {
+  divergences: [],
+  note: 'Verified byte-for-byte against validation/seq-stats/verify_reference.py on multi-read FASTQ including an empty read and @-leading quality scores. Component conformance only.',
+});
+const detailsSeqStatsEmpty = details('assets/moonwater.seq-stats/0.1.0/evidence-empty.json', {
+  divergences: [],
+  note: 'Verified byte-for-byte against validation/seq-stats/verify_reference.py confirming explicit null summary fields (minLength, maxLength, n50, l50) on empty input.',
+});
 
 function published(record) {
   const { body: _body, ...rest } = record;
   return rest;
 }
 
-function evidence({ id, subject, exampleConfig, fixture, expected, detailsAsset, artifact, outcome, policy, suite, commandRef, referenceName, referenceVersion }) {
+function evidence({ id, subject, exampleConfig, fixture, expected, detailsAsset, artifact, outcome, policy, suite, commandRef, referenceName, referenceVersion, provenance = 'illustrative' }) {
   return {
     id,
     subject,
@@ -207,11 +373,12 @@ function evidence({ id, subject, exampleConfig, fixture, expected, detailsAsset,
     comparisonPolicyRef: policy,
     observedAt: publishedAt,
     outcome,
-    provenance: 'illustrative',
+    provenance,
     details: published(detailsAsset),
   };
 }
 
+const seqStatsRef = { id: 'moonwater.seq-stats', version: '0.1.0' };
 const census = { id: 'dev.byte-census', version: '0.1.0' };
 const censusOld = { id: 'dev.byte-census', version: '0.0.1' };
 const windowRef = { id: 'fixture.window-count', version: '0.1.0' };
@@ -222,6 +389,25 @@ const snapshot = {
   snapshotId,
   publishedAt,
   tools: [
+    {
+      ref: seqStatsRef,
+      name: 'Sequence stats',
+      summary: 'Exact streaming summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) for plain-text FASTA and FASTQ.',
+      domain: 'sequence',
+      kind: 'reducer',
+      maturity: 'experimental',
+      tags: ['sequence', 'fasta', 'fastq', 'qc', 'n50', 'gc', 'wasm'],
+      inputs: [{ name: 'sequences', type: { id: 'bytes', version: '1' }, required: true, semanticContractRef: 'semantic.sequence.plain-text-fasta-or-fastq' }],
+      outputs: [{ name: 'stats', type: { id: 'moonwater.seq-stats.summary', version: '1' }, required: true, semanticContractRef: 'semantic.sequence.exact-summary-v1' }],
+      documentationRef: 'doc.moonwater.seq-stats.0.1.0',
+      configSchemaRef: 'schema.moonwater.seq-stats.v1',
+      resolvedDefaults: { format: 'fasta' },
+      sourceFiles: [published(seqStatsSourceAsset)],
+      exampleIds: ['ex-seq-stats-fasta', 'ex-seq-stats-fastq', 'ex-seq-stats-empty', 'ex-seq-stats-malformed-fastq'],
+      evidenceIds: ['ev-seq-stats-fasta', 'ev-seq-stats-fastq', 'ev-seq-stats-empty'],
+      benchmarkIds: ['bench-seq-stats-unmeasured'],
+      artifactIds: ['art-seq-stats-wasm'],
+    },
     {
       ref: census,
       name: 'Byte census calibration',
@@ -297,6 +483,15 @@ const snapshot = {
   ],
   artifacts: [
     {
+      id: 'art-seq-stats-wasm',
+      subject: seqStatsRef,
+      target: 'wasm32-browser',
+      interface: 'moonwater-abi-v1',
+      asset: published(seqStatsWasmAsset),
+      buildManifestRef: 'manifest.seq-stats-wasm.0.1.0',
+      demoAdapterId: 'moonwater-abi-v1',
+    },
+    {
       id: 'art-census-wasm',
       subject: census,
       target: 'wasm32-browser',
@@ -315,6 +510,10 @@ const snapshot = {
     },
   ],
   examples: [
+    example('ex-seq-stats-fasta', seqStatsRef, 'Mixed DNA/RNA/gapped contigs (FASTA)', seqStatsFastaAsset, { format: 'fasta' }, seqStatsFastaExpectedAsset, 'policy.exact.canonical-json', 'art-seq-stats-wasm'),
+    example('ex-seq-stats-fastq', seqStatsRef, 'Multi-read sample with empty read (FASTQ)', seqStatsFastqAsset, { format: 'fastq' }, seqStatsFastqExpectedAsset, 'policy.exact.canonical-json', 'art-seq-stats-wasm'),
+    example('ex-seq-stats-empty', seqStatsRef, 'Empty input yields null summaries (FASTA)', seqStatsEmptyAsset, { format: 'fasta' }, seqStatsEmptyExpectedAsset, 'policy.exact.canonical-json', 'art-seq-stats-wasm'),
+    example('ex-seq-stats-malformed-fastq', seqStatsRef, 'Malformed FASTQ length mismatch (rejected)', seqStatsMalformedFastqAsset, { format: 'fastq' }, undefined, undefined, 'art-seq-stats-wasm'),
     example('ex-census-exact', census, 'Exact byte length', fixtureAbc, exactConfig, expectedExact, 'policy.exact.canonical-json', 'art-census-wasm'),
     example('ex-census-mismatch', census, 'Deliberate byteLength mismatch', fixtureAbc, mismatchConfig, expectedMismatch, 'policy.exact.canonical-json', 'art-census-wasm'),
     example('ex-census-uncompared', census, 'Unimplemented comparison policy', fixtureAbc, uncomparedConfig, expectedUncompared, 'policy.numeric.future', 'art-census-wasm'),
@@ -326,6 +525,54 @@ const snapshot = {
     example('ex-census-old', censusOld, 'Deprecated recorded case', oldInput, oldConfig, oldExpected, 'policy.exact.canonical-json', undefined),
   ],
   evidence: [
+    evidence({
+      id: 'ev-seq-stats-fasta',
+      subject: seqStatsRef,
+      exampleConfig: { format: 'fasta' },
+      fixture: seqStatsFastaAsset,
+      expected: seqStatsFastaExpectedAsset,
+      detailsAsset: detailsSeqStatsFasta,
+      artifact: seqStatsWasmAsset,
+      outcome: 'passed',
+      policy: 'policy.exact.canonical-json',
+      suite: { id: 'suite.seq-stats-v1', version: '1' },
+      commandRef: 'doc.command.seq-stats-v1',
+      referenceName: 'moonwater-seq-stats-python-ref',
+      referenceVersion: '1',
+      provenance: 'publisher-recorded',
+    }),
+    evidence({
+      id: 'ev-seq-stats-fastq',
+      subject: seqStatsRef,
+      exampleConfig: { format: 'fastq' },
+      fixture: seqStatsFastqAsset,
+      expected: seqStatsFastqExpectedAsset,
+      detailsAsset: detailsSeqStatsFastq,
+      artifact: seqStatsWasmAsset,
+      outcome: 'passed',
+      policy: 'policy.exact.canonical-json',
+      suite: { id: 'suite.seq-stats-v1', version: '1' },
+      commandRef: 'doc.command.seq-stats-v1',
+      referenceName: 'moonwater-seq-stats-python-ref',
+      referenceVersion: '1',
+      provenance: 'publisher-recorded',
+    }),
+    evidence({
+      id: 'ev-seq-stats-empty',
+      subject: seqStatsRef,
+      exampleConfig: { format: 'fasta' },
+      fixture: seqStatsEmptyAsset,
+      expected: seqStatsEmptyExpectedAsset,
+      detailsAsset: detailsSeqStatsEmpty,
+      artifact: seqStatsWasmAsset,
+      outcome: 'passed',
+      policy: 'policy.exact.canonical-json',
+      suite: { id: 'suite.seq-stats-v1', version: '1' },
+      commandRef: 'doc.command.seq-stats-v1',
+      referenceName: 'moonwater-seq-stats-python-ref',
+      referenceVersion: '1',
+      provenance: 'publisher-recorded',
+    }),
     evidence({
       id: 'ev-census-exact',
       subject: census,
@@ -404,11 +651,32 @@ function example(id, subject, label, input, config, expected, comparisonPolicyRe
 const documents = {
   schemaVersion: '1',
   toolIndex: [
+    { id: 'moonwater.seq-stats', defaultVersion: '0.1.0' },
     { id: 'dev.byte-census', defaultVersion: '0.1.0' },
     { id: 'fixture.window-count', defaultVersion: '0.1.0' },
     { id: 'fixture.plan-only', defaultVersion: '0.1.0' },
   ],
   documentation: [
+    doc('doc.moonwater.seq-stats.0.1.0', 'Sequence stats 0.1.0', {
+      whenToUse: 'Use it to compute exact, auditable summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) over plain-text FASTA or FASTQ streams, or copy crates/seq-stats/src/lib.rs directly into your Rust codebase.',
+      whenNotToUse: 'Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, do not expect automatic FASTA/FASTQ format guessing, and do not use it for Phred quality-score statistics.',
+      assumptions: [
+        'Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.',
+        'Base composition is tallied case-insensitively across A, C, G, T, U, N, and other printable ASCII sequence bytes.',
+        'Canonical JSON emits exact integers and explicit null for undefined statistics (minLength/maxLength when recordCount == 0; n50/l50 when totalBases == 0).',
+        'Exact integer N50/L50 sorts sequence lengths descending and selects the smallest prefix where 2 * cumulative_length >= totalBases.',
+      ],
+      limitations: [
+        'Exact N50/L50 stores one u64 length per record (bounded by max_records).',
+        'Shipped core has 0 external dependencies (uses internal moonwater-seqio only) and #![forbid(unsafe_code)].',
+        'Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided.',
+      ],
+      references: [
+        { label: 'specs/tools/seq-stats-v1.md', note: 'Approved scientific contract for moonwater.seq-stats 0.1.0 (Exact numerical profile).' },
+        { label: 'validation/seq-stats/verify_reference.py', note: 'Independent Python reference verifier used for publisher-recorded conformance cases.' },
+      ],
+      markdown: 'Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift.',
+    }),
     doc('doc.dev.byte-census.0.1.0', 'Byte census calibration 0.1.0', {
       whenToUse: 'Use it to test the catalog workbench: run a fixture, compare bytes, cancel a run, or time one out.',
       whenNotToUse: 'Do not use it to interpret sequences, counts of biological features, or any scientific dataset.',
@@ -444,6 +712,13 @@ const documents = {
   ],
   configSchemas: [
     {
+      id: 'schema.moonwater.seq-stats.v1',
+      version: '1',
+      fields: [
+        { name: 'format', kind: 'enum', values: ['fasta', 'fastq'], default: 'fasta' },
+      ],
+    },
+    {
       id: 'schema.dev.byte-census.v1',
       version: '1',
       fields: [
@@ -464,6 +739,19 @@ const documents = {
     { id: 'schema.fixture.plan-only.v1', version: '1', fields: [] },
   ],
   benchmarks: [
+    {
+      id: 'bench-seq-stats-unmeasured',
+      subject: seqStatsRef,
+      workload: 'Representative FASTA/FASTQ throughput and peak memory benchmark (pending)',
+      inputSize: 'Not measured',
+      machine: 'Not measured',
+      threads: 'Not measured',
+      buildSettings: 'Not measured',
+      method: 'Not measured',
+      repetitions: 'Not measured',
+      variability: 'Not measured',
+      status: 'not-measured',
+    },
     {
       id: 'bench-census-unmeasured',
       subject: census,
@@ -516,10 +804,15 @@ const documents = {
     },
   ],
   suites: [
+    { id: 'suite.seq-stats-v1', version: '1', name: 'seq-stats v1 independent reference suite', note: 'Cross-checked byte-for-byte against validation/seq-stats/verify_reference.py and hand-derived exact fixtures. Component conformance only.' },
     { id: 'suite.calibration', version: '1', name: 'Calibration fixture cases', note: 'Illustrative cases for the workbench. Not a scientific validation suite.' },
     { id: 'suite.fixture-window', version: '0', name: 'Window fixture record', note: 'Documents a missing implementation. Not a test campaign.' },
   ],
   manifests: [
+    {
+      id: 'manifest.seq-stats-wasm.0.1.0',
+      summary: `Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). ${rustc}.`,
+    },
     {
       id: 'manifest.census-wasm.0.1.0',
       summary: `Release build of the calibration crate for wasm32-unknown-unknown. ${rustc}. Not published to a package registry.`,
@@ -537,10 +830,13 @@ const documents = {
     },
   ],
   licenses: [
+    { id: 'license.moonwater-core', name: 'MIT OR Apache-2.0', text: 'Moonwater core microtools are dual-licensed MIT OR Apache-2.0 (ADR-0001). Modifying copied source invalidates upstream Moonwater conformance evidence until re-validated.' },
     { id: 'license.calibration-fixture', name: 'MIT OR Apache-2.0', text: 'The calibration crate is dual-licensed MIT OR Apache-2.0. That license is not a scientific endorsement.' },
     { id: 'license.fixture-text', name: 'Catalog fixture text', text: 'Fixture text and JSON in this development snapshot may be copied with the catalog. They are not scientific data.' },
   ],
   semanticContracts: [
+    { id: 'semantic.sequence.plain-text-fasta-or-fastq', summary: 'Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected).' },
+    { id: 'semantic.sequence.exact-summary-v1', summary: 'Exact canonical JSON summary from moonwater.seq-stats v0.1.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries).' },
     { id: 'semantic.calibration.bytes', summary: 'Uninterpreted octets. No alphabet, coordinate system, or missing-data convention.' },
     { id: 'semantic.calibration.census', summary: 'Canonical JSON from calibration-abi-v1. Not a biological measurement.' },
     { id: 'semantic.fixture.rows', summary: 'Illustrative row batch shared by two fictional fixtures. A matching semantic id is only as meaningful as this note.' },
@@ -548,15 +844,18 @@ const documents = {
   ],
   typeDocs: [
     { id: 'bytes', version: '1', name: 'bytes', summary: 'Opaque byte sequence.' },
+    { id: 'moonwater.seq-stats.summary', version: '1', name: 'moonwater.seq-stats.summary', summary: 'Exact canonical JSON summary emitted by moonwater.seq-stats v0.1.0.' },
     { id: 'calibration.census', version: '1', name: 'calibration.census', summary: 'JSON object emitted by the calibration contract.' },
     { id: 'fixture.row-batch', version: '1', name: 'fixture.row-batch', summary: 'Fictional row batch used only by development fixtures.' },
     { id: 'fixture.count', version: '1', name: 'fixture.count', summary: 'Fictional count used only by development fixtures.' },
   ],
   commandDocs: [
+    { id: 'doc.command.seq-stats-v1', markdown: 'Run locally with `cargo run -p moonwater-seq-stats -- --format fasta < input.fa` or verify against the independent Python oracle via `python3 validation/seq-stats/verify_reference.py`.' },
     { id: 'doc.command.calibration-v1', markdown: 'No shell command is published. The workbench calls the wasm export `execute`. Do not infer a Cargo, pip, R, or npm package name.' },
     { id: 'doc.command.none', markdown: 'No command exists for this fictional fixture.' },
   ],
   adapters: [
+    { id: 'moonwater-abi-v1', supportedAbi: 'moonwater-abi-v1', supportedTargets: ['wasm32-browser'], summary: 'Reviewed site adapter for zero-import, dynamically allocated Moonwater v1 WASM microtools.' },
     { id: 'calibration-abi-v1', supportedAbi: 'calibration-abi-v1', supportedTargets: ['wasm32-browser'], summary: 'Reviewed site adapter for the calibration module only.' },
   ],
   recipes: [
@@ -580,6 +879,7 @@ const documents = {
     { exampleId: 'ex-census-timeout', timeoutMs: 400 },
   ],
   scientificValidation: [
+    { subject: seqStatsRef, state: 'not-provided' },
     { subject: census, state: 'not-provided' },
     { subject: censusOld, state: 'not-provided' },
     { subject: windowRef, state: 'not-provided' },
@@ -600,4 +900,4 @@ for (const record of files.values()) {
 }
 writeFileSync(join(outDir, 'snapshot.json'), `${JSON.stringify(snapshot, null, 2)}\n`);
 writeFileSync(join(outDir, 'documents.json'), `${JSON.stringify(documents, null, 2)}\n`);
-console.log(`Sealed ${snapshotId} with ${files.size} assets. WASM ${wasmAsset.bytes} bytes ${wasmAsset.sha256}.`);
+console.log(`Sealed ${snapshotId} with ${files.size} assets. calibration=${wasmAsset.bytes}B seq-stats=${seqStatsWasmAsset.bytes}B.`);

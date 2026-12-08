@@ -51,7 +51,7 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/scripts/wasi-runner.mjs" \
 
 Hand-written cases for each accepted and rejected form, writer round trips, and fixed-seed randomized tests: 1,000 generated round trips with CRLF and blank-line noise, and 10,000 mutated inputs checked for no panic, at most one error, and identical results with a 1-byte read buffer. No coverage-guided fuzzing yet, and no comparison against a reference implementation (for example seqkit or Biopython) yet; both are planned before any tool built on this crate claims compatibility.
 
-## Not yet decided
+## License and open decisions
 
-- Compressed input. Any decompressor is a new dependency or owned decompression code and needs a recorded maintainer decision (Constitution, Article 10).
-- License. None is declared; that is a maintainer decision.
+- **License**: Dual-licensed `MIT OR Apache-2.0` ([ADR-0001](../../docs/decisions/0001-licensing-source-model-and-first-tool.md), [Constitution Article 11](../../CONSTITUTION.md#article-11-one-core-practical-interfaces-and-inspectable-source)).
+- **Compressed input**: Not yet decided. `moonwater-seqio` remains plain-text and zero-dependency; decompression (e.g., gzip/bgzf at the CLI or adapter boundary) needs a recorded maintainer decision ([Constitution Article 10](../../CONSTITUTION.md#article-10-strong-self-containment-deliberate-exceptions)).

@@ -29,6 +29,7 @@ describe('catalog search', () => {
     expect(filterTools(loaded, { ...empty, maturity: 'released' })).toEqual([]);
     expect(filterTools(loaded, { ...empty, demo: 'runnable' }).map((tool) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
       'dev.byte-census@0.1.0',
+      'moonwater.seq-stats@0.1.0',
     ]);
     expect(filterTools(loaded, { ...empty, target: 'x86_64-unknown-linux-gnu' })).toHaveLength(1);
   });
@@ -38,7 +39,8 @@ describe('expectation selection', () => {
   it('keeps the selected example golden and refuses an ambiguous config', async () => {
     const loaded = await catalog();
     const examples = loaded.snapshot.examples.filter((example) => example.subject.version === '0.1.0' && example.subject.id === 'dev.byte-census');
-    const defaults = loaded.snapshot.tools[0].resolvedDefaults;
+    const census = loaded.snapshot.tools.find((tool) => tool.ref.id === 'dev.byte-census' && tool.ref.version === '0.1.0')!;
+    const defaults = census.resolvedDefaults;
     const selected = examples.find((example) => example.id === 'ex-census-mismatch') as Example;
     const same = selectExpectation(examples, defaults, selected, { ...defaults, ...selected.config });
     expect(same.kind).toBe('compare');
@@ -48,5 +50,15 @@ describe('expectation selection', () => {
     const trap = examples.find((example) => example.id === 'ex-census-trap') as Example;
     const ambiguous = selectExpectation(examples, defaults, trap, { ...defaults, ...selected.config });
     expect(ambiguous.kind).toBe('unavailable');
+  });
+
+  it('does not borrow an expected output from another example with a different input fixture', async () => {
+    const loaded = await catalog();
+    const examples = loaded.snapshot.examples.filter((example) => example.subject.id === 'moonwater.seq-stats');
+    const tool = loaded.snapshot.tools.find((item) => item.ref.id === 'moonwater.seq-stats')!;
+    const fastaEx = examples.find((example) => example.id === 'ex-seq-stats-fasta') as Example;
+    // Switching FASTA fixture's format parameter to "fastq" must NOT borrow the FASTQ example's golden.
+    const edited = selectExpectation(examples, tool.resolvedDefaults, fastaEx, { format: 'fastq' });
+    expect(edited.kind).toBe('not-applicable');
   });
 });

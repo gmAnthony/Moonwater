@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/seq-stats/verify_reference.py confirming explicit null summary fields (minLength, maxLength, n50, l50) on empty input."}
