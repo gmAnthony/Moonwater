@@ -159,13 +159,10 @@ bytes are rejected as `CONFIG_ERROR`.
    - `recordCount = 2`, `emptyRecordCount = 2`, `totalBases = 0`.
    - `minLength = 0`, `maxLength = 0`.
    - `n50 = null`, `l50 = null`.
-5. **Streaming / memory complexity (Constitution Article 6):**
-   - Base counting and min/max use $O(1)$ auxiliary memory plus the single
-     reused record buffer (bounded by `max_record_bytes`).
-   - Exact N50/L50 requires $O(R)$ memory ($8$ bytes per record, bounded by
-     `max_records`).
-   - No sorting of input is required; results are invariant to record order and
-     read buffer chunk size.
+5. **Time and space complexity (Constitution Article 6):**
+   - **Time:** `O(B + R log R)` where `B` = total input bytes and `R` = number of records (linear scan over bytes plus in-place unstable sort of lengths for N50/L50).
+   - **Space (RAM):** `O(L_max + R)` where `L_max` = largest single record in bytes. Base counting and min/max use `O(1)` auxiliary memory with one reused record buffer (bounded by `max_record_bytes`); exact N50/L50 stores one `u64` per record (`8 bytes × R`, ~400 MiB at 50M records, bounded by `max_records`).
+   - No sorting of input is required; results are invariant to record order and read buffer chunk size. (Analytical scaling contract; not a measured benchmark.)
 
 ## 5. Error Contract
 

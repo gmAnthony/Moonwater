@@ -36,6 +36,15 @@ writer.flush()?;
 
 Both readers also implement `Iterator<Item = Result<Record, Error>>` with owned records, yielding at most one error.
 
+## Complexity
+
+| Operation | Time | Space (RAM) | Notes |
+| --- | --- | --- | --- |
+| `FastaReader` / `FastqReader` (`read_record`) | `O(B)` | `O(L_max)` | Single reused record buffer bounded by `ReaderLimits::max_record_bytes`; `O(1)` records in memory |
+| `FastaWriter` / `FastqWriter` | `O(B)` | `O(1)` | Validates in place and writes directly to the caller's `Write` sink |
+
+Variables: `B` = total bytes processed, `L_max` = largest single record in bytes. (Analytical scaling contract; not a measured benchmark.)
+
 ## Dependencies and targets
 
 No dependencies and `#![forbid(unsafe_code)]`. The same source builds for native targets and `wasm32-unknown-unknown`, and the test suite runs on `wasm32-wasip1` under Node's built-in WASI:

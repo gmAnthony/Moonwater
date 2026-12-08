@@ -76,8 +76,8 @@ For each record read in input order:
 4. Empty input (or input where all records are filtered out) produces `0` output
    bytes.
 
-- **Memory complexity:** $O(1)$ records in memory (one reused record buffer,
-  bounded by `max_record_bytes`).
+- **Time complexity:** `O(B)` where `B` = total input bytes (single streaming pass).
+- **Space (RAM) complexity:** `O(L_max)` where `L_max` = largest single record in bytes (`O(1)` records in memory using one reused record buffer bounded by `max_record_bytes`, independent of total input size). Analytical scaling contract; not a measured benchmark.
 - **Invariance:** Exact byte-for-byte output across chunk sizes (including
   1-byte `BufReader`), native targets, `wasm32-wasip1`, and browser WASM.
 - **Comparison policy:** `policy.exact.raw-bytes`.

@@ -105,4 +105,16 @@ describe('development catalog', () => {
     const evidence = snapshot.evidence.find((item: { id: string }) => item.id === 'ev-census-exact');
     expect(await sha256Hex(new TextEncoder().encode(canonicalJson(example.config)))).toBe(evidence.configSha256);
   });
+
+  it('rejects a malformed complexity declaration', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    const doc = documents.documentation.find((item: { id: string }) => item.id === 'doc.moonwater.seq-stats.0.1.0');
+    doc.complexity = { time: 'O(B)', space: '', variables: [], note: 'incomplete' };
+    const result = await validateCatalog(snapshot, documents);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join('\n')).toContain('complexity.space');
+      expect(result.errors.join('\n')).toContain('complexity.variables');
+    }
+  });
 });

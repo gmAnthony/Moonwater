@@ -158,8 +158,11 @@ rather than evidence silently carried from another release.
 
 Show named input/output ports, type identifiers and schema versions, required
 metadata, units, coordinate conventions where applicable, null/missingness
-behavior, sorting/index requirements, and errors. Separate scientific parameters
-from execution settings. Defaults must be visible and exportable.
+behavior, sorting/index requirements, analytical time and space complexity
+(with named variables such as input bytes `B`, record count `R`, and max record
+size `L_max`, kept strictly separate from measured benchmarks), and errors.
+Separate scientific parameters from execution settings. Defaults must be visible
+and exportable.
 
 Render parameter controls only from supported declarative schema constructs. For
 the MVP support enums, booleans, bounded numbers/integers, and bounded strings;
