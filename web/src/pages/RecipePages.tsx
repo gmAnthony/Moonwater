@@ -1,15 +1,59 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { Download, Info, Workflow } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  Info,
+  Play,
+  RotateCcw,
+  Square,
+  Upload,
+  Workflow,
+} from 'lucide-react';
+import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { useCatalog } from '../catalog/catalog-context.ts';
+import { canonicalJson } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
-import { downloadJson } from '../components/download.ts';
-import { CodeBlock, DefinitionList, Highlight, Mono, PageHeader, SectionHeading } from '../components/design.tsx';
+import type { Catalog, Recipe } from '../catalog/types.ts';
+import { downloadBytes, downloadJson } from '../components/download.ts';
+import {
+  CodeBlock,
+  DefinitionList,
+  Field,
+  Hash,
+  Highlight,
+  Mono,
+  PageHeader,
+  SectionHeading,
+  StatusBadge,
+  type BadgeKind,
+} from '../components/design.tsx';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
+import { NativeSelect } from '../components/ui/native-select.tsx';
 import { configuredBuildService } from '../future/boundaries.ts';
+import { sitePolicy } from '../workbench/policy.ts';
+import {
+  formatByteCount,
+  formatDurationMs,
+  recipeInputPresets,
+  resolveRecipePipeline,
+  tryFormatJson,
+  type RecipeInputPreset,
+  type RecipeStepTrace,
+  type ResolvedRecipeStep,
+  type StepStatus,
+} from '../workbench/recipeRunner.ts';
+import { useRecipeRunner } from '../workbench/useRecipeRunner.ts';
 
 export function RecipeCatalogPage() {
   const state = useCatalog();
@@ -21,7 +65,7 @@ export function RecipeCatalogPage() {
     <div className="space-y-8">
       <PageHeader
         title="Recipes"
-        description="Curated compositions of Moonwater tools. A compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
+        description="Curated compositions of Moonwater tools. Compatible linear recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
       />
       {recipes.length === 0 ? (
         <Empty>
@@ -31,22 +75,32 @@ export function RecipeCatalogPage() {
         </Empty>
       ) : (
         <ul className="grid gap-4 md:grid-cols-2">
-          {recipes.map((recipe) => (
-            <li key={refKey(recipe.ref)}>
-              <Link to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`} className="group block h-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                <Card className="h-full gap-3 transition-colors group-hover:bg-muted/40">
-                  <CardHeader>
-                    <CardTitle className="flex items-center justify-between gap-2">
-                      <span><Highlight text={recipe.name} query={query} /></span>
-                      <Badge variant="outline">{recipe.ref.version}</Badge>
-                    </CardTitle>
-                    <CardDescription className="font-mono text-xs">{recipe.ref.id}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="text-sm text-muted-foreground">{recipe.summary}</CardContent>
-                </Card>
-              </Link>
-            </li>
-          ))}
+          {recipes.map((recipe) => {
+            const plan = resolveRecipePipeline(state.catalog, recipe);
+            return (
+              <li key={refKey(recipe.ref)}>
+                <Link
+                  to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}
+                  className="group block h-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <Card className="h-full gap-3 transition-colors group-hover:bg-muted/40">
+                    <CardHeader>
+                      <CardTitle className="flex items-center justify-between gap-2">
+                        <span><Highlight text={recipe.name} query={query} /></span>
+                        <Badge variant="outline">{recipe.ref.version}</Badge>
+                      </CardTitle>
+                      <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                        <span>{recipe.ref.id}</span>
+                        <span>· {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}</span>
+                        {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="text-sm text-muted-foreground">{recipe.summary}</CardContent>
+                  </Card>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -67,8 +121,209 @@ export function RecipePage() {
       </Empty>
     );
   }
+  return (
+    <RecipeDetailPage
+      key={refKey(recipe.ref)}
+      catalog={state.catalog}
+      recipe={recipe}
+      pinned={Boolean(params.version)}
+    />
+  );
+}
+
+type InputSource =
+  | { kind: 'preset'; label: string; exampleId: string }
+  | { kind: 'file'; filename: string }
+  | { kind: 'custom' };
+
+function RecipeDetailPage({
+  catalog,
+  recipe,
+  pinned,
+}: {
+  catalog: Catalog;
+  recipe: Recipe;
+  pinned: boolean;
+}) {
+  const plan = useMemo(() => resolveRecipePipeline(catalog, recipe), [catalog, recipe]);
+  const resolvedSteps = useMemo(() => (plan.ok ? plan.steps : []), [plan]);
+  const presets = useMemo(() => (plan.ok ? recipeInputPresets(catalog, plan.steps) : []), [catalog, plan]);
+  const runner = useRecipeRunner(resolvedSteps);
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(() => presets[0]?.exampleId ?? '');
+  const [presetReloadSeq, setPresetReloadSeq] = useState(0);
+  const [loadedPresetKey, setLoadedPresetKey] = useState<string | null>(null);
+  const [inputBytes, setInputBytes] = useState<Uint8Array>(() => new Uint8Array(0));
+  const [inputText, setInputText] = useState('');
+  const [inputTooLargeForEditor, setInputTooLargeForEditor] = useState(false);
+  const [inputSource, setInputSource] = useState<InputSource>(() =>
+    presets[0]
+      ? { kind: 'preset', label: presets[0].asset.path.split('/').pop() ?? presets[0].label, exampleId: presets[0].exampleId }
+      : { kind: 'custom' },
+  );
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [prettyOutput, setPrettyOutput] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedPreset = useMemo<RecipeInputPreset | undefined>(
+    () => presets.find((item) => item.exampleId === selectedPresetId),
+    [presets, selectedPresetId],
+  );
+  const activePresetKey = plan.ok && selectedPreset ? `${selectedPreset.exampleId}:${presetReloadSeq}` : null;
+  const presetLoading = activePresetKey !== null && loadedPresetKey !== activePresetKey;
+
+  useEffect(() => {
+    if (!activePresetKey || !selectedPreset) return;
+    const controller = new AbortController();
+    void fetchCatalogAsset(selectedPreset.asset, controller.signal)
+      .then((bytes) => {
+        if (controller.signal.aborted) return;
+        const tooLarge = bytes.byteLength > sitePolicy.previewBudgetBytes;
+        setInputBytes(bytes);
+        setInputTooLargeForEditor(tooLarge);
+        setInputText(tooLarge ? '' : new TextDecoder().decode(bytes));
+        setInputSource({
+          kind: 'preset',
+          label: selectedPreset.asset.path.split('/').pop() ?? selectedPreset.label,
+          exampleId: selectedPreset.exampleId,
+        });
+        setInputError(null);
+        setLoadedPresetKey(activePresetKey);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : 'Failed to load catalog preset fixture.';
+        setInputError(message);
+        setLoadedPresetKey(activePresetKey);
+      });
+    return () => controller.abort();
+  }, [activePresetKey, selectedPreset]);
+
   const buildService = configuredBuildService();
   const isFixture = recipe.ref.id.startsWith('dev.') || recipe.ref.id.startsWith('fixture.');
+  const busy = runner.state.phase === 'preparing' || runner.state.phase === 'running';
+
+  const finalText = runner.state.finalPreview ?? '';
+  const formattedFinalJson = useMemo(() => {
+    if (runner.state.phase !== 'completed' || runner.state.finalPreviewTruncated) return null;
+    return tryFormatJson(finalText);
+  }, [finalText, runner.state.phase, runner.state.finalPreviewTruncated]);
+
+  const displayedFinalOutput = prettyOutput && formattedFinalJson !== null ? formattedFinalJson : finalText;
+  const finalIsJson = formattedFinalJson !== null;
+
+  function handlePresetChange(exampleId: string) {
+    setSelectedPresetId(exampleId);
+    setPresetReloadSeq((count) => count + 1);
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handleResetPreset() {
+    if (!selectedPreset && presets[0]) {
+      setSelectedPresetId(presets[0].exampleId);
+    }
+    setPresetReloadSeq((count) => count + 1);
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handleTextChange(nextText: string) {
+    setInputText(nextText);
+    setInputTooLargeForEditor(false);
+    const encoded = new TextEncoder().encode(nextText);
+    setInputBytes(encoded);
+    setInputSource({ kind: 'custom' });
+    if (encoded.byteLength > sitePolicy.maxInputBytes) {
+      setInputError(`Input exceeds the ${formatByteCount(sitePolicy.maxInputBytes)} browser policy limit.`);
+    } else {
+      setInputError(null);
+    }
+  }
+
+  async function handleFileUpload(file: File | undefined) {
+    if (!file) return;
+    if (file.size > sitePolicy.maxInputBytes) {
+      setInputError(`File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.`);
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const tooLarge = bytes.byteLength > sitePolicy.previewBudgetBytes;
+      setInputBytes(bytes);
+      setInputTooLargeForEditor(tooLarge);
+      setInputText(tooLarge ? '' : new TextDecoder().decode(bytes));
+      setInputSource({ kind: 'file', filename: file.name });
+      setInputError(null);
+      setCopyState('idle');
+      runner.reset();
+    } catch {
+      setInputError(`Could not read local file "${file.name}".`);
+    }
+  }
+
+  function handleRun() {
+    if (!plan.ok || busy || presetLoading || inputError) return;
+    setCopyState('idle');
+    setPrettyOutput(false);
+    void runner.run(inputBytes);
+  }
+
+  async function handleCopyFinalOutput() {
+    if (!runner.state.finalOutputBytes) return;
+    try {
+      const exactText = new TextDecoder().decode(runner.state.finalOutputBytes);
+      await navigator.clipboard.writeText(exactText);
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+  }
+
+  function handleDownloadFinalOutput() {
+    if (!runner.state.finalOutputBytes) return;
+    const extension = finalIsJson ? 'json' : 'txt';
+    const mediaType = finalIsJson ? 'application/json' : 'text/plain;charset=utf-8';
+    downloadBytes(`${recipe.ref.id}-${recipe.ref.version}-output.${extension}`, runner.state.finalOutputBytes, mediaType);
+  }
+
+  function handleDownloadRunReport() {
+    downloadJson(`browser-recipe-run-${recipe.ref.id}-${recipe.ref.version}.json`, {
+      provenance: 'browser-observed',
+      doesNotReplaceScientificValidation: true,
+      snapshotId: catalog.snapshot.snapshotId,
+      recipe: recipe.ref,
+      composition: recipe.composition,
+      scientificValidation: recipe.scientificValidation,
+      phase: runner.state.phase,
+      summary: runner.state.summary,
+      totalElapsedMs: runner.state.totalElapsedMs ?? null,
+      inputBytes: runner.state.inputBytes ?? inputBytes.byteLength,
+      inputSha256: runner.state.inputSha256 ?? null,
+      finalOutputBytes: runner.state.finalOutputBytes?.byteLength ?? null,
+      finalOutputSha256: runner.state.finalOutputSha256 ?? null,
+      steps: runner.state.steps.map((step) => ({
+        stepId: step.stepId,
+        tool: step.toolRef,
+        artifactId: step.artifactId,
+        artifactSha256: step.artifactSha256,
+        configCanonical: canonicalJson(step.config),
+        status: step.status,
+        elapsedMs: step.elapsedMs ?? null,
+        inputBytes: step.inputBytes ?? null,
+        outputBytes: step.outputBytes ?? null,
+        outputSha256: step.outputSha256 ?? null,
+        failure: step.failure ?? null,
+        errorMessage: step.errorMessage ?? null,
+        warnings: step.warnings,
+      })),
+    });
+  }
+
+  const lastStep = resolvedSteps[resolvedSteps.length - 1];
+
   return (
     <article className="max-w-4xl space-y-8">
       <PageHeader
@@ -78,12 +333,19 @@ export function RecipePage() {
       >
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
           <Badge variant="outline">{recipe.ref.version}</Badge>
-          <span>{params.version ? 'Pinned version' : 'Default version'} {recipe.ref.version}</span>
-          {!params.version ? (
-            <Link className="font-medium text-foreground underline underline-offset-4" to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}>Open the pinned version</Link>
+          <span>{pinned ? 'Pinned version' : 'Default version'} {recipe.ref.version}</span>
+          {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
+          {!pinned ? (
+            <Link
+              className="font-medium text-foreground underline underline-offset-4"
+              to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}
+            >
+              Open the pinned version
+            </Link>
           ) : null}
         </div>
       </PageHeader>
+
       <Alert variant="muted">
         <Info />
         <AlertDescription>
@@ -92,34 +354,305 @@ export function RecipePage() {
             : 'Experimental Moonwater recipe in a development snapshot. Composition compatibility is structural/contract-level, not scientific validation.'}
         </AlertDescription>
       </Alert>
+
       <DefinitionList
         items={[
           ['Composition', <span key="c"><Mono>{recipe.composition}</Mono>. {recipe.compositionReason}</span>],
           ['Validation', <span key="v">Scientific validation: {recipe.scientificValidation}.</span>],
         ]}
       />
-      <section className="space-y-3">
-        <SectionHeading>Steps</SectionHeading>
-        <ol className="space-y-3">
-          {recipe.steps.map((step, index) => {
-            const tool = findTool(state.catalog, step.tool.id, step.tool.version);
-            return (
-              <li key={step.id} className="rounded-lg border p-4">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="flex size-6 items-center justify-center rounded-full bg-muted font-mono text-xs">{index + 1}</span>
-                  <Mono className="font-medium">{step.id}</Mono>
-                  <span className="text-muted-foreground">uses</span>
-                  <Link className="font-medium underline-offset-4 hover:underline" to={`/tools/${step.tool.id}/versions/${step.tool.version}`}>
-                    {tool?.name ?? step.tool.id}
-                  </Link>
-                  <Badge variant="outline">{step.tool.version}</Badge>
+
+      <section className="space-y-4">
+        <div className="space-y-1">
+          <SectionHeading>Run in browser</SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            {plan.ok
+              ? 'Executes each pinned moonwater-abi-v1 WASM step sequentially in an isolated local Web Worker (no network access during execution). Local demonstration only — does not establish whole-workflow scientific validation.'
+              : 'Live browser execution requires a compatible linear recipe whose steps all ship verified moonwater-abi-v1 browser WASM artifacts.'}
+          </p>
+        </div>
+
+        {!plan.ok ? (
+          <Alert variant="muted">
+            <Info />
+            <AlertDescription>
+              Browser execution is unavailable for this recipe. {plan.reason}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Card className="gap-4 py-5">
+            <CardHeader className="px-5">
+              <CardTitle className="text-sm">Pipeline input</CardTitle>
+              <CardDescription>
+                Choose a published fixture from the entry step (<Mono>{resolvedSteps[0].tool.name}</Mono>), paste FASTA/FASTQ text, or load a local file. Files stay on your machine.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 px-5">
+              <div className="flex flex-wrap items-end gap-3">
+                {presets.length > 0 ? (
+                  <div className="min-w-[16rem] flex-1">
+                    <Field label="Sample fixture preset" htmlFor="recipe-preset-select">
+                      <NativeSelect
+                        id="recipe-preset-select"
+                        value={selectedPresetId}
+                        disabled={busy}
+                        onChange={(event) => handlePresetChange(event.target.value)}
+                      >
+                        {presets.map((preset) => (
+                          <option key={preset.exampleId} value={preset.exampleId}>
+                            {preset.label}
+                            {!preset.matchesFirstStepFormat && preset.exampleFormat
+                              ? ` (${preset.exampleFormat} — differs from step 1 format)`
+                              : ''}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </Field>
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    aria-label="Upload local sequence file"
+                    className="hidden"
+                    accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.txt,text/plain"
+                    onChange={(event) => {
+                      void handleFileUpload(event.target.files?.[0]);
+                      event.target.value = '';
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload /> Upload file
+                  </Button>
+                  {presets.length > 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || presetLoading}
+                      onClick={handleResetPreset}
+                    >
+                      <RotateCcw /> Reset preset
+                    </Button>
+                  ) : null}
                 </div>
-                <CodeBlock className="mt-3 p-3">{JSON.stringify(step.config)}</CodeBlock>
-              </li>
-            );
-          })}
+              </div>
+
+              {inputTooLargeForEditor ? (
+                <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
+                  <p>
+                    Loaded <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono> directly into memory for execution. Inline editing is disabled above 1 MiB to keep the browser responsive.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    disabled={busy}
+                    onClick={() => handleTextChange('')}
+                  >
+                    Switch to text input
+                  </Button>
+                </div>
+              ) : (
+                <div className="grid gap-1.5">
+                  <label htmlFor="recipe-input-textarea" className="text-xs font-medium text-muted-foreground">
+                    Input bytes (UTF-8)
+                  </label>
+                  <textarea
+                    id="recipe-input-textarea"
+                    aria-label="Recipe input"
+                    rows={7}
+                    spellCheck={false}
+                    disabled={busy || presetLoading}
+                    value={presetLoading ? 'Loading verified catalog fixture…' : inputText}
+                    onChange={(event) => handleTextChange(event.target.value)}
+                    placeholder="Paste plain-text FASTA or FASTQ records here…"
+                    className="w-full rounded-md border border-input bg-background p-3 font-mono text-[0.8125rem] leading-relaxed text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  Source:{' '}
+                  <Mono className="text-foreground">
+                    {inputSource.kind === 'preset'
+                      ? `Catalog fixture (${inputSource.label})`
+                      : inputSource.kind === 'file'
+                        ? `Local file (${inputSource.filename})`
+                        : 'Custom text'}
+                  </Mono>{' '}
+                  · Size: <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono>{' '}
+                  ({inputBytes.byteLength} bytes)
+                </span>
+                <span>Limits: 5 MiB input · 50 MiB total · {sitePolicy.executeTimeoutMs / 1000}s timeout</span>
+              </div>
+
+              {inputError ? (
+                <Alert variant="destructive">
+                  <AlertTriangle />
+                  <AlertDescription>{inputError}</AlertDescription>
+                </Alert>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  disabled={busy || presetLoading || Boolean(inputError)}
+                  onClick={handleRun}
+                >
+                  <Play /> Run recipe
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!busy}
+                  onClick={runner.cancel}
+                >
+                  <Square /> Cancel
+                </Button>
+                <p role="status" className="ml-1 text-sm text-muted-foreground">
+                  {presetLoading ? 'Loading sample fixture…' : runner.state.summary}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <SectionHeading>Steps</SectionHeading>
+          {plan.ok && runner.state.totalElapsedMs !== undefined ? (
+            <span className="font-mono text-xs text-muted-foreground">
+              Total elapsed: {formatDurationMs(runner.state.totalElapsedMs)}
+            </span>
+          ) : null}
+        </div>
+        <ol className="space-y-3">
+          {plan.ok
+            ? resolvedSteps.map((step, index) => (
+                <RunnableStepItem
+                  key={step.stepId}
+                  step={step}
+                  trace={runner.state.steps[index]}
+                  isLast={index === resolvedSteps.length - 1}
+                />
+              ))
+            : recipe.steps.map((step, index) => {
+                const tool = findTool(catalog, step.tool.id, step.tool.version);
+                return (
+                  <li key={step.id} className="rounded-lg border p-4">
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="flex size-6 items-center justify-center rounded-full bg-muted font-mono text-xs">{index + 1}</span>
+                      <Mono className="font-medium">{step.id}</Mono>
+                      <span className="text-muted-foreground">uses</span>
+                      <Link className="font-medium underline-offset-4 hover:underline" to={`/tools/${step.tool.id}/versions/${step.tool.version}`}>
+                        {tool?.name ?? step.tool.id}
+                      </Link>
+                      <Badge variant="outline">{step.tool.version}</Badge>
+                    </div>
+                    <CodeBlock className="mt-3 p-3">{JSON.stringify(step.config)}</CodeBlock>
+                  </li>
+                );
+              })}
         </ol>
       </section>
+
+      {plan.ok && runner.state.phase === 'completed' && runner.state.finalOutputBytes ? (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <SectionHeading>Final output</SectionHeading>
+              <p className="text-xs text-muted-foreground">
+                From step <Mono className="text-foreground">{lastStep?.stepId}</Mono> ·{' '}
+                <Mono className="text-foreground">{formatByteCount(runner.state.finalOutputBytes.byteLength)}</Mono>{' '}
+                ({runner.state.finalOutputBytes.byteLength} bytes)
+                {runner.state.totalElapsedMs !== undefined
+                  ? ` · ${formatDurationMs(runner.state.totalElapsedMs)} total`
+                  : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {formattedFinalJson !== null ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setPrettyOutput((current) => !current)}
+                >
+                  {prettyOutput ? 'Show canonical bytes' : 'Pretty-print JSON'}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopyFinalOutput()}
+              >
+                {copyState === 'copied' ? <Check /> : <Copy />}
+                {copyState === 'copied' ? 'Copied output' : 'Copy output'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadFinalOutput}
+              >
+                <Download /> Download output
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadRunReport}
+              >
+                <Download /> Download run report
+              </Button>
+            </div>
+          </div>
+
+          {copyState === 'failed' ? (
+            <p className="text-xs text-muted-foreground">Clipboard access was unavailable. Use Download output instead.</p>
+          ) : null}
+          {runner.state.finalPreviewTruncated ? (
+            <p className="text-xs text-muted-foreground">
+              Preview truncated to 1 MiB. Copy and download use the full observed output bytes.
+            </p>
+          ) : null}
+
+          <CodeBlock
+            aria-label="Recipe final output"
+            className="max-h-[28rem] min-h-24 whitespace-pre-wrap break-all"
+          >
+            {displayedFinalOutput || <span className="text-muted-foreground">(empty output — 0 bytes)</span>}
+          </CodeBlock>
+
+          <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <p>
+              Snapshot: <Mono className="text-foreground">{catalog.snapshot.snapshotId}</Mono>
+              {runner.state.inputSha256 ? <> · Input SHA-256: <Hash value={runner.state.inputSha256} /></> : null}
+            </p>
+            {runner.state.finalOutputSha256 ? (
+              <p>
+                Final output SHA-256: <Hash value={runner.state.finalOutputSha256} />
+              </p>
+            ) : null}
+            <p>
+              Browser-observed output from local WebAssembly execution. Composition compatibility is structural/contract-level and does not constitute whole-workflow scientific validation.
+            </p>
+          </div>
+        </section>
+      ) : null}
+
       <section className="space-y-3">
         <SectionHeading>Connections</SectionHeading>
         <ul className="space-y-1.5">
@@ -130,6 +663,7 @@ export function RecipePage() {
           ))}
         </ul>
       </section>
+
       <section className="space-y-3 rounded-lg border bg-muted/30 p-4">
         <Button type="button" onClick={() => downloadJson(`${recipe.ref.id}-${recipe.ref.version}.json`, recipe)}>
           <Download /> Download recipe JSON
@@ -140,5 +674,117 @@ export function RecipePage() {
         </p>
       </section>
     </article>
+  );
+}
+
+function stepBadgeKind(status: StepStatus): BadgeKind {
+  if (status === 'ok') return 'pass';
+  if (status === 'error') return 'fail';
+  if (status === 'running') return 'warn';
+  return 'quiet';
+}
+
+function RunnableStepItem({
+  step,
+  trace,
+  isLast,
+}: {
+  step: ResolvedRecipeStep;
+  trace: RecipeStepTrace | undefined;
+  isLast: boolean;
+}) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const status: StepStatus = trace?.status ?? 'idle';
+
+  return (
+    <li className="space-y-2">
+      <div className="rounded-lg border p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="flex size-6 items-center justify-center rounded-full bg-muted font-mono text-xs">
+              {step.index + 1}
+            </span>
+            <Mono className="font-medium">{step.stepId}</Mono>
+            <span className="text-muted-foreground">uses</span>
+            <Link
+              className="font-medium underline-offset-4 hover:underline"
+              to={`/tools/${step.tool.ref.id}/versions/${step.tool.ref.version}`}
+            >
+              {step.tool.name}
+            </Link>
+            <Badge variant="outline">{step.tool.ref.version}</Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {trace?.elapsedMs !== undefined ? (
+              <span className="font-mono text-xs text-muted-foreground">{formatDurationMs(trace.elapsedMs)}</span>
+            ) : null}
+            <StatusBadge kind={stepBadgeKind(status)}>{status}</StatusBadge>
+          </div>
+        </div>
+
+        {trace && (trace.inputBytes !== undefined || trace.outputBytes !== undefined) ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              Bytes:{' '}
+              <Mono className="text-foreground">
+                {trace.inputBytes !== undefined ? formatByteCount(trace.inputBytes) : '—'}
+              </Mono>
+              {' → '}
+              <Mono className="text-foreground">
+                {trace.outputBytes !== undefined ? formatByteCount(trace.outputBytes) : status === 'running' ? 'running…' : '—'}
+              </Mono>
+            </span>
+            {trace.outputSha256 ? (
+              <span className="truncate">
+                Output SHA-256: <Mono className="text-foreground">{trace.outputSha256.slice(0, 16)}…</Mono>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        <CodeBlock className="mt-3 p-3">{JSON.stringify(step.config)}</CodeBlock>
+
+        {status === 'error' && trace?.errorMessage ? (
+          <Alert variant="destructive" className="mt-3">
+            <AlertTriangle />
+            <AlertDescription>
+              {trace.failure ? <Mono className="font-medium">[{trace.failure}] </Mono> : null}
+              {trace.errorMessage}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {status === 'ok' && trace ? (
+          <Collapsible open={previewOpen} onOpenChange={setPreviewOpen} className="mt-3">
+            <CollapsibleTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className="-ml-2 h-7 px-2 text-xs text-muted-foreground">
+                {previewOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                {previewOpen ? 'Hide step output' : `Inspect step output (${formatByteCount(trace.outputBytes ?? 0)})`}
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2 space-y-2">
+              {trace.previewTruncated ? (
+                <p className="text-xs text-muted-foreground">Preview truncated to 1 MiB. Full bytes were passed downstream.</p>
+              ) : null}
+              <CodeBlock
+                aria-label={`Step ${step.stepId} output`}
+                className="max-h-60 whitespace-pre-wrap break-all p-3"
+              >
+                {trace.preview ? trace.preview : <span className="text-muted-foreground">(empty output — 0 bytes)</span>}
+              </CodeBlock>
+            </CollapsibleContent>
+          </Collapsible>
+        ) : null}
+      </div>
+
+      {!isLast && step.outgoingEdge ? (
+        <div className="flex items-center gap-2 pl-3 font-mono text-xs text-muted-foreground" aria-hidden="true">
+          <ArrowDown className="size-3.5" />
+          <span>
+            {step.outgoingEdge.fromPort} → {step.outgoingEdge.toPort}
+          </span>
+        </div>
+      ) : null}
+    </li>
   );
 }
