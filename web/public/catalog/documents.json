@@ -8,18 +8,6 @@
     {
       "id": "moonwater.seq-stats",
       "defaultVersion": "0.1.0"
-    },
-    {
-      "id": "dev.byte-census",
-      "defaultVersion": "0.1.0"
-    },
-    {
-      "id": "fixture.window-count",
-      "defaultVersion": "0.1.0"
-    },
-    {
-      "id": "fixture.plan-only",
-      "defaultVersion": "0.1.0"
     }
   ],
   "documentation": [
@@ -96,89 +84,6 @@
         "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 stores one u64 length per record (8 bytes/record, ~400 MiB at 50M records; bounded by max_records)."
       },
       "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
-    },
-    {
-      "id": "doc.dev.byte-census.0.1.0",
-      "title": "Byte census calibration 0.1.0",
-      "whenToUse": "Use it to test the catalog workbench: run a fixture, compare bytes, cancel a run, or time one out.",
-      "whenNotToUse": "Do not use it to interpret sequences, counts of biological features, or any scientific dataset.",
-      "assumptions": [
-        "The input is an uninterpreted byte string.",
-        "headHex covers min(headBytes, input length) bytes.",
-        "A browser stopwatch is not a published benchmark."
-      ],
-      "limitations": [
-        "Arena size is 64 KiB.",
-        "This contract is not the future Moonwater tool ABI.",
-        "Spin is a cancellation probe, not a workload measurement."
-      ],
-      "references": [
-        {
-          "label": "calibration/README.md",
-          "note": "Contract calibration-abi-v1 in this repository. No external scientific reference."
-        }
-      ],
-      "markdown": "Development calibration module.\n\n- Reports byte length and a short hex prefix.\n- `reject_empty` rejects an empty buffer as an input error.\n- `trap` aborts the module.\n- `spin` burns iterations so the page can cancel or time out the worker.\n\nNo biological meaning is assigned to the bytes."
-    },
-    {
-      "id": "doc.dev.byte-census.0.0.1",
-      "title": "Byte census calibration 0.0.1",
-      "whenToUse": "Open it to see a deprecated version, its own evidence, and an incompatible target.",
-      "whenNotToUse": "Do not treat it as the current calibration module or as a native Linux build.",
-      "assumptions": [
-        "Historical records stay on this version."
-      ],
-      "limitations": [
-        "No browser adapter is offered.",
-        "The attached file is a note, not an executable.",
-        "Redistribution is unknown, so there is no download."
-      ],
-      "references": [
-        {
-          "label": "None",
-          "note": "No external scientific reference."
-        }
-      ],
-      "markdown": "Deprecated fixture version.\n\nThe current calibration module is 0.1.0. Evidence on this page does not transfer to that version."
-    },
-    {
-      "id": "doc.fixture.window-count.0.1.0",
-      "title": "Window count fixture",
-      "whenToUse": "Use it to inspect a contract, a recorded example, and illustrative evidence when nothing can run.",
-      "whenNotToUse": "Do not use it to count windows in real sequences. No algorithm is implemented.",
-      "assumptions": [
-        "The nested window field is intentionally unsupported in the form."
-      ],
-      "limitations": [
-        "No artifact is published.",
-        "The evidence note documents that no module ran."
-      ],
-      "references": [
-        {
-          "label": "None",
-          "note": "Fictional fixture. No paper, institution, or benchmark is claimed."
-        }
-      ],
-      "markdown": "Fictional experimental tool.\n\nThe catalog shows its contract and a recorded example. The site will not pretend to execute it."
-    },
-    {
-      "id": "doc.fixture.plan-only.0.1.0",
-      "title": "Plan-only reader fixture",
-      "whenToUse": "Use it to see a planned tool with an empty evidence and download state.",
-      "whenNotToUse": "Do not plan a study around it. It is not an implemented reader.",
-      "assumptions": [
-        "A planned maturity means the tool is not available."
-      ],
-      "limitations": [
-        "No examples, evidence, benchmarks, or artifacts."
-      ],
-      "references": [
-        {
-          "label": "None",
-          "note": "Fictional fixture. No paper or institution is claimed."
-        }
-      ],
-      "markdown": "Fictional planned tool.\n\nThe primary action is to read the contract. There is no run control and no download."
     }
   ],
   "configSchemas": [
@@ -239,70 +144,6 @@
           "default": "fasta"
         }
       ]
-    },
-    {
-      "id": "schema.dev.byte-census.v1",
-      "version": "1",
-      "fields": [
-        {
-          "name": "op",
-          "kind": "enum",
-          "values": [
-            "byte_length",
-            "head_hex",
-            "reject_empty",
-            "spin",
-            "trap"
-          ],
-          "default": "byte_length"
-        },
-        {
-          "name": "label",
-          "kind": "string",
-          "minLength": 0,
-          "maxLength": 32,
-          "default": "census"
-        },
-        {
-          "name": "headBytes",
-          "kind": "integer",
-          "minimum": 0,
-          "maximum": 8,
-          "default": 4
-        },
-        {
-          "name": "iterations",
-          "kind": "integer",
-          "minimum": 0,
-          "maximum": 4294967295,
-          "default": 0
-        }
-      ]
-    },
-    {
-      "id": "schema.fixture.window-count.v1",
-      "version": "1",
-      "fields": [
-        {
-          "name": "includeEmpty",
-          "kind": "boolean",
-          "default": false
-        },
-        {
-          "name": "window",
-          "kind": "unsupported",
-          "construct": "object",
-          "note": "Nested window objects are not rendered. The published default stays in the export.",
-          "default": {
-            "size": 1
-          }
-        }
-      ]
-    },
-    {
-      "id": "schema.fixture.plan-only.v1",
-      "version": "1",
-      "fields": []
     }
   ],
   "benchmarks": [
@@ -337,39 +178,6 @@
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
       }
-    },
-    {
-      "id": "bench-census-unmeasured",
-      "subject": {
-        "id": "dev.byte-census",
-        "version": "0.1.0"
-      },
-      "workload": "Byte census of the three-byte fixture",
-      "inputSize": "3 bytes",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "not-measured"
-    },
-    {
-      "id": "bench-window-illustrative",
-      "subject": {
-        "id": "fixture.window-count",
-        "version": "0.1.0"
-      },
-      "workload": "Placeholder row fixture",
-      "inputSize": "4 bytes",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "illustrative",
-      "note": "Illustrative data for the benchmarks table. These are not measurements, and no numeric timing is published."
     }
   ],
   "comparisonPolicies": [
@@ -386,13 +194,6 @@
       "schemaVersion": "1",
       "kind": "raw-bytes",
       "summary": "Require the same byte length and the same bytes."
-    },
-    {
-      "id": "policy.numeric.future",
-      "version": "9",
-      "schemaVersion": "9",
-      "kind": "numerical",
-      "summary": "Reserved numerical policy. This site does not implement schema version 9, so comparison is unavailable."
     }
   ],
   "suites": [
@@ -407,18 +208,6 @@
       "version": "1",
       "name": "seq-stats v1 independent reference suite",
       "note": "Cross-checked byte-for-byte against validation/seq-stats/verify_reference.py and hand-derived exact fixtures. Component conformance only."
-    },
-    {
-      "id": "suite.calibration",
-      "version": "1",
-      "name": "Calibration fixture cases",
-      "note": "Illustrative cases for the workbench. Not a scientific validation suite."
-    },
-    {
-      "id": "suite.fixture-window",
-      "version": "0",
-      "name": "Window fixture record",
-      "note": "Documents a missing implementation. Not a test campaign."
     }
   ],
   "manifests": [
@@ -429,14 +218,6 @@
     {
       "id": "manifest.seq-stats-wasm.0.1.0",
       "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
-    },
-    {
-      "id": "manifest.census-wasm.0.1.0",
-      "summary": "Release build of the calibration crate for wasm32-unknown-unknown. rustc 1.100.0 (0ef1bc386 2026-11-09). Not published to a package registry."
-    },
-    {
-      "id": "manifest.census-note.0.0.1",
-      "summary": "No compiler produced this file. It is a text note standing in for a missing native artifact."
     }
   ],
   "provenance": [
@@ -453,11 +234,6 @@
       "text": "Moonwater core microtools are dual-licensed MIT OR Apache-2.0 (ADR-0001). Modifying copied source invalidates upstream Moonwater conformance evidence until re-validated."
     },
     {
-      "id": "license.calibration-fixture",
-      "name": "MIT OR Apache-2.0",
-      "text": "The calibration crate is dual-licensed MIT OR Apache-2.0. That license is not a scientific endorsement."
-    },
-    {
       "id": "license.fixture-text",
       "name": "Catalog fixture text",
       "text": "Fixture text and JSON in this development snapshot may be copied with the catalog. They are not scientific data."
@@ -471,22 +247,6 @@
     {
       "id": "semantic.sequence.exact-summary-v1",
       "summary": "Exact canonical JSON summary from moonwater.seq-stats v0.1.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries)."
-    },
-    {
-      "id": "semantic.calibration.bytes",
-      "summary": "Uninterpreted octets. No alphabet, coordinate system, or missing-data convention."
-    },
-    {
-      "id": "semantic.calibration.census",
-      "summary": "Canonical JSON from calibration-abi-v1. Not a biological measurement."
-    },
-    {
-      "id": "semantic.fixture.rows",
-      "summary": "Illustrative row batch shared by two fictional fixtures. A matching semantic id is only as meaningful as this note."
-    },
-    {
-      "id": "semantic.fixture.count",
-      "summary": "Illustrative count. No unit and no validated definition."
     }
   ],
   "typeDocs": [
@@ -501,24 +261,6 @@
       "version": "1",
       "name": "moonwater.seq-stats.summary",
       "summary": "Exact canonical JSON summary emitted by moonwater.seq-stats v0.1.0."
-    },
-    {
-      "id": "calibration.census",
-      "version": "1",
-      "name": "calibration.census",
-      "summary": "JSON object emitted by the calibration contract."
-    },
-    {
-      "id": "fixture.row-batch",
-      "version": "1",
-      "name": "fixture.row-batch",
-      "summary": "Fictional row batch used only by development fixtures."
-    },
-    {
-      "id": "fixture.count",
-      "version": "1",
-      "name": "fixture.count",
-      "summary": "Fictional count used only by development fixtures."
     }
   ],
   "commandDocs": [
@@ -529,14 +271,6 @@
     {
       "id": "doc.command.seq-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-seq-stats -- --format fasta < input.fa` or verify against the independent Python oracle via `python3 validation/seq-stats/verify_reference.py`."
-    },
-    {
-      "id": "doc.command.calibration-v1",
-      "markdown": "No shell command is published. The workbench calls the wasm export `execute`. Do not infer a Cargo, pip, R, or npm package name."
-    },
-    {
-      "id": "doc.command.none",
-      "markdown": "No command exists for this fictional fixture."
     }
   ],
   "adapters": [
@@ -547,14 +281,6 @@
         "wasm32-browser"
       ],
       "summary": "Reviewed site adapter for zero-import, dynamically allocated Moonwater v1 WASM microtools."
-    },
-    {
-      "id": "calibration-abi-v1",
-      "supportedAbi": "calibration-abi-v1",
-      "supportedTargets": [
-        "wasm32-browser"
-      ],
-      "summary": "Reviewed site adapter for the calibration module only."
     }
   ],
   "recipes": [
@@ -603,61 +329,9 @@
       "composition": "compatible",
       "compositionReason": "filter.filtered and stats.sequences both declare type bytes version 1 with semantic contract semantic.sequence.plain-text-fasta-or-fastq, and both steps are pinned to format=fasta. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
       "scientificValidation": "not-provided"
-    },
-    {
-      "ref": {
-        "id": "fixture.linear-notes",
-        "version": "0.1.0"
-      },
-      "name": "Linear notes fixture",
-      "summary": "Two fictional steps with matching port contracts. Composition compatibility is structural only.",
-      "maturity": "experimental",
-      "steps": [
-        {
-          "id": "read",
-          "tool": {
-            "id": "fixture.plan-only",
-            "version": "0.1.0"
-          },
-          "config": {}
-        },
-        {
-          "id": "count",
-          "tool": {
-            "id": "fixture.window-count",
-            "version": "0.1.0"
-          },
-          "config": {
-            "includeEmpty": false,
-            "window": {
-              "size": 1
-            }
-          }
-        }
-      ],
-      "edges": [
-        {
-          "fromStep": "read",
-          "fromPort": "rows",
-          "toStep": "count",
-          "toPort": "rows"
-        }
-      ],
-      "composition": "compatible",
-      "compositionReason": "The rows ports both use type fixture.row-batch version 1 and semantic contract semantic.fixture.rows. Matching names were not enough on their own; the semantic ids were compared. This is not a scientific validation.",
-      "scientificValidation": "not-provided"
     }
   ],
-  "executionBudgets": [
-    {
-      "exampleId": "ex-census-cancel",
-      "timeoutMs": 8000
-    },
-    {
-      "exampleId": "ex-census-timeout",
-      "timeoutMs": 400
-    }
-  ],
+  "executionBudgets": [],
   "scientificValidation": [
     {
       "subject": {
@@ -676,41 +350,6 @@
     {
       "subject": {
         "id": "moonwater.filter-and-stats",
-        "version": "0.1.0"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
-        "id": "dev.byte-census",
-        "version": "0.1.0"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
-        "id": "dev.byte-census",
-        "version": "0.0.1"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
-        "id": "fixture.window-count",
-        "version": "0.1.0"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
-        "id": "fixture.plan-only",
-        "version": "0.1.0"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
-        "id": "fixture.linear-notes",
         "version": "0.1.0"
       },
       "state": "not-provided"

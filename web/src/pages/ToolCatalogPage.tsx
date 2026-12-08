@@ -1,8 +1,11 @@
 import { Link, useSearchParams } from 'react-router';
+import { Boxes, SearchX } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { filterTools, versionIsRunnable } from '../catalog/model.ts';
-import { Highlight, StatusBadge } from '../components/design.tsx';
+import { Highlight, PageHeader, StatusBadge } from '../components/design.tsx';
 import { maturityKind } from '../components/status.ts';
+import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 
 export function ToolCatalogPage() {
   const state = useCatalog();
@@ -18,48 +21,65 @@ export function ToolCatalogPage() {
   };
   const tools = filterTools(state.catalog, filters);
   return (
-    <div className="space-y-6">
-      <div className="mw-measure">
-        <h1 className="mw-title">Tools</h1>
-        <p className="mw-muted mt-2">
-          Search versioned contracts, copyable source, evidence, and downloads. Browser runs execute locally on small fixtures and do not replace scientific validation.
-        </p>
-      </div>
-      {state.catalog.snapshot.tools.length === 0 ? <p className="mw-prose">This snapshot has no tools.</p> : null}
-      {state.catalog.snapshot.tools.length > 0 && tools.length === 0 ? <p className="mw-prose">No tools match these filters.</p> : null}
+    <div className="space-y-8">
+      <PageHeader
+        title="Tools"
+        description="Small, versioned Rust microtools for bioinformatics pipelines. Read the contract, copy the source, check the evidence, and run the examples in your browser."
+      />
+      {state.catalog.snapshot.tools.length === 0 ? (
+        <Empty>
+          <EmptyMedia><Boxes /></EmptyMedia>
+          <EmptyTitle>No tools yet</EmptyTitle>
+          <EmptyDescription>This snapshot has no tools.</EmptyDescription>
+        </Empty>
+      ) : null}
+      {state.catalog.snapshot.tools.length > 0 && tools.length === 0 ? (
+        <Empty>
+          <EmptyMedia><SearchX /></EmptyMedia>
+          <EmptyTitle>No results</EmptyTitle>
+          <EmptyDescription>No tools match these filters.</EmptyDescription>
+        </Empty>
+      ) : null}
       {tools.length > 0 ? (
-        <div className="mw-table-wrap">
-          <table className="mw-table min-w-[40rem]">
+        <div className="rounded-lg border">
+          <Table className="min-w-[44rem]">
             <caption className="sr-only">Tool versions in this snapshot</caption>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Version</th>
-                <th>Maturity</th>
-                <th>Domain</th>
-                <th>Kind</th>
-                <th>Demo</th>
-              </tr>
-            </thead>
-            <tbody>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>Name</TableHead>
+                <TableHead>Version</TableHead>
+                <TableHead>Maturity</TableHead>
+                <TableHead>Domain</TableHead>
+                <TableHead>Kind</TableHead>
+                <TableHead>Demo</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {tools.map((tool) => {
                 const next = new URLSearchParams(params);
                 next.delete('example');
                 next.set('tab', 'overview');
                 const isFixture = tool.ref.id.startsWith('dev.') || tool.ref.id.startsWith('fixture.');
                 return (
-                  <tr key={`${tool.ref.id}@${tool.ref.version}`}>
-                    <td><Link className="mw-link font-medium" to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?${next.toString()}`}><Highlight text={tool.name} query={filters.query} /></Link></td>
-                    <td className="mw-numeric">{tool.ref.version}</td>
-                    <td><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></td>
-                    <td>{tool.domain}</td>
-                    <td>{tool.kind}</td>
-                    <td>{versionIsRunnable(state.catalog, tool) ? (isFixture ? 'Runnable fixture' : 'Runnable WASM') : 'No runnable demo'}</td>
-                  </tr>
+                  <TableRow key={`${tool.ref.id}@${tool.ref.version}`}>
+                    <TableCell>
+                      <Link className="font-medium underline-offset-4 hover:underline" to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?${next.toString()}`}>
+                        <Highlight text={tool.name} query={filters.query} />
+                      </Link>
+                      <p className="mt-0.5 font-mono text-xs text-muted-foreground">{tool.ref.id}</p>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{tool.ref.version}</TableCell>
+                    <TableCell><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></TableCell>
+                    <TableCell className="text-muted-foreground">{tool.domain}</TableCell>
+                    <TableCell className="text-muted-foreground">{tool.kind}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {versionIsRunnable(state.catalog, tool) ? (isFixture ? 'Runnable fixture' : 'Runnable WASM') : 'No runnable demo'}
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       ) : null}
     </div>

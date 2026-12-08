@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
 import { execSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDevFixtures } from './catalog/dev-fixtures.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = join(root, 'web/public/catalog');
 
 const snapshotId = 'dev-2026-12-08';
 const publishedAt = '2026-12-08T14:40:00.000Z';
@@ -116,7 +115,28 @@ function pushUnique(target, items, keyFn) {
   }
 }
 
-const rustc = execSync('rustc --version', { encoding: 'utf8' }).trim();
+// MOONWATER_SEAL_RUSTC records the compiler that built the WASM bytes when they
+// were built elsewhere (for example, reused from a previous seal).
+const rustc = process.env.MOONWATER_SEAL_RUSTC ?? execSync('rustc --version', { encoding: 'utf8' }).trim();
+
+// The shipped catalog (web/public/catalog) holds only real Moonwater tools and
+// recipes. The labeled development fixtures (calibration module, plan-only,
+// window-count, deprecated census, linear-notes recipe) exist to exercise the
+// workbench and are sealed into a separate test catalog that only the
+// Playwright build serves.
+const outputs = [
+  { outDir: join(root, 'web/public/catalog'), withDevFixtures: false },
+  { outDir: join(root, 'web/e2e/fixture-public/catalog'), withDevFixtures: true },
+];
+
+for (const { outDir, withDevFixtures } of outputs) {
+  await seal(outDir, withDevFixtures);
+}
+// The test catalog is served as a complete Vite public directory, so it needs
+// the same static files as web/public.
+copyFileSync(join(root, 'web/public/favicon.svg'), join(root, 'web/e2e/fixture-public/favicon.svg'));
+
+async function seal(outDir, withDevFixtures) {
 const files = new Map();
 function add(record) {
   if (files.has(record.path)) throw new Error(`duplicate asset ${record.path}`);
@@ -155,13 +175,13 @@ const documents = {
       kind: 'raw-bytes',
       summary: 'Require the same byte length and the same bytes.',
     },
-    {
+    ...(withDevFixtures ? [{
       id: 'policy.numeric.future',
       version: '9',
       schemaVersion: '9',
       kind: 'numerical',
       summary: 'Reserved numerical policy. This site does not implement schema version 9, so comparison is unavailable.',
-    },
+    }] : []),
   ],
   suites: [],
   manifests: [],
@@ -178,11 +198,11 @@ const documents = {
       name: 'MIT OR Apache-2.0',
       text: 'Moonwater core microtools are dual-licensed MIT OR Apache-2.0 (ADR-0001). Modifying copied source invalidates upstream Moonwater conformance evidence until re-validated.',
     },
-    {
+    ...(withDevFixtures ? [{
       id: 'license.calibration-fixture',
       name: 'MIT OR Apache-2.0',
       text: 'The calibration crate is dual-licensed MIT OR Apache-2.0. That license is not a scientific endorsement.',
-    },
+    }] : []),
     {
       id: 'license.fixture-text',
       name: 'Catalog fixture text',
@@ -199,12 +219,12 @@ const documents = {
       supportedTargets: ['wasm32-browser'],
       summary: 'Reviewed site adapter for zero-import, dynamically allocated Moonwater v1 WASM microtools.',
     },
-    {
+    ...(withDevFixtures ? [{
       id: 'calibration-abi-v1',
       supportedAbi: 'calibration-abi-v1',
       supportedTargets: ['wasm32-browser'],
       summary: 'Reviewed site adapter for the calibration module only.',
-    },
+    }] : []),
   ],
   recipes: [],
   executionBudgets: [],
@@ -396,7 +416,9 @@ for (const recipe of discoverRecipes()) {
   });
 }
 
-// 3. Append labeled development/calibration fixtures
+// 3. Append labeled development/calibration fixtures (test catalog only)
+let calibrationWasmBytes = 0;
+if (withDevFixtures) {
 const dev = await buildDevFixtures({ root, rustc, publishedAt, add, asset, published, canonicalJson, sha256 });
 snapshot.tools.push(...dev.tools);
 snapshot.artifacts.push(...dev.artifacts);
@@ -414,8 +436,11 @@ pushUnique(documents.commandDocs, dev.commandDocs, (item) => item.id);
 documents.recipes.push(...dev.recipes);
 documents.executionBudgets.push(...dev.executionBudgets);
 documents.scientificValidation.push(...dev.scientificValidation);
+calibrationWasmBytes = dev.calibrationWasmBytes;
+}
 
-// 4. Write sealed catalog output
+// 4. Write sealed catalog output (replacing any stale files)
+rmSync(outDir, { recursive: true, force: true });
 mkdirSync(join(outDir, 'assets'), { recursive: true });
 for (const record of files.values()) {
   const destination = join(outDir, record.path);
@@ -424,4 +449,5 @@ for (const record of files.values()) {
 }
 writeFileSync(join(outDir, 'snapshot.json'), `${JSON.stringify(snapshot, null, 2)}\n`);
 writeFileSync(join(outDir, 'documents.json'), `${JSON.stringify(documents, null, 2)}\n`);
-console.log(`Sealed ${snapshotId} with ${files.size} assets (${discoveredTools.length} discovered tool manifests). ${sealedSummary.join(' ')} calibration=${dev.calibrationWasmBytes}B.`);
+console.log(`Sealed ${snapshotId} into ${relative(root, outDir)} with ${files.size} assets (${discoveredTools.length} discovered tool manifests). ${sealedSummary.join(' ')}${withDevFixtures ? ` calibration=${calibrationWasmBytes}B` : ''}.`);
+}

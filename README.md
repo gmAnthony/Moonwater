@@ -73,7 +73,7 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/scripts/wasi-runner.mjs" \
 
 ```bash
 npm install --prefix web
-npm run seal        # Rewrites web/public/catalog/ from compiled WASM + fixtures; do not hand-edit
+npm run seal        # Rewrites web/public/catalog/ and the e2e test catalog; do not hand-edit
 npm test
 npm run lint
 npm run dev

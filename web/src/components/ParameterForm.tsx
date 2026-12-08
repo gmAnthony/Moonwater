@@ -1,5 +1,9 @@
 import { useState } from 'react';
 import type { ConfigSchema } from '../catalog/types.ts';
+import { CodeBlock } from './design.tsx';
+import { Alert, AlertDescription, AlertTitle } from './ui/alert.tsx';
+import { Input } from './ui/input.tsx';
+import { NativeSelect } from './ui/native-select.tsx';
 
 export function ParameterForm({
   schema,
@@ -23,24 +27,28 @@ export function ParameterForm({
 
   return (
     <div className="space-y-4">
-      <p className="mw-muted">Scientific parameters come from the contract schema. Unsupported constructs stay visible and are not edited here.</p>
+      <p className="text-sm text-muted-foreground">Scientific parameters come from the contract schema. Unsupported constructs stay visible and are not edited here.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
       {schema.fields.map((field) => {
         const id = `param-${field.name}`;
         if (field.kind === 'unsupported') {
           return (
-            <div key={field.name} className="mw-callout">
-              <p className="mw-field-name">{field.name}</p>
-              <p>Unsupported {field.construct}. {field.note}</p>
-              <pre className="mw-code mt-2">{JSON.stringify(field.default)}</pre>
-            </div>
+            <Alert key={field.name} variant="warning" className="sm:col-span-2">
+              <AlertTitle className="font-mono">{field.name}</AlertTitle>
+              <AlertDescription className="text-foreground">
+                <p>Unsupported {field.construct}. {field.note}</p>
+                <CodeBlock className="w-full bg-background p-2">{JSON.stringify(field.default)}</CodeBlock>
+              </AlertDescription>
+            </Alert>
           );
         }
         if (field.kind === 'boolean') {
           return (
-            <label key={field.name} className="mw-field-name flex items-center gap-2" htmlFor={id}>
+            <label key={field.name} className="flex items-center gap-2 self-end font-mono text-[0.8125rem]" htmlFor={id}>
               <input
                 id={id}
                 type="checkbox"
+                className="size-4 rounded border-input accent-primary"
                 checked={config[field.name] === true}
                 onChange={(event) => onChange({ ...config, [field.name]: event.target.checked })}
               />
@@ -50,27 +58,26 @@ export function ParameterForm({
         }
         if (field.kind === 'enum') {
           return (
-            <label key={field.name} className="mw-field-name" htmlFor={id}>
+            <label key={field.name} className="grid gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
               {field.name}
-              <select
+              <NativeSelect
                 id={id}
-                className="mw-field"
                 value={enumValue(config[field.name])}
                 onChange={(event) => onChange({ ...config, [field.name]: event.target.value })}
               >
                 {field.values.map((value) => <option key={value} value={value}>{value}</option>)}
-              </select>
+              </NativeSelect>
             </label>
           );
         }
         const draft = drafts[field.name];
         const shown = draft ?? (config[field.name] === undefined ? '' : String(config[field.name]));
         return (
-          <label key={field.name} className="mw-field-name" htmlFor={id}>
+          <label key={field.name} className="grid gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
             {field.name}
-            <input
+            <Input
               id={id}
-              className="mw-field"
+              className="font-mono"
               inputMode={field.kind === 'string' ? 'text' : 'numeric'}
               maxLength={field.kind === 'string' ? field.maxLength : undefined}
               value={shown}
@@ -94,11 +101,12 @@ export function ParameterForm({
               }}
             />
             {field.kind === 'integer' || field.kind === 'number' ? (
-              <span className="mw-muted mt-1 block">Allowed {field.minimum} through {field.maximum}.</span>
+              <span className="font-sans text-xs text-muted-foreground">Allowed {field.minimum} through {field.maximum}.</span>
             ) : null}
           </label>
         );
       })}
+      </div>
     </div>
   );
 }

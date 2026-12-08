@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/seq-stats/verify_reference.py on multi-read FASTQ including an empty read and @-leading quality scores. Component conformance only."}

@@ -6,7 +6,8 @@ import { filterTools, selectExpectation } from './model.ts';
 import type { Catalog, Example } from './types.ts';
 import { validateCatalog } from './validate.ts';
 
-const catalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
+// The test catalog: real tools plus the labeled development fixtures.
+const catalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalog/', import.meta.url));
 
 async function catalog(): Promise<Catalog> {
   const snapshot = JSON.parse(readFileSync(join(catalogDir, 'snapshot.json'), 'utf8'));

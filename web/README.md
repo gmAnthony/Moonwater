@@ -9,9 +9,12 @@ specification.
 The current development snapshot is `dev-2026-12-08`. It contains the first two
 experimental Moonwater microtools (`moonwater.seq-stats` 0.1.0 and
 `moonwater.seq-filter` 0.1.0) plus the two-step recipe
-`moonwater.filter-and-stats` 0.1.0, alongside clearly labeled development
-fixtures. No tool in this snapshot is marked `released`, and none are
-scientifically validated.
+`moonwater.filter-and-stats` 0.1.0. No tool in this snapshot is marked
+`released`, and none are scientifically validated.
+
+The UI is built from shadcn/ui-style components in `src/components/ui/`
+(light mode only, white/gray palette, IBM Plex Sans + IBM Plex Mono). See
+[ADR-0003](../docs/decisions/0003-catalog-ui-shadcn.md) for the dependencies.
 
 ## What actually runs
 
@@ -23,12 +26,20 @@ scientifically validated.
 - [`calibration/`](../calibration/README.md) is a non-biological Rust crate
   compiled to `wasm32-unknown-unknown` running through `calibration-abi-v1` to
   exercise exact match, deliberate mismatch, unimplemented policy, input
-  rejection, trap, cancel, and timeout paths.
+  rejection, trap, cancel, and timeout paths. It appears only in the test
+  catalog described below, not on the shipped site.
 
 All modules load in a dedicated worker, verify SHA-256 and byte size before
 execution, and can be canceled or timed out.
 
-These records are labeled fixtures and have no runnable module:
+## Test catalog
+
+`npm run seal` writes two catalogs: `web/public/catalog/` (shipped, real tools
+only) and `web/e2e/fixture-public/catalog/` (real tools plus labeled development
+fixtures). Playwright builds with `MOONWATER_PUBLIC_DIR=e2e/fixture-public` so
+the browser tests can exercise paths no real tool has yet. Besides the
+calibration module, the test catalog holds these labeled fixtures, which have
+no runnable module:
 
 - `fixture.plan-only` is planned. The page offers the contract, not a run or a download.
 - `fixture.window-count` has illustrative evidence and a recorded example. Nothing executes it.
@@ -57,8 +68,10 @@ Chrome channel. The preview process sends the Content Security Policy, including
 allow JavaScript `eval`). The dev server does not send the policy because Vite's
 client needs a websocket. A static host should apply `web/deploy-headers.txt`.
 
-`npm run seal` rewrites `web/public/catalog/` from the release WASM file and
-fixture bytes. Do not hand-edit that directory.
+`npm run seal` rewrites `web/public/catalog/` and `web/e2e/fixture-public/`
+from the release WASM files and fixture bytes. Do not hand-edit those
+directories. Set `MOONWATER_SEAL_RUSTC` to record the compiler that built the
+WASM bytes when they were built elsewhere.
 
 ## Tested browser
 
