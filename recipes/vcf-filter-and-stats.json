@@ -1,0 +1,45 @@
+{
+  "ref": {
+    "id": "moonwater.vcf-filter-and-stats",
+    "version": "0.1.0"
+  },
+  "name": "Filter VCF variants and summarize",
+  "summary": "Two-step genomic variants recipe: stream-filter plain-text VCF 4.x records to PASS biallelic sites with exact QUAL >= 30 using moonwater.vcf-filter, then compute exact genome-wide and per-chromosome variant statistics with moonwater.vcf-stats.",
+  "maturity": "experimental",
+  "steps": [
+    {
+      "id": "filter",
+      "tool": {
+        "id": "moonwater.vcf-filter",
+        "version": "0.1.0"
+      },
+      "config": {
+        "biallelicOnly": true,
+        "chrom": "",
+        "minQual": 30,
+        "missingQualPolicy": "drop",
+        "passOnly": true,
+        "variantType": "all"
+      }
+    },
+    {
+      "id": "stats",
+      "tool": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "filter",
+      "fromPort": "filtered",
+      "toStep": "stats",
+      "toPort": "variants"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "filter.filtered and stats.variants both declare type bytes version 1 with semantic contract semantic.variants.plain-text-vcf4. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

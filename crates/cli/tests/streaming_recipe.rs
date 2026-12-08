@@ -53,6 +53,34 @@ fn make_synthetic_bed(records: usize) -> Vec<u8> {
     out
 }
 
+/// Deterministic synthetic VCF 4.2 generator covering PASS/LowQual, biallelic/multiallelic, and QUAL boundaries.
+fn make_synthetic_vcf(records: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(records * 56 + 128);
+    out.extend_from_slice(
+        b"##fileformat=VCFv4.2\n\
+          ##source=moonwater-streaming-test\n\
+          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+    );
+    let alts = ["G", "T", "G,A", "AT", "."];
+    let quals = ["50.5", "29.9999999999999999", "3e1", ".", "12"];
+    let filters = ["PASS", "PASS", "LowQual", "PASS"];
+    for r in 0..records {
+        let chrom = match r % 3 {
+            0 => "chr1",
+            1 => "chr2",
+            _ => "chr10",
+        };
+        let pos = r + 1;
+        let alt = alts[r % alts.len()];
+        let qual = quals[r % quals.len()];
+        let flt = filters[r % filters.len()];
+        out.extend_from_slice(
+            format!("{chrom}\t{pos}\t.\tA\t{alt}\t{qual}\t{flt}\t.\tGT\t0/1\n").as_bytes(),
+        );
+    }
+    out
+}
+
 #[test]
 fn streaming_matches_buffered_bit_for_bit_across_all_curated_recipes() {
     let fasta_recipes = [
@@ -114,6 +142,35 @@ fn streaming_matches_buffered_bit_for_bit_across_all_curated_recipes() {
     )
     .expect("tiny-pipe bed recipe");
     assert_eq!(streamed_bed, expected_bed);
+
+    // VCF 2-step recipe under both default and tight backpressure.
+    let vcf_recipe = load_recipe("recipes/vcf-filter-and-stats.json");
+    let vcf = make_synthetic_vcf(1_500);
+    let mut expected_vcf = Vec::new();
+    run_recipe_buffered(&vcf_recipe, Cursor::new(&vcf), &mut expected_vcf, &limits)
+        .expect("buffered vcf recipe");
+
+    let mut streamed_vcf_default = Vec::new();
+    run_recipe(
+        &vcf_recipe,
+        Cursor::new(&vcf),
+        &mut streamed_vcf_default,
+        &limits,
+    )
+    .expect("default streaming vcf recipe");
+    assert_eq!(streamed_vcf_default, expected_vcf);
+
+    let mut streamed_vcf_tiny = Vec::new();
+    run_recipe_with_pipe(
+        &vcf_recipe,
+        Cursor::new(&vcf),
+        &mut streamed_vcf_tiny,
+        &limits,
+        64,
+        2,
+    )
+    .expect("tiny-pipe vcf recipe");
+    assert_eq!(streamed_vcf_tiny, expected_vcf);
 }
 
 #[test]

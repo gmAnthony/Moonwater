@@ -1,0 +1,325 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.vcf-filter",
+      "version": "0.1.0"
+    },
+    "name": "VCF variant filter",
+    "summary": "Exact streaming plain-text VCF 4.x record filter by PASS, biallelic status, strict site variant type, arbitrary-precision decimal QUAL, missing-QUAL policy, and chromosome.",
+    "domain": "variants",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "variants",
+      "vcf",
+      "filter",
+      "snp",
+      "indel",
+      "qual",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "variants",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.plain-text-vcf4"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "filtered",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.plain-text-vcf4"
+      }
+    ],
+    "documentationRef": "doc.moonwater.vcf-filter.0.1.0",
+    "configSchemaRef": "schema.moonwater.vcf-filter.v1",
+    "resolvedDefaults": {
+      "biallelicOnly": false,
+      "chrom": "",
+      "minQual": 0,
+      "missingQualPolicy": "keep",
+      "passOnly": false,
+      "variantType": "all"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.vcf-filter.0.1.0",
+    "title": "VCF variant filter 0.1.0",
+    "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, and exact chromosome name before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, sample-level genotype/INFO expression filtering, or variant normalization/left-alignment.",
+    "assumptions": [
+      "Input is plain-text VCF 4.x conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, positive 1-based POS, printable ASCII CHROM/REF/ALT/QUAL/FILTER; compressed and 0-byte inputs rejected).",
+      "QUAL on every data record must be `.` or a valid non-negative finite ASCII decimal number; negative values, leading `+`, NaN, Inf, or garbage tokens are rejected deterministically with InvalidQual (exit code 2).",
+      "QUAL >= minQual uses exact arbitrary-precision base-10 decimal comparison with zero floating-point drift (for example 29.9999999999999999 < 30 is false and 3e1 >= 30 is true), and missingQualPolicy is completely orthogonal to minQual.",
+      "variantType uses strict/pure site semantics matching moonwater.vcf-stats allele classification: every comma-separated ALT allele must classify into the requested type; mixed sites such as REF=A, ALT=G,AT are dropped for both snp and indel.",
+      "All original ## meta-information lines and the #CHROM column header are preserved verbatim (normalized to LF), followed by matching data rows verbatim in original input order (normalized to LF)."
+    ],
+    "limitations": [
+      "O(1) data records in memory (single reused record/line buffer bounded by max_line_bytes plus validated header lines).",
+      "Shipped core has 0 external dependencies (internal moonwater-vcfio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference verifier using decimal.Decimal and randomized invariant tests on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/vcf-filter-v1.md",
+        "note": "Approved scientific contract for moonwater.vcf-filter 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/vcf-filter/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone vcf-filter and the composed vcf-filter-and-stats recipe."
+      }
+    ],
+    "complexity": {
+      "summary": "Single streaming pass over VCF lines; data memory bounded by the longest line",
+      "time": "O(B)",
+      "space": "O(H + L_max)",
+      "variables": [
+        "B = total input bytes",
+        "H = VCF header bytes",
+        "L_max = maximum single line length in bytes"
+      ],
+      "note": "Streams plain-text VCF 4.x records in O(1) data records in memory using one reused line/record buffer bounded by max_line_bytes and max_records, emitting validated header lines and matching rows verbatim."
+    },
+    "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` comparison**: compares arbitrary-precision base-10 decimals and scientific notation without floating-point drift.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.vcf-filter.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "passOnly",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "biallelicOnly",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "variantType",
+        "kind": "enum",
+        "values": [
+          "all",
+          "snp",
+          "indel",
+          "mnp",
+          "other"
+        ],
+        "default": "all"
+      },
+      {
+        "name": "minQual",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 0
+      },
+      {
+        "name": "missingQualPolicy",
+        "kind": "enum",
+        "values": [
+          "keep",
+          "drop"
+        ],
+        "default": "keep"
+      },
+      {
+        "name": "chrom",
+        "kind": "string",
+        "minLength": 0,
+        "maxLength": 256,
+        "default": ""
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.variants.plain-text-vcf4",
+      "summary": "Plain-text tab-separated VCF 4.x variant records conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, printable ASCII CHROM/REF/ALT/FILTER, compressed/empty input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.vcf-filter-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-vcf-filter -- --pass-only --biallelic-only --min-qual 30 --missing-qual drop < variants.vcf` or `moonwater run moonwater.vcf-filter --config '{\"biallelicOnly\":true,\"chrom\":\"\",\"minQual\":30,\"missingQualPolicy\":\"drop\",\"passOnly\":true,\"variantType\":\"all\"}' --input variants.vcf`, or verify via `python3 validation/vcf-filter/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.vcf-filter-v1",
+    "version": "1",
+    "name": "vcf-filter v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/vcf-filter/verify_reference.py (using Python decimal.Decimal) and randomized invariant tests. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/vcf-filter/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-vcf-filter-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_vcf_filter_wasm.wasm",
+    "assetName": "moonwater_vcf_filter_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.vcf-filter-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-vcf-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-vcf-filter-pass-snps",
+      "label": "Keep PASS pure SNP sites (strict site semantics, keeping missing QUAL)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample.vcf",
+      "config": {
+        "biallelicOnly": false,
+        "chrom": "",
+        "minQual": 0,
+        "missingQualPolicy": "keep",
+        "passOnly": true,
+        "variantType": "snp"
+      },
+      "expectedPath": "fixtures/expected-pass-snps.vcf",
+      "expectedAssetName": "expected-pass-snps.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-vcf-filter-pass-snps",
+        "detailsAssetName": "evidence-pass-snps.json",
+        "referenceName": "moonwater-vcf-filter-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/vcf-filter/verify_reference.py confirming strict pure-SNP site semantics (keeps A->G,T, drops mixed A->G,AT) and header preservation. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-vcf-filter-biallelic-q30",
+      "label": "Keep PASS biallelic sites with exact QUAL >= 30 (dropping missing QUAL)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample-biallelic-q30.vcf",
+      "config": {
+        "biallelicOnly": true,
+        "chrom": "",
+        "minQual": 30,
+        "missingQualPolicy": "drop",
+        "passOnly": true,
+        "variantType": "all"
+      },
+      "expectedPath": "fixtures/expected-biallelic-q30.vcf",
+      "expectedAssetName": "expected-biallelic-q30.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-vcf-filter-biallelic-q30",
+        "detailsAssetName": "evidence-biallelic-q30.json",
+        "referenceName": "moonwater-vcf-filter-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/vcf-filter/verify_reference.py using Python decimal.Decimal (drops 29.9999999999999999 < 30, keeps 3e1 == 30, drops monomorphic '.' and missing QUAL '.'). Component conformance only."
+      }
+    },
+    {
+      "id": "ex-vcf-filter-header-only",
+      "label": "Header-only multi-sample VCF preserves validated header verbatim",
+      "inputPath": "fixtures/header-only.vcf",
+      "assetName": "header-only.vcf",
+      "config": {
+        "biallelicOnly": true,
+        "chrom": "",
+        "minQual": 30,
+        "missingQualPolicy": "drop",
+        "passOnly": true,
+        "variantType": "snp"
+      },
+      "expectedPath": "fixtures/expected-header-only.vcf",
+      "expectedAssetName": "expected-header-only.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-vcf-filter-header-only",
+        "detailsAssetName": "evidence-header-only.json",
+        "referenceName": "moonwater-vcf-filter-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/vcf-filter/verify_reference.py confirming header-only VCF emits valid header-only VCF. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-vcf-filter-invalid-qual",
+      "label": "Negative QUAL value (-5.0) rejected (rejected)",
+      "inputPath": "fixtures/invalid-qual.vcf",
+      "assetName": "invalid-qual.vcf",
+      "config": {
+        "biallelicOnly": false,
+        "chrom": "",
+        "minQual": 0,
+        "missingQualPolicy": "keep",
+        "passOnly": false,
+        "variantType": "all"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-vcf-filter-missing-header",
+      "label": "Missing #CHROM column header rejected (rejected)",
+      "inputPath": "fixtures/invalid-missing-header.vcf",
+      "assetName": "invalid-missing-header.vcf",
+      "config": {
+        "biallelicOnly": false,
+        "chrom": "",
+        "minQual": 0,
+        "missingQualPolicy": "keep",
+        "passOnly": false,
+        "variantType": "all"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-vcf-filter-unmeasured",
+      "workload": "VCF 4.x streaming variant record filtering",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Formal native and WASM benchmarks have not been recorded yet."
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

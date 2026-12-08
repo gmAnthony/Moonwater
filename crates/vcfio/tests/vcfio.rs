@@ -230,7 +230,7 @@ fn rejects_malformed_data_records_and_enforces_sticky_error() {
         assert_eq!(err.kind(), ErrorKind::InvalidPos, "for pos={bad_pos:?}");
     }
 
-    // Invalid CHROM / REF / ALT / FILTER
+    // Invalid CHROM / REF / ALT / QUAL / FILTER
     for (line, expected) in [
         ("chr 1\t10\t.\tA\tG\t.\tPASS\t.\n", ErrorKind::InvalidChrom),
         ("\t10\t.\tA\tG\t.\tPASS\t.\n", ErrorKind::InvalidChrom),
@@ -240,6 +240,8 @@ fn rejects_malformed_data_records_and_enforces_sticky_error() {
         ("chr1\t10\t.\tA\tG,\t.\tPASS\t.\n", ErrorKind::InvalidAlt),
         ("chr1\t10\t.\tA\t,G\t.\tPASS\t.\n", ErrorKind::InvalidAlt),
         ("chr1\t10\t.\tA\tG,,T\t.\tPASS\t.\n", ErrorKind::InvalidAlt),
+        ("chr1\t10\t.\tA\tG\t\tPASS\t.\n", ErrorKind::InvalidQual),
+        ("chr1\t10\t.\tA\tG\t30 0\tPASS\t.\n", ErrorKind::InvalidQual),
         ("chr1\t10\t.\tA\tG\t.\t\t.\n", ErrorKind::InvalidFilter),
         ("chr1\t10\t.\tA\tG\t.\tP S\t.\n", ErrorKind::InvalidFilter),
     ] {
@@ -250,6 +252,35 @@ fn rejects_malformed_data_records_and_enforces_sticky_error() {
             .unwrap_err();
         assert_eq!(err.kind(), expected, "for line={line:?}");
     }
+}
+
+#[test]
+fn preserves_header_lines_qual_and_last_line_without_crlf() {
+    let input = b"\r\n##fileformat=VCFv4.2\r\n\
+                  ##INFO=<ID=DP,Number=1,Type=Integer>\r\n\
+                  #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\r\n\
+                  chr1\t10\trs1\tA\tG\t99.5\tPASS\tDP=42\r\n\
+                  chr2\t20\t.\tC\tT\t.\tLowQual\t.\n";
+    let mut reader = VcfReader::new(BufReader::with_capacity(1, &input[..])).unwrap();
+    assert_eq!(
+        reader.header().header_lines,
+        vec![
+            b"##fileformat=VCFv4.2".to_vec(),
+            b"##INFO=<ID=DP,Number=1,Type=Integer>".to_vec(),
+            b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO".to_vec(),
+        ]
+    );
+    let mut rec = VcfRecord::default();
+    assert!(reader.read_record(&mut rec).unwrap());
+    assert_eq!(rec.qual, "99.5");
+    assert_eq!(
+        reader.last_line(),
+        b"chr1\t10\trs1\tA\tG\t99.5\tPASS\tDP=42"
+    );
+    assert!(reader.read_record(&mut rec).unwrap());
+    assert_eq!(rec.qual, ".");
+    assert_eq!(reader.last_line(), b"chr2\t20\t.\tC\tT\t.\tLowQual\t.");
+    assert!(!reader.read_record(&mut rec).unwrap());
 }
 
 #[test]

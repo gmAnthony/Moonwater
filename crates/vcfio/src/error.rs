@@ -36,6 +36,8 @@ pub enum ErrorKind {
     /// Alternate allele field (column 5) is empty, contains whitespace or non-printable ASCII,
     /// or contains an empty comma-separated allele.
     InvalidAlt,
+    /// Quality field (column 6) is empty or contains whitespace or non-printable ASCII.
+    InvalidQual,
     /// Filter field (column 7) is empty or contains whitespace or non-printable ASCII.
     InvalidFilter,
     /// Input line exceeded [`crate::Limits::max_line_bytes`]. Rejected, never truncated.
@@ -145,6 +147,9 @@ impl fmt::Display for Error {
             )?,
             ErrorKind::InvalidAlt => f.write_str(
                 "VCF ALT field must be non-empty printable ASCII without whitespace or empty comma-separated alleles",
+            )?,
+            ErrorKind::InvalidQual => f.write_str(
+                "VCF QUAL field must be non-empty printable ASCII without whitespace (0x21..=0x7E)",
             )?,
             ErrorKind::InvalidFilter => f.write_str(
                 "VCF FILTER field must be non-empty printable ASCII without whitespace (0x21..=0x7E)",
