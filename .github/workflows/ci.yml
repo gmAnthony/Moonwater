@@ -54,10 +54,19 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/scripts/wasi-runner.mjs"
         run: cargo test --target wasm32-wasip1 --workspace --locked
 
-      - name: Reference verification (seq-stats, seq-filter, and filter-and-stats recipe)
+      - name: Reference verification (auto-discovered suites)
         run: |
-          python3 validation/seq-stats/verify_reference.py
-          python3 validation/seq-filter/verify_reference.py
+          shopt -s nullglob
+          scripts=(validation/*/verify_reference.py)
+          if [[ ${#scripts[@]} -eq 0 ]]; then
+            echo "no reference verification scripts found" >&2
+            exit 1
+          fi
+          for script in "${scripts[@]}"; do
+            echo "::group::${script}"
+            python3 "$script"
+            echo "::endgroup::"
+          done
 
   web:
     name: Web (lint, unit, build, Playwright)

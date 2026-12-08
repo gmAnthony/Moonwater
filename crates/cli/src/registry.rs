@@ -1,0 +1,858 @@
+//! Embedded tool registry, execution dispatch, recipe validation/execution,
+//! and copy-paste source bundling for `moonwater-cli`.
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, Cursor, Write};
+use std::path::{Path, PathBuf};
+
+use crate::json::{parse_json, JsonValue};
+
+/// Contract exit codes shared across `moonwater-cli`, standalone CLIs, and WASM ABI.
+pub const EXIT_OK: u8 = 0;
+pub const EXIT_IO: u8 = 1;
+pub const EXIT_INPUT: u8 = 2;
+pub const EXIT_CONFIG: u8 = 3;
+pub const EXIT_LIMIT: u8 = 4;
+
+/// Structured CLI error serialized to JSON on stderr for deterministic agent recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliError {
+    pub exit_code: u8,
+    pub kind: &'static str,
+    pub message: String,
+    pub line: Option<u64>,
+    pub record: Option<u64>,
+}
+
+impl CliError {
+    pub fn input(
+        kind: &'static str,
+        message: impl Into<String>,
+        line: Option<u64>,
+        record: Option<u64>,
+    ) -> Self {
+        Self {
+            exit_code: EXIT_INPUT,
+            kind,
+            message: message.into(),
+            line,
+            record,
+        }
+    }
+
+    pub fn config(message: impl Into<String>) -> Self {
+        Self {
+            exit_code: EXIT_CONFIG,
+            kind: "invalid_config",
+            message: message.into(),
+            line: None,
+            record: None,
+        }
+    }
+
+    pub fn limit(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            exit_code: EXIT_LIMIT,
+            kind,
+            message: message.into(),
+            line: None,
+            record: None,
+        }
+    }
+
+    pub fn io(message: impl Into<String>) -> Self {
+        Self {
+            exit_code: EXIT_IO,
+            kind: "io_error",
+            message: message.into(),
+            line: None,
+            record: None,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "exitCode".to_string(),
+            JsonValue::Int(i64::from(self.exit_code)),
+        );
+        map.insert("kind".to_string(), JsonValue::String(self.kind.to_string()));
+        if let Some(line) = self.line {
+            map.insert("line".to_string(), JsonValue::Int(line as i64));
+        }
+        map.insert(
+            "message".to_string(),
+            JsonValue::String(self.message.clone()),
+        );
+        if let Some(record) = self.record {
+            map.insert("record".to_string(), JsonValue::Int(record as i64));
+        }
+        JsonValue::Object(map).to_canonical_string()
+    }
+}
+
+/// Execution limits (never change scientific outputs of valid inputs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecLimits {
+    pub max_record_bytes: usize,
+    pub max_records: usize,
+}
+
+impl Default for ExecLimits {
+    fn default() -> Self {
+        Self {
+            max_record_bytes: moonwater_seqio::ReaderLimits::DEFAULT_MAX_RECORD_BYTES,
+            max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
+        }
+    }
+}
+
+/// One embedded source or test file available to `moonwater copy`.
+#[derive(Debug, Clone, Copy)]
+pub struct EmbeddedFile {
+    pub rel_path: &'static str,
+    pub contents: &'static str,
+}
+
+/// Static metadata and source bundle for one built-in Moonwater microtool.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolEntry {
+    pub id: &'static str,
+    pub version: &'static str,
+    pub crate_name: &'static str,
+    pub manifest_json: &'static str,
+    pub source_files: &'static [EmbeddedFile],
+    pub test_files: &'static [EmbeddedFile],
+}
+
+const SEQIO_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        rel_path: "seqio/Cargo.toml",
+        contents: include_str!("../../seqio/Cargo.toml"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/README.md",
+        contents: include_str!("../../seqio/README.md"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/lib.rs",
+        contents: include_str!("../../seqio/src/lib.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/error.rs",
+        contents: include_str!("../../seqio/src/error.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/fasta.rs",
+        contents: include_str!("../../seqio/src/fasta.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/fastq.rs",
+        contents: include_str!("../../seqio/src/fastq.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/line.rs",
+        contents: include_str!("../../seqio/src/line.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/record.rs",
+        contents: include_str!("../../seqio/src/record.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/write.rs",
+        contents: include_str!("../../seqio/src/write.rs"),
+    },
+];
+
+const SEQ_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_stats.rs",
+    contents: include_str!("../../seq-stats/src/lib.rs"),
+}];
+
+const SEQ_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_stats_conformance.rs",
+    contents: include_str!("../../seq-stats/tests/stats.rs"),
+}];
+
+const SEQ_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_filter.rs",
+    contents: include_str!("../../seq-filter/src/lib.rs"),
+}];
+
+const SEQ_FILTER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_filter_conformance.rs",
+    contents: include_str!("../../seq-filter/tests/filter.rs"),
+}];
+
+pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.seq-filter",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-filter",
+        manifest_json: include_str!("../../seq-filter/moonwater-tool.json"),
+        source_files: SEQ_FILTER_SOURCES,
+        test_files: SEQ_FILTER_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.seq-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-stats",
+        manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
+        source_files: SEQ_STATS_SOURCES,
+        test_files: SEQ_STATS_TESTS,
+    },
+];
+
+/// Look up a tool by `"id"` or `"id@version"`.
+pub fn find_tool(spec: &str) -> Result<&'static ToolEntry, CliError> {
+    if let Some((id, version)) = spec.split_once('@') {
+        TOOLS
+            .iter()
+            .find(|t| t.id == id && t.version == version)
+            .ok_or_else(|| {
+                CliError::config(format!(
+                    "unknown tool `{id}@{version}`; run `moonwater list --json` for available tools"
+                ))
+            })
+    } else {
+        TOOLS.iter().find(|t| t.id == spec).ok_or_else(|| {
+            CliError::config(format!(
+                "unknown tool `{spec}`; run `moonwater list --json` for available tools"
+            ))
+        })
+    }
+}
+
+/// Compact discovery list JSON for `moonwater list --json`.
+pub fn list_tools_json() -> Result<String, CliError> {
+    let mut items = Vec::with_capacity(TOOLS.len());
+    for entry in TOOLS {
+        let parsed = parse_json(entry.manifest_json)
+            .map_err(|e| CliError::io(format!("embedded manifest error for {}: {e}", entry.id)))?;
+        let root = parsed
+            .as_object()
+            .ok_or_else(|| CliError::io("manifest root is not object"))?;
+        let tool = root
+            .get("tool")
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| CliError::io("manifest missing tool"))?;
+        let doc = root
+            .get("documentation")
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| CliError::io("manifest missing documentation"))?;
+
+        let mut summary = BTreeMap::new();
+        for key in [
+            "ref",
+            "name",
+            "summary",
+            "domain",
+            "kind",
+            "maturity",
+            "inputs",
+            "outputs",
+            "resolvedDefaults",
+        ] {
+            if let Some(v) = tool.get(key) {
+                summary.insert(key.to_string(), v.clone());
+            }
+        }
+        if let Some(complexity) = doc.get("complexity") {
+            summary.insert("complexity".to_string(), complexity.clone());
+        }
+        summary.insert(
+            "license".to_string(),
+            JsonValue::String("MIT OR Apache-2.0".to_string()),
+        );
+        summary.insert("externalDependencies".to_string(), JsonValue::Int(0));
+        items.push(JsonValue::Object(summary));
+    }
+    Ok(JsonValue::Array(items).to_canonical_string())
+}
+
+/// Human-readable summary table for `moonwater list`.
+pub fn list_tools_human() -> String {
+    let mut out = String::new();
+    out.push_str(
+        "ID                      VERSION  KIND       TIME            SPACE         SUMMARY\n",
+    );
+    for entry in TOOLS {
+        let parsed = parse_json(entry.manifest_json).ok();
+        let summary = parsed
+            .as_ref()
+            .and_then(|v| {
+                v.as_object()?
+                    .get("tool")?
+                    .as_object()?
+                    .get("summary")?
+                    .as_str()
+            })
+            .unwrap_or("");
+        let kind = parsed
+            .as_ref()
+            .and_then(|v| {
+                v.as_object()?
+                    .get("tool")?
+                    .as_object()?
+                    .get("kind")?
+                    .as_str()
+            })
+            .unwrap_or("");
+        let time = parsed
+            .as_ref()
+            .and_then(|v| {
+                v.as_object()?
+                    .get("documentation")?
+                    .as_object()?
+                    .get("complexity")?
+                    .as_object()?
+                    .get("time")?
+                    .as_str()
+            })
+            .unwrap_or("-");
+        let space = parsed
+            .as_ref()
+            .and_then(|v| {
+                v.as_object()?
+                    .get("documentation")?
+                    .as_object()?
+                    .get("complexity")?
+                    .as_object()?
+                    .get("space")?
+                    .as_str()
+            })
+            .unwrap_or("-");
+        out.push_str(&format!(
+            "{:<23} {:<8} {:<10} {:<15} {:<13} {}\n",
+            entry.id, entry.version, kind, time, space, summary
+        ));
+    }
+    out
+}
+
+/// Validate scientific configuration JSON for a specific built-in tool.
+pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
+    match (tool.id, tool.version) {
+        ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.seq-filter", "0.1.0") => moonwater_seq_filter::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        _ => Err(CliError::config(format!(
+            "no validator wired for {}@{}",
+            tool.id, tool.version
+        ))),
+    }
+}
+
+/// Execute one tool against a buffered reader and writer using exact JSON configuration.
+pub fn run_tool<R: BufRead, W: Write>(
+    tool: &ToolEntry,
+    config_json: &[u8],
+    reader: R,
+    mut writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    match (tool.id, tool.version) {
+        ("moonwater.seq-stats", "0.1.0") => {
+            let config = moonwater_seq_stats::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let stats_limits =
+                moonwater_seq_stats::Limits::new(limits.max_record_bytes, limits.max_records);
+            let stats = moonwater_seq_stats::compute_stats(reader, &config, &stats_limits)
+                .map_err(map_seq_stats_err)?;
+            writer
+                .write_all(&stats.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.seq-filter", "0.1.0") => {
+            let config = moonwater_seq_filter::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let filter_limits = moonwater_seq_filter::Limits::new(limits.max_record_bytes);
+            moonwater_seq_filter::filter_sequences(reader, writer, &config, &filter_limits)
+                .map(|_| ())
+                .map_err(map_seq_filter_err)
+        }
+        _ => Err(CliError::config(format!(
+            "no executor wired for {}@{}",
+            tool.id, tool.version
+        ))),
+    }
+}
+
+fn map_seq_stats_err(err: moonwater_seq_stats::Error) -> CliError {
+    match err {
+        moonwater_seq_stats::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_stats::Error::TooManyRecords { .. } => {
+            CliError::limit("too_many_records", err.to_string())
+        }
+        moonwater_seq_stats::Error::LengthOverflow => {
+            CliError::limit("length_overflow", err.to_string())
+        }
+        moonwater_seq_stats::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
+    }
+}
+
+fn map_seq_filter_err(err: moonwater_seq_filter::Error) -> CliError {
+    match err {
+        moonwater_seq_filter::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_filter::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
+    }
+}
+
+fn map_seqio_err(err: moonwater_seqio::Error) -> CliError {
+    use moonwater_seqio::ErrorKind;
+    match err.kind() {
+        ErrorKind::RecordTooLarge { .. } => CliError::limit("record_too_large", err.to_string()),
+        ErrorKind::Io => CliError::io(err.to_string()),
+        kind => CliError::input(
+            seqio_kind_name(kind),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
+}
+
+fn seqio_kind_name(kind: moonwater_seqio::ErrorKind) -> &'static str {
+    use moonwater_seqio::ErrorKind;
+    match kind {
+        ErrorKind::CompressedInput => "compressed_input",
+        ErrorKind::MissingHeader => "missing_header",
+        ErrorKind::CommentLine => "comment_line",
+        ErrorKind::InvalidSequenceByte { .. } => "invalid_sequence_byte",
+        ErrorKind::InvalidQualityByte { .. } => "invalid_quality_byte",
+        ErrorKind::MissingSeparator => "missing_separator",
+        ErrorKind::SeparatorMismatch => "separator_mismatch",
+        ErrorKind::LengthMismatch { .. } => "length_mismatch",
+        ErrorKind::TruncatedRecord => "truncated_record",
+        ErrorKind::RecordTooLarge { .. } => "record_too_large",
+        ErrorKind::InvalidHeader => "invalid_header",
+        ErrorKind::AfterError => "after_error",
+        ErrorKind::Io => "io_error",
+        _ => "input_error",
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidatedStep {
+    pub id: String,
+    pub tool: &'static ToolEntry,
+    pub config_canonical: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidatedRecipe {
+    pub id: String,
+    pub version: String,
+    pub ordered_steps: Vec<ValidatedStep>,
+    pub scientific_validation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PortContract {
+    type_id: String,
+    type_version: String,
+    semantic: String,
+}
+
+fn tool_ports(
+    tool: &ToolEntry,
+    direction: &str,
+) -> Result<HashMap<String, PortContract>, CliError> {
+    let parsed = parse_json(tool.manifest_json)
+        .map_err(|e| CliError::io(format!("manifest parse failed: {e}")))?;
+    let ports = parsed
+        .as_object()
+        .and_then(|r| r.get("tool"))
+        .and_then(JsonValue::as_object)
+        .and_then(|t| t.get(direction))
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| CliError::io(format!("manifest missing tool.{direction}")))?;
+
+    let mut out = HashMap::new();
+    for port in ports {
+        let obj = port
+            .as_object()
+            .ok_or_else(|| CliError::io("port entry is not object"))?;
+        let name = obj
+            .get("name")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::io("port missing name"))?;
+        let ty = obj
+            .get("type")
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| CliError::io("port missing type"))?;
+        let type_id = ty
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::io("port.type missing id"))?;
+        let type_version = ty
+            .get("version")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::io("port.type missing version"))?;
+        let semantic = obj
+            .get("semanticContractRef")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::io("port missing semanticContractRef"))?;
+        out.insert(
+            name.to_string(),
+            PortContract {
+                type_id: type_id.to_string(),
+                type_version: type_version.to_string(),
+                semantic: semantic.to_string(),
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// Validate a recipe JSON document (pinned tool versions, step configs, port type +
+/// semantic-contract compatibility, and linear chain topology).
+pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
+    let parsed = parse_json(recipe_text)
+        .map_err(|e| CliError::config(format!("invalid recipe JSON: {e}")))?;
+    let root = parsed
+        .as_object()
+        .ok_or_else(|| CliError::config("recipe root must be a JSON object"))?;
+
+    let ref_obj = root
+        .get("ref")
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| CliError::config("recipe missing `ref` object"))?;
+    let recipe_id = ref_obj
+        .get("id")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| CliError::config("recipe.ref missing `id`"))?
+        .to_string();
+    let recipe_version = ref_obj
+        .get("version")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| CliError::config("recipe.ref missing `version`"))?
+        .to_string();
+    let scientific_validation = root
+        .get("scientificValidation")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("not-provided")
+        .to_string();
+
+    let steps_arr = root
+        .get("steps")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| CliError::config("recipe missing `steps` array"))?;
+    if steps_arr.is_empty() {
+        return Err(CliError::config("recipe must declare at least one step"));
+    }
+
+    let mut steps_by_id: HashMap<String, ValidatedStep> = HashMap::new();
+    let mut step_order_ids: Vec<String> = Vec::with_capacity(steps_arr.len());
+
+    for (idx, step_val) in steps_arr.iter().enumerate() {
+        let obj = step_val
+            .as_object()
+            .ok_or_else(|| CliError::config(format!("steps[{idx}] must be an object")))?;
+        let step_id = obj
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("steps[{idx}] missing `id`")))?
+            .to_string();
+        if steps_by_id.contains_key(&step_id) {
+            return Err(CliError::config(format!("duplicate step id `{step_id}`")));
+        }
+        let tool_ref = obj
+            .get("tool")
+            .and_then(JsonValue::as_object)
+            .ok_or_else(|| CliError::config(format!("step `{step_id}` missing `tool` ref")))?;
+        let tool_id = tool_ref
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("step `{step_id}` tool missing `id`")))?;
+        let tool_ver = tool_ref
+            .get("version")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("step `{step_id}` tool missing `version`")))?;
+        let tool = find_tool(&format!("{tool_id}@{tool_ver}"))?;
+
+        let config_val = obj
+            .get("config")
+            .ok_or_else(|| CliError::config(format!("step `{step_id}` missing `config`")))?;
+        let config_canonical = config_val.to_canonical_string();
+        validate_tool_config(tool, config_canonical.as_bytes()).map_err(|e| {
+            CliError::config(format!(
+                "step `{step_id}` ({tool_id}@{tool_ver}): {}",
+                e.message
+            ))
+        })?;
+
+        steps_by_id.insert(
+            step_id.clone(),
+            ValidatedStep {
+                id: step_id.clone(),
+                tool,
+                config_canonical,
+            },
+        );
+        step_order_ids.push(step_id);
+    }
+
+    let edges_arr = root
+        .get("edges")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| CliError::config("recipe missing `edges` array"))?;
+
+    let mut outgoing: HashMap<String, String> = HashMap::new();
+    let mut incoming: HashMap<String, String> = HashMap::new();
+
+    for (idx, edge_val) in edges_arr.iter().enumerate() {
+        let obj = edge_val
+            .as_object()
+            .ok_or_else(|| CliError::config(format!("edges[{idx}] must be an object")))?;
+        let from_step = obj
+            .get("fromStep")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `fromStep`")))?;
+        let from_port = obj
+            .get("fromPort")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `fromPort`")))?;
+        let to_step = obj
+            .get("toStep")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `toStep`")))?;
+        let to_port = obj
+            .get("toPort")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `toPort`")))?;
+
+        if from_step == to_step {
+            return Err(CliError::config(format!(
+                "self-loop edge on step `{from_step}` is not supported"
+            )));
+        }
+        let src = steps_by_id.get(from_step).ok_or_else(|| {
+            CliError::config(format!("edge references unknown fromStep `{from_step}`"))
+        })?;
+        let dst = steps_by_id.get(to_step).ok_or_else(|| {
+            CliError::config(format!("edge references unknown toStep `{to_step}`"))
+        })?;
+
+        let src_ports = tool_ports(src.tool, "outputs")?;
+        let dst_ports = tool_ports(dst.tool, "inputs")?;
+        let src_contract = src_ports.get(from_port).ok_or_else(|| {
+            CliError::config(format!(
+                "step `{from_step}` ({}) has no output port `{from_port}`",
+                src.tool.id
+            ))
+        })?;
+        let dst_contract = dst_ports.get(to_port).ok_or_else(|| {
+            CliError::config(format!(
+                "step `{to_step}` ({}) has no input port `{to_port}`",
+                dst.tool.id
+            ))
+        })?;
+
+        if src_contract != dst_contract {
+            return Err(CliError::config(format!(
+                "incompatible edge {from_step}.{from_port} ({} v{}, {}) -> {to_step}.{to_port} ({} v{}, {})",
+                src_contract.type_id,
+                src_contract.type_version,
+                src_contract.semantic,
+                dst_contract.type_id,
+                dst_contract.type_version,
+                dst_contract.semantic
+            )));
+        }
+
+        if outgoing
+            .insert(from_step.to_string(), to_step.to_string())
+            .is_some()
+        {
+            return Err(CliError::config(format!(
+                "branching from step `{from_step}` is not supported by linear recipe runner"
+            )));
+        }
+        if incoming
+            .insert(to_step.to_string(), from_step.to_string())
+            .is_some()
+        {
+            return Err(CliError::config(format!(
+                "fan-in to step `{to_step}` is not supported by linear recipe runner"
+            )));
+        }
+    }
+
+    // Verify linear chain topology covering every step without cycles.
+    let roots: Vec<&String> = step_order_ids
+        .iter()
+        .filter(|id| !incoming.contains_key(*id))
+        .collect();
+    if roots.len() != 1 {
+        return Err(CliError::config(format!(
+            "linear recipe must have exactly 1 start step, found {}",
+            roots.len()
+        )));
+    }
+    let mut ordered_steps = Vec::with_capacity(steps_by_id.len());
+    let mut current = Some(roots[0].clone());
+    while let Some(step_id) = current {
+        let step = steps_by_id
+            .remove(&step_id)
+            .ok_or_else(|| CliError::config("recipe contains a cycle"))?;
+        let next = outgoing.get(&step_id).cloned();
+        ordered_steps.push(step);
+        current = next;
+    }
+    if !steps_by_id.is_empty() {
+        return Err(CliError::config(
+            "recipe contains disconnected steps or a cycle",
+        ));
+    }
+
+    Ok(ValidatedRecipe {
+        id: recipe_id,
+        version: recipe_version,
+        ordered_steps,
+        scientific_validation,
+    })
+}
+
+/// Format a validated recipe report as canonical JSON.
+pub fn validated_recipe_json(recipe: &ValidatedRecipe) -> String {
+    let mut map = BTreeMap::new();
+    map.insert(
+        "composition".to_string(),
+        JsonValue::String("compatible".to_string()),
+    );
+    map.insert("ok".to_string(), JsonValue::Bool(true));
+    let mut ref_map = BTreeMap::new();
+    ref_map.insert("id".to_string(), JsonValue::String(recipe.id.clone()));
+    ref_map.insert(
+        "version".to_string(),
+        JsonValue::String(recipe.version.clone()),
+    );
+    map.insert("recipe".to_string(), JsonValue::Object(ref_map));
+    map.insert(
+        "scientificValidation".to_string(),
+        JsonValue::String(recipe.scientific_validation.clone()),
+    );
+    let steps = recipe
+        .ordered_steps
+        .iter()
+        .map(|s| {
+            let mut sm = BTreeMap::new();
+            sm.insert("id".to_string(), JsonValue::String(s.id.clone()));
+            sm.insert(
+                "tool".to_string(),
+                JsonValue::String(format!("{}@{}", s.tool.id, s.tool.version)),
+            );
+            JsonValue::Object(sm)
+        })
+        .collect();
+    map.insert("steps".to_string(), JsonValue::Array(steps));
+    JsonValue::Object(map).to_canonical_string()
+}
+
+/// Execute a validated linear recipe in-process from `reader` to `writer`.
+pub fn run_recipe<R: BufRead, W: Write>(
+    recipe: &ValidatedRecipe,
+    mut reader: R,
+    mut writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    if recipe.ordered_steps.len() == 1 {
+        let step = &recipe.ordered_steps[0];
+        return run_tool(
+            step.tool,
+            step.config_canonical.as_bytes(),
+            reader,
+            writer,
+            limits,
+        );
+    }
+
+    let mut buffer = Vec::new();
+    let first = &recipe.ordered_steps[0];
+    run_tool(
+        first.tool,
+        first.config_canonical.as_bytes(),
+        &mut reader,
+        &mut buffer,
+        limits,
+    )?;
+
+    for step in &recipe.ordered_steps[1..recipe.ordered_steps.len() - 1] {
+        let mut next_buf = Vec::new();
+        run_tool(
+            step.tool,
+            step.config_canonical.as_bytes(),
+            Cursor::new(&buffer),
+            &mut next_buf,
+            limits,
+        )?;
+        buffer = next_buf;
+    }
+
+    let last = recipe.ordered_steps.last().expect("non-empty steps");
+    run_tool(
+        last.tool,
+        last.config_canonical.as_bytes(),
+        Cursor::new(&buffer),
+        &mut writer,
+        limits,
+    )
+}
+
+/// Copy a microtool's self-contained Rust source (and optional `moonwater-seqio` /
+/// conformance tests) into `dest_dir`, refusing to overwrite existing files unless `force`.
+pub fn copy_tool_source(
+    tool: &ToolEntry,
+    dest_dir: &Path,
+    with_seqio: bool,
+    with_tests: bool,
+    force: bool,
+) -> Result<Vec<PathBuf>, CliError> {
+    let mut plan: Vec<(&EmbeddedFile, PathBuf)> = Vec::new();
+    for file in tool.source_files {
+        plan.push((file, dest_dir.join(file.rel_path)));
+    }
+    if with_seqio {
+        for file in SEQIO_FILES {
+            plan.push((file, dest_dir.join(file.rel_path)));
+        }
+    }
+    if with_tests {
+        for file in tool.test_files {
+            plan.push((file, dest_dir.join(file.rel_path)));
+        }
+    }
+
+    // Check overwrite safety before writing any file so failures leave no partial copy.
+    if !force {
+        for (_, path) in &plan {
+            if path.exists() {
+                return Err(CliError::config(format!(
+                    "destination `{}` already exists; pass --force to overwrite",
+                    path.display()
+                )));
+            }
+        }
+    }
+
+    let mut written = Vec::with_capacity(plan.len());
+    for (file, path) in plan {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                CliError::io(format!("failed to create `{}`: {e}", parent.display()))
+            })?;
+        }
+        std::fs::write(&path, file.contents)
+            .map_err(|e| CliError::io(format!("failed to write `{}`: {e}", path.display())))?;
+        written.push(path);
+    }
+    Ok(written)
+}

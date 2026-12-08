@@ -1,0 +1,20 @@
+[package]
+name = "moonwater-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Unified, schema-driven, agent-friendly CLI for Project Moonwater microtools and recipes."
+
+[lib]
+name = "moonwater_cli"
+
+[[bin]]
+name = "moonwater"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-seq-filter = { path = "../seq-filter" }
+moonwater-seq-stats = { path = "../seq-stats" }
+moonwater-seqio = { path = "../seqio" }

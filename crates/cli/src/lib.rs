@@ -1,0 +1,85 @@
+//! Unified, schema-driven, agent-friendly CLI library for Project Moonwater.
+//!
+//! Zero external dependencies, `#![forbid(unsafe_code)]`, offline, and portable
+//! across native targets and WebAssembly.
+
+#![forbid(unsafe_code)]
+
+pub mod json;
+pub mod registry;
+
+pub use registry::{
+    check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
+    run_tool, validate_tool_config, validated_recipe_json, CliError, ExecLimits, ToolEntry,
+    ValidatedRecipe, EXIT_CONFIG, EXIT_INPUT, EXIT_IO, EXIT_LIMIT, EXIT_OK, TOOLS,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_and_describe_embed_valid_json_manifests() {
+        let listed = list_tools_json().unwrap();
+        let parsed = json::parse_json(&listed).unwrap();
+        let arr = parsed.as_array().unwrap();
+        assert_eq!(arr.len(), TOOLS.len());
+
+        let stats = find_tool("moonwater.seq-stats@0.1.0").unwrap();
+        let manifest = json::parse_json(stats.manifest_json).unwrap();
+        assert_eq!(
+            manifest
+                .as_object()
+                .unwrap()
+                .get("schemaVersion")
+                .and_then(json::JsonValue::as_str),
+            Some("1")
+        );
+        assert!(find_tool("moonwater.seq-stats@9.9.9").is_err());
+    }
+
+    #[test]
+    fn run_tool_and_in_process_recipe_match_exact_contract() {
+        let recipe_json = include_str!("../../../recipes/filter-and-stats.json");
+        let validated = check_recipe(recipe_json).unwrap();
+        assert_eq!(validated.ordered_steps.len(), 2);
+
+        let input = include_bytes!("../../seq-filter/fixtures/contigs.fa");
+        let mut out = Vec::new();
+        run_recipe(&validated, &input[..], &mut out, &ExecLimits::default()).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap().trim(),
+            r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
+        );
+    }
+
+    #[test]
+    fn check_recipe_rejects_incompatible_ports_and_cycles() {
+        // Reversing the edge tries to wire seq-stats's JSON summary into seq-filter's FASTA/FASTQ port.
+        let bad_ports = r#"{
+            "ref": {"id": "bad.recipe", "version": "0.1.0"},
+            "steps": [
+                {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"}, "config": {"format": "fasta"}},
+                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
+            ],
+            "edges": [{"fromStep": "stats", "fromPort": "stats", "toStep": "filter", "toPort": "sequences"}]
+        }"#;
+        let err = check_recipe(bad_ports).unwrap_err();
+        assert_eq!(err.exit_code, EXIT_CONFIG);
+        assert!(err.message.contains("incompatible edge"));
+
+        let cycle = r#"{
+            "ref": {"id": "bad.cycle", "version": "0.1.0"},
+            "steps": [
+                {"id": "a", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}},
+                {"id": "b", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
+            ],
+            "edges": [
+                {"fromStep": "a", "fromPort": "filtered", "toStep": "b", "toPort": "sequences"},
+                {"fromStep": "b", "fromPort": "filtered", "toStep": "a", "toPort": "sequences"}
+            ]
+        }"#;
+        let err = check_recipe(cycle).unwrap_err();
+        assert_eq!(err.exit_code, EXIT_CONFIG);
+    }
+}
