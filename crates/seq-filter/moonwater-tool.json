@@ -62,6 +62,15 @@
         "note": "Independent Python reference verifier for standalone seq-filter and the composed filter-and-stats recipe."
       }
     ],
+    "complexity": {
+      "time": "O(B)",
+      "space": "O(L_max)",
+      "variables": [
+        "B = total input bytes",
+        "L_max = largest single record in bytes"
+      ],
+      "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes, independent of total input size."
+    },
     "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
   },
   "configSchema": {

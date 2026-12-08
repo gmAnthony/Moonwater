@@ -199,7 +199,12 @@ test('moves tool sections with the keyboard', async ({ page }) => {
 });
 
 test('runs moonwater.seq-stats in the browser and exposes copyable Rust source', async ({ page }) => {
-  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=source');
+  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=contract');
+  await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(B + R log R)' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(L_max + R)' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'source' }).click();
   await expect(page.getByRole('heading', { name: 'Sequence stats' })).toBeVisible();
   await expect(page.getByLabel('Source code for lib.rs')).toContainText('#![forbid(unsafe_code)]');
   await expect(page.getByRole('button', { name: 'Copy source' })).toBeEnabled();
@@ -221,7 +226,12 @@ test('runs moonwater.seq-stats in the browser and exposes copyable Rust source',
 });
 
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
-  await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=source');
+  await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=contract');
+  await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(B)' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(L_max)' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'source' }).click();
   await expect(page.getByRole('heading', { name: 'Sequence filter' })).toBeVisible();
   await expect(page.getByLabel('Source code for lib.rs')).toContainText('pub fn filter_sequences');
   await expect(page.getByRole('button', { name: 'Copy source' })).toBeEnabled();

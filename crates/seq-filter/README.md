@@ -9,6 +9,15 @@ Exact $O(1)$-record-memory streaming FASTA and FASTQ filter microtool built on
 - **Safety:** `#![forbid(unsafe_code)]`
 - **License:** `MIT OR Apache-2.0`
 
+## Complexity
+
+| Dimension | Bound | Notes |
+| --- | --- | --- |
+| Time | `O(B)` | Single streaming pass over all input bytes |
+| Space (RAM) | `O(L_max)` | Truly streaming: `O(1)` records in memory using one reused record buffer bounded by `max_record_bytes`, independent of total file size |
+
+Variables: `B` = total input bytes, `L_max` = largest single record in bytes. (Analytical scaling contract; not a measured benchmark.)
+
 ## CLI usage and composition
 
 ```bash

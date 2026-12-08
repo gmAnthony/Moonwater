@@ -139,7 +139,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
           <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="mw-panel p-4">
             {tab === 'overview' && doc ? <Overview doc={doc} tool={tool} validation={validation?.state ?? 'not-provided'} /> : null}
             {tab === 'contract' && schema ? (
-              <ContractPanel tool={tool} schema={schema} config={config} onChange={setConfig} onInvalid={setFormInvalid} />
+              <ContractPanel tool={tool} doc={doc} schema={schema} config={config} onChange={setConfig} onInvalid={setFormInvalid} />
             ) : null}
             {tab === 'source' ? <SourcePanel tool={tool} /> : null}
             {tab === 'examples' ? (
@@ -253,12 +253,14 @@ function Overview({ doc, tool, validation }: { doc: ToolDoc; tool: ToolVersion; 
 
 function ContractPanel({
   tool,
+  doc,
   schema,
   config,
   onChange,
   onInvalid,
 }: {
   tool: ToolVersion;
+  doc: ToolDoc | undefined;
   schema: ConfigSchema;
   config: Record<string, unknown>;
   onChange: (config: Record<string, unknown>) => void;
@@ -266,10 +268,35 @@ function ContractPanel({
 }) {
   const state = useCatalog();
   if (state.status !== 'ready') return null;
+  const complexity = doc?.complexity;
   return (
     <div className="space-y-5">
       <PortTable title="Inputs" ports={tool.inputs} />
       <PortTable title="Outputs" ports={tool.outputs} />
+      {complexity ? (
+        <div className="space-y-2">
+          <h2 className="mw-section">Complexity</h2>
+          <p className="mw-muted">Analytical time and memory scaling contract (separate from measured benchmarks).</p>
+          <div className="mw-table-wrap">
+            <table className="mw-table">
+              <caption className="sr-only">Time and space complexity</caption>
+              <tbody>
+                <tr><th>Time</th><td className="mw-numeric">{complexity.time}</td></tr>
+                <tr><th>Space (RAM)</th><td className="mw-numeric">{complexity.space}</td></tr>
+                <tr>
+                  <th>Variables</th>
+                  <td>
+                    <ul className="list-disc space-y-1 pl-5">
+                      {complexity.variables.map((item) => <li key={item} className="mw-numeric">{item}</li>)}
+                    </ul>
+                  </td>
+                </tr>
+                <tr><th>Notes</th><td>{complexity.note}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
       <h2 className="mw-section">Scientific parameters</h2>
       <ParameterForm schema={schema} config={config} resetKey={refKey(tool.ref)} onChange={onChange} onInvalid={onInvalid} />
       <button type="button" className="mw-btn-text" onClick={() => downloadJson(`${tool.ref.id}-${tool.ref.version}-defaults.json`, tool.resolvedDefaults)}>Export defaults</button>

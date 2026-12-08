@@ -167,6 +167,22 @@ export async function validateCatalog(
   }
 
   indexIds(docs.documentation, 'documents.documentation', claim, errors);
+  for (const [index, entry] of docs.documentation.entries()) {
+    const path = `documents.documentation[${index}]`;
+    const row = record(entry, path, errors);
+    if (!row || row.complexity === undefined) continue;
+    const compPath = `${path}.complexity`;
+    const comp = record(row.complexity, compPath, errors);
+    if (!comp) continue;
+    allow(comp, compPath, ['time', 'space', 'variables', 'note'], errors);
+    stringField(comp, compPath, 'time', errors);
+    stringField(comp, compPath, 'space', errors);
+    stringField(comp, compPath, 'note', errors);
+    stringList(comp.variables, `${compPath}.variables`, errors);
+    if (Array.isArray(comp.variables) && comp.variables.length === 0) {
+      errors.push(`${compPath}.variables must define at least one variable`);
+    }
+  }
   indexIds(docs.configSchemas, 'documents.configSchemas', claim, errors);
   indexIds(docs.benchmarks, 'documents.benchmarks', claim, errors);
   indexIds(docs.comparisonPolicies, 'documents.comparisonPolicies', claim, errors);

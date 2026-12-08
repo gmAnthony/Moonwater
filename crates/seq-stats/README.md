@@ -11,6 +11,15 @@ on [`moonwater-seqio`](../seqio/README.md).
 - **Safety:** `#![forbid(unsafe_code)]`
 - **License:** `MIT OR Apache-2.0`
 
+## Complexity
+
+| Dimension | Bound | Notes |
+| --- | --- | --- |
+| Time | `O(B + R log R)` | Linear scan over all bytes plus in-place unstable sort of per-record lengths for exact N50/L50 |
+| Space (RAM) | `O(L_max + R)` | One reused record buffer (bounded by `max_record_bytes`) plus `8 bytes × R` for exact N50/L50 (~400 MiB at 50M records; bounded by `max_records`) |
+
+Variables: `B` = total input bytes, `R` = number of records, `L_max` = largest single record in bytes. (Analytical scaling contract; not a measured benchmark.)
+
 ## Library usage (copy-pasteable)
 
 ```rust

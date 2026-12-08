@@ -48,6 +48,15 @@
           "note": "Independent Python reference verifier for standalone seq-filter and the composed filter-and-stats recipe."
         }
       ],
+      "complexity": {
+        "time": "O(B)",
+        "space": "O(L_max)",
+        "variables": [
+          "B = total input bytes",
+          "L_max = largest single record in bytes"
+        ],
+        "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes, independent of total input size."
+      },
       "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
     },
     {
@@ -76,6 +85,16 @@
           "note": "Independent Python reference verifier used for publisher-recorded conformance cases."
         }
       ],
+      "complexity": {
+        "time": "O(B + R log R)",
+        "space": "O(L_max + R)",
+        "variables": [
+          "B = total input bytes",
+          "R = number of records",
+          "L_max = largest single record in bytes"
+        ],
+        "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 stores one u64 length per record (8 bytes/record, ~400 MiB at 50M records; bounded by max_records)."
+      },
       "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
     },
     {

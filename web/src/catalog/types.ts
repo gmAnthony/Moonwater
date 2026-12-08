@@ -97,6 +97,13 @@ export type SchemaField =
 
 export type ConfigSchema = { id: string; version: string; fields: SchemaField[] };
 
+export type Complexity = {
+  time: string;
+  space: string;
+  variables: string[];
+  note: string;
+};
+
 export type ToolDoc = {
   id: string;
   title: string;
@@ -105,6 +112,7 @@ export type ToolDoc = {
   assumptions: string[];
   limitations: string[];
   references: { label: string; note: string }[];
+  complexity?: Complexity;
   markdown: string;
 };
 
