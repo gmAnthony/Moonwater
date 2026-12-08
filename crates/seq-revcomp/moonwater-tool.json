@@ -10,11 +10,23 @@
     "domain": "sequence",
     "kind": "transform",
     "maturity": "experimental",
-    "tags": ["sequence", "fasta", "fastq", "revcomp", "iupac", "dna", "rna", "wasm"],
+    "tags": [
+      "sequence",
+      "fasta",
+      "fastq",
+      "revcomp",
+      "iupac",
+      "dna",
+      "rna",
+      "wasm"
+    ],
     "inputs": [
       {
         "name": "sequences",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
@@ -22,7 +34,10 @@
     "outputs": [
       {
         "name": "revcomp",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
@@ -81,19 +96,28 @@
       {
         "name": "format",
         "kind": "enum",
-        "values": ["fasta", "fastq"],
+        "values": [
+          "fasta",
+          "fastq"
+        ],
         "default": "fasta"
       },
       {
         "name": "alphabet",
         "kind": "enum",
-        "values": ["dna", "rna"],
+        "values": [
+          "dna",
+          "rna"
+        ],
         "default": "dna"
       },
       {
         "name": "unknownBytePolicy",
         "kind": "enum",
-        "values": ["reject", "keep"],
+        "values": [
+          "reject",
+          "keep"
+        ],
         "default": "reject"
       },
       {
@@ -244,16 +268,68 @@
   ],
   "benchmarks": [
     {
-      "id": "bench-seq-revcomp-unmeasured",
-      "workload": "Representative streaming FASTA/FASTQ reverse-complement throughput benchmark (pending)",
-      "inputSize": "Not measured",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "not-measured"
+      "id": "bench-seq-revcomp-native-fastq-dna",
+      "workload": "seq-revcomp FASTQ (DNA) (preset=standard)",
+      "inputSize": "75.52 MB (250,000 records, 35,512,488 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 183.39 ms, IQR 0.31 ms (min 183.17 ms, max 183.80 ms)",
+      "result": "183.39 ms median (411.83 MB/s (10^6 B/s), 1,363,233 rec/s)",
+      "peakMemory": "1.5 MiB (1,540,096 B) median RSS (max 1.5 MiB (1,540,096 B))",
+      "artifactSize": "402.3 KiB (411,952 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-revcomp-native-fasta-dna",
+      "workload": "seq-revcomp FASTA (DNA) (preset=standard)",
+      "inputSize": "32.22 MB (5,000 records, 31,704,126 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 67.87 ms, IQR 0.57 ms (min 67.69 ms, max 96.52 ms)",
+      "result": "67.87 ms median (474.77 MB/s (10^6 B/s), 73,668 rec/s)",
+      "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
+      "artifactSize": "402.3 KiB (411,952 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-revcomp-wasm-fastq-dna",
+      "workload": "seq-revcomp FASTQ (DNA) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "9.06 MB (30,000 records, 4,261,440 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 24.26 ms (IQR 0.08 ms); total median 25.49 ms (IQR 0.24 ms)",
+      "result": "373.62 MB/s core; 355.48 MB/s end-to-end; compile 0.14 ms, copy-in 0.31 ms, copy-out 0.89 ms",
+      "peakMemory": "37.9 MiB (39,714,816 B) WASM linear memory",
+      "artifactSize": "74.1 KiB (75,894 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-revcomp-wasm-fasta-dna",
+      "workload": "seq-revcomp FASTA (DNA) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "6.51 MB (1,000 records, 6,400,576 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 17.61 ms (IQR 0.14 ms); total median 18.38 ms (IQR 0.39 ms)",
+      "result": "369.46 MB/s core; 353.86 MB/s end-to-end; compile 0.13 ms, copy-in 0.18 ms, copy-out 0.72 ms",
+      "peakMemory": "41.9 MiB (43,909,120 B) WASM linear memory",
+      "artifactSize": "74.1 KiB (75,894 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
     }
   ],
   "scientificValidation": {

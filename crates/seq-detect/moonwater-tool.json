@@ -10,11 +10,21 @@
     "domain": "sequence",
     "kind": "reducer",
     "maturity": "experimental",
-    "tags": ["sequence", "fasta", "fastq", "detect", "compression", "wasm"],
+    "tags": [
+      "sequence",
+      "fasta",
+      "fastq",
+      "detect",
+      "compression",
+      "wasm"
+    ],
     "inputs": [
       {
         "name": "bytes",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.raw-bytes"
       }
@@ -22,7 +32,10 @@
     "outputs": [
       {
         "name": "detection",
-        "type": { "id": "moonwater.seq-detect.result", "version": "1" },
+        "type": {
+          "id": "moonwater.seq-detect.result",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.format-detection-v1"
       }
@@ -65,7 +78,7 @@
       ],
       "note": "Inspects at most 6 bytes for compressed magic signatures or skips leading empty lines in constant auxiliary memory without reading the body of the file; O(1) when input has no leading blank lines."
     },
-    "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only—not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
+    "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only\u2014not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
   },
   "configSchema": {
     "id": "schema.moonwater.seq-detect.v1",
@@ -214,16 +227,84 @@
   ],
   "benchmarks": [
     {
-      "id": "bench-seq-detect-unmeasured",
-      "workload": "Representative leading-byte format detection latency benchmark (pending)",
-      "inputSize": "Not measured",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "not-measured"
+      "id": "bench-seq-detect-native-small-fasta",
+      "workload": "seq-detect small FASTA (preset=standard)",
+      "inputSize": "0.00 MB (1 records, 2,580 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 3.73 ms, IQR 5.52 ms (min 2.59 ms, max 13.35 ms)",
+      "result": "3.73 ms median (0.71 MB/s (10^6 B/s), 268 rec/s)",
+      "peakMemory": "1.4 MiB (1,507,328 B) median RSS (max 1.4 MiB (1,507,328 B))",
+      "artifactSize": "375.0 KiB (384,000 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-detect-native-large-fasta-o-1-scaling",
+      "workload": "seq-detect large FASTA (O(1) scaling) (preset=standard)",
+      "inputSize": "32.22 MB (5,000 records, 31,704,126 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 3.14 ms, IQR 0.53 ms (min 2.50 ms, max 3.62 ms)",
+      "result": "3.14 ms median (10265.93 MB/s (10^6 B/s), 1,592,915 rec/s)",
+      "peakMemory": "1.4 MiB (1,507,328 B) median RSS (max 1.4 MiB (1,507,328 B))",
+      "artifactSize": "375.0 KiB (384,000 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-detect-native-gzip-magic",
+      "workload": "seq-detect gzip magic (preset=standard)",
+      "inputSize": "0.00 MB (1 records, 2,580 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 2.33 ms, IQR 0.19 ms (min 2.00 ms, max 2.80 ms)",
+      "result": "2.33 ms median (0.56 MB/s (10^6 B/s), 430 rec/s)",
+      "peakMemory": "1.5 MiB (1,523,712 B) median RSS (max 1.5 MiB (1,523,712 B))",
+      "artifactSize": "375.0 KiB (384,000 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-detect-wasm-small-fasta",
+      "workload": "seq-detect small FASTA [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "0.00 MB (1 records, 2,580 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=50)",
+      "variability": "core median 0.00 ms (IQR 0.00 ms); total median 0.00 ms (IQR 0.00 ms)",
+      "result": "4501.69 MB/s core; 1593.41 MB/s end-to-end; compile 0.10 ms, copy-in 0.00 ms, copy-out 0.00 ms",
+      "peakMemory": "1.1 MiB (1,179,648 B) WASM linear memory",
+      "artifactSize": "46.2 KiB (47,273 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-detect-wasm-large-fasta-copy-vs-core",
+      "workload": "seq-detect large FASTA (copy vs core) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "6.51 MB (1,000 records, 6,400,576 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 0.00 ms (IQR 0.00 ms); total median 0.17 ms (IQR 0.01 ms)",
+      "result": "6001142.07 MB/s core; 37539.39 MB/s end-to-end; compile 0.11 ms, copy-in 0.17 ms, copy-out 0.00 ms",
+      "peakMemory": "7.3 MiB (7,667,712 B) WASM linear memory",
+      "artifactSize": "46.2 KiB (47,273 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
     }
   ],
   "scientificValidation": {
