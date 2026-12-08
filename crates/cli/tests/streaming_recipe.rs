@@ -1,0 +1,255 @@
+//! Integration tests for bounded streaming recipe execution and backpressure
+//! (ADR-0005).
+
+#![cfg(not(target_arch = "wasm32"))]
+#![forbid(unsafe_code)]
+
+use std::io::Cursor;
+use std::path::PathBuf;
+
+use moonwater_cli::registry::{
+    check_recipe, run_recipe, run_recipe_buffered, run_recipe_with_pipe, ExecLimits, EXIT_INPUT,
+    EXIT_LIMIT,
+};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("repo root")
+        .to_path_buf()
+}
+
+fn load_recipe(rel_path: &str) -> moonwater_cli::registry::ValidatedRecipe {
+    let text = std::fs::read_to_string(repo_root().join(rel_path)).expect("read recipe json");
+    check_recipe(&text).expect("validate recipe")
+}
+
+/// Deterministic synthetic FASTA generator (~2.5 MiB when `records = 2500`, `len = 1000`).
+fn make_synthetic_fasta(records: usize, seq_len: usize) -> Vec<u8> {
+    let bases = b"ACGTACGTACGTTGCATGCAACGT";
+    let mut out = Vec::with_capacity(records * (seq_len + 20));
+    for r in 0..records {
+        out.extend_from_slice(format!(">rec_{r}\n").as_bytes());
+        for i in 0..seq_len {
+            let b = bases[(r * 7 + i) % bases.len()];
+            out.push(b);
+        }
+        out.push(b'\n');
+    }
+    out
+}
+
+/// Deterministic synthetic BED3 generator with overlapping + disjoint intervals.
+fn make_synthetic_bed(records: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(records * 24);
+    for r in 0..records {
+        let chrom = if r % 2 == 0 { "chr1" } else { "chr2" };
+        let start = (r as u64 / 2) * 10;
+        let end = start + if r % 3 == 0 { 15 } else { 8 };
+        out.extend_from_slice(format!("{chrom}\t{start}\t{end}\n").as_bytes());
+    }
+    out
+}
+
+#[test]
+fn streaming_matches_buffered_bit_for_bit_across_all_curated_recipes() {
+    let fasta_recipes = [
+        "recipes/filter-and-stats.json",
+        "recipes/filter-and-kmer.json",
+        "recipes/filter-revcomp-stats.json",
+    ];
+    let fasta = make_synthetic_fasta(400, 250);
+    let limits = ExecLimits::default();
+
+    for path in fasta_recipes {
+        let recipe = load_recipe(path);
+
+        let mut expected = Vec::new();
+        run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut expected, &limits)
+            .unwrap_or_else(|e| panic!("buffered {path} failed: {e:?}"));
+
+        // Default 64 KiB x 16 bounded edge pipe.
+        let mut streamed_default = Vec::new();
+        run_recipe(&recipe, Cursor::new(&fasta), &mut streamed_default, &limits)
+            .unwrap_or_else(|e| panic!("default streaming {path} failed: {e:?}"));
+        assert_eq!(
+            streamed_default, expected,
+            "default streaming output diverged from buffered for {path}"
+        );
+
+        // Artificially tiny 64 B x 2 = 128 B pipe forces thousands of backpressure cycles.
+        let mut streamed_tiny = Vec::new();
+        run_recipe_with_pipe(
+            &recipe,
+            Cursor::new(&fasta),
+            &mut streamed_tiny,
+            &limits,
+            64,
+            2,
+        )
+        .unwrap_or_else(|e| panic!("tiny-pipe streaming {path} failed: {e:?}"));
+        assert_eq!(
+            streamed_tiny, expected,
+            "tiny-pipe streaming output diverged from buffered for {path}"
+        );
+    }
+
+    // BED 2-step recipe under both default and tight backpressure.
+    let bed_recipe = load_recipe("recipes/bed-merge-and-stats.json");
+    let bed = make_synthetic_bed(1_500);
+    let mut expected_bed = Vec::new();
+    run_recipe_buffered(&bed_recipe, Cursor::new(&bed), &mut expected_bed, &limits)
+        .expect("buffered bed recipe");
+
+    let mut streamed_bed = Vec::new();
+    run_recipe_with_pipe(
+        &bed_recipe,
+        Cursor::new(&bed),
+        &mut streamed_bed,
+        &limits,
+        64,
+        2,
+    )
+    .expect("tiny-pipe bed recipe");
+    assert_eq!(streamed_bed, expected_bed);
+}
+
+#[test]
+fn streams_multi_megabyte_three_stage_pipeline_under_tight_backpressure() {
+    let recipe = load_recipe("recipes/filter-revcomp-stats.json");
+    // ~2.5 MiB FASTA streamed through 3 stages over 4 KiB x 2 = 8 KiB edge pipes.
+    let fasta = make_synthetic_fasta(2_500, 1_000);
+    assert!(fasta.len() > 2 * 1024 * 1024);
+    let limits = ExecLimits::default();
+
+    let mut expected = Vec::new();
+    run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut expected, &limits)
+        .expect("buffered multi-MB");
+
+    let mut actual = Vec::new();
+    run_recipe_with_pipe(&recipe, Cursor::new(&fasta), &mut actual, &limits, 4096, 2)
+        .expect("streamed multi-MB");
+
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn upstream_input_error_takes_precedence_over_downstream_stages() {
+    let recipe = load_recipe("recipes/filter-revcomp-stats.json");
+    // Valid prefix large enough to flush multiple chunks downstream, followed by
+    // a FASTA `;` comment line that stage 0 (seq-filter / seqio) rejects.
+    let mut fasta = make_synthetic_fasta(200, 100);
+    fasta.extend_from_slice(b";unexpected_comment_line\nACGTACGT\n");
+    let limits = ExecLimits::default();
+
+    let mut buf_out = Vec::new();
+    let expected_err = run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut buf_out, &limits)
+        .expect_err("buffered should reject malformed FASTA");
+    assert_eq!(expected_err.exit_code, EXIT_INPUT);
+
+    let mut stream_out = Vec::new();
+    let actual_err = run_recipe_with_pipe(
+        &recipe,
+        Cursor::new(&fasta),
+        &mut stream_out,
+        &limits,
+        64,
+        2,
+    )
+    .expect_err("streaming should reject malformed FASTA");
+    assert_eq!(actual_err, expected_err);
+}
+
+#[test]
+fn middle_stage_input_error_unblocks_upstream_producer_without_deadlock() {
+    // Stage 0 (seq-filter) passes through `Z` bytes, while Stage 1 (seq-revcomp
+    // with unknownBytePolicy=reject) rejects `Z`! Put a huge valid tail after the
+    // bad record so Stage 0 is actively writing under tight backpressure when
+    // Stage 1 aborts and drops Edge 0.
+    let recipe = load_recipe("recipes/filter-revcomp-stats.json");
+    let mut fasta = make_synthetic_fasta(10, 100);
+    fasta.extend_from_slice(b">has_invalid_dna_byte\nACGTZACGT\n");
+    fasta.extend_from_slice(&make_synthetic_fasta(2_000, 200));
+    let limits = ExecLimits::default();
+
+    let mut buf_out = Vec::new();
+    let expected_err = run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut buf_out, &limits)
+        .expect_err("buffered should reject invalid DNA byte in stage 1");
+    assert_eq!(expected_err.exit_code, EXIT_INPUT);
+
+    let mut stream_out = Vec::new();
+    let actual_err = run_recipe_with_pipe(
+        &recipe,
+        Cursor::new(&fasta),
+        &mut stream_out,
+        &limits,
+        64,
+        2,
+    )
+    .expect_err("streaming should return stage 1 input error, not BrokenPipe");
+    assert_eq!(actual_err, expected_err);
+}
+
+#[test]
+fn downstream_limit_error_cancels_upstream_producer_and_reports_root_cause() {
+    // Stage 0 (seq-filter) streams a large FASTA into a tiny 64 B x 2 pipe, while
+    // Stage 1 (seq-kmer) fails immediately with `max_distinct_kmers = 2` (exit 4).
+    // Stage 0 must unblock on BrokenPipe (no deadlock), and `run_recipe_with_pipe`
+    // must report Stage 1's exact EXIT_LIMIT error rather than Stage 0's BrokenPipe.
+    let recipe = load_recipe("recipes/filter-and-kmer.json");
+    let fasta = make_synthetic_fasta(2_000, 200);
+    let limits = ExecLimits {
+        max_distinct_kmers: 2,
+        ..ExecLimits::default()
+    };
+
+    let mut buf_out = Vec::new();
+    let expected_err = run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut buf_out, &limits)
+        .expect_err("buffered should hit max_distinct_kmers limit");
+    assert_eq!(expected_err.exit_code, EXIT_LIMIT);
+
+    let mut stream_out = Vec::new();
+    let actual_err = run_recipe_with_pipe(
+        &recipe,
+        Cursor::new(&fasta),
+        &mut stream_out,
+        &limits,
+        64,
+        2,
+    )
+    .expect_err("streaming should hit max_distinct_kmers limit");
+    assert_eq!(actual_err, expected_err);
+}
+
+#[test]
+fn three_stage_downstream_limit_error_propagates_cancellation_through_middle_stage() {
+    // Stage 2 (seq-stats) hits `max_records = 5` (exit 4) while Stage 0 (seq-filter)
+    // and Stage 1 (seq-revcomp) are streaming 2,000 records through two 64 B x 2 pipes.
+    // Both upstream stages must cleanly unblock on BrokenPipe and Stage 2's EXIT_LIMIT
+    // must be returned verbatim.
+    let recipe = load_recipe("recipes/filter-revcomp-stats.json");
+    let fasta = make_synthetic_fasta(2_000, 200);
+    let limits = ExecLimits {
+        max_records: 5,
+        ..ExecLimits::default()
+    };
+
+    let mut buf_out = Vec::new();
+    let expected_err = run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut buf_out, &limits)
+        .expect_err("buffered should hit max_records limit");
+    assert_eq!(expected_err.exit_code, EXIT_LIMIT);
+
+    let mut stream_out = Vec::new();
+    let actual_err = run_recipe_with_pipe(
+        &recipe,
+        Cursor::new(&fasta),
+        &mut stream_out,
+        &limits,
+        64,
+        2,
+    )
+    .expect_err("streaming should report stage 2 max_records limit");
+    assert_eq!(actual_err, expected_err);
+}

@@ -1263,7 +1263,189 @@ pub fn validated_recipe_json(recipe: &ValidatedRecipe) -> String {
 }
 
 /// Execute a validated linear recipe in-process from `reader` to `writer`.
-pub fn run_recipe<R: BufRead, W: Write>(
+///
+/// On native targets, multi-step recipes run stages concurrently across bounded
+/// edge pipes (`DEFAULT_PIPE_CHUNK_BYTES` × `DEFAULT_PIPE_CAPACITY_CHUNKS` = 1 MiB
+/// max in-flight per edge; ADR-0005) for `O(1)` edge memory and automatic
+/// blocking backpressure. On single-threaded `wasm32` targets, falls back to
+/// [`run_recipe_buffered`] with bit-for-bit identical scientific output.
+pub fn run_recipe<R: BufRead + Send, W: Write>(
+    recipe: &ValidatedRecipe,
+    reader: R,
+    writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    run_recipe_with_pipe(
+        recipe,
+        reader,
+        writer,
+        limits,
+        crate::pipe::DEFAULT_PIPE_CHUNK_BYTES,
+        crate::pipe::DEFAULT_PIPE_CAPACITY_CHUNKS,
+    )
+}
+
+/// Execute a validated linear recipe using explicit bounded edge-pipe sizing
+/// (`chunk_bytes` × `max_chunks` max in-flight bytes per edge on native;
+/// sequential buffered execution on `wasm32`).
+pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
+    recipe: &ValidatedRecipe,
+    reader: R,
+    writer: W,
+    limits: &ExecLimits,
+    chunk_bytes: usize,
+    max_chunks: usize,
+) -> Result<(), CliError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if recipe.ordered_steps.len() == 1 {
+            let step = &recipe.ordered_steps[0];
+            return run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                reader,
+                writer,
+                limits,
+            );
+        }
+
+        let n = recipe.ordered_steps.len();
+        let mut pipe_writers = Vec::with_capacity(n - 1);
+        let mut pipe_readers = Vec::with_capacity(n - 1);
+        let mut close_flags = Vec::with_capacity(n - 1);
+        for _ in 0..(n - 1) {
+            let (pw, pr, flag) = crate::pipe::bounded_pipe(chunk_bytes, max_chunks);
+            pipe_writers.push(pw);
+            pipe_readers.push(pr);
+            close_flags.push(flag);
+        }
+
+        let mut pw_iter = pipe_writers.into_iter();
+        let mut pr_iter = pipe_readers.into_iter();
+
+        let results: Vec<Result<(), CliError>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(n - 1);
+
+            // Stage 0: reads from caller's `reader`, writes into edge 0.
+            let first = &recipe.ordered_steps[0];
+            let first_writer = pw_iter.next().expect("edge 0 writer");
+            handles.push(scope.spawn(move || {
+                let mut pw = first_writer;
+                let res = run_tool(
+                    first.tool,
+                    first.config_canonical.as_bytes(),
+                    reader,
+                    &mut pw,
+                    limits,
+                );
+                // Flush on success so trailing partial chunk is delivered; abort on
+                // error so unsent bytes are discarded without flipping closed_by_downstream.
+                let flush_res = if res.is_ok() {
+                    pw.flush()
+                        .map_err(|e| CliError::io(format!("failed to flush edge pipe: {e}")))
+                } else {
+                    pw.abort();
+                    Ok(())
+                };
+                drop(pw);
+                res.and(flush_res)
+            }));
+
+            // Middle stages 1..n-1: each reads from edge i-1, writes into edge i.
+            for step in &recipe.ordered_steps[1..(n - 1)] {
+                let stage_reader = pr_iter.next().expect("middle stage reader");
+                let stage_writer = pw_iter.next().expect("middle stage writer");
+                handles.push(scope.spawn(move || {
+                    let mut pr = stage_reader;
+                    let mut pw = stage_writer;
+                    let res = run_tool(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        &mut pr,
+                        &mut pw,
+                        limits,
+                    );
+                    let flush_res = if res.is_ok() {
+                        pw.flush()
+                            .map_err(|e| CliError::io(format!("failed to flush edge pipe: {e}")))
+                    } else {
+                        pw.abort();
+                        Ok(())
+                    };
+                    drop(pw);
+                    drop(pr);
+                    res.and(flush_res)
+                }));
+            }
+
+            // Final stage n-1 runs on the calling thread, writing directly to `writer`.
+            let last = &recipe.ordered_steps[n - 1];
+            let mut last_reader = pr_iter.next().expect("final stage reader");
+            let last_res = run_tool(
+                last.tool,
+                last.config_canonical.as_bytes(),
+                &mut last_reader,
+                writer,
+                limits,
+            );
+            // Drop last_reader immediately so any blocked upstream stage unblocks on BrokenPipe.
+            drop(last_reader);
+
+            let mut all = Vec::with_capacity(n);
+            for handle in handles {
+                match handle.join() {
+                    Ok(res) => all.push(res),
+                    Err(_) => all.push(Err(CliError::io(
+                        "internal recipe stage thread panicked unexpectedly",
+                    ))),
+                }
+            }
+            all.push(last_res);
+            all
+        });
+
+        select_pipeline_result(results, &close_flags)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (chunk_bytes, max_chunks);
+        run_recipe_buffered(recipe, reader, writer, limits)
+    }
+}
+
+/// Deterministic error precedence across concurrent linear stages (ADR-0005):
+/// - Earliest non-`BrokenPipe` upstream error wins over downstream errors.
+/// - Downstream root-cause errors win over upstream `BrokenPipe` cancellations.
+#[cfg(not(target_arch = "wasm32"))]
+fn select_pipeline_result(
+    results: Vec<Result<(), CliError>>,
+    close_flags: &[crate::pipe::PipeCloseFlag],
+) -> Result<(), CliError> {
+    let mut first_secondary: Option<CliError> = None;
+    for (idx, res) in results.into_iter().enumerate() {
+        if let Err(err) = res {
+            let is_downstream_cancel = err.exit_code == EXIT_IO
+                && close_flags
+                    .get(idx)
+                    .is_some_and(|flag| flag.closed_by_downstream());
+            if !is_downstream_cancel {
+                return Err(err);
+            }
+            if first_secondary.is_none() {
+                first_secondary = Some(err);
+            }
+        }
+    }
+    match first_secondary {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
+/// Sequential buffered recipe execution (used on single-threaded `wasm32`
+/// targets and as the reference oracle for streaming equivalence tests).
+pub fn run_recipe_buffered<R: BufRead, W: Write>(
     recipe: &ValidatedRecipe,
     mut reader: R,
     mut writer: W,
