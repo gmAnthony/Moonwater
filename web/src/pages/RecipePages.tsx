@@ -34,9 +34,14 @@ export function RecipePage() {
   const recipe = state.catalog.documents.recipes.find((item) => item.ref.id === params.recipeId && item.ref.version === version);
   if (!recipe || !version) return <p className="mw-prose">This recipe is not in snapshot {state.catalog.snapshot.snapshotId}.</p>;
   const buildService = configuredBuildService();
+  const isFixture = recipe.ref.id.startsWith('dev.') || recipe.ref.id.startsWith('fixture.');
   return (
     <article className="mw-measure space-y-4">
-      <p className="mw-callout">Development fixture. Not a released Moonwater recipe. Not scientifically validated.</p>
+      <p className="mw-callout">
+        {isFixture
+          ? 'Development fixture. Not a released Moonwater recipe. Not scientifically validated.'
+          : 'Experimental Moonwater recipe in a development snapshot. Composition compatibility is structural/contract-level, not scientific validation.'}
+      </p>
       <h1 className="mw-title">{recipe.name}</h1>
       <p className="mw-muted">{params.version ? 'Pinned version' : 'Default version'} {recipe.ref.version}</p>
       <p><span className="mw-chip">{recipe.ref.version}</span></p>
@@ -50,7 +55,11 @@ export function RecipePage() {
           const tool = findTool(state.catalog, step.tool.id, step.tool.version);
           return (
             <li key={step.id}>
-              <span className="font-medium">{step.id}</span> — {tool?.name ?? step.tool.id} <span className="mw-numeric">{step.tool.version}</span>
+              <span className="font-medium">{step.id}</span> —{' '}
+              <Link className="mw-link" to={`/tools/${step.tool.id}/versions/${step.tool.version}`}>
+                {tool?.name ?? step.tool.id}
+              </Link>{' '}
+              <span className="mw-numeric">{step.tool.version}</span>
               <pre className="mw-code mt-1">{JSON.stringify(step.config)}</pre>
             </li>
           );

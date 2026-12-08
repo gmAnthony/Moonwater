@@ -54,8 +54,10 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/scripts/wasi-runner.mjs"
         run: cargo test --target wasm32-wasip1 --workspace --locked
 
-      - name: Reference verification (seq-stats)
-        run: python3 validation/seq-stats/verify_reference.py
+      - name: Reference verification (seq-stats, seq-filter, and filter-and-stats recipe)
+        run: |
+          python3 validation/seq-stats/verify_reference.py
+          python3 validation/seq-filter/verify_reference.py
 
   web:
     name: Web (lint, unit, build, Playwright)

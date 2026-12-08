@@ -18,18 +18,17 @@ Moonwater is in early development:
   zero-dependency streaming FASTA and FASTQ readers and writers for native and
   WebAssembly targets, and `crates/wasm-abi` isolates the `moonwater-abi-v1`
   linear-memory FFI boundary.
-- **First experimental microtool**: [`crates/seq-stats`](crates/seq-stats/README.md)
-  (`moonwater.seq-stats` v0.1.0) computes exact FASTA/FASTQ summary statistics
-  (record count, lengths, N50/L50, and case-insensitive base counts) with zero
-  external dependencies and `#![forbid(unsafe_code)]`, verified across native,
-  `wasm32-wasip1`, browser WASM, and an independent Python reference
-  ([`validation/seq-stats/verify_reference.py`](validation/seq-stats/verify_reference.py)).
+- **Experimental microtools & first recipe**:
+  - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
+  - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`).
+  - [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) (`moonwater.filter-and-stats` v0.1.0): two-step recipe piping `moonwater.seq-filter` into `moonwater.seq-stats`, verified across native CLI, `wasm32-wasip1`, browser WASM, and independent Python reference scripts under [`validation/`](validation/).
 - **Companion catalog & workbench**: [`web/`](web/README.md) is a searchable
   catalog of versioned tool contracts with an inspectable **Source** tab and an
-  isolated worker-based WASM workbench. The current development snapshot
-  (`dev-2026-12-07`) includes `moonwater.seq-stats` v0.1.0 (`experimental`)
-  alongside the labeled development fixtures and [`calibration/`](calibration/README.md);
-  no tool is marked `released` or scientifically validated yet.
+  isolated worker-based WASM workbench. `scripts/seal-catalog.mjs`
+  auto-discovers per-tool manifests (`crates/*/moonwater-tool.json`) and
+  curated recipes (`recipes/*.json`), verifying compiled WASM modules against
+  independent goldens while sealing snapshot `dev-2026-12-08`. No tool is
+  marked `released` or scientifically validated yet.
 
 ## Governance and documentation
 

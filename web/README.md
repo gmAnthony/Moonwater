@@ -6,23 +6,26 @@ records, not a hosted analysis service and not a UI component Storybook. See
 [`docs/catalog-specification.md`](../docs/catalog-specification.md) for the full
 specification.
 
-The current development snapshot is `dev-2026-12-07`. It contains the first
-experimental Moonwater microtool (`moonwater.seq-stats` 0.1.0) alongside clearly
-labeled development fixtures. No tool in this snapshot is marked `released`, and
-none are scientifically validated.
+The current development snapshot is `dev-2026-12-08`. It contains the first two
+experimental Moonwater microtools (`moonwater.seq-stats` 0.1.0 and
+`moonwater.seq-filter` 0.1.0) plus the two-step recipe
+`moonwater.filter-and-stats` 0.1.0, alongside clearly labeled development
+fixtures. No tool in this snapshot is marked `released`, and none are
+scientifically validated.
 
 ## What actually runs
 
-- [`crates/seq-stats`](../crates/seq-stats/README.md) (compiled via
-  `crates/seq-stats-wasm` to `wasm32-unknown-unknown`) runs through the reviewed
-  `moonwater-abi-v1` adapter with zero host imports (`{}`) and dynamic linear
-  memory allocation, and exposes its copyable Rust source in the **Source** tab.
+- [`crates/seq-stats`](../crates/seq-stats/README.md) and
+  [`crates/seq-filter`](../crates/seq-filter/README.md) (compiled to
+  `wasm32-unknown-unknown`) run through the reviewed `moonwater-abi-v1` adapter
+  with zero host imports (`{}`) and dynamic linear memory allocation, and expose
+  their copyable Rust source in the **Source** tab.
 - [`calibration/`](../calibration/README.md) is a non-biological Rust crate
   compiled to `wasm32-unknown-unknown` running through `calibration-abi-v1` to
   exercise exact match, deliberate mismatch, unimplemented policy, input
   rejection, trap, cancel, and timeout paths.
 
-Both modules load in a dedicated worker, verify SHA-256 and byte size before
+All modules load in a dedicated worker, verify SHA-256 and byte size before
 execution, and can be canceled or timed out.
 
 These records are labeled fixtures and have no runnable module:

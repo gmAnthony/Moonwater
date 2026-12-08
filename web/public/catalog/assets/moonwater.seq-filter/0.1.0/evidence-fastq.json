@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/seq-filter/verify_reference.py on multi-read FASTQ (preserving headers and quality strings). Component conformance only."}

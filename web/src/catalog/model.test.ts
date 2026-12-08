@@ -29,6 +29,7 @@ describe('catalog search', () => {
     expect(filterTools(loaded, { ...empty, maturity: 'released' })).toEqual([]);
     expect(filterTools(loaded, { ...empty, demo: 'runnable' }).map((tool) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
       'dev.byte-census@0.1.0',
+      'moonwater.seq-filter@0.1.0',
       'moonwater.seq-stats@0.1.0',
     ]);
     expect(filterTools(loaded, { ...empty, target: 'x86_64-unknown-linux-gnu' })).toHaveLength(1);
