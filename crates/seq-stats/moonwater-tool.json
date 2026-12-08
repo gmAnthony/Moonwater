@@ -60,6 +60,7 @@
       }
     ],
     "complexity": {
+      "summary": "Near-linear time (sorts record lengths); memory grows with record count",
       "time": "O(B + R log R)",
       "space": "O(L_max + R)",
       "variables": [

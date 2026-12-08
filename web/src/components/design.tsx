@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { Link } from 'react-router';
+import type { Complexity } from '../catalog/types.ts';
 import { Badge } from './ui/badge.tsx';
 import { cn } from '../lib/utils.ts';
 
@@ -96,7 +97,7 @@ export function ComplexityBadges({
   to,
   className,
 }: {
-  complexity: { time: string; space: string; variables: string[] } | undefined;
+  complexity: Complexity | undefined;
   to?: string;
   className?: string;
 }) {
@@ -117,6 +118,21 @@ export function ComplexityBadges({
   return (
     <Link to={to} className={cn(classes, 'rounded-md hover:[&_[data-slot=badge]]:bg-accent')} aria-label={`Complexity: time ${complexity.time}, space ${complexity.space}. Open the complexity contract.`}>
       {badges}
+    </Link>
+  );
+}
+
+/** Plain-language complexity for tables; falls back to the formulas when no summary is published. */
+export function ComplexitySummary({ complexity, to }: { complexity: Complexity | undefined; to: string }) {
+  if (!complexity) return <span className="text-muted-foreground">Not published</span>;
+  if (!complexity.summary) return <ComplexityBadges complexity={complexity} to={to} className="flex-col items-start" />;
+  return (
+    <Link
+      to={to}
+      title={`Time ${complexity.time}, space ${complexity.space} where ${complexity.variables.join('; ')}`}
+      className="text-sm text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-foreground"
+    >
+      {complexity.summary}
     </Link>
   );
 }

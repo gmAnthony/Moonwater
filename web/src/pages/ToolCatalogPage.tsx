@@ -2,7 +2,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Boxes, SearchX } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { filterTools, versionIsRunnable } from '../catalog/model.ts';
-import { ComplexityBadges, Highlight, PageHeader, StatusBadge } from '../components/design.tsx';
+import { ComplexitySummary, Highlight, PageHeader, StatusBadge } from '../components/design.tsx';
 import { maturityKind } from '../components/status.ts';
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
@@ -42,7 +42,7 @@ export function ToolCatalogPage() {
       ) : null}
       {tools.length > 0 ? (
         <div className="rounded-lg border">
-          <Table className="min-w-[52rem]">
+          <Table className="min-w-[56rem]">
             <caption className="sr-only">Tool versions in this snapshot</caption>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
@@ -73,11 +73,10 @@ export function ToolCatalogPage() {
                     <TableCell><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></TableCell>
                     <TableCell className="text-muted-foreground">{tool.domain}</TableCell>
                     <TableCell className="text-muted-foreground">{tool.kind}</TableCell>
-                    <TableCell>
-                      <ComplexityBadges
-                        className="flex-col items-start"
-                        to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?tab=contract`}
+                    <TableCell className="max-w-64 whitespace-normal">
+                      <ComplexitySummary
                         complexity={state.catalog.documents.documentation.find((doc) => doc.id === tool.documentationRef)?.complexity}
+                        to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?tab=contract`}
                       />
                     </TableCell>
                     <TableCell className="text-muted-foreground">

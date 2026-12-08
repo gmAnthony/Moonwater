@@ -344,6 +344,7 @@ function ContractPanel({
             <Table>
               <caption className="sr-only">Time and space complexity</caption>
               <TableBody>
+                {complexity.summary ? <TableRow><TableHead scope="row" className="w-36">Summary</TableHead><TableCell className="whitespace-normal">{complexity.summary}</TableCell></TableRow> : null}
                 <TableRow><TableHead scope="row" className="w-36">Time</TableHead><TableCell className="font-mono text-[0.8125rem]">{complexity.time}</TableCell></TableRow>
                 <TableRow><TableHead scope="row">Space (RAM)</TableHead><TableCell className="font-mono text-[0.8125rem]">{complexity.space}</TableCell></TableRow>
                 <TableRow>

@@ -63,6 +63,7 @@
       }
     ],
     "complexity": {
+      "summary": "Single streaming pass; memory bounded by the longest record",
       "time": "O(B)",
       "space": "O(L_max)",
       "variables": [
