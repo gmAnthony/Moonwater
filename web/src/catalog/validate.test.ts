@@ -139,7 +139,7 @@ describe('test catalog with development fixtures', () => {
 
   it('validates measured benchmarks and requires result on measured status', async () => {
     const { snapshot, documents } = await loadCatalog();
-    const bench = documents.benchmarks.find((item: { id: string }) => item.id === 'bench-seq-stats-unmeasured');
+    const bench = documents.benchmarks[0];
     bench.status = 'measured';
     bench.result = '142.3 MB/s median';
     bench.peakMemory = '4.2 MiB median RSS';
