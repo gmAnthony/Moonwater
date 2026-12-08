@@ -13,7 +13,7 @@ Run from the repository root (requires Rust, Python 3.10+, and Node 22):
 # Fast smoke benchmark (~3 MB synthetic datasets, takes a few seconds)
 python3 benchmarks/run_benchmarks.py --preset quick
 
-# Standard workload (~84 MB FASTQ + ~50 MB FASTA), saving full JSON + Markdown
+# Standard workload (~75.5 MB FASTQ + ~32.2 MB FASTA + ~11.3 MB BED3 + gzip/BGZF), saving full JSON + Markdown
 python3 benchmarks/run_benchmarks.py \
   --preset standard \
   --out benchmarks/results/local-standard.json \
@@ -28,38 +28,59 @@ python3 benchmarks/run_benchmarks.py --preset standard --compare-references
 
 ## Presets
 
-| Preset | Native FASTQ | Native FASTA | WASM FASTQ | WASM FASTA | Warmup + Reps |
+| Preset | Native FASTQ | Native FASTA | Native BED3 | WASM FASTQ / FASTA / BED3 | Warmup (Native / WASM) + Reps |
 | --- | --- | --- | --- | --- | --- |
-| `quick` | 10k reads (~3.4 MB) | 400 contigs (~3.2 MB) | 5k reads (~1.7 MB) | 250 contigs (~2.0 MB) | 1 + 5 |
-| `standard` | 250k reads (~84 MB) | 5k contigs (~50 MB) | 30k reads (~10 MB) | 1k contigs (~10 MB) | 1 + 7 |
-| `large` | 1M reads (~336 MB) | 20k contigs (~200 MB) | 50k reads (~17 MB) | 1.5k contigs (~15 MB) | 1 + 7 |
+| `quick` | 10k reads (~3.0 MB) | 400 contigs (~2.6 MB) | 50k intervals (~1.1 MB) | 5k / 250 / 25k | 1 / 3 + 5 |
+| `standard` | 250k reads (~75.5 MB) | 5k contigs (~32.2 MB) | 500k intervals (~11.3 MB) | 30k / 1k / 100k | 1 / 3 + 7 |
+| `large` | 1M reads (~302 MB) | 20k contigs (~129 MB) | 2M intervals (~45.2 MB) | 50k / 1.5k / 200k | 1 / 3 + 7 |
 
 All workloads are generated on the fly in a temporary directory from a fixed
-seed (`--seed 20261208`) so large test files are never committed to Git.
+seed (`--seed 20261208`) so large test files are never committed to Git:
+
+- **FASTA/FASTQ template pool**: drawn from a 262 KiB mixed-case DNA pool (~1% N),
+  plus a dedicated **skewed `seq-kmer` FASTQ** workload (~1% point substitutions
+  over a 64 KiB template pool) to stress hash tables with singleton sequencing-error
+  21-mers alongside solid repeats.
+- **BED3+ interval pairs**: 24 human-like chromosomes (`chr1`..`chr22`, `chrX`,
+  `chrY`) with hotspot clusters (~35–50% overlapping/touching) emitted in both
+  shuffled and pre-sorted ASCII `(chrom, start, end)` order.
+- **Gzip & BGZF compressed streams**: deterministic level-6 single-member RFC 1952
+  gzip of the synthetic FASTQ workload and genuine multi-member BGZF (64 KiB
+  uncompressed blocks with `FEXTRA` `BC` subfields + final 28-byte empty BGZF EOF
+  block) of the unsorted BED3 workload. For WebAssembly runs, uncompressed inputs
+  are sliced at complete record/line boundaries to stay safely below the 10 MiB
+  `WASM_MAX_OUTPUT_BYTES` decompression-bomb ceiling.
 
 ## What is measured
 
 - **Native CLI (`os.wait4` + `time.perf_counter_ns`):**
   - Wall-clock median, IQR, min, max, throughput in SI `MB/s` ($10^6$ B/s), and
-    records/s.
+    records/s in **warm OS page cache (in-RAM)** after warmup (includes OS
+    process spawn and buffered file I/O; short-lived `seq-detect` CLI runs are
+    explicitly noted as startup-dominated; `gzip-decompress` throughput is
+    reported on compressed input bytes).
   - Per-process Peak RSS via `ru_maxrss` (Linux KiB and macOS bytes normalized
     automatically). *Note: on Linux, `wait4(ru_maxrss)` has a lower bound equal
     to the spawning Python process's RSS (~15–17 MiB) when the Rust child uses
     less memory than Python; on `--preset standard`/`large` or on macOS, RSS
     above that floor reflects actual child growth.*
   - Release executable size on disk.
-  - Covers `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
-    scaling), `moonwater-seq-filter`, `moonwater-seq-kmer`,
-    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`, and
-    in-process recipes (`recipes/filter-and-stats.json`,
+  - Covers all 9 shipped microtools—`moonwater-bed-merge`, `moonwater-bed-stats`,
+    `moonwater-gzip-decompress` (single-member gzip FASTQ + multi-member BGZF
+    BED3), `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
+    scaling), `moonwater-seq-filter`, `moonwater-seq-kmer` (uniform template pool
+    + skewed ~1% error spectrum), `moonwater-seq-qual`, `moonwater-seq-revcomp`,
+    and `moonwater-seq-stats`—plus in-process recipes
+    (`recipes/bed-merge-and-stats.json`, `recipes/filter-and-stats.json`,
     `recipes/filter-and-kmer.json`, and `recipes/filter-revcomp-stats.json`).
 - **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
   - Cold `WebAssembly.compile` time (`compileMs`).
   - Host allocation + buffer copy into WASM linear memory (`copyInMs`).
-  - Pure `mw_execute` core time (`executeMs`, plus core `MB/s`).
+  - Pure in-memory `mw_execute` core time (`executeMs`, plus core `MB/s`) after
+    3 V8 tier-up warmup runs (Liftoff → TurboFan steady state).
   - Output extraction + `mw_dealloc` (`copyOutMs`, plus end-to-end `MB/s`).
   - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
-    and verification of `0` host imports.
+    and verification of `0` host imports across all 9 WASM modules.
 
 ## Publishing measured results into the catalog
 
