@@ -1,0 +1,87 @@
+name: Seal catalog
+
+# Rebuilds the WASM microtools with the pinned toolchain, runs
+# scripts/seal-catalog.mjs (which discovers crates/*/moonwater-tool.json and
+# recipes/*.json and checks every example against its golden), and commits the
+# regenerated catalogs to the branch. Runs on same-repository pull requests that
+# touch tools, recipes, or the sealer, and on demand for any branch.
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "recipes/**"
+      - "calibration/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/seal-catalog.mjs"
+      - "scripts/catalog/**"
+      - ".github/workflows/seal.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: seal-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  # Keep in step with ci.yml so the "Catalog is sealed" check reproduces the bytes.
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  seal:
+    name: Seal catalog
+    # Pushing to a fork's branch is not possible with this token.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Build WASM
+        run: scripts/ci/rust.sh wasm
+
+      - name: Seal
+        run: node scripts/seal-catalog.mjs
+
+      - name: Commit the sealed catalog
+        id: commit
+        run: |
+          if [[ -z "$(git status --porcelain -- web/public/catalog web/e2e/fixture-public)" ]]; then
+            echo "Catalog already sealed."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- web/public/catalog web/e2e/fixture-public
+          git commit -m "Seal catalog ($(rustc --version | cut -d' ' -f2))"
+          git push origin "HEAD:$BRANCH"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      # A push made with GITHUB_TOKEN does not start new workflow runs, except
+      # workflow_dispatch. Start CI explicitly so the new head gets checked.
+      - name: Run CI on the sealed commit
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref "$BRANCH"

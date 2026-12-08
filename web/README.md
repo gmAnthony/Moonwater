@@ -73,6 +73,19 @@ from the release WASM files and fixture bytes. Do not hand-edit those
 directories. Set `MOONWATER_SEAL_RUSTC` to record the compiler that built the
 WASM bytes when they were built elsewhere.
 
+You normally do not need to seal by hand. The **Seal catalog** workflow
+(`.github/workflows/seal.yml`) runs on pull requests that touch `crates/`,
+`recipes/`, `calibration/`, or the sealer: it builds the WASM with the pinned
+Rust toolchain, seals, commits the result to the branch, and re-runs CI. It can
+also be started for any branch from the Actions tab. CI's **Catalog is sealed**
+step fails when the committed catalogs do not match a fresh seal.
+
+## Deploying
+
+`web/vercel.json` rewrites client routes such as `/tools` to `index.html` (so
+refreshing a page works) and sends the headers in `deploy-headers.txt`. A unit
+test keeps the two in sync.
+
 ## Tested browser
 
 Google Chrome 156.0.8078.47, Linux, through Playwright's Chrome channel. Other
