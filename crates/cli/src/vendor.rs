@@ -26,10 +26,10 @@ Moonwater microtool (MIT OR Apache-2.0) into <DIR> without network access.
 Layouts:
   single-file  Pure-std tools (moonwater.seq-detect) emit <DIR>/seq_detect.rs
                verbatim plus a short README.md showing `mod seq_detect;` usage.
-  path-crates  seqio- and bedio-backed tools emit standalone Cargo path crates
-               under <DIR>/moonwater-{seqio,bedio}/ and <DIR>/<crate>/ that
-               build with `cargo check` / `cargo test` outside the Moonwater
-               workspace.
+  path-crates  seqio-, bedio-, and vcfio-backed tools emit standalone Cargo path
+               crates under <DIR>/moonwater-{seqio,bedio,vcfio}/ and
+               <DIR>/<crate>/ that build with `cargo check` / `cargo test`
+               outside the Moonwater workspace.
 
 Options:
   --list         List vendoreable tools and the exact files emitted for each
@@ -63,6 +63,7 @@ enum SharedDep {
     None,
     SeqIo,
     BedIo,
+    VcfIo,
 }
 
 /// One embedded file relative to a vendored crate root.
@@ -148,6 +149,31 @@ const BEDIO_SOURCES: &[EmbeddedSource] = &[
     EmbeddedSource {
         rel_path: "src/writer.rs",
         contents: include_str!("../../bedio/src/writer.rs"),
+    },
+];
+
+const VCFIO_CARGO_TOML: &str = include_str!("../../vcfio/Cargo.toml");
+
+const VCFIO_SOURCES: &[EmbeddedSource] = &[
+    EmbeddedSource {
+        rel_path: "src/lib.rs",
+        contents: include_str!("../../vcfio/src/lib.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/error.rs",
+        contents: include_str!("../../vcfio/src/error.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/header.rs",
+        contents: include_str!("../../vcfio/src/header.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/reader.rs",
+        contents: include_str!("../../vcfio/src/reader.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/record.rs",
+        contents: include_str!("../../vcfio/src/record.rs"),
     },
 ];
 
@@ -252,6 +278,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         cargo_toml: include_str!("../../seq-stats/Cargo.toml"),
         lib_rs: include_str!("../../seq-stats/src/lib.rs"),
     },
+    VendorTool {
+        id: "moonwater.vcf-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-stats",
+        lib_name: "moonwater_vcf_stats",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_dep: SharedDep::VcfIo,
+        cargo_toml: include_str!("../../vcf-stats/Cargo.toml"),
+        lib_rs: include_str!("../../vcf-stats/src/lib.rs"),
+    },
 ];
 
 /// Look up a vendoreable tool by `"id"` or `"id@version"`.
@@ -315,6 +352,9 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
             }
             "moonwater-bedio = { path = \"../bedio\" }" => {
                 "moonwater-bedio = { path = \"../moonwater-bedio\" }".to_string()
+            }
+            "moonwater-vcfio = { path = \"../vcfio\" }" => {
+                "moonwater-vcfio = { path = \"../moonwater-vcfio\" }".to_string()
             }
             _ => line.to_string(),
         };
@@ -384,6 +424,7 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
             let shared = match tool.shared_dep {
                 SharedDep::SeqIo => Some(("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES)),
                 SharedDep::BedIo => Some(("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES)),
+                SharedDep::VcfIo => Some(("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES)),
                 SharedDep::None => None,
             };
             let extra = shared.map_or(0, |(_, _, srcs)| srcs.len() + 1);
@@ -685,7 +726,7 @@ mod tests {
 
     #[test]
     fn standalone_manifests_have_no_workspace_inheritance_or_bin_targets() {
-        for dep_toml in [SEQIO_CARGO_TOML, BEDIO_CARGO_TOML] {
+        for dep_toml in [SEQIO_CARGO_TOML, BEDIO_CARGO_TOML, VCFIO_CARGO_TOML] {
             let manifest = standalone_cargo_toml(dep_toml);
             assert!(!manifest.contains(".workspace"));
             assert!(!manifest.contains("[[bin]]"));
@@ -722,6 +763,9 @@ mod tests {
                         SharedDep::BedIo => assert!(tool_toml
                             .contents
                             .contains("moonwater-bedio = { path = \"../moonwater-bedio\" }")),
+                        SharedDep::VcfIo => assert!(tool_toml
+                            .contents
+                            .contains("moonwater-vcfio = { path = \"../moonwater-vcfio\" }")),
                         SharedDep::None => {}
                     }
 
@@ -747,6 +791,9 @@ mod tests {
         assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-seq-qual/Cargo.toml"));
         assert!(human.contains("moonwater-seqio/Cargo.toml"));
+        assert!(human.contains("moonwater.vcf-stats@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-vcf-stats/Cargo.toml"));
+        assert!(human.contains("moonwater-vcfio/Cargo.toml"));
 
         let parsed = parse_json(&list_vendor_json()).unwrap();
         let arr = parsed.as_array().unwrap();

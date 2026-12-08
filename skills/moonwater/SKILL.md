@@ -35,6 +35,7 @@ moonwater describe moonwater.seq-kmer --json
 moonwater describe moonwater.seq-qual --json
 moonwater describe moonwater.seq-revcomp --json
 moonwater describe moonwater.seq-stats --json
+moonwater describe moonwater.vcf-stats --json
 ```
 
 ## 2. Run a microtool using its exact JSON config
@@ -59,6 +60,11 @@ moonwater run moonwater.bed-merge \
 moonwater run moonwater.bed-stats \
   --config '{}' \
   --input intervals.bed
+
+# Compute exact streaming genome-wide and per-chromosome VCF 4.x variant statistics
+moonwater run moonwater.vcf-stats \
+  --config '{}' \
+  --input variants.vcf
 
 # Detect unknown input format before choosing downstream config
 moonwater run moonwater.seq-detect \
@@ -132,6 +138,10 @@ moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 moonwater vendor moonwater.bed-merge --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-bed-merge/Cargo.toml
 
+# vcfio-backed tools (vcf-stats) emit standalone Cargo path crates (0 external crates)
+moonwater vendor moonwater.vcf-stats --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-stats/Cargo.toml
+
 # seqio-backed tools emit standalone Cargo path crates (no workspace inheritance)
 moonwater vendor moonwater.seq-qual --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
@@ -155,7 +165,7 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`, `missing_header`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
+| `2` | Scientific/format input error (e.g. `compressed_input`, `empty_input`, `missing_fileformat`, `missing_header`, `invalid_pos`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
 | `3` | Invalid config, unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config or recipe |
 | `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |

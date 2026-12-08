@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 9);
+    assert_eq!(arr.len(), 10);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -573,4 +573,127 @@ fn gzip_decompress_via_cli_and_bomb_limit() {
             .and_then(JsonValue::as_str),
         Some("output_too_large")
     );
+}
+
+#[test]
+fn vcf_stats_via_cli_limits_and_structured_errors() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let sample_vcf = root.join("crates/vcf-stats/fixtures/sample.vcf");
+    let expected_sample =
+        std::fs::read_to_string(root.join("crates/vcf-stats/fixtures/expected-sample.json"))
+            .unwrap();
+    let header_only_vcf = root.join("crates/vcf-stats/fixtures/header-only.vcf");
+    let expected_header_only =
+        std::fs::read_to_string(root.join("crates/vcf-stats/fixtures/expected-header-only.json"))
+            .unwrap();
+    let pos_zero_vcf = root.join("crates/vcf-stats/fixtures/invalid-pos-zero.vcf");
+
+    // Sample VCF via moonwater run
+    let ok = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-stats",
+            "--config",
+            "{}",
+            "--input",
+            sample_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&ok.stdout).unwrap().trim(),
+        expected_sample.trim()
+    );
+
+    // Header-only VCF preserves sampleCount
+    let hdr_only = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-stats",
+            "--config",
+            "{}",
+            "--input",
+            header_only_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        hdr_only.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hdr_only.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&hdr_only.stdout).unwrap().trim(),
+        expected_header_only.trim()
+    );
+
+    // --max-records limit -> exit code 4 with too_many_records
+    let limited = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-stats",
+            "--config",
+            "{}",
+            "--max-records",
+            "2",
+            "--input",
+            sample_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(limited.status.code(), Some(4));
+    let lim_err = parse_json(std::str::from_utf8(&limited.stderr).unwrap()).unwrap();
+    assert_eq!(
+        lim_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("too_many_records")
+    );
+
+    // Invalid POS=0 -> exit code 2 with invalid_pos + line/record metadata
+    let bad = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-stats",
+            "--config",
+            "{}",
+            "--input",
+            pos_zero_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let bad_err = parse_json(std::str::from_utf8(&bad.stderr).unwrap()).unwrap();
+    let bad_obj = bad_err.as_object().unwrap();
+    assert_eq!(
+        bad_obj.get("kind").and_then(JsonValue::as_str),
+        Some("invalid_pos")
+    );
+    assert_eq!(bad_obj.get("line"), Some(&JsonValue::Int(3)));
+    assert_eq!(bad_obj.get("record"), Some(&JsonValue::Int(0)));
+
+    // Invalid config -> exit code 3
+    let bad_cfg = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-stats",
+            "--config",
+            r#"{"passOnly":true}"#,
+            "--input",
+            sample_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_cfg.status.code(), Some(3));
 }
