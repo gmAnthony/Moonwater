@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
+import { Link } from 'react-router';
 import { Badge } from './ui/badge.tsx';
 import { cn } from '../lib/utils.ts';
 
@@ -90,16 +91,32 @@ export function DefinitionList({ items }: { items: Array<[string, ReactNode]> })
   );
 }
 
-export function ComplexityBadges({ complexity, className }: { complexity: { time: string; space: string } | undefined; className?: string }) {
+export function ComplexityBadges({
+  complexity,
+  to,
+  className,
+}: {
+  complexity: { time: string; space: string; variables: string[] } | undefined;
+  to?: string;
+  className?: string;
+}) {
   if (!complexity) return null;
-  return (
-    <span className={cn('inline-flex flex-wrap items-center gap-1.5', className)}>
-      <Badge variant="outline" title="Analytical time complexity">
+  const where = complexity.variables.length > 0 ? ` where ${complexity.variables.join('; ')}` : '';
+  const badges = (
+    <>
+      <Badge variant="outline" title={`Time complexity ${complexity.time}${where}`}>
         <span className="font-sans font-normal text-muted-foreground">time</span> {complexity.time}
       </Badge>
-      <Badge variant="outline" title="Analytical space (RAM) complexity">
+      <Badge variant="outline" title={`Space (RAM) complexity ${complexity.space}${where}`}>
         <span className="font-sans font-normal text-muted-foreground">space</span> {complexity.space}
       </Badge>
-    </span>
+    </>
+  );
+  const classes = cn('inline-flex flex-wrap items-center gap-1.5', className);
+  if (!to) return <span className={classes}>{badges}</span>;
+  return (
+    <Link to={to} className={cn(classes, 'rounded-md hover:[&_[data-slot=badge]]:bg-accent')} aria-label={`Complexity: time ${complexity.time}, space ${complexity.space}. Open the complexity contract.`}>
+      {badges}
+    </Link>
   );
 }

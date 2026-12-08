@@ -76,6 +76,7 @@ export function ToolCatalogPage() {
                     <TableCell>
                       <ComplexityBadges
                         className="flex-col items-start"
+                        to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?tab=contract`}
                         complexity={state.catalog.documents.documentation.find((doc) => doc.id === tool.documentationRef)?.complexity}
                       />
                     </TableCell>
