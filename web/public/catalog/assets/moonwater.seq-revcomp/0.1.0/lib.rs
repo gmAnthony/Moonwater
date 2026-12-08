@@ -241,67 +241,108 @@ impl From<SeqIoError> for Error {
     }
 }
 
+const fn build_complement_table(a_pair: u8, keep_unknown: bool) -> [u8; 256] {
+    let mut table = [0u8; 256];
+    if keep_unknown {
+        let mut i = 0;
+        while i < 256 {
+            table[i] = i as u8;
+            i += 1;
+        }
+    }
+    let a_pair_lower = a_pair + 32;
+    table[b'A' as usize] = a_pair;
+    table[a_pair as usize] = b'A';
+    table[b'a' as usize] = a_pair_lower;
+    table[a_pair_lower as usize] = b'a';
+    table[b'C' as usize] = b'G';
+    table[b'G' as usize] = b'C';
+    table[b'c' as usize] = b'g';
+    table[b'g' as usize] = b'c';
+    table[b'R' as usize] = b'Y';
+    table[b'Y' as usize] = b'R';
+    table[b'r' as usize] = b'y';
+    table[b'y' as usize] = b'r';
+    table[b'S' as usize] = b'S';
+    table[b's' as usize] = b's';
+    table[b'W' as usize] = b'W';
+    table[b'w' as usize] = b'w';
+    table[b'K' as usize] = b'M';
+    table[b'M' as usize] = b'K';
+    table[b'k' as usize] = b'm';
+    table[b'm' as usize] = b'k';
+    table[b'B' as usize] = b'V';
+    table[b'V' as usize] = b'B';
+    table[b'b' as usize] = b'v';
+    table[b'v' as usize] = b'b';
+    table[b'D' as usize] = b'H';
+    table[b'H' as usize] = b'D';
+    table[b'd' as usize] = b'h';
+    table[b'h' as usize] = b'd';
+    table[b'N' as usize] = b'N';
+    table[b'n' as usize] = b'n';
+    table
+}
+
+const DNA_REJECT_TABLE: [u8; 256] = build_complement_table(b'T', false);
+const RNA_REJECT_TABLE: [u8; 256] = build_complement_table(b'U', false);
+const DNA_KEEP_TABLE: [u8; 256] = build_complement_table(b'T', true);
+const RNA_KEEP_TABLE: [u8; 256] = build_complement_table(b'U', true);
+
 /// Return the exact IUPAC complement of `byte` under `alphabet`, preserving ASCII case.
 ///
 /// Returns `None` for any byte outside the 30-symbol IUPAC table (15 uppercase +
 /// 15 lowercase) of the selected alphabet.
 #[inline]
 pub const fn complement_byte(byte: u8, alphabet: Alphabet) -> Option<u8> {
-    match (alphabet, byte) {
-        (Alphabet::Dna, b'A') => Some(b'T'),
-        (Alphabet::Dna, b'T') => Some(b'A'),
-        (Alphabet::Dna, b'a') => Some(b't'),
-        (Alphabet::Dna, b't') => Some(b'a'),
-        (Alphabet::Rna, b'A') => Some(b'U'),
-        (Alphabet::Rna, b'U') => Some(b'A'),
-        (Alphabet::Rna, b'a') => Some(b'u'),
-        (Alphabet::Rna, b'u') => Some(b'a'),
-        (_, b'C') => Some(b'G'),
-        (_, b'G') => Some(b'C'),
-        (_, b'c') => Some(b'g'),
-        (_, b'g') => Some(b'c'),
-        (_, b'R') => Some(b'Y'),
-        (_, b'Y') => Some(b'R'),
-        (_, b'r') => Some(b'y'),
-        (_, b'y') => Some(b'r'),
-        (_, b'S') => Some(b'S'),
-        (_, b's') => Some(b's'),
-        (_, b'W') => Some(b'W'),
-        (_, b'w') => Some(b'w'),
-        (_, b'K') => Some(b'M'),
-        (_, b'M') => Some(b'K'),
-        (_, b'k') => Some(b'm'),
-        (_, b'm') => Some(b'k'),
-        (_, b'B') => Some(b'V'),
-        (_, b'V') => Some(b'B'),
-        (_, b'b') => Some(b'v'),
-        (_, b'v') => Some(b'b'),
-        (_, b'D') => Some(b'H'),
-        (_, b'H') => Some(b'D'),
-        (_, b'd') => Some(b'h'),
-        (_, b'h') => Some(b'd'),
-        (_, b'N') => Some(b'N'),
-        (_, b'n') => Some(b'n'),
-        _ => None,
+    let comp = match alphabet {
+        Alphabet::Dna => DNA_REJECT_TABLE[byte as usize],
+        Alphabet::Rna => RNA_REJECT_TABLE[byte as usize],
+    };
+    if comp == 0 {
+        None
+    } else {
+        Some(comp)
     }
 }
 
 /// Reverse-complement `seq` in place in `O(seq.len())` time and `O(1)` extra space.
 ///
-/// Scans left-to-right so `UnknownBytePolicy::Reject` always reports the lowest
-/// offending byte position deterministically.
+/// Uses branchless 256-byte IUPAC lookup tables and scans left-to-right under
+/// `UnknownBytePolicy::Reject` so the lowest offending byte position is always
+/// reported deterministically.
 pub fn revcomp_in_place(
     seq: &mut [u8],
     alphabet: Alphabet,
     policy: UnknownBytePolicy,
     record: u64,
 ) -> Result<(), Error> {
-    for (position, slot) in seq.iter_mut().enumerate() {
-        match complement_byte(*slot, alphabet) {
-            Some(comp) => *slot = comp,
-            None => match policy {
-                UnknownBytePolicy::Keep => {}
-                UnknownBytePolicy::Reject => {
+    match policy {
+        UnknownBytePolicy::Keep => {
+            let table = match alphabet {
+                Alphabet::Dna => &DNA_KEEP_TABLE,
+                Alphabet::Rna => &RNA_KEEP_TABLE,
+            };
+            let mut lo = 0;
+            let mut hi = seq.len();
+            while lo < hi {
+                hi -= 1;
+                let left = table[seq[lo] as usize];
+                let right = table[seq[hi] as usize];
+                seq[lo] = right;
+                seq[hi] = left;
+                lo += 1;
+            }
+            Ok(())
+        }
+        UnknownBytePolicy::Reject => {
+            let table = match alphabet {
+                Alphabet::Dna => &DNA_REJECT_TABLE,
+                Alphabet::Rna => &RNA_REJECT_TABLE,
+            };
+            for (position, slot) in seq.iter_mut().enumerate() {
+                let comp = table[*slot as usize];
+                if comp == 0 {
                     return Err(Error::InvalidAlphabetByte {
                         alphabet,
                         byte: *slot,
@@ -309,11 +350,12 @@ pub fn revcomp_in_place(
                         position,
                     });
                 }
-            },
+                *slot = comp;
+            }
+            seq.reverse();
+            Ok(())
         }
     }
-    seq.reverse();
-    Ok(())
 }
 
 /// Stream-reverse-complement plain-text FASTA or FASTQ records with O(1) record memory.

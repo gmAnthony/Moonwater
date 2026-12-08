@@ -115,18 +115,23 @@ pub struct BaseCounts {
 }
 
 impl BaseCounts {
-    #[inline]
-    fn tally_slice(&mut self, seq: &[u8]) {
-        for &byte in seq {
-            match byte {
-                b'A' | b'a' => self.a += 1,
-                b'C' | b'c' => self.c += 1,
-                b'G' | b'g' => self.g += 1,
-                b'T' | b't' => self.t += 1,
-                b'U' | b'u' => self.u += 1,
-                b'N' | b'n' => self.n += 1,
-                _ => self.other += 1,
-            }
+    /// Collapse a 256-entry byte histogram into exact case-insensitive counts.
+    fn from_histogram(hist: &[u64; 256], total_bases: u64) -> Self {
+        let a = hist[b'A' as usize] + hist[b'a' as usize];
+        let c = hist[b'C' as usize] + hist[b'c' as usize];
+        let g = hist[b'G' as usize] + hist[b'g' as usize];
+        let t = hist[b'T' as usize] + hist[b't' as usize];
+        let u = hist[b'U' as usize] + hist[b'u' as usize];
+        let n = hist[b'N' as usize] + hist[b'n' as usize];
+        let known = a + c + g + t + u + n;
+        Self {
+            a,
+            c,
+            g,
+            t,
+            u,
+            n,
+            other: total_bases - known,
         }
     }
 
@@ -284,7 +289,7 @@ struct Accumulator {
     total_bases: u64,
     min_length: Option<u64>,
     max_length: Option<u64>,
-    base_counts: BaseCounts,
+    hist: [u64; 256],
     lengths: Vec<u64>,
     max_records: usize,
 }
@@ -297,7 +302,7 @@ impl Accumulator {
             total_bases: 0,
             min_length: None,
             max_length: None,
-            base_counts: BaseCounts::default(),
+            hist: [0u64; 256],
             lengths: Vec::new(),
             max_records,
         }
@@ -320,15 +325,18 @@ impl Accumulator {
         }
         self.min_length = Some(self.min_length.map_or(len, |m| m.min(len)));
         self.max_length = Some(self.max_length.map_or(len, |m| m.max(len)));
-        self.base_counts.tally_slice(seq);
+        for &byte in seq {
+            self.hist[byte as usize] += 1;
+        }
         self.lengths.push(len);
         Ok(())
     }
 
     fn finish(mut self) -> Stats {
         let (n50, l50) = compute_n50_l50(&mut self.lengths, self.total_bases);
-        let gc_bases = self.base_counts.gc_bases();
-        let called_bases = self.base_counts.called_bases();
+        let base_counts = BaseCounts::from_histogram(&self.hist, self.total_bases);
+        let gc_bases = base_counts.gc_bases();
+        let called_bases = base_counts.called_bases();
         Stats {
             record_count: self.record_count,
             empty_record_count: self.empty_record_count,
@@ -339,7 +347,7 @@ impl Accumulator {
             l50,
             gc_bases,
             called_bases,
-            base_counts: self.base_counts,
+            base_counts,
         }
     }
 }
