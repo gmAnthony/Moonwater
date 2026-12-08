@@ -31,6 +31,7 @@ from .types import (
     Alphabet,
     AmbiguousBasePolicy,
     BedStatsResult,
+    DecompressCodec,
     ExecLimits,
     PhredEncoding,
     RecipeCheckResult,
@@ -40,6 +41,7 @@ from .types import (
     SeqQualResult,
     SeqStatsResult,
     UnknownBytePolicy,
+    VcfStatsResult,
     VendorListEntry,
     VendorResult,
 )
@@ -127,6 +129,17 @@ def _split_data_input(data: DataInput) -> tuple[bytes | None, Path | None]:
     )
 
 
+def _decompress_cli_args(decompress: DecompressCodec | None) -> list[str]:
+    if decompress is None:
+        return []
+    if not isinstance(decompress, str):
+        raise TypeError(
+            "decompress must be a codec string (e.g. 'gzip') or None, not "
+            f"{type(decompress).__name__}"
+        )
+    return ["--decompress", decompress]
+
+
 class Moonwater:
     """Typed subprocess client for the Moonwater bioinformatics CLI.
 
@@ -210,6 +223,7 @@ class Moonwater:
         input_bytes: bytes | None = None,
         input_path: str | Path | None = None,
         output_path: str | Path | None = None,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Execute one microtool with an explicit JSON configuration."""
@@ -232,6 +246,7 @@ class Moonwater:
             ) from exc
 
         args: list[str] = ["run", tool_id, "--config", config_json]
+        args.extend(_decompress_cli_args(decompress))
         if input_path is not None:
             args.extend(("--input", os.fspath(input_path)))
         if output_path is not None:
@@ -260,6 +275,7 @@ class Moonwater:
         input_bytes: bytes | None = None,
         input_path: str | Path | None = None,
         output_path: str | Path | None = None,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Validate and execute a linear recipe in-process via ``moonwater run-recipe``."""
@@ -269,6 +285,7 @@ class Moonwater:
                 exit_code=EXIT_CONFIG,
             )
         args: list[str] = ["run-recipe", os.fspath(recipe_path)]
+        args.extend(_decompress_cli_args(decompress))
         if input_path is not None:
             args.extend(("--input", os.fspath(input_path)))
         if output_path is not None:
@@ -312,7 +329,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 9 shipped microtools
+    # Typed high-level helpers for all 10 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -321,6 +338,7 @@ class Moonwater:
         config: Mapping[str, Any],
         data: DataInput,
         *,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         input_bytes, input_path = _split_data_input(data)
@@ -329,6 +347,7 @@ class Moonwater:
             config,
             input_bytes=input_bytes,
             input_path=input_path,
+            decompress=decompress,
             limits=limits,
         )
 
@@ -348,6 +367,7 @@ class Moonwater:
         data: DataInput,
         *,
         format: SeqFormat,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqStatsResult:
         """Compute exact FASTA/FASTQ summary statistics (explicit ``format`` required)."""
@@ -355,6 +375,7 @@ class Moonwater:
             "moonwater.seq-stats",
             {"format": format},
             data,
+            decompress=decompress,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.seq-stats")
@@ -365,6 +386,7 @@ class Moonwater:
         data: DataInput,
         *,
         encoding: PhredEncoding,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqQualResult:
         """Compute exact FASTQ Phred quality statistics (explicit ``encoding`` required)."""
@@ -372,6 +394,7 @@ class Moonwater:
             "moonwater.seq-qual",
             {"encoding": encoding},
             data,
+            decompress=decompress,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.seq-qual")
@@ -386,6 +409,7 @@ class Moonwater:
         max_length: int = 1_000_000_000,
         max_n_bases: int = 1_000_000_000,
         line_width: int = 0,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Filter plain-text FASTA/FASTQ records by exact length and N-base bounds."""
@@ -399,6 +423,7 @@ class Moonwater:
                 "lineWidth": line_width,
             },
             data,
+            decompress=decompress,
             limits=limits,
         )
 
@@ -410,6 +435,7 @@ class Moonwater:
         alphabet: Alphabet = "dna",
         unknown_byte_policy: UnknownBytePolicy = "reject",
         line_width: int = 0,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Reverse-complement DNA or RNA FASTA/FASTQ records using full IUPAC tables."""
@@ -422,6 +448,7 @@ class Moonwater:
                 "lineWidth": line_width,
             },
             data,
+            decompress=decompress,
             limits=limits,
         )
 
@@ -435,6 +462,7 @@ class Moonwater:
         canonical: bool = True,
         ambiguous_base_policy: AmbiguousBasePolicy = "skip",
         min_count: int = 1,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqKmerResult:
         """Count exact 2-bit-packed DNA or RNA k-mers (1 <= k <= 31)."""
@@ -449,6 +477,7 @@ class Moonwater:
                 "minCount": min_count,
             },
             data,
+            decompress=decompress,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.seq-kmer")
@@ -459,6 +488,7 @@ class Moonwater:
         data: DataInput,
         *,
         distance: int = 0,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Sort and merge plain-text BED3+ intervals within ``distance`` bases."""
@@ -466,6 +496,7 @@ class Moonwater:
             "moonwater.bed-merge",
             {"distance": distance},
             data,
+            decompress=decompress,
             limits=limits,
         )
 
@@ -473,12 +504,37 @@ class Moonwater:
         self,
         data: DataInput,
         *,
+        decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> BedStatsResult:
         """Compute exact genome-wide and per-chromosome BED3+ interval statistics."""
-        raw = self._run_data("moonwater.bed-stats", {}, data, limits=limits)
+        raw = self._run_data(
+            "moonwater.bed-stats",
+            {},
+            data,
+            decompress=decompress,
+            limits=limits,
+        )
         payload = _decode_json_output(raw, "moonwater.bed-stats")
         return BedStatsResult.from_dict(payload)
+
+    def vcf_stats(
+        self,
+        data: DataInput,
+        *,
+        decompress: DecompressCodec | None = None,
+        limits: ExecLimits | None = None,
+    ) -> VcfStatsResult:
+        """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
+        raw = self._run_data(
+            "moonwater.vcf-stats",
+            {},
+            data,
+            decompress=decompress,
+            limits=limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.vcf-stats")
+        return VcfStatsResult.from_dict(payload)
 
     def gzip_decompress(
         self,

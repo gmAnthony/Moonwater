@@ -655,5 +655,328 @@ class ErrorAndValidationTests(unittest.TestCase):
             self.assertEqual(json.loads(out_file.read_text(encoding="utf-8"))["totalBases"], 4)
 
 
+def _encode_bgzf_stream(raw_bytes: bytes, block_size: int = 128) -> bytes:
+    """Encode deterministic multi-member BGZF blocks with an empty 28-byte EOF block."""
+    import struct
+    import zlib
+
+    def _block(chunk: bytes) -> bytes:
+        comp = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+        cdata = comp.compress(chunk) + comp.flush()
+        bsize = 18 + len(cdata) + 8 - 1
+        header = struct.pack(
+            "<BBBBIBBHBBHH",
+            0x1F,
+            0x8B,
+            8,
+            4,
+            0,
+            0,
+            255,
+            6,
+            0x42,
+            0x43,
+            2,
+            bsize,
+        )
+        trailer = struct.pack("<II", zlib.crc32(chunk) & 0xFFFFFFFF, len(chunk))
+        return header + cdata + trailer
+
+    parts = [
+        _block(raw_bytes[off : off + block_size])
+        for off in range(0, len(raw_bytes), block_size)
+    ]
+    parts.append(_block(b""))
+    return b"".join(parts)
+
+
+class VcfStatsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "vcf-stats" / "fixtures"
+
+    def test_vcf_stats_sample_fixture_path_and_bytes(self) -> None:
+        expected = _load_json(self.fx / "expected-sample.json")
+        from_path = moonwater.vcf_stats(self.fx / "sample.vcf")
+        from_bytes = self.client.vcf_stats((self.fx / "sample.vcf").read_bytes())
+
+        self.assertIsInstance(from_path, moonwater.VcfStatsResult)
+        self.assertEqual(from_path, from_bytes)
+        self.assertEqual(from_path.to_dict(), expected)
+        self.assertEqual(from_path.sample_count, 3)
+        self.assertEqual(from_path.chrom_count, 3)
+        self.assertEqual(from_path.record_count, 10)
+        self.assertEqual(from_path.pass_count, 7)
+        self.assertEqual(from_path.snp_count, 5)
+        self.assertEqual(from_path.ts_count, 3)
+        self.assertEqual(from_path.tv_count, 2)
+        self.assertEqual(from_path.indel_count, 2)
+        self.assertEqual(from_path.mnp_count, 1)
+        self.assertEqual(from_path.multiallelic_count, 1)
+        self.assertEqual(from_path.other_count, 5)
+        self.assertAlmostEqual(from_path.ti_tv_ratio or 0.0, 3 / 2)
+        self.assertAlmostEqual(from_path.pass_rate or 0.0, 7 / 10)
+        self.assertEqual([c.chrom for c in from_path.chromosomes], ["chr1", "chr10", "chr2"])
+        self.assertTrue(all(isinstance(c, moonwater.ChromVcfStats) for c in from_path.chromosomes))
+
+    def test_vcf_stats_header_only_preserves_sample_count_and_none_ratios(self) -> None:
+        expected = _load_json(self.fx / "expected-header-only.json")
+        res = moonwater.vcf_stats(self.fx / "header-only.vcf")
+        self.assertIsInstance(res, moonwater.VcfStatsResult)
+        self.assertEqual(res.to_dict(), expected)
+        self.assertEqual(res.sample_count, 2)
+        self.assertEqual(res.chrom_count, 0)
+        self.assertEqual(res.record_count, 0)
+        self.assertEqual(res.chromosomes, ())
+        self.assertIsNone(res.ti_tv_ratio)
+        self.assertIsNone(res.pass_rate)
+
+    def test_vcf_stats_rejects_malformed_and_enforces_limits(self) -> None:
+        import gzip
+
+        with self.assertRaises(MoonwaterInputError) as ctx_hdr:
+            moonwater.vcf_stats(self.fx / "invalid-missing-header.vcf")
+        self.assertEqual(ctx_hdr.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_hdr.exception.kind, "missing_header")
+
+        with self.assertRaises(MoonwaterInputError) as ctx_pos:
+            moonwater.vcf_stats(self.fx / "invalid-pos-zero.vcf")
+        self.assertEqual(ctx_pos.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_pos.exception.kind, "invalid_pos")
+
+        with self.assertRaises(MoonwaterInputError) as ctx_empty:
+            moonwater.vcf_stats(b"")
+        self.assertEqual(ctx_empty.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_empty.exception.kind, "empty_input")
+
+        # Never auto-guesses compressed VCF without explicit decompress="gzip"
+        gz_vcf = gzip.compress((self.fx / "sample.vcf").read_bytes(), mtime=0)
+        with self.assertRaises(MoonwaterInputError) as ctx_gz:
+            moonwater.vcf_stats(gz_vcf)
+        self.assertEqual(ctx_gz.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_gz.exception.kind, "compressed_input")
+
+        # Enforces ExecLimits(max_records=...)
+        with self.assertRaises(MoonwaterLimitError) as ctx_lim:
+            moonwater.vcf_stats(
+                self.fx / "sample.vcf",
+                limits=ExecLimits(max_records=2),
+            )
+        self.assertEqual(ctx_lim.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx_lim.exception.kind, "too_many_records")
+
+
+class OptInDecompressBoundaryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.gz_fx = CRATES_DIR / "gzip-decompress" / "fixtures"
+        self.vcf_fx = CRATES_DIR / "vcf-stats" / "fixtures"
+
+    def test_decompress_gzip_single_member_and_bgzf_across_helpers_and_recipes(self) -> None:
+        import gzip
+
+        # seq_stats on single-member gzip (Path and bytes)
+        plain_fa = (self.gz_fx / "expected-sample.fa").read_bytes()
+        expected_seq_stats = moonwater.seq_stats(plain_fa, format="fasta")
+        self.assertEqual(
+            moonwater.seq_stats(
+                self.gz_fx / "sample.fa.gz",
+                format="fasta",
+                decompress="gzip",
+            ),
+            expected_seq_stats,
+        )
+        self.assertEqual(
+            self.client.seq_stats(
+                (self.gz_fx / "sample.fa.gz").read_bytes(),
+                format="fasta",
+                decompress="gzip",
+            ),
+            expected_seq_stats,
+        )
+
+        # bed_merge and bed_stats on multi-member BGZF
+        plain_bed = (self.gz_fx / "expected-bgzf-multi.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_merge(
+                self.gz_fx / "bgzf-multi.bed.gz",
+                distance=0,
+                decompress="gzip",
+            ),
+            moonwater.bed_merge(plain_bed, distance=0),
+        )
+        self.assertEqual(
+            moonwater.bed_stats(self.gz_fx / "bgzf-multi.bed.gz", decompress="gzip"),
+            moonwater.bed_stats(plain_bed),
+        )
+
+        # vcf_stats on both single-member gzip and multi-member BGZF
+        plain_vcf = (self.vcf_fx / "sample.vcf").read_bytes()
+        expected_vcf = moonwater.vcf_stats(plain_vcf)
+        gz_vcf = gzip.compress(plain_vcf, mtime=0)
+        bgzf_vcf = _encode_bgzf_stream(plain_vcf, block_size=128)
+        self.assertEqual(
+            moonwater.vcf_stats(gz_vcf, decompress="gzip"),
+            expected_vcf,
+        )
+        self.assertEqual(
+            moonwater.vcf_stats(bgzf_vcf, decompress="gzip"),
+            expected_vcf,
+        )
+
+        # Low-level run() with decompress="gzip"
+        run_out = moonwater.run(
+            "moonwater.vcf-stats",
+            {},
+            input_bytes=bgzf_vcf,
+            decompress="gzip",
+        )
+        self.assertEqual(json.loads(run_out.decode("utf-8")), expected_vcf.to_dict())
+
+        # run_recipe() with single-member gzip FASTA and BGZF BED
+        contigs_raw = (CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa").read_bytes()
+        contigs_gz = gzip.compress(contigs_raw, mtime=0)
+        self.assertEqual(
+            moonwater.run_recipe(
+                RECIPES_DIR / "filter-and-stats.json",
+                input_bytes=contigs_gz,
+                decompress="gzip",
+            ),
+            moonwater.run_recipe(
+                RECIPES_DIR / "filter-and-stats.json",
+                input_bytes=contigs_raw,
+            ),
+        )
+        self.assertEqual(
+            moonwater.run_recipe(
+                RECIPES_DIR / "bed-merge-and-stats.json",
+                input_path=self.gz_fx / "bgzf-multi.bed.gz",
+                decompress="gzip",
+            ),
+            moonwater.run_recipe(
+                RECIPES_DIR / "bed-merge-and-stats.json",
+                input_bytes=plain_bed,
+            ),
+        )
+
+        # Remaining plain-text wrappers also forward decompress="gzip"
+        fq_raw = (CRATES_DIR / "seq-qual" / "fixtures" / "sample-phred33.fq").read_bytes()
+        fq_gz = gzip.compress(fq_raw, mtime=0)
+        self.assertEqual(
+            moonwater.seq_qual(fq_gz, encoding="phred33", decompress="gzip"),
+            moonwater.seq_qual(fq_raw, encoding="phred33"),
+        )
+        self.assertEqual(
+            moonwater.seq_filter(
+                contigs_gz,
+                format="fasta",
+                min_length=5,
+                max_n_bases=2,
+                decompress="gzip",
+            ),
+            moonwater.seq_filter(
+                contigs_raw,
+                format="fasta",
+                min_length=5,
+                max_n_bases=2,
+            ),
+        )
+        self.assertEqual(
+            moonwater.seq_revcomp(self.gz_fx / "sample.fa.gz", format="fasta", decompress="gzip"),
+            moonwater.seq_revcomp(plain_fa, format="fasta"),
+        )
+        self.assertEqual(
+            moonwater.seq_kmer(self.gz_fx / "sample.fa.gz", format="fasta", k=3, decompress="gzip"),
+            moonwater.seq_kmer(plain_fa, format="fasta", k=3),
+        )
+
+    def test_decompress_rejects_plain_corrupt_truncated_and_empty(self) -> None:
+        # Plain text rejected when decompress="gzip" is explicitly requested
+        with self.assertRaises(MoonwaterInputError) as ctx_plain:
+            moonwater.seq_stats(b">a\nACGT\n", format="fasta", decompress="gzip")
+        self.assertEqual(ctx_plain.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_plain.exception.kind, "invalid_gzip")
+
+        # Empty input rejected
+        with self.assertRaises(MoonwaterInputError) as ctx_empty:
+            moonwater.vcf_stats(b"", decompress="gzip")
+        self.assertEqual(ctx_empty.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_empty.exception.kind, "empty_input")
+
+        # Corrupt CRC, truncated stream, trailing garbage all rejected with exit 2
+        for bad_name in (
+            "invalid-plain.txt",
+            "invalid-corrupt-crc.gz",
+            "invalid-truncated.gz",
+            "invalid-trailing-garbage.gz",
+        ):
+            with self.assertRaises(MoonwaterInputError) as ctx_bad:
+                moonwater.seq_stats(
+                    self.gz_fx / bad_name,
+                    format="fasta",
+                    decompress="gzip",
+                )
+            self.assertEqual(ctx_bad.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(ctx_bad.exception.kind, "invalid_gzip")
+
+    def test_decompress_enforces_max_output_bytes_bomb_limit(self) -> None:
+        with self.assertRaises(MoonwaterLimitError) as ctx_tool:
+            moonwater.seq_stats(
+                self.gz_fx / "sample.fa.gz",
+                format="fasta",
+                decompress="gzip",
+                limits=ExecLimits(max_output_bytes=10),
+            )
+        self.assertEqual(ctx_tool.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx_tool.exception.kind, "output_too_large")
+
+        with self.assertRaises(MoonwaterLimitError) as ctx_recipe:
+            moonwater.run_recipe(
+                RECIPES_DIR / "bed-merge-and-stats.json",
+                input_path=self.gz_fx / "bgzf-multi.bed.gz",
+                decompress="gzip",
+                limits=ExecLimits(max_output_bytes=10),
+            )
+        self.assertEqual(ctx_recipe.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx_recipe.exception.kind, "output_too_large")
+
+    def test_decompress_rejects_invalid_codec_and_self_combination(self) -> None:
+        # Unknown codec rejected by CLI with exit 3
+        with self.assertRaises(MoonwaterConfigError) as ctx_codec:
+            moonwater.seq_stats(
+                b"",
+                format="fasta",
+                decompress="bzip2",  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx_codec.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx_codec.exception.kind, "invalid_config")
+
+        with self.assertRaises(MoonwaterConfigError) as ctx_empty_codec:
+            moonwater.vcf_stats(
+                b"",
+                decompress="",  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx_empty_codec.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx_empty_codec.exception.kind, "invalid_config")
+
+        # Non-string decompress value rejected cleanly with TypeError
+        with self.assertRaises(TypeError):
+            moonwater.vcf_stats(
+                b"",
+                decompress=True,  # type: ignore[arg-type]
+            )
+
+        # Combining decompress="gzip" with moonwater.gzip-decompress rejected with exit 3
+        with self.assertRaises(MoonwaterConfigError) as ctx_self:
+            moonwater.run(
+                "moonwater.gzip-decompress",
+                {},
+                input_path=self.gz_fx / "sample.fa.gz",
+                decompress="gzip",
+            )
+        self.assertEqual(ctx_self.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx_self.exception.kind, "invalid_config")
+
+
 if __name__ == "__main__":
     unittest.main()

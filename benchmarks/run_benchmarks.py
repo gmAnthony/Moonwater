@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
-Measures representative synthetic FASTA/FASTQ, BED3+, and gzip/BGZF workloads across:
+Measures representative synthetic FASTA/FASTQ, BED3+, VCF 4.2, and gzip/BGZF workloads across:
   - Native release binaries (`moonwater-bed-merge`, `moonwater-bed-stats`,
     `moonwater-gzip-decompress`, `moonwater-seq-detect`, `moonwater-seq-filter`,
     `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, and `moonwater run-recipe`)
+    `moonwater-seq-stats`, `moonwater-vcf-stats`, and `moonwater run-recipe`)
+  - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
+    vs. sequential temp-file stages vs. multi-process OS pipes)
   - WebAssembly `moonwater-abi-v1` modules via Node.js (`benchmarks/wasm_bench.mjs`),
     separating cold compilation, host-to-WASM copy, pure execution, and output copy
   - Optional reference baselines (`--compare-references`: Python stdlib + `seqkit -j 1` if installed)
@@ -49,10 +51,12 @@ PRESETS: dict[str, dict[str, int]] = {
         "fasta_contigs": 400,
         "kmer_skewed_reads": 4_000,
         "bed_intervals": 50_000,
+        "vcf_records": 25_000,
         "wasm_fastq_reads": 5_000,
         "wasm_fasta_contigs": 250,
         "wasm_kmer_skewed_reads": 2_500,
         "wasm_bed_intervals": 25_000,
+        "wasm_vcf_records": 10_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 5,
@@ -62,10 +66,12 @@ PRESETS: dict[str, dict[str, int]] = {
         "fasta_contigs": 5_000,
         "kmer_skewed_reads": 25_000,
         "bed_intervals": 500_000,
+        "vcf_records": 250_000,
         "wasm_fastq_reads": 30_000,
         "wasm_fasta_contigs": 1_000,
         "wasm_kmer_skewed_reads": 8_000,
         "wasm_bed_intervals": 100_000,
+        "wasm_vcf_records": 50_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 7,
@@ -75,10 +81,12 @@ PRESETS: dict[str, dict[str, int]] = {
         "fasta_contigs": 20_000,
         "kmer_skewed_reads": 80_000,
         "bed_intervals": 2_000_000,
+        "vcf_records": 1_000_000,
         "wasm_fastq_reads": 50_000,
         "wasm_fasta_contigs": 1_500,
         "wasm_kmer_skewed_reads": 10_000,
         "wasm_bed_intervals": 200_000,
+        "wasm_vcf_records": 100_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 7,
@@ -295,6 +303,176 @@ def generate_bed_pair(
     return unsorted_meta, sorted_meta
 
 
+def generate_streaming_fasta(
+    path: Path,
+    num_contigs: int,
+    seed: int,
+    wrap: int = 80,
+) -> dict[str, int]:
+    """Generate assembly-like FASTA where ~75% of contigs have <=2 N bases.
+
+    Designed for the curated 3-step ``filter-revcomp-stats`` recipe
+    (``minLength=5, maxNBases=2``) so multi-megabyte data genuinely flows
+    through all three stages (filter -> revcomp -> stats) while still
+    exercising record filtering (~25% dropped).
+    """
+    rng = random.Random(seed)
+    acgt_alphabet = b"ACGTACGTACGTACGTacgtacgt"
+    pool_len = 262_144
+    n_alpha = len(acgt_alphabet)
+    pool = bytes(acgt_alphabet[rng.randrange(n_alpha)] for _ in range(pool_len))
+    pool_mask = pool_len - 25_000
+
+    total_bases = 0
+    passing_records = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for idx in range(num_contigs):
+            bucket = idx % 10
+            if bucket < 5:
+                length = 500 + rng.randrange(2_500)
+            elif bucket < 8:
+                length = 3_000 + rng.randrange(9_000)
+            else:
+                length = 12_000 + rng.randrange(8_000)
+            off = rng.randrange(pool_mask)
+            seq = bytearray(pool[off : off + length])
+            if (idx & 3) == 0:
+                # 25% of contigs contain 4..7 N bases and are dropped by maxNBases=2.
+                n_count = 4 + (idx % 4)
+            else:
+                # 75% of contigs contain 0..2 N bases and stream through revcomp -> stats.
+                n_count = idx % 3
+                passing_records += 1
+            for k in range(n_count):
+                seq[(k * 97 + idx * 13) % length] = ord("N")
+            seq_bytes = bytes(seq)
+            chunks.append(f">scontig_{idx:06d} len={length}\n".encode("ascii"))
+            for pos in range(0, length, wrap):
+                chunks.append(seq_bytes[pos : pos + wrap])
+                chunks.append(b"\n")
+            total_bases += length
+            if len(chunks) >= 4_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {
+        "records": num_contigs,
+        "passingRecords": passing_records,
+        "bases": total_bases,
+        "bytes": path.stat().st_size,
+    }
+
+
+def generate_vcf(
+    path: Path,
+    num_records: int,
+    seed: int,
+    num_samples: int = 4,
+) -> dict[str, int]:
+    """Generate deterministic multi-chromosome, multi-sample VCF 4.2 workload.
+
+    Exercises every classification path in ``specs/tools/vcf-stats-v1.md``:
+    biallelic SNPs (~2:1 Ti/Tv, with occasional lowercase alleles), indels,
+    MNPs, multiallelic sites (including spanning deletion ``*`` and symbolic
+    ``<DEL>``), non-variant ``.`` / symbolic / IUPAC alleles, and ``PASS`` vs.
+    ``LowQual`` / ``.`` filters across 24 human-like chromosomes.
+    """
+    rng = random.Random(seed)
+    chroms = [f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"]
+    num_chroms = len(chroms)
+    positions = [10_000 + rng.randrange(500) for _ in range(num_chroms)]
+
+    # 20-entry cycle: 8 Ts SNPs, 4 Tv SNPs, 4 indels, 1 MNP, 2 multiallelic, 1 other.
+    variant_templates: list[tuple[str, str, int]] = [
+        ("A", "G", 1),        # Ts
+        ("C", "T", 1),        # Ts
+        ("G", "A", 1),        # Ts
+        ("T", "C", 1),        # Ts
+        ("A", "G", 1),        # Ts
+        ("c", "t", 1),        # Ts (lowercase)
+        ("G", "A", 1),        # Ts
+        ("T", "C", 1),        # Ts
+        ("A", "C", 1),        # Tv
+        ("A", "T", 1),        # Tv
+        ("G", "C", 1),        # Tv
+        ("G", "T", 1),        # Tv
+        ("A", "ACG", 1),      # Indel (ins)
+        ("ATGCA", "A", 1),    # Indel (del)
+        ("C", "CT", 1),       # Indel (ins)
+        ("GTT", "G", 1),      # Indel (del)
+        ("AC", "GT", 1),      # MNP
+        ("A", "G,T", 2),      # Multiallelic (Ts + Tv)
+        ("AT", "A,ATT,*", 3), # Multiallelic (2 indels + spanning deletion)
+        ("G", "<DEL>", 1),    # Other (symbolic; rotated below with '.' and IUPAC)
+    ]
+    other_variants: list[tuple[str, str, int]] = [
+        ("G", "<DEL>", 1),
+        ("A", ".", 1),
+        ("N", "A", 1),
+        ("C", "C", 1),
+    ]
+    gt_pool = ("0/0", "0/1", "1/1", "0|1", "./.")
+    sample_cols = "\t".join(f"S{i}" for i in range(1, num_samples + 1))
+
+    header = (
+        "##fileformat=VCFv4.2\n"
+        '##FILTER=<ID=LowQual,Description="Low quality">\n'
+        '##INFO=<ID=DP,Number=1,Type=Integer,Description="Total Depth">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_cols}\n"
+    ).encode("ascii")
+
+    total_alt_alleles = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        fh.write(header)
+        chunks: list[bytes] = []
+        for idx in range(num_records):
+            c_idx = idx % num_chroms
+            positions[c_idx] += 10 + (idx % 250)
+            pos = positions[c_idx]
+
+            slot = (idx + rng.randrange(3)) % 20
+            if slot == 19:
+                ref, alt, n_alts = other_variants[(idx // 20) & 3]
+            else:
+                ref, alt, n_alts = variant_templates[slot]
+            total_alt_alleles += n_alts
+
+            rem20 = idx % 20
+            if rem20 < 17:
+                flt = "PASS"
+                qual = "60"
+            elif rem20 < 19:
+                flt = "LowQual"
+                qual = "18"
+            else:
+                flt = "."
+                qual = "."
+
+            gt_base = idx % len(gt_pool)
+            gts = "\t".join(gt_pool[(gt_base + s) % len(gt_pool)] for s in range(num_samples))
+            chunks.append(
+                f"{chroms[c_idx]}\t{pos}\t.\t{ref}\t{alt}\t{qual}\t{flt}\tDP={20 + (idx % 80)}\tGT\t{gts}\n".encode(
+                    "ascii"
+                )
+            )
+            if len(chunks) >= 8_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {
+        "records": num_records,
+        "bases": total_alt_alleles,
+        "samples": num_samples,
+        "bytes": path.stat().st_size,
+    }
+
+
 # Keep WASM gzip-decompress inputs safely below WASM_MAX_OUTPUT_BYTES (10 MiB).
 WASM_GZIP_MAX_RAW_BYTES = 9 * 1024 * 1024
 
@@ -509,23 +687,193 @@ def summarize_ms(samples: list[float]) -> dict[str, Any]:
     }
 
 
+def _ru_maxrss_bytes(rusage: Any) -> int:
+    # macOS reports ru_maxrss in bytes; Linux reports KiB.
+    return int(rusage.ru_maxrss if sys.platform == "darwin" else rusage.ru_maxrss * 1024)
+
+
+_SPAWNER_SCRIPT = r"""
+import json, os, sys, time
+
+def ru_bytes(ru):
+    return int(ru.ru_maxrss if sys.platform == "darwin" else ru.ru_maxrss * 1024)
+
+def run_one(cmd, stdin_path, stdout_path):
+    devnull = os.open(os.devnull, os.O_RDWR)
+    stdin_fd = os.open(stdin_path, os.O_RDONLY) if stdin_path else devnull
+    stdout_fd = (
+        os.open(stdout_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        if stdout_path
+        else devnull
+    )
+    try:
+        actions = [
+            (os.POSIX_SPAWN_DUP2, stdin_fd, 0),
+            (os.POSIX_SPAWN_DUP2, stdout_fd, 1),
+            (os.POSIX_SPAWN_DUP2, devnull, 2),
+            (os.POSIX_SPAWN_CLOSE, devnull),
+        ]
+        if stdin_fd != devnull:
+            actions.append((os.POSIX_SPAWN_CLOSE, stdin_fd))
+        if stdout_fd != devnull:
+            actions.append((os.POSIX_SPAWN_CLOSE, stdout_fd))
+        t0 = time.perf_counter_ns()
+        pid = os.posix_spawn(cmd[0], cmd, os.environ, file_actions=actions)
+        _, st, ru = os.wait4(pid, 0)
+        t1 = time.perf_counter_ns()
+        rc = os.waitstatus_to_exitcode(st)
+        if rc != 0:
+            return {"error": f"command failed (exit {rc}): {' '.join(cmd)}"}
+        return {"ms": (t1 - t0) / 1e6, "rss": ru_bytes(ru)}
+    finally:
+        if stdout_fd != devnull:
+            os.close(stdout_fd)
+        if stdin_fd != devnull:
+            os.close(stdin_fd)
+        os.close(devnull)
+
+def run_pipe(cmds, stdin_path):
+    devnull = os.open(os.devnull, os.O_RDWR)
+    stdin_fd = os.open(stdin_path, os.O_RDONLY) if stdin_path else devnull
+    pipes = [os.pipe() for _ in range(len(cmds) - 1)]
+    open_fds = {devnull}
+    if stdin_fd != devnull:
+        open_fds.add(stdin_fd)
+    for r_fd, w_fd in pipes:
+        open_fds.add(r_fd)
+        open_fds.add(w_fd)
+    def close_fd(fd):
+        if fd in open_fds:
+            os.close(fd)
+            open_fds.remove(fd)
+    pids = []
+    try:
+        t0 = time.perf_counter_ns()
+        for i, cmd in enumerate(cmds):
+            s_in = stdin_fd if i == 0 else pipes[i - 1][0]
+            s_out = devnull if i == len(cmds) - 1 else pipes[i][1]
+            actions = [
+                (os.POSIX_SPAWN_DUP2, s_in, 0),
+                (os.POSIX_SPAWN_DUP2, s_out, 1),
+                (os.POSIX_SPAWN_DUP2, devnull, 2),
+            ]
+            pids.append(os.posix_spawn(cmd[0], cmd, os.environ, file_actions=actions))
+            if i > 0:
+                close_fd(pipes[i - 1][0])
+            if i < len(cmds) - 1:
+                close_fd(pipes[i][1])
+        rss_list = []
+        fails = []
+        for pid, cmd in zip(pids, cmds):
+            _, st, ru = os.wait4(pid, 0)
+            rc = os.waitstatus_to_exitcode(st)
+            if rc != 0:
+                fails.append(f"exit {rc}: {' '.join(cmd)}")
+            rss_list.append(ru_bytes(ru))
+        t1 = time.perf_counter_ns()
+        if fails:
+            return {"error": "OS pipeline failed: " + "; ".join(fails)}
+        return {"ms": (t1 - t0) / 1e6, "sumRss": sum(rss_list), "maxRss": max(rss_list)}
+    finally:
+        for fd in list(open_fds):
+            close_fd(fd)
+
+for raw in sys.stdin:
+    req = json.loads(raw)
+    if req["op"] == "run":
+        resp = run_one(req["cmd"], req.get("stdin"), req.get("stdout"))
+    else:
+        resp = run_pipe(req["cmds"], req.get("stdin"))
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"""
+
+
+class _CleanSpawner:
+    """Minimal persistent ``python3 -I -S`` child-spawner process.
+
+    Started before workload generation or JSON validation so Linux
+    ``wait4(ru_maxrss)`` stays at a minimal ~8–9 MiB floor rather than
+    inheriting the main harness's 30–250 MiB high-water mark.
+    """
+
+    def __init__(self) -> None:
+        self._proc: subprocess.Popen[str] | None = None
+
+    def __enter__(self) -> _CleanSpawner:
+        global _ACTIVE_SPAWNER
+        if hasattr(os, "posix_spawn"):
+            self._proc = subprocess.Popen(
+                [sys.executable, "-I", "-S", "-u", "-c", _SPAWNER_SCRIPT],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            _ACTIVE_SPAWNER = self
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        global _ACTIVE_SPAWNER
+        if _ACTIVE_SPAWNER is self:
+            _ACTIVE_SPAWNER = None
+        if self._proc is not None:
+            if self._proc.stdin is not None:
+                self._proc.stdin.close()
+            self._proc.wait(timeout=5)
+            self._proc = None
+
+    def request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+        self._proc.stdin.write(json.dumps(payload) + "\n")
+        self._proc.stdin.flush()
+        line = self._proc.stdout.readline()
+        if not line:
+            raise RuntimeError("clean benchmark spawner exited unexpectedly")
+        resp = json.loads(line)
+        if "error" in resp:
+            raise RuntimeError(resp["error"])
+        return resp
+
+
+_ACTIVE_SPAWNER: _CleanSpawner | None = None
+
+
 def _run_child_timed(
     cmd: list[str],
     stdin_path: Path | None = None,
+    stdout_path: Path | None = None,
 ) -> tuple[float, int]:
     """Run one subprocess and return (elapsed_ms, peak_rss_bytes) using posix_spawn when available."""
+    if _ACTIVE_SPAWNER is not None and _ACTIVE_SPAWNER._proc is not None:
+        resp = _ACTIVE_SPAWNER.request(
+            {
+                "op": "run",
+                "cmd": cmd,
+                "stdin": str(stdin_path) if stdin_path is not None else None,
+                "stdout": str(stdout_path) if stdout_path is not None else None,
+            }
+        )
+        return float(resp["ms"]), int(resp["rss"])
     if hasattr(os, "posix_spawn"):
         devnull = os.open(os.devnull, os.O_RDWR)
         stdin_fd = os.open(str(stdin_path), os.O_RDONLY) if stdin_path is not None else devnull
+        stdout_fd = (
+            os.open(str(stdout_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            if stdout_path is not None
+            else devnull
+        )
         try:
             file_actions = [
                 (os.POSIX_SPAWN_DUP2, stdin_fd, 0),
-                (os.POSIX_SPAWN_DUP2, devnull, 1),
+                (os.POSIX_SPAWN_DUP2, stdout_fd, 1),
                 (os.POSIX_SPAWN_DUP2, devnull, 2),
                 (os.POSIX_SPAWN_CLOSE, devnull),
             ]
             if stdin_fd != devnull:
                 file_actions.append((os.POSIX_SPAWN_CLOSE, stdin_fd))
+            if stdout_fd != devnull:
+                file_actions.append((os.POSIX_SPAWN_CLOSE, stdout_fd))
             t0 = time.perf_counter_ns()
             pid = os.posix_spawn(cmd[0], cmd, os.environ, file_actions=file_actions)
             _, status, rusage = os.wait4(pid, 0)
@@ -533,21 +881,22 @@ def _run_child_timed(
             rc = os.waitstatus_to_exitcode(status)
             if rc != 0:
                 raise RuntimeError(f"command failed (exit {rc}): {' '.join(cmd)}")
-            # macOS reports ru_maxrss in bytes; Linux reports KiB.
-            rss_bytes = rusage.ru_maxrss if sys.platform == "darwin" else rusage.ru_maxrss * 1024
-            return (t1 - t0) / 1e6, rss_bytes
+            return (t1 - t0) / 1e6, _ru_maxrss_bytes(rusage)
         finally:
+            if stdout_fd != devnull:
+                os.close(stdout_fd)
             if stdin_fd != devnull:
                 os.close(stdin_fd)
             os.close(devnull)
 
     stdin_fh = stdin_path.open("rb") if stdin_path is not None else None
+    stdout_fh = stdout_path.open("wb") if stdout_path is not None else None
     try:
         t0 = time.perf_counter_ns()
         proc = subprocess.Popen(
             cmd,
             stdin=stdin_fh if stdin_fh is not None else subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=stdout_fh if stdout_fh is not None else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
         _, status, rusage = os.wait4(proc.pid, 0)
@@ -556,11 +905,315 @@ def _run_child_timed(
         proc.returncode = rc
         if rc != 0:
             raise RuntimeError(f"command failed (exit {rc}): {' '.join(cmd)}")
-        rss_bytes = rusage.ru_maxrss if sys.platform == "darwin" else rusage.ru_maxrss * 1024
-        return (t1 - t0) / 1e6, rss_bytes
+        return (t1 - t0) / 1e6, _ru_maxrss_bytes(rusage)
     finally:
+        if stdout_fh is not None:
+            stdout_fh.close()
         if stdin_fh is not None:
             stdin_fh.close()
+
+
+def _run_pipeline_timed(
+    cmds: list[list[str]],
+    stdin_path: Path | None = None,
+    capture_stdout: bool = False,
+) -> tuple[float, int, int, bytes]:
+    """Spawn a multi-process OS pipe chain directly (no shell) and wait4 each stage.
+
+    Returns ``(elapsed_ms, sum_stage_peak_rss_bytes, max_stage_peak_rss_bytes, stdout_bytes)``.
+    """
+    if not capture_stdout and _ACTIVE_SPAWNER is not None and _ACTIVE_SPAWNER._proc is not None:
+        resp = _ACTIVE_SPAWNER.request(
+            {
+                "op": "pipe",
+                "cmds": cmds,
+                "stdin": str(stdin_path) if stdin_path is not None else None,
+            }
+        )
+        return float(resp["ms"]), int(resp["sumRss"]), int(resp["maxRss"]), b""
+
+    devnull = os.open(os.devnull, os.O_RDWR)
+    stdin_fd = os.open(str(stdin_path), os.O_RDONLY) if stdin_path is not None else devnull
+    pipes: list[tuple[int, int]] = [os.pipe() for _ in range(len(cmds) - 1)]
+    out_pipe: tuple[int, int] | None = os.pipe() if capture_stdout else None
+    open_parent_fds: set[int] = {devnull}
+    if stdin_fd != devnull:
+        open_parent_fds.add(stdin_fd)
+    for r_fd, w_fd in pipes:
+        open_parent_fds.add(r_fd)
+        open_parent_fds.add(w_fd)
+    if out_pipe is not None:
+        open_parent_fds.add(out_pipe[0])
+        open_parent_fds.add(out_pipe[1])
+
+    def _close_fd(fd: int) -> None:
+        if fd in open_parent_fds:
+            os.close(fd)
+            open_parent_fds.remove(fd)
+
+    pids: list[int] = []
+    try:
+        t0 = time.perf_counter_ns()
+        for i, cmd in enumerate(cmds):
+            stage_in = stdin_fd if i == 0 else pipes[i - 1][0]
+            if i == len(cmds) - 1:
+                stage_out = out_pipe[1] if out_pipe is not None else devnull
+            else:
+                stage_out = pipes[i][1]
+
+            if hasattr(os, "posix_spawn"):
+                # Python's os.pipe() sets O_CLOEXEC on all fds; DUP2 clears CLOEXEC on 0/1/2.
+                file_actions = [
+                    (os.POSIX_SPAWN_DUP2, stage_in, 0),
+                    (os.POSIX_SPAWN_DUP2, stage_out, 1),
+                    (os.POSIX_SPAWN_DUP2, devnull, 2),
+                ]
+                pid = os.posix_spawn(cmd[0], cmd, os.environ, file_actions=file_actions)
+            else:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=stage_in,
+                    stdout=stage_out,
+                    stderr=devnull,
+                    close_fds=True,
+                )
+                pid = proc.pid
+            pids.append(pid)
+            if i > 0:
+                _close_fd(pipes[i - 1][0])
+            if i < len(cmds) - 1:
+                _close_fd(pipes[i][1])
+
+        if out_pipe is not None:
+            _close_fd(out_pipe[1])
+            chunks: list[bytes] = []
+            while True:
+                data = os.read(out_pipe[0], 65_536)
+                if not data:
+                    break
+                chunks.append(data)
+            stdout_bytes = b"".join(chunks)
+            _close_fd(out_pipe[0])
+        else:
+            stdout_bytes = b""
+
+        stage_rss: list[int] = []
+        failures: list[tuple[list[str], int]] = []
+        for pid, cmd in zip(pids, cmds):
+            _, status, rusage = os.wait4(pid, 0)
+            rc = os.waitstatus_to_exitcode(status)
+            if rc != 0:
+                failures.append((cmd, rc))
+            stage_rss.append(_ru_maxrss_bytes(rusage))
+        t1 = time.perf_counter_ns()
+        if failures:
+            failed_desc = "; ".join(f"exit {rc}: {' '.join(c)}" for c, rc in failures)
+            raise RuntimeError(f"OS pipeline failed: {failed_desc}")
+        return (t1 - t0) / 1e6, sum(stage_rss), max(stage_rss), stdout_bytes
+    finally:
+        for fd in list(open_parent_fds):
+            _close_fd(fd)
+
+
+def bench_recipe_comparison(
+    *,
+    workload: str,
+    recipe_path: Path,
+    bin_cli: Path,
+    stage_cmds: list[list[str]],
+    input_path: Path,
+    input_meta: dict[str, int],
+    tmp_dir: Path,
+    warmup: int,
+    reps: int,
+) -> list[dict[str, Any]]:
+    """Compare ADR-0005 bounded streaming `moonwater run-recipe` against sequential
+    temp-file stages and a direct multi-process OS pipe chain on the same workload.
+
+    Verifies exact byte-for-byte canonical JSON equivalence across all three
+    execution modes before recording timed repetitions.
+    """
+    recipe_cmd = [
+        str(bin_cli),
+        "run-recipe",
+        str(recipe_path),
+        "--input",
+        str(input_path),
+    ]
+
+    # 1. Verify exact byte-for-byte equivalence across all 3 execution modes.
+    expected_out = subprocess.run(
+        recipe_cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    ).stdout
+    json.loads(expected_out.decode("utf-8"))
+
+    seq_tmp_files = [
+        tmp_dir / f"seq_{_slugify(workload)}_stage_{i}.tmp"
+        for i in range(len(stage_cmds) - 1)
+    ]
+
+    def _run_sequential_once(capture_final: bool = False) -> tuple[float, int, int, bytes]:
+        t0 = time.perf_counter_ns()
+        max_rss = 0
+        interm_bytes = 0
+        for idx, cmd in enumerate(stage_cmds):
+            in_p = input_path if idx == 0 else seq_tmp_files[idx - 1]
+            if idx < len(stage_cmds) - 1:
+                out_p = seq_tmp_files[idx]
+                _, rss = _run_child_timed(cmd, stdin_path=in_p, stdout_path=out_p)
+                max_rss = max(max_rss, rss)
+                interm_bytes += out_p.stat().st_size
+            elif capture_final:
+                with in_p.open("rb") as fh:
+                    res = subprocess.run(
+                        cmd,
+                        stdin=fh,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=True,
+                    )
+                final_bytes = res.stdout
+            else:
+                _, rss = _run_child_timed(cmd, stdin_path=in_p)
+                max_rss = max(max_rss, rss)
+                final_bytes = b""
+        t1 = time.perf_counter_ns()
+        for p in seq_tmp_files:
+            if p.exists():
+                p.unlink()
+        return (t1 - t0) / 1e6, max_rss, interm_bytes, final_bytes
+
+    _, _, interm_bytes_check, seq_out = _run_sequential_once(capture_final=True)
+    if seq_out != expected_out:
+        raise RuntimeError(
+            f"sequential temp-file output diverged from run-recipe on {workload}"
+        )
+
+    _, _, _, pipe_out = _run_pipeline_timed(
+        stage_cmds, stdin_path=input_path, capture_stdout=True
+    )
+    if pipe_out != expected_out:
+        raise RuntimeError(f"OS pipe output diverged from run-recipe on {workload}")
+
+    extra_warmup = max(0, warmup - 1)
+    input_mb = input_meta["bytes"] / 1e6
+
+    def _format_entry(
+        mode: str,
+        label: str,
+        times_ms: list[float],
+        rss_samples: list[int],
+        peak_rss_kind: str,
+        interm_bytes: int,
+        note: str,
+        max_single_stage_rss: list[int] | None = None,
+    ) -> dict[str, Any]:
+        stats = summarize_ms(times_ms)
+        rss_sorted = sorted(rss_samples)
+        median_rss = rss_sorted[len(rss_sorted) // 2]
+        max_rss = rss_sorted[-1]
+        median_s = stats["medianMs"] / 1e3
+        tp = round(input_mb / median_s, 2) if median_s > 0 else None
+        out: dict[str, Any] = {
+            "workload": workload,
+            "mode": mode,
+            "label": label,
+            "inputBytes": input_meta["bytes"],
+            "inputRecords": input_meta.get("records", 0),
+            "warmup": warmup,
+            "reps": reps,
+            **stats,
+            "throughputMBs": tp,
+            "medianPeakRssBytes": median_rss,
+            "maxPeakRssBytes": max_rss,
+            "peakRssKind": peak_rss_kind,
+            "intermediateDiskBytes": interm_bytes,
+            "note": note,
+        }
+        if max_single_stage_rss is not None:
+            s_sorted = sorted(max_single_stage_rss)
+            out["maxSingleStageMedianPeakRssBytes"] = s_sorted[len(s_sorted) // 2]
+        return out
+
+    # Mode 1: ADR-0005 concurrent bounded edge pipes (`moonwater run-recipe`).
+    for _ in range(extra_warmup):
+        _run_child_timed(recipe_cmd)
+    recipe_times: list[float] = []
+    recipe_rss: list[int] = []
+    for _ in range(reps):
+        ms, rss = _run_child_timed(recipe_cmd)
+        recipe_times.append(ms)
+        recipe_rss.append(rss)
+
+    # Mode 2: Sequential temp-file materialization.
+    for _ in range(extra_warmup):
+        _run_sequential_once(capture_final=False)
+    seq_times: list[float] = []
+    seq_rss: list[int] = []
+    seq_interm = interm_bytes_check
+    for _ in range(reps):
+        ms, rss, seq_interm, _ = _run_sequential_once(capture_final=False)
+        seq_times.append(ms)
+        seq_rss.append(rss)
+
+    # Mode 3: Direct multi-process OS pipe chain (no shell wrapper).
+    for _ in range(extra_warmup):
+        _run_pipeline_timed(stage_cmds, stdin_path=input_path, capture_stdout=False)
+    pipe_times: list[float] = []
+    pipe_sum_rss: list[int] = []
+    pipe_max_stage_rss: list[int] = []
+    for _ in range(reps):
+        ms, sum_rss, max_stage_rss, _ = _run_pipeline_timed(
+            stage_cmds, stdin_path=input_path, capture_stdout=False
+        )
+        pipe_times.append(ms)
+        pipe_sum_rss.append(sum_rss)
+        pipe_max_stage_rss.append(max_stage_rss)
+
+    return [
+        _format_entry(
+            mode="bounded-edge-pipes",
+            label=f"{workload}: moonwater run-recipe (ADR-0005 bounded pipes)",
+            times_ms=recipe_times,
+            rss_samples=recipe_rss,
+            peak_rss_kind="single-process-maxrss",
+            interm_bytes=0,
+            note=(
+                "In-process concurrent stages connected by 1 MiB bounded edge pipes "
+                "(16 x 64 KiB recycled chunks); 0 intermediate disk bytes; single-process wait4 ru_maxrss."
+            ),
+        ),
+        _format_entry(
+            mode="sequential-temp-files",
+            label=f"{workload}: sequential standalone binaries + temp files",
+            times_ms=seq_times,
+            rss_samples=seq_rss,
+            peak_rss_kind="max-stage-maxrss",
+            interm_bytes=seq_interm,
+            note=(
+                f"Materializes {seq_interm / 1e6:.2f} MB across {len(seq_tmp_files)} temp file(s) "
+                "between sequential standalone binaries; peak RSS is max(ru_maxrss) across stages."
+            ),
+        ),
+        _format_entry(
+            mode="os-pipes",
+            label=f"{workload}: {len(stage_cmds)}-process OS pipe chain",
+            times_ms=pipe_times,
+            rss_samples=pipe_sum_rss,
+            peak_rss_kind="sum-concurrent-stages-maxrss",
+            interm_bytes=0,
+            note=(
+                f"{len(stage_cmds)} concurrent standalone processes connected directly via os.pipe() "
+                "(no shell); peak RSS reports sum(ru_maxrss) upper bound across concurrent processes "
+                "(shared libc/text pages are not deduplicated; maxSingleStageMedianPeakRssBytes also recorded)."
+            ),
+            max_single_stage_rss=pipe_max_stage_rss,
+        ),
+    ]
 
 
 def bench_native(
@@ -718,6 +1371,8 @@ def bench_python_references(
     fasta_meta: dict[str, int],
     warmup: int,
     reps: int,
+    vcf_path: Path | None = None,
+    vcf_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -772,6 +1427,53 @@ def bench_python_references(
             reps=min(reps, 3),
         )
     )
+
+    if vcf_path is not None and vcf_meta:
+        py_vcf_stats_code = (
+            "import sys\n"
+            "ACGT = frozenset('ACGT')\n"
+            "TS = frozenset((('A','G'),('G','A'),('C','T'),('T','C')))\n"
+            "rec = pss = snp = ts = tv = ind = mnp = multi = oth = 0\n"
+            "chroms = {}\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if line[0] == '#': continue\n"
+            "        cols = line.rstrip('\\r\\n').split('\\t', 7)\n"
+            "        chrom = cols[0]; ref = cols[3].upper(); alt_s = cols[4]; flt = cols[6]\n"
+            "        c = chroms.get(chrom)\n"
+            "        if c is None:\n"
+            "            c = [0,0,0,0,0,0,0,0,0]; chroms[chrom] = c\n"
+            "        rec += 1; c[0] += 1\n"
+            "        if flt == 'PASS': pss += 1; c[1] += 1\n"
+            "        if alt_s == '.': oth += 1; c[8] += 1; continue\n"
+            "        alts = alt_s.split(',')\n"
+            "        if len(alts) > 1: multi += 1; c[7] += 1\n"
+            "        ref_ok = all(ch in ACGT for ch in ref)\n"
+            "        rlen = len(ref)\n"
+            "        for a in alts:\n"
+            "            au = a.upper()\n"
+            "            if not (ref_ok and au and all(ch in ACGT for ch in au)):\n"
+            "                oth += 1; c[8] += 1\n"
+            "            elif rlen == 1 and len(au) == 1 and ref != au:\n"
+            "                snp += 1; c[2] += 1\n"
+            "                if (ref, au) in TS: ts += 1; c[3] += 1\n"
+            "                else: tv += 1; c[4] += 1\n"
+            "            elif rlen != len(au): ind += 1; c[5] += 1\n"
+            "            elif rlen > 1 and ref != au: mnp += 1; c[6] += 1\n"
+            "            else: oth += 1; c[8] += 1\n"
+            "print(len(chroms), rec, pss, snp, ts, tv, ind, mnp, multi, oth)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib vcf-stats (VCF 4.2 baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_vcf_stats_code, str(vcf_path)],
+                input_meta=vcf_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
 
     seqkit = shutil.which("seqkit")
     if seqkit:
@@ -888,7 +1590,12 @@ def _metrics(
     return out
 
 
-CATALOG_TOOL_PREFIXES = ("moonwater.seq-", "moonwater.bed-", "moonwater.gzip-")
+CATALOG_TOOL_PREFIXES = (
+    "moonwater.seq-",
+    "moonwater.bed-",
+    "moonwater.gzip-",
+    "moonwater.vcf-",
+)
 
 
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
@@ -899,6 +1606,8 @@ def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
             f"{rec['inputBytes'] / 1e6:.2f} MB compressed "
             f"({rec['inputBases'] / 1e6:.2f} MB uncompressed)"
         )
+    if tid.startswith("moonwater.vcf-"):
+        return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} ALT alleles)"
     return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} bases)"
 
 
@@ -1046,6 +1755,29 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{tp} | {r['medianPeakRssBytes'] / (1024 * 1024):.1f} | {r['binaryBytes'] / 1024:.1f} |"
         )
 
+    if report.get("recipeComparison"):
+        lines.extend([
+            "",
+            "## Recipe Execution Comparison (ADR-0005 Bounded Edge Pipes vs. Temp Files vs. OS Pipes)",
+            "",
+            "| Workload & Mode | Input (MB) | Median (ms) | IQR (ms) | Throughput (MB/s) | Peak RSS (MiB) | RSS Basis | Temp Disk (MB) |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
+        ])
+        for r in report["recipeComparison"]:
+            tp = f"{r['throughputMBs']:.1f}" if r["throughputMBs"] is not None else "-"
+            lines.append(
+                f"| {r['label']} | {r['inputBytes'] / 1e6:.2f} | {r['medianMs']:.2f} | {r['iqrMs']:.2f} | "
+                f"{tp} | {r['medianPeakRssBytes'] / (1024 * 1024):.1f} | `{r['peakRssKind']}` | {r['intermediateDiskBytes'] / 1e6:.2f} |"
+            )
+        lines.extend([
+            "",
+            "_Methodology note (Constitution Article 9): all modes run in warm OS page cache after warmup and verify byte-for-byte identical canonical JSON stdout before timing. "
+            "`single-process-maxrss` measures the single `moonwater run-recipe` process via `os.wait4(ru_maxrss)`. "
+            "`max-stage-maxrss` is `max(ru_maxrss)` across sequential standalone stages (only one process runs at a time, trading RAM for intermediate temp-file I/O). "
+            "`sum-concurrent-stages-maxrss` sums per-process `ru_maxrss` across concurrent OS-pipe processes (upper bound on aggregate RSS; shared libc/text pages are not deduplicated). "
+            "On Linux, `wait4(ru_maxrss)` inherits a ~8–9 MiB floor from the minimal `python3 -I -S` spawner process when a Rust child uses less memory (isolated from harness workload-generation and JSON-validation RSS)._",
+        ])
+
     if report["wasm"]:
         lines.extend([
             "",
@@ -1168,9 +1900,11 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--only",
+        "--suites",
+        dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,recipes.",
+        help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-stats,recipes.",
     )
     p.add_argument("--out", type=Path, default=None, help="Write full JSON report to this path.")
     p.add_argument(
@@ -1224,6 +1958,7 @@ def main() -> int:
             "seq-qual",
             "seq-revcomp",
             "seq-stats",
+            "vcf-stats",
             "recipes",
         }
     )
@@ -1240,13 +1975,20 @@ def main() -> int:
 
     provenance = collect_provenance(args.native_opt_level)
 
-    with tempfile.TemporaryDirectory(prefix="moonwater-bench-") as tmp:
+    with _CleanSpawner(), tempfile.TemporaryDirectory(prefix="moonwater-bench-") as tmp:
         tmp_dir = Path(tmp)
         print(f"[bench] Generating deterministic synthetic workloads ({args.preset})...", file=sys.stderr)
         fastq_path = tmp_dir / "short_reads.fq"
         fasta_path = tmp_dir / "contigs.fa"
         fastq_meta = generate_fastq(fastq_path, cfg["fastq_reads"], args.seed)
         fasta_meta = generate_fasta(fasta_path, cfg["fasta_contigs"], args.seed + 1)
+
+        streaming_fasta_path = tmp_dir / "streaming_contigs.fa"
+        streaming_fasta_meta = (
+            generate_streaming_fasta(streaming_fasta_path, cfg["fasta_contigs"], args.seed + 6)
+            if "recipes" in selected
+            else {}
+        )
 
         kmer_skewed_path = tmp_dir / "skewed_reads.fq"
         kmer_skewed_meta = (
@@ -1263,6 +2005,13 @@ def main() -> int:
             )
         else:
             bed_unsorted_meta, bed_sorted_meta = {}, {}
+
+        vcf_path = tmp_dir / "variants.vcf"
+        vcf_meta = (
+            generate_vcf(vcf_path, cfg["vcf_records"], args.seed + 5)
+            if ("vcf-stats" in selected or args.compare_references)
+            else {}
+        )
 
         gzip_fastq_path = tmp_dir / "short_reads.fq.gz"
         bgzf_bed_path = tmp_dir / "intervals_unsorted.bed.gz"
@@ -1293,6 +2042,7 @@ def main() -> int:
         wasm_kmer_skewed_path = tmp_dir / "wasm_skewed_reads.fq"
         wasm_bed_unsorted_path = tmp_dir / "wasm_intervals_unsorted.bed"
         wasm_bed_sorted_path = tmp_dir / "wasm_intervals_sorted.bed"
+        wasm_vcf_path = tmp_dir / "wasm_variants.vcf"
         wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
         wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
         if not args.skip_wasm:
@@ -1314,6 +2064,11 @@ def main() -> int:
                 )
             else:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = {}, {}
+            wasm_vcf_meta = (
+                generate_vcf(wasm_vcf_path, cfg["wasm_vcf_records"], args.seed + 14)
+                if "vcf-stats" in selected
+                else {}
+            )
             if "gzip-decompress" in selected:
                 wasm_fastq_raw, wasm_gz_fastq_records = _slice_complete_fastq(
                     wasm_fastq_path.read_bytes(), WASM_GZIP_MAX_RAW_BYTES
@@ -1343,6 +2098,7 @@ def main() -> int:
             wasm_kmer_skewed_meta = {}
             wasm_bed_unsorted_meta = {}
             wasm_bed_sorted_meta = {}
+            wasm_vcf_meta = {}
             wasm_gzip_fastq_meta = {}
             wasm_bgzf_bed_meta = {}
 
@@ -1988,7 +2744,40 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.vcf-stats ---
+        if "vcf-stats" in selected:
+            bin_vcf = native_dir / "moonwater-vcf-stats"
+            native_results.append(
+                bench_native(
+                    "vcf-stats multi-sample VCF 4.2",
+                    "moonwater.vcf-stats",
+                    [str(bin_vcf), str(vcf_path)],
+                    vcf_meta,
+                    bin_vcf,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note="24-chrom, 4-sample VCF 4.2 (SNPs with ~2:1 Ti/Tv, indels, MNPs, multiallelic, symbolic/other, PASS/LowQual).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_vcf = wasm_dir / "moonwater_vcf_stats_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-stats multi-sample VCF 4.2",
+                        "moonwater.vcf-stats",
+                        wasm_vcf,
+                        wasm_vcf_path,
+                        wasm_vcf_meta,
+                        {},
+                        wasm_warmup,
+                        reps,
+                        note="24-chrom, 4-sample VCF 4.2 (SNPs with ~2:1 Ti/Tv, indels, MNPs, multiallelic, symbolic/other, PASS/LowQual).",
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
+        recipe_comparison: list[dict[str, Any]] = []
         if "recipes" in selected:
             bin_cli = native_dir / "moonwater"
             native_results.append(
@@ -2000,13 +2789,14 @@ def main() -> int:
                         "run-recipe",
                         str(REPO_ROOT / "recipes" / "filter-and-stats.json"),
                         "--input",
-                        str(fasta_path),
+                        str(streaming_fasta_path),
                     ],
-                    fasta_meta,
+                    streaming_fasta_meta,
                     bin_cli,
                     warmup,
                     reps,
                     check_json_stdout=True,
+                    note="In-process ADR-0005 bounded edge pipes (~75% contigs pass maxNBases=2).",
                 )
             )
             native_results.append(
@@ -2018,13 +2808,14 @@ def main() -> int:
                         "run-recipe",
                         str(REPO_ROOT / "recipes" / "filter-and-kmer.json"),
                         "--input",
-                        str(fasta_path),
+                        str(streaming_fasta_path),
                     ],
-                    fasta_meta,
+                    streaming_fasta_meta,
                     bin_cli,
                     warmup,
                     reps,
                     check_json_stdout=True,
+                    note="In-process ADR-0005 bounded edge pipes (~75% contigs pass maxNBases=2).",
                 )
             )
             native_results.append(
@@ -2036,13 +2827,14 @@ def main() -> int:
                         "run-recipe",
                         str(REPO_ROOT / "recipes" / "filter-revcomp-stats.json"),
                         "--input",
-                        str(fasta_path),
+                        str(streaming_fasta_path),
                     ],
-                    fasta_meta,
+                    streaming_fasta_meta,
                     bin_cli,
                     warmup,
                     reps,
                     check_json_stdout=True,
+                    note="In-process ADR-0005 bounded edge pipes (~75% contigs pass maxNBases=2 through all 3 stages).",
                 )
             )
             native_results.append(
@@ -2061,6 +2853,74 @@ def main() -> int:
                     warmup,
                     reps,
                     check_json_stdout=True,
+                    note="In-process ADR-0005 bounded edge pipe connecting bed-merge -> bed-stats.",
+                )
+            )
+
+            print("[bench] Running ADR-0005 recipe execution comparisons...", file=sys.stderr)
+            recipe_comparison.extend(
+                bench_recipe_comparison(
+                    workload="filter-revcomp-stats (3-step FASTA)",
+                    recipe_path=REPO_ROOT / "recipes" / "filter-revcomp-stats.json",
+                    bin_cli=bin_cli,
+                    stage_cmds=[
+                        [
+                            str(native_dir / "moonwater-seq-filter"),
+                            "--format",
+                            "fasta",
+                            "--min-length",
+                            "5",
+                            "--max-length",
+                            "1000000000",
+                            "--max-n-bases",
+                            "2",
+                            "--line-width",
+                            "0",
+                        ],
+                        [
+                            str(native_dir / "moonwater-seq-revcomp"),
+                            "--format",
+                            "fasta",
+                            "--alphabet",
+                            "dna",
+                            "--unknown-byte",
+                            "reject",
+                            "--line-width",
+                            "0",
+                        ],
+                        [
+                            str(native_dir / "moonwater-seq-stats"),
+                            "--format",
+                            "fasta",
+                        ],
+                    ],
+                    input_path=streaming_fasta_path,
+                    input_meta=streaming_fasta_meta,
+                    tmp_dir=tmp_dir,
+                    warmup=warmup,
+                    reps=reps,
+                )
+            )
+            recipe_comparison.extend(
+                bench_recipe_comparison(
+                    workload="bed-merge-and-stats (2-step BED3)",
+                    recipe_path=REPO_ROOT / "recipes" / "bed-merge-and-stats.json",
+                    bin_cli=bin_cli,
+                    stage_cmds=[
+                        [
+                            str(native_dir / "moonwater-bed-merge"),
+                            "--distance",
+                            "0",
+                        ],
+                        [
+                            str(native_dir / "moonwater-bed-stats"),
+                        ],
+                    ],
+                    input_path=bed_unsorted_path,
+                    input_meta=bed_unsorted_meta,
+                    tmp_dir=tmp_dir,
+                    warmup=warmup,
+                    reps=reps,
                 )
             )
 
@@ -2068,7 +2928,14 @@ def main() -> int:
         if args.compare_references:
             print("[bench] Running optional reference baselines...", file=sys.stderr)
             references = bench_python_references(
-                fastq_path, fastq_meta, fasta_path, fasta_meta, warmup, reps
+                fastq_path,
+                fastq_meta,
+                fasta_path,
+                fasta_meta,
+                warmup,
+                reps,
+                vcf_path=vcf_path,
+                vcf_meta=vcf_meta,
             )
 
     report = {
@@ -2077,6 +2944,7 @@ def main() -> int:
         "seed": args.seed,
         "provenance": provenance,
         "native": native_results,
+        "recipeComparison": recipe_comparison,
         "wasm": wasm_results,
         "references": references,
         "catalogBenchmarks": build_catalog_snippets(

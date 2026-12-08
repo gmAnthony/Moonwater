@@ -22,6 +22,7 @@ UnknownBytePolicy = Literal["reject", "keep"]
 AmbiguousBasePolicy = Literal["skip", "reject"]
 DetectedFormat = Literal["fasta", "fastq", "compressed", "empty", "unknown"]
 CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
+DecompressCodec = Literal["gzip"]
 VendorLayout = Literal["single-file", "path-crates"]
 
 
@@ -476,6 +477,119 @@ class BedStatsResult:
         }
 
 
+@dataclass(frozen=True)
+class ChromVcfStats:
+    """Per-chromosome exact variant summary in :class:`VcfStatsResult`."""
+
+    chrom: str
+    record_count: int
+    pass_count: int
+    snp_count: int
+    ts_count: int
+    tv_count: int
+    indel_count: int
+    mnp_count: int
+    multiallelic_count: int
+    other_count: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ChromVcfStats:
+        return cls(
+            chrom=_require_str(data, "chrom"),
+            record_count=_require_int(data, "recordCount"),
+            pass_count=_require_int(data, "passCount"),
+            snp_count=_require_int(data, "snpCount"),
+            ts_count=_require_int(data, "tsCount"),
+            tv_count=_require_int(data, "tvCount"),
+            indel_count=_require_int(data, "indelCount"),
+            mnp_count=_require_int(data, "mnpCount"),
+            multiallelic_count=_require_int(data, "multiallelicCount"),
+            other_count=_require_int(data, "otherCount"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chrom": self.chrom,
+            "indelCount": self.indel_count,
+            "mnpCount": self.mnp_count,
+            "multiallelicCount": self.multiallelic_count,
+            "otherCount": self.other_count,
+            "passCount": self.pass_count,
+            "recordCount": self.record_count,
+            "snpCount": self.snp_count,
+            "tsCount": self.ts_count,
+            "tvCount": self.tv_count,
+        }
+
+
+@dataclass(frozen=True)
+class VcfStatsResult:
+    """Exact result of ``moonwater.vcf-stats`` v0.1.0."""
+
+    sample_count: int
+    chrom_count: int
+    chromosomes: tuple[ChromVcfStats, ...]
+    record_count: int
+    pass_count: int
+    snp_count: int
+    ts_count: int
+    tv_count: int
+    indel_count: int
+    mnp_count: int
+    multiallelic_count: int
+    other_count: int
+
+    @property
+    def ti_tv_ratio(self) -> float | None:
+        """Derived ratio ``ts_count / tv_count`` (outside canonical JSON)."""
+        if self.tv_count == 0:
+            return None
+        return self.ts_count / self.tv_count
+
+    @property
+    def pass_rate(self) -> float | None:
+        """Derived ratio ``pass_count / record_count`` (outside canonical JSON)."""
+        if self.record_count == 0:
+            return None
+        return self.pass_count / self.record_count
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> VcfStatsResult:
+        raw_chroms = data["chromosomes"]
+        if not isinstance(raw_chroms, list):
+            raise TypeError(f"expected list for 'chromosomes', got {type(raw_chroms).__name__}")
+        return cls(
+            sample_count=_require_int(data, "sampleCount"),
+            chrom_count=_require_int(data, "chromCount"),
+            chromosomes=tuple(ChromVcfStats.from_dict(item) for item in raw_chroms),
+            record_count=_require_int(data, "recordCount"),
+            pass_count=_require_int(data, "passCount"),
+            snp_count=_require_int(data, "snpCount"),
+            ts_count=_require_int(data, "tsCount"),
+            tv_count=_require_int(data, "tvCount"),
+            indel_count=_require_int(data, "indelCount"),
+            mnp_count=_require_int(data, "mnpCount"),
+            multiallelic_count=_require_int(data, "multiallelicCount"),
+            other_count=_require_int(data, "otherCount"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chromCount": self.chrom_count,
+            "chromosomes": [entry.to_dict() for entry in self.chromosomes],
+            "indelCount": self.indel_count,
+            "mnpCount": self.mnp_count,
+            "multiallelicCount": self.multiallelic_count,
+            "otherCount": self.other_count,
+            "passCount": self.pass_count,
+            "recordCount": self.record_count,
+            "sampleCount": self.sample_count,
+            "snpCount": self.snp_count,
+            "tsCount": self.ts_count,
+            "tvCount": self.tv_count,
+        }
+
+
 class ToolRefDict(TypedDict):
     id: str
     version: str
@@ -526,7 +640,9 @@ __all__ = [
     "BaseCounts",
     "BedStatsResult",
     "ChromBedStats",
+    "ChromVcfStats",
     "CompressionCodec",
+    "DecompressCodec",
     "DetectedFormat",
     "ExecLimits",
     "KmerCount",
@@ -541,6 +657,7 @@ __all__ = [
     "SeqStatsResult",
     "ToolRefDict",
     "UnknownBytePolicy",
+    "VcfStatsResult",
     "VendorLayout",
     "VendorListEntry",
     "VendorResult",

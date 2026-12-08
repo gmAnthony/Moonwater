@@ -31,7 +31,9 @@ from .types import (
     BaseCounts,
     BedStatsResult,
     ChromBedStats,
+    ChromVcfStats,
     CompressionCodec,
+    DecompressCodec,
     DetectedFormat,
     ExecLimits,
     KmerCount,
@@ -46,6 +48,7 @@ from .types import (
     SeqStatsResult,
     ToolRefDict,
     UnknownBytePolicy,
+    VcfStatsResult,
     VendorLayout,
     VendorListEntry,
     VendorResult,
@@ -73,6 +76,7 @@ def run(
     input_bytes: bytes | None = None,
     input_path: str | Path | None = None,
     output_path: str | Path | None = None,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Execute one microtool with an explicit JSON configuration."""
@@ -82,6 +86,7 @@ def run(
         input_bytes=input_bytes,
         input_path=input_path,
         output_path=output_path,
+        decompress=decompress,
         limits=limits,
     )
 
@@ -97,6 +102,7 @@ def run_recipe(
     input_bytes: bytes | None = None,
     input_path: str | Path | None = None,
     output_path: str | Path | None = None,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Validate and execute a linear recipe in-process."""
@@ -105,6 +111,7 @@ def run_recipe(
         input_bytes=input_bytes,
         input_path=input_path,
         output_path=output_path,
+        decompress=decompress,
         limits=limits,
     )
 
@@ -137,20 +144,32 @@ def seq_stats(
     data: DataInput,
     *,
     format: SeqFormat,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqStatsResult:
     """Compute exact FASTA/FASTQ summary statistics (explicit ``format`` required)."""
-    return _DEFAULT_CLIENT.seq_stats(data, format=format, limits=limits)
+    return _DEFAULT_CLIENT.seq_stats(
+        data,
+        format=format,
+        decompress=decompress,
+        limits=limits,
+    )
 
 
 def seq_qual(
     data: DataInput,
     *,
     encoding: PhredEncoding,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqQualResult:
     """Compute exact FASTQ Phred quality statistics (explicit ``encoding`` required)."""
-    return _DEFAULT_CLIENT.seq_qual(data, encoding=encoding, limits=limits)
+    return _DEFAULT_CLIENT.seq_qual(
+        data,
+        encoding=encoding,
+        decompress=decompress,
+        limits=limits,
+    )
 
 
 def seq_filter(
@@ -161,6 +180,7 @@ def seq_filter(
     max_length: int = 1_000_000_000,
     max_n_bases: int = 1_000_000_000,
     line_width: int = 0,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Filter plain-text FASTA/FASTQ records by exact length and N-base bounds."""
@@ -171,6 +191,7 @@ def seq_filter(
         max_length=max_length,
         max_n_bases=max_n_bases,
         line_width=line_width,
+        decompress=decompress,
         limits=limits,
     )
 
@@ -182,6 +203,7 @@ def seq_revcomp(
     alphabet: Alphabet = "dna",
     unknown_byte_policy: UnknownBytePolicy = "reject",
     line_width: int = 0,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Reverse-complement DNA or RNA FASTA/FASTQ records using full IUPAC tables."""
@@ -191,6 +213,7 @@ def seq_revcomp(
         alphabet=alphabet,
         unknown_byte_policy=unknown_byte_policy,
         line_width=line_width,
+        decompress=decompress,
         limits=limits,
     )
 
@@ -204,6 +227,7 @@ def seq_kmer(
     canonical: bool = True,
     ambiguous_base_policy: AmbiguousBasePolicy = "skip",
     min_count: int = 1,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqKmerResult:
     """Count exact 2-bit-packed DNA or RNA k-mers (1 <= k <= 31)."""
@@ -215,6 +239,7 @@ def seq_kmer(
         canonical=canonical,
         ambiguous_base_policy=ambiguous_base_policy,
         min_count=min_count,
+        decompress=decompress,
         limits=limits,
     )
 
@@ -223,19 +248,36 @@ def bed_merge(
     data: DataInput,
     *,
     distance: int = 0,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Sort and merge plain-text BED3+ intervals within ``distance`` bases."""
-    return _DEFAULT_CLIENT.bed_merge(data, distance=distance, limits=limits)
+    return _DEFAULT_CLIENT.bed_merge(
+        data,
+        distance=distance,
+        decompress=decompress,
+        limits=limits,
+    )
 
 
 def bed_stats(
     data: DataInput,
     *,
+    decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> BedStatsResult:
     """Compute exact genome-wide and per-chromosome BED3+ interval statistics."""
-    return _DEFAULT_CLIENT.bed_stats(data, limits=limits)
+    return _DEFAULT_CLIENT.bed_stats(data, decompress=decompress, limits=limits)
+
+
+def vcf_stats(
+    data: DataInput,
+    *,
+    decompress: DecompressCodec | None = None,
+    limits: ExecLimits | None = None,
+) -> VcfStatsResult:
+    """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
+    return _DEFAULT_CLIENT.vcf_stats(data, decompress=decompress, limits=limits)
 
 
 def gzip_decompress(
@@ -253,8 +295,10 @@ __all__ = [
     "BaseCounts",
     "BedStatsResult",
     "ChromBedStats",
+    "ChromVcfStats",
     "CompressionCodec",
     "DataInput",
+    "DecompressCodec",
     "DetectedFormat",
     "EXIT_CONFIG",
     "EXIT_INPUT",
@@ -281,6 +325,7 @@ __all__ = [
     "SeqStatsResult",
     "ToolRefDict",
     "UnknownBytePolicy",
+    "VcfStatsResult",
     "VendorLayout",
     "VendorListEntry",
     "VendorResult",
@@ -300,6 +345,7 @@ __all__ = [
     "seq_qual",
     "seq_revcomp",
     "seq_stats",
+    "vcf_stats",
     "vendor",
     "vendor_list",
 ]
