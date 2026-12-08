@@ -243,6 +243,20 @@ test('shows input and output types on the overview and links them to the contrac
   await expect(page).toHaveURL(/tab=contract/);
 });
 
+test('summarizes measured benchmarks in one table with the setup collapsed', async ({ page }) => {
+  await page.goto('/tools/moonwater.seq-detect?tab=benchmarks');
+  const table = page.getByRole('table', { name: 'Measured benchmarks' });
+  await expect(table.getByRole('row')).toHaveCount(6);
+  await expect(table.getByRole('row', { name: /large FASTA Native CLI 32\.2 MB/ })).toContainText('n/a');
+  await expect(page.getByText('Measured benchmark', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('cargo build --release', { exact: false })).toHaveCount(0);
+  await page.getByRole('button', { name: 'How this was measured' }).click();
+  await expect(page.getByText(/cargo build --release \(opt-level=z/).first()).toBeVisible();
+
+  await page.goto('/tools/moonwater.seq-filter?tab=benchmarks');
+  await expect(page.getByRole('table', { name: 'Measured benchmarks' })).toContainText('580 MB/s');
+});
+
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
   await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();

@@ -281,7 +281,20 @@
       "peakMemory": "1.5 MiB (1,540,096 B) median RSS (max 1.5 MiB (1,540,096 B))",
       "artifactSize": "402.3 KiB (411,952 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (DNA)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 183390000,
+        "iqrNanoseconds": 310000,
+        "peakMemoryBytes": 1540096,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411952,
+        "runs": 7,
+        "throughputBytesPerSecond": 411827123
+      }
     },
     {
       "id": "bench-seq-revcomp-native-fasta-dna",
@@ -297,7 +310,20 @@
       "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
       "artifactSize": "402.3 KiB (411,952 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA (DNA)",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 67870000,
+        "iqrNanoseconds": 570000,
+        "peakMemoryBytes": 1589248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411952,
+        "runs": 7,
+        "throughputBytesPerSecond": 474786194
+      }
     },
     {
       "id": "bench-seq-revcomp-wasm-fastq-dna",
@@ -313,7 +339,20 @@
       "peakMemory": "37.9 MiB (39,714,816 B) WASM linear memory",
       "artifactSize": "74.1 KiB (75,894 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (DNA)",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 25490000,
+        "iqrNanoseconds": 240000,
+        "peakMemoryBytes": 39714816,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 75894,
+        "runs": 7,
+        "throughputBytesPerSecond": 355546489
+      }
     },
     {
       "id": "bench-seq-revcomp-wasm-fasta-dna",
@@ -329,7 +368,20 @@
       "peakMemory": "41.9 MiB (43,909,120 B) WASM linear memory",
       "artifactSize": "74.1 KiB (75,894 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA (DNA)",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 18380000,
+        "iqrNanoseconds": 390000,
+        "peakMemoryBytes": 43909120,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 75894,
+        "runs": 7,
+        "throughputBytesPerSecond": 353930250
+      }
     }
   ],
   "scientificValidation": {

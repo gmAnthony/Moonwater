@@ -259,7 +259,20 @@
       "peakMemory": "1.5 MiB (1,540,096 B) median RSS (max 1.5 MiB (1,540,096 B))",
       "artifactSize": "401.5 KiB (411,104 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (len>=120, N<=2)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 130280000,
+        "iqrNanoseconds": 430000,
+        "peakMemoryBytes": 1540096,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411104,
+        "runs": 7,
+        "throughputBytesPerSecond": 579712742
+      }
     },
     {
       "id": "bench-seq-filter-native-fasta-len-2000-n-50",
@@ -275,7 +288,20 @@
       "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
       "artifactSize": "401.5 KiB (411,104 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA (len>=2000, N<=50)",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 40590000,
+        "iqrNanoseconds": 110000,
+        "peakMemoryBytes": 1589248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411104,
+        "runs": 7,
+        "throughputBytesPerSecond": 793883691
+      }
     },
     {
       "id": "bench-seq-filter-wasm-fastq",
@@ -291,7 +317,20 @@
       "peakMemory": "25.4 MiB (26,673,152 B) WASM linear memory",
       "artifactSize": "70.6 KiB (72,260 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 16790000,
+        "iqrNanoseconds": 470000,
+        "peakMemoryBytes": 26673152,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 72260,
+        "runs": 7,
+        "throughputBytesPerSecond": 539778440
+      }
     },
     {
       "id": "bench-seq-filter-wasm-fasta",
@@ -307,7 +346,20 @@
       "peakMemory": "8.4 MiB (8,847,360 B) WASM linear memory",
       "artifactSize": "70.6 KiB (72,260 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 8510000,
+        "iqrNanoseconds": 70000,
+        "peakMemoryBytes": 8847360,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 72260,
+        "runs": 7,
+        "throughputBytesPerSecond": 764422797
+      }
     }
   ],
   "scientificValidation": {

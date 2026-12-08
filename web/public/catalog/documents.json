@@ -443,6 +443,18 @@
       "artifactSize": "375.0 KiB (384,000 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "small FASTA",
+        "inputBytes": 2637,
+        "inputRecords": 1,
+        "medianNanoseconds": 3730000,
+        "iqrNanoseconds": 5520000,
+        "peakMemoryBytes": 1507328,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 384000,
+        "runs": 7
+      },
       "subject": {
         "id": "moonwater.seq-detect",
         "version": "0.1.0"
@@ -463,6 +475,18 @@
       "artifactSize": "375.0 KiB (384,000 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "large FASTA",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 3140000,
+        "iqrNanoseconds": 530000,
+        "peakMemoryBytes": 1507328,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 384000,
+        "runs": 7
+      },
       "subject": {
         "id": "moonwater.seq-detect",
         "version": "0.1.0"
@@ -483,6 +507,18 @@
       "artifactSize": "375.0 KiB (384,000 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "gzip magic",
+        "inputBytes": 1307,
+        "inputRecords": 1,
+        "medianNanoseconds": 2330000,
+        "iqrNanoseconds": 190000,
+        "peakMemoryBytes": 1523712,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 384000,
+        "runs": 7
+      },
       "subject": {
         "id": "moonwater.seq-detect",
         "version": "0.1.0"
@@ -503,6 +539,18 @@
       "artifactSize": "46.2 KiB (47,273 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "small FASTA",
+        "inputBytes": 2637,
+        "inputRecords": 1,
+        "medianNanoseconds": 0,
+        "iqrNanoseconds": 0,
+        "peakMemoryBytes": 1179648,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 47273,
+        "runs": 7
+      },
       "subject": {
         "id": "moonwater.seq-detect",
         "version": "0.1.0"
@@ -523,6 +571,18 @@
       "artifactSize": "46.2 KiB (47,273 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "large FASTA (copy vs core)",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 170000,
+        "iqrNanoseconds": 10000,
+        "peakMemoryBytes": 7667712,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 47273,
+        "runs": 7
+      },
       "subject": {
         "id": "moonwater.seq-detect",
         "version": "0.1.0"
@@ -543,6 +603,19 @@
       "artifactSize": "401.5 KiB (411,104 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (len>=120, N<=2)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 130280000,
+        "iqrNanoseconds": 430000,
+        "peakMemoryBytes": 1540096,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411104,
+        "runs": 7,
+        "throughputBytesPerSecond": 579712742
+      },
       "subject": {
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
@@ -563,6 +636,19 @@
       "artifactSize": "401.5 KiB (411,104 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA (len>=2000, N<=50)",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 40590000,
+        "iqrNanoseconds": 110000,
+        "peakMemoryBytes": 1589248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411104,
+        "runs": 7,
+        "throughputBytesPerSecond": 793883691
+      },
       "subject": {
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
@@ -583,6 +669,19 @@
       "artifactSize": "70.6 KiB (72,260 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 16790000,
+        "iqrNanoseconds": 470000,
+        "peakMemoryBytes": 26673152,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 72260,
+        "runs": 7,
+        "throughputBytesPerSecond": 539778440
+      },
       "subject": {
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
@@ -603,6 +702,19 @@
       "artifactSize": "70.6 KiB (72,260 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 8510000,
+        "iqrNanoseconds": 70000,
+        "peakMemoryBytes": 8847360,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 72260,
+        "runs": 7,
+        "throughputBytesPerSecond": 764422797
+      },
       "subject": {
         "id": "moonwater.seq-filter",
         "version": "0.1.0"
@@ -623,6 +735,19 @@
       "artifactSize": "425.3 KiB (435,536 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (DNA k=21 canonical)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 918230000,
+        "iqrNanoseconds": 33470000,
+        "peakMemoryBytes": 32112640,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 435536,
+        "runs": 7,
+        "throughputBytesPerSecond": 82250608
+      },
       "subject": {
         "id": "moonwater.seq-kmer",
         "version": "0.1.0"
@@ -643,6 +768,19 @@
       "artifactSize": "425.3 KiB (435,536 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA (DNA k=21 canonical)",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 867680000,
+        "iqrNanoseconds": 8000000,
+        "peakMemoryBytes": 31277056,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 435536,
+        "runs": 7,
+        "throughputBytesPerSecond": 37137815
+      },
       "subject": {
         "id": "moonwater.seq-kmer",
         "version": "0.1.0"
@@ -663,6 +801,19 @@
       "artifactSize": "100.6 KiB (103,048 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (DNA k=21 canonical)",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 123930000,
+        "iqrNanoseconds": 760000,
+        "peakMemoryBytes": 38993920,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 103048,
+        "runs": 7,
+        "throughputBytesPerSecond": 73129024
+      },
       "subject": {
         "id": "moonwater.seq-kmer",
         "version": "0.1.0"
@@ -683,6 +834,19 @@
       "artifactSize": "100.6 KiB (103,048 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA (DNA k=21 canonical)",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 167760000,
+        "iqrNanoseconds": 5520000,
+        "peakMemoryBytes": 42926080,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 103048,
+        "runs": 7,
+        "throughputBytesPerSecond": 38777051
+      },
       "subject": {
         "id": "moonwater.seq-kmer",
         "version": "0.1.0"
@@ -703,6 +867,19 @@
       "artifactSize": "414.8 KiB (424,752 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (phred33)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 131440000,
+        "iqrNanoseconds": 400000,
+        "peakMemoryBytes": 1556480,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 424752,
+        "runs": 7,
+        "throughputBytesPerSecond": 574596592
+      },
       "subject": {
         "id": "moonwater.seq-qual",
         "version": "0.1.0"
@@ -723,6 +900,19 @@
       "artifactSize": "66.5 KiB (68,130 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (phred33)",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 13710000,
+        "iqrNanoseconds": 290000,
+        "peakMemoryBytes": 10223616,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 68130,
+        "runs": 7,
+        "throughputBytesPerSecond": 661041575
+      },
       "subject": {
         "id": "moonwater.seq-qual",
         "version": "0.1.0"
@@ -743,6 +933,19 @@
       "artifactSize": "402.3 KiB (411,952 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (DNA)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 183390000,
+        "iqrNanoseconds": 310000,
+        "peakMemoryBytes": 1540096,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411952,
+        "runs": 7,
+        "throughputBytesPerSecond": 411827123
+      },
       "subject": {
         "id": "moonwater.seq-revcomp",
         "version": "0.1.0"
@@ -763,6 +966,19 @@
       "artifactSize": "402.3 KiB (411,952 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA (DNA)",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 67870000,
+        "iqrNanoseconds": 570000,
+        "peakMemoryBytes": 1589248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411952,
+        "runs": 7,
+        "throughputBytesPerSecond": 474786194
+      },
       "subject": {
         "id": "moonwater.seq-revcomp",
         "version": "0.1.0"
@@ -783,6 +999,19 @@
       "artifactSize": "74.1 KiB (75,894 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (DNA)",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 25490000,
+        "iqrNanoseconds": 240000,
+        "peakMemoryBytes": 39714816,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 75894,
+        "runs": 7,
+        "throughputBytesPerSecond": 355546489
+      },
       "subject": {
         "id": "moonwater.seq-revcomp",
         "version": "0.1.0"
@@ -803,6 +1032,19 @@
       "artifactSize": "74.1 KiB (75,894 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA (DNA)",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 18380000,
+        "iqrNanoseconds": 390000,
+        "peakMemoryBytes": 43909120,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 75894,
+        "runs": 7,
+        "throughputBytesPerSecond": 353930250
+      },
       "subject": {
         "id": "moonwater.seq-revcomp",
         "version": "0.1.0"
@@ -823,6 +1065,19 @@
       "artifactSize": "418.3 KiB (428,368 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 131580000,
+        "iqrNanoseconds": 110000,
+        "peakMemoryBytes": 3637248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 428368,
+        "runs": 7,
+        "throughputBytesPerSecond": 573985226
+      },
       "subject": {
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
@@ -843,6 +1098,19 @@
       "artifactSize": "418.3 KiB (428,368 B) native binary",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 65520000,
+        "iqrNanoseconds": 140000,
+        "peakMemoryBytes": 1720320,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 428368,
+        "runs": 7,
+        "throughputBytesPerSecond": 491815308
+      },
       "subject": {
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
@@ -863,6 +1131,19 @@
       "artifactSize": "77.4 KiB (79,301 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 16140000,
+        "iqrNanoseconds": 280000,
+        "peakMemoryBytes": 10682368,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 79301,
+        "runs": 7,
+        "throughputBytesPerSecond": 561516729
+      },
       "subject": {
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
@@ -883,6 +1164,19 @@
       "artifactSize": "77.4 KiB (79,301 B) .wasm (0 host imports)",
       "status": "measured",
       "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 14460000,
+        "iqrNanoseconds": 80000,
+        "peakMemoryBytes": 7667712,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 79301,
+        "runs": 7,
+        "throughputBytesPerSecond": 449878147
+      },
       "subject": {
         "id": "moonwater.seq-stats",
         "version": "0.1.0"
