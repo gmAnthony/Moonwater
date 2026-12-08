@@ -26,7 +26,13 @@ function setPreviewHeaders(server: PreviewServer) {
   })
 }
 
+// Playwright builds against the test catalog, which adds the labeled
+// development fixtures (calibration module and friends) to the real tools.
+// Every other build ships web/public, which holds only real tools.
+const publicDir = process.env.MOONWATER_PUBLIC_DIR ?? 'public'
+
 export default defineConfig({
+  publicDir,
   plugins: [
     react(),
     tailwindcss(),

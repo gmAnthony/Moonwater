@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against the independent Python reference verifier (validation/seq-stats/verify_reference.py) and hand-derived counts for mixed DNA/RNA/gapped contigs. Component conformance only; not whole-workflow scientific validation."}

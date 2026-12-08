@@ -5,9 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex } from './hash.ts';
 import { validateCatalog } from './validate.ts';
 
-const catalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
+// The test catalog: real tools plus the labeled development fixtures.
+const fixtureCatalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalog/', import.meta.url));
+// The shipped catalog: real tools and recipes only.
+const shippedCatalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
 
-function loadFiles(): Map<string, Uint8Array> {
+function loadFiles(catalogDir: string): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -23,13 +26,29 @@ function loadFiles(): Map<string, Uint8Array> {
   return files;
 }
 
-async function loadCatalog() {
+async function loadCatalog(catalogDir = fixtureCatalogDir) {
   const snapshot = JSON.parse(readFileSync(join(catalogDir, 'snapshot.json'), 'utf8'));
   const documents = JSON.parse(readFileSync(join(catalogDir, 'documents.json'), 'utf8'));
-  return { snapshot, documents, files: loadFiles() };
+  return { snapshot, documents, files: loadFiles(catalogDir) };
 }
 
-describe('development catalog', () => {
+describe('shipped catalog', () => {
+  it('accepts the sealed snapshot and its asset bytes', async () => {
+    const { snapshot, documents, files } = await loadCatalog(shippedCatalogDir);
+    const result = await validateCatalog(snapshot, documents, files);
+    expect(result.ok ? [] : result.errors).toEqual([]);
+  });
+
+  it('ships no development fixture records or assets', async () => {
+    const { snapshot, documents, files } = await loadCatalog(shippedCatalogDir);
+    const isFixture = (id: string) => id.startsWith('dev.') || id.startsWith('fixture.');
+    expect(snapshot.tools.map((tool: { ref: { id: string } }) => tool.ref.id).filter(isFixture)).toEqual([]);
+    expect(documents.recipes.map((recipe: { ref: { id: string } }) => recipe.ref.id).filter(isFixture)).toEqual([]);
+    expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
+  });
+});
+
+describe('test catalog with development fixtures', () => {
   it('accepts the sealed snapshot and its asset bytes', async () => {
     const { snapshot, documents, files } = await loadCatalog();
     const result = await validateCatalog(snapshot, documents, files);

@@ -8,7 +8,8 @@ import { WorkbenchError } from './errors.ts';
 import { assertAssetBudget } from './limits.ts';
 import { sitePolicy } from './policy.ts';
 
-const catalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
+// The test catalog: real tools plus the labeled development fixtures.
+const catalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalog/', import.meta.url));
 
 describe('calibration adapter', () => {
   it('matches the sealed exact output and rejects an empty buffer as an input error', async () => {

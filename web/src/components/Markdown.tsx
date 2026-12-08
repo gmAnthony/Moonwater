@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
+import { CodeBlock, InlineCode } from './design.tsx';
 
 export function Markdown({ source }: { source: string }) {
-  return <div className="mw-prose space-y-3">{parseMarkdown(source)}</div>;
+  return <div className="space-y-3 text-sm leading-6">{parseMarkdown(source)}</div>;
 }
 
 function parseMarkdown(source: string): ReactNode[] {
@@ -22,16 +23,16 @@ function parseMarkdown(source: string): ReactNode[] {
         index += 1;
       }
       index += 1;
-      blocks.push(<pre key={blocks.length} className="mw-code">{body.join('\n')}</pre>);
+      blocks.push(<CodeBlock key={blocks.length}>{body.join('\n')}</CodeBlock>);
       continue;
     }
     if (line.startsWith('# ')) {
-      blocks.push(<h3 key={blocks.length} className="mw-section">{line.slice(2)}</h3>);
+      blocks.push(<h3 key={blocks.length} className="pt-2 text-base font-semibold tracking-tight">{line.slice(2)}</h3>);
       index += 1;
       continue;
     }
     if (line.startsWith('## ')) {
-      blocks.push(<h3 key={blocks.length} className="mw-section">{line.slice(3)}</h3>);
+      blocks.push(<h3 key={blocks.length} className="pt-2 text-base font-semibold tracking-tight">{line.slice(3)}</h3>);
       index += 1;
       continue;
     }
@@ -41,7 +42,7 @@ function parseMarkdown(source: string): ReactNode[] {
         items.push((lines[index] ?? '').slice(2));
         index += 1;
       }
-      blocks.push(<ul key={blocks.length} className="list-disc space-y-1 pl-5">{items.map((item) => <li key={item}>{inline(item)}</li>)}</ul>);
+      blocks.push(<ul key={blocks.length} className="list-disc space-y-1 pl-5 marker:text-muted-foreground">{items.map((item) => <li key={item}>{inline(item)}</li>)}</ul>);
       continue;
     }
     const paragraph: string[] = [];
@@ -61,6 +62,14 @@ function isBlock(line: string): boolean {
 function inline(text: string): ReactNode[] {
   const parts = text.split('`');
   return parts.map((part, index) => index % 2 === 1
-    ? <code key={index} className="mw-inline-code">{part}</code>
-    : <span key={index}>{part}</span>);
+    ? <InlineCode key={index}>{part}</InlineCode>
+    : <span key={index}>{bold(part)}</span>);
+}
+
+function bold(text: string): ReactNode[] {
+  const parts = text.split('**');
+  if (parts.length % 2 === 0) return [text];
+  return parts.map((part, index) => index % 2 === 1
+    ? <strong key={index} className="font-semibold">{part}</strong>
+    : part);
 }

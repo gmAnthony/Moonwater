@@ -1,10 +1,24 @@
-import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { useState } from 'react';
+import { PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { catalogDomains, catalogTargets, filterTools, refKey } from '../catalog/model.ts';
 import { KINDS, MATURITIES } from '../catalog/types.ts';
-import { StatusBadge, ThemeSelect } from './design.tsx';
+import { cn } from '../lib/utils.ts';
+import { Field, StatusBadge } from './design.tsx';
 import { maturityKind } from './status.ts';
+import { Alert, AlertDescription, AlertTitle } from './ui/alert.tsx';
+import { Badge } from './ui/badge.tsx';
+import { Button } from './ui/button.tsx';
+import { Input } from './ui/input.tsx';
+import { NativeSelect } from './ui/native-select.tsx';
+
+const NAV = [
+  { to: '/tools', label: 'Tools' },
+  { to: '/recipes', label: 'Recipes' },
+  { to: '/about/validation', label: 'Validation' },
+  { to: '/about/privacy', label: 'Privacy' },
+];
 
 export function AppShell() {
   const state = useCatalog();
@@ -20,6 +34,7 @@ export function AppShell() {
     demo: params.get('demo') ?? '',
     target: params.get('target') ?? '',
   };
+  const hasFilters = Object.values(filters).some(Boolean);
 
   function update(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -42,59 +57,81 @@ export function AppShell() {
     return recipe.name.toLowerCase().includes(query) || recipe.summary.toLowerCase().includes(query);
   }) ?? [];
   return (
-    <div className="min-h-screen">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-20 focus:bg-paper-raised focus:px-3 focus:py-2">Skip to content</a>
-      <header className="mw-header">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
-          <div>
-            <p className="mw-wordmark">Moonwater</p>
-            <p className="mw-muted">
-              {catalog ? `Catalog · snapshot ${catalog.snapshot.snapshotId}. Development fixtures only.` : 'Loading snapshot.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-end gap-6">
-            <nav aria-label="Primary" className="mw-nav">
-              <NavLink to="/tools">Tools</NavLink>
-              <NavLink to="/recipes">Recipes</NavLink>
-              <NavLink to="/about/validation">Validation</NavLink>
-              <NavLink to="/about/privacy">Privacy</NavLink>
-            </nav>
-            <ThemeSelect />
+    <div className="min-h-screen bg-background">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:shadow">Skip to content</a>
+      <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+        <div className="flex h-14 items-center gap-6 px-4 lg:px-6">
+          <Link to="/tools" className="flex items-center gap-2">
+            <span aria-hidden="true" className="flex size-6 items-center justify-center rounded-md bg-primary">
+              <span className="size-2.5 rounded-full bg-primary-foreground" />
+            </span>
+            <span className="font-mono text-sm font-medium tracking-tight">moonwater</span>
+          </Link>
+          <nav aria-label="Primary" className="flex items-center gap-1 overflow-x-auto">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) => cn(
+                  'rounded-md px-2.5 py-1.5 text-sm transition-colors hover:text-foreground',
+                  isActive ? 'font-medium text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="ml-auto hidden items-center gap-2 sm:flex">
+            {catalog ? (
+              <Badge variant="outline" title="Catalog snapshot">
+                snapshot {catalog.snapshot.snapshotId}
+              </Badge>
+            ) : null}
           </div>
         </div>
       </header>
-      <div className={section !== 'none' ? 'lg:grid lg:grid-cols-[256px_minmax(0,1fr)]' : undefined}>
+      <div className={section !== 'none' ? 'lg:grid lg:grid-cols-[17rem_minmax(0,1fr)]' : undefined}>
         {section !== 'none' ? (
-          <aside className={`mw-side lg:border-r ${navOpen ? 'block' : 'hidden'} lg:block`}>
-            <div className="space-y-4 p-4">
-              <button type="button" className="mw-btn-text lg:hidden" onClick={() => setNavOpen(false)}>Hide catalog</button>
-              <div>
-                <label className="mw-label" htmlFor="catalog-search">
+          <aside className={cn('border-b bg-muted/30 lg:sticky lg:top-14 lg:block lg:h-[calc(100vh-3.5rem)] lg:overflow-y-auto lg:border-r lg:border-b-0', navOpen ? 'block' : 'hidden')}>
+            <div className="space-y-5 p-4">
+              <Button type="button" variant="ghost" size="sm" className="lg:hidden" onClick={() => setNavOpen(false)}>
+                <X /> Hide catalog
+              </Button>
+              <div className="grid gap-1.5">
+                <label className="text-xs font-medium text-muted-foreground" htmlFor="catalog-search">
                   {section === 'recipes' ? 'Search recipes' : 'Search tools'}
                 </label>
-                <input
-                  id="catalog-search"
-                  className="mw-field"
-                  value={filters.query}
-                  onChange={(event) => update('q', event.target.value)}
-                />
+                <div className="relative">
+                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="catalog-search"
+                    className="bg-background pl-8"
+                    placeholder={section === 'recipes' ? 'Name or summary' : 'Name, id, or summary'}
+                    value={filters.query}
+                    onChange={(event) => update('q', event.target.value)}
+                  />
+                </div>
               </div>
               {section === 'tools' && catalog ? (
                 <>
-                  <FilterSelect id="filter-domain" label="Domain" value={filters.domain} options={catalogDomains(catalog)} onChange={(value) => update('domain', value)} />
-                  <FilterSelect id="filter-kind" label="Kind" value={filters.kind} options={[...KINDS]} onChange={(value) => update('kind', value)} />
-                  <FilterSelect id="filter-maturity" label="Maturity" value={filters.maturity} options={[...MATURITIES]} onChange={(value) => update('maturity', value)} />
-                  <FilterSelect id="filter-demo" label="Demo" value={filters.demo} options={['runnable', 'unavailable']} onChange={(value) => update('demo', value)} />
-                  <FilterSelect id="filter-target" label="Artifact target" value={filters.target} options={catalogTargets(catalog)} onChange={(value) => update('target', value)} />
-                  <button type="button" className="mw-btn-text" onClick={clearFilters}>Clear filters</button>
-                  <p className="mw-muted" aria-live="polite">
-                    {catalog.snapshot.tools.length === 0
-                      ? 'This snapshot has no tools.'
-                      : tools.length === 0
-                        ? 'No tools match these filters.'
-                        : `${tools.length} tool versions. ${filters.query.trim() ? 'Sorted by relevance.' : 'Sorted by name.'}`}
-                  </p>
-                  <ul className="space-y-1">
+                  <div className="grid gap-3">
+                    <FilterSelect id="filter-domain" label="Domain" value={filters.domain} options={catalogDomains(catalog)} onChange={(value) => update('domain', value)} />
+                    <FilterSelect id="filter-kind" label="Kind" value={filters.kind} options={[...KINDS]} onChange={(value) => update('kind', value)} />
+                    <FilterSelect id="filter-maturity" label="Maturity" value={filters.maturity} options={[...MATURITIES]} onChange={(value) => update('maturity', value)} />
+                    <FilterSelect id="filter-demo" label="Demo" value={filters.demo} options={['runnable', 'unavailable']} onChange={(value) => update('demo', value)} />
+                    <FilterSelect id="filter-target" label="Artifact target" value={filters.target} options={catalogTargets(catalog)} onChange={(value) => update('target', value)} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground" aria-live="polite">
+                      {catalog.snapshot.tools.length === 0
+                        ? 'This snapshot has no tools.'
+                        : tools.length === 0
+                          ? 'No tools match these filters.'
+                          : `${tools.length} tool ${tools.length === 1 ? 'version' : 'versions'}. ${filters.query.trim() ? 'Sorted by relevance.' : 'Sorted by name.'}`}
+                    </p>
+                    <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" disabled={!hasFilters} onClick={clearFilters}>Clear filters</Button>
+                  </div>
+                  <ul className="-mx-2 space-y-0.5">
                     {tools.map((tool) => {
                       const next = new URLSearchParams(params);
                       next.delete('example');
@@ -103,10 +140,14 @@ export function AppShell() {
                         <li key={refKey(tool.ref)}>
                           <NavLink
                             to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?${next.toString()}`}
+                            className={({ isActive }) => cn(
+                              'block rounded-md px-2 py-1.5 transition-colors hover:bg-accent',
+                              isActive && 'bg-accent',
+                            )}
                           >
-                            <span className="font-medium">{tool.name}</span>
-                            <span className="mt-1 flex items-center gap-2">
-                              <span className="mw-numeric">{tool.ref.version}</span>
+                            <span className="block text-sm font-medium">{tool.name}</span>
+                            <span className="mt-0.5 flex items-center gap-2">
+                              <span className="font-mono text-xs text-muted-foreground">{tool.ref.version}</span>
                               <StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge>
                             </span>
                           </NavLink>
@@ -118,15 +159,22 @@ export function AppShell() {
               ) : null}
               {section === 'recipes' && catalog ? (
                 <>
-                  <p className="mw-muted" aria-live="polite">
-                    {recipes.length === 0 ? 'No recipes match this search.' : `${recipes.length} curated recipes.`}
+                  <p className="text-xs text-muted-foreground" aria-live="polite">
+                    {catalog.documents.recipes.length === 0
+                      ? 'This snapshot has no recipes.'
+                      : recipes.length === 0
+                        ? 'No recipes match this search.'
+                        : `${recipes.length} curated ${recipes.length === 1 ? 'recipe' : 'recipes'}.`}
                   </p>
-                  <ul className="space-y-1">
+                  <ul className="-mx-2 space-y-0.5">
                     {recipes.map((recipe) => (
                       <li key={refKey(recipe.ref)}>
-                        <NavLink to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}>
-                          {recipe.name}
-                          <span className="mw-numeric mt-1 block">{recipe.ref.version}</span>
+                        <NavLink
+                          to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}
+                          className={({ isActive }) => cn('block rounded-md px-2 py-1.5 transition-colors hover:bg-accent', isActive && 'bg-accent')}
+                        >
+                          <span className="block text-sm font-medium">{recipe.name}</span>
+                          <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{recipe.ref.version}</span>
                         </NavLink>
                       </li>
                     ))}
@@ -136,15 +184,23 @@ export function AppShell() {
             </div>
           </aside>
         ) : null}
-        <main id="main" className="min-w-0 px-4 py-6 lg:px-8 lg:py-8">
-          {section !== 'none' ? (
-            <button type="button" className="mw-btn mw-btn-quiet mb-4 lg:hidden" aria-expanded={navOpen} onClick={() => setNavOpen((open) => !open)}>
-              {navOpen ? 'Hide catalog' : 'Show catalog'}
-            </button>
-          ) : null}
-          {state.status === 'loading' ? <p className="mw-prose">Loading catalog snapshot.</p> : null}
-          {state.status === 'error' ? <div role="alert" className="mw-callout mw-callout-fail whitespace-pre-wrap">{state.message}</div> : null}
-          {state.status === 'ready' ? <Outlet /> : null}
+        <main id="main" className="min-w-0 px-4 py-8 lg:px-10 lg:py-10">
+          <div className="mx-auto max-w-6xl">
+            {section !== 'none' ? (
+              <Button type="button" variant="outline" size="sm" className="mb-6 lg:hidden" aria-expanded={navOpen} onClick={() => setNavOpen((open) => !open)}>
+                {navOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
+                {navOpen ? 'Hide catalog' : 'Show catalog'}
+              </Button>
+            ) : null}
+            {state.status === 'loading' ? <p className="text-sm text-muted-foreground">Loading catalog snapshot.</p> : null}
+            {state.status === 'error' ? (
+              <Alert role="alert" variant="destructive">
+                <AlertTitle>Catalog failed to load.</AlertTitle>
+                <AlertDescription className="whitespace-pre-wrap font-mono text-xs">{state.message.replace(/^Catalog failed to load\.\s*/, '')}</AlertDescription>
+              </Alert>
+            ) : null}
+            {state.status === 'ready' ? <Outlet /> : null}
+          </div>
         </main>
       </div>
     </div>
@@ -153,12 +209,11 @@ export function AppShell() {
 
 function FilterSelect({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: string[]; onChange: (value: string) => void }) {
   return (
-    <div>
-      <label className="mw-label" htmlFor={id}>{label}</label>
-      <select id={id} className="mw-field" value={value} onChange={(event) => onChange(event.target.value)}>
+    <Field label={label} htmlFor={id}>
+      <NativeSelect id={id} className="h-8 bg-background" value={value} onChange={(event) => onChange(event.target.value)}>
         <option value="">Any</option>
         {options.map((option) => <option key={option} value={option}>{option}</option>)}
-      </select>
-    </div>
+      </NativeSelect>
+    </Field>
   );
 }

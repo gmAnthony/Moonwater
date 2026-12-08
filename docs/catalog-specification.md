@@ -526,7 +526,10 @@ ingests and seals them automatically rather than hardcoding every record inline.
 
 ## 16. Development fixture plan
 
-Development snapshots (`dev-*`) include clearly labeled records exercising:
+The test catalog (`web/e2e/fixture-public/`, served only by the Playwright
+build) includes clearly labeled records exercising the cases below. Since
+ADR-0003 the shipped catalog (`web/public/catalog/`) contains only real
+Moonwater tools and recipes, with empty states where a section has nothing yet.
 
 - A planned tool with no downloads or evidence.
 - An experimental tool with publisher-style illustrative evidence and no
