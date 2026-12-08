@@ -10,11 +10,22 @@
     "domain": "sequence",
     "kind": "reducer",
     "maturity": "experimental",
-    "tags": ["sequence", "fasta", "fastq", "qc", "n50", "gc", "wasm"],
+    "tags": [
+      "sequence",
+      "fasta",
+      "fastq",
+      "qc",
+      "n50",
+      "gc",
+      "wasm"
+    ],
     "inputs": [
       {
         "name": "sequences",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
@@ -22,7 +33,10 @@
     "outputs": [
       {
         "name": "stats",
-        "type": { "id": "moonwater.seq-stats.summary", "version": "1" },
+        "type": {
+          "id": "moonwater.seq-stats.summary",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.exact-summary-v1"
       }
@@ -79,7 +93,10 @@
       {
         "name": "format",
         "kind": "enum",
-        "values": ["fasta", "fastq"],
+        "values": [
+          "fasta",
+          "fastq"
+        ],
         "default": "fasta"
       }
     ]
@@ -144,7 +161,9 @@
       "label": "Mixed DNA/RNA/gapped contigs (FASTA)",
       "inputPath": "fixtures/mixed-contigs.fa",
       "assetName": "mixed-contigs.fa",
-      "config": { "format": "fasta" },
+      "config": {
+        "format": "fasta"
+      },
       "expectedPath": "fixtures/expected-mixed-contigs.json",
       "expectedAssetName": "expected-mixed-contigs.json",
       "expectedMediaType": "application/json",
@@ -165,7 +184,9 @@
       "label": "Multi-read sample with empty read (FASTQ)",
       "inputPath": "fixtures/sample-reads.fq",
       "assetName": "sample-reads.fq",
-      "config": { "format": "fastq" },
+      "config": {
+        "format": "fastq"
+      },
       "expectedPath": "fixtures/expected-sample-reads.json",
       "expectedAssetName": "expected-sample-reads.json",
       "expectedMediaType": "application/json",
@@ -186,7 +207,9 @@
       "label": "Empty input yields null summaries (FASTA)",
       "inputPath": "fixtures/empty.fa",
       "assetName": "empty.fa",
-      "config": { "format": "fasta" },
+      "config": {
+        "format": "fasta"
+      },
       "expectedPath": "fixtures/expected-empty.json",
       "expectedAssetName": "expected-empty.json",
       "expectedMediaType": "application/json",
@@ -207,22 +230,76 @@
       "label": "Malformed FASTQ length mismatch (rejected)",
       "inputPath": "fixtures/malformed-length.fq",
       "assetName": "malformed-length.fq",
-      "config": { "format": "fastq" },
+      "config": {
+        "format": "fastq"
+      },
       "expectedStatus": 2
     }
   ],
   "benchmarks": [
     {
-      "id": "bench-seq-stats-unmeasured",
-      "workload": "Representative FASTA/FASTQ throughput and peak memory benchmark (pending)",
-      "inputSize": "Not measured",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "not-measured"
+      "id": "bench-seq-stats-native-fastq",
+      "workload": "seq-stats FASTQ (preset=standard)",
+      "inputSize": "75.52 MB (250,000 records, 35,512,488 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 131.58 ms, IQR 0.11 ms (min 131.41 ms, max 132.24 ms)",
+      "result": "131.58 ms median (573.98 MB/s (10^6 B/s), 1,899,953 rec/s)",
+      "peakMemory": "3.5 MiB (3,637,248 B) median RSS (max 3.5 MiB (3,637,248 B))",
+      "artifactSize": "418.3 KiB (428,368 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-stats-native-fasta",
+      "workload": "seq-stats FASTA (preset=standard)",
+      "inputSize": "32.22 MB (5,000 records, 31,704,126 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 65.52 ms, IQR 0.14 ms (min 65.40 ms, max 66.00 ms)",
+      "result": "65.52 ms median (491.83 MB/s (10^6 B/s), 76,315 rec/s)",
+      "peakMemory": "1.6 MiB (1,720,320 B) median RSS (max 1.6 MiB (1,720,320 B))",
+      "artifactSize": "418.3 KiB (428,368 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-stats-wasm-fastq",
+      "workload": "seq-stats FASTQ [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "9.06 MB (30,000 records, 4,261,440 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 15.96 ms (IQR 0.27 ms); total median 16.14 ms (IQR 0.28 ms)",
+      "result": "567.83 MB/s core; 561.62 MB/s end-to-end; compile 0.16 ms, copy-in 0.18 ms, copy-out 0.01 ms",
+      "peakMemory": "10.2 MiB (10,682,368 B) WASM linear memory",
+      "artifactSize": "77.4 KiB (79,301 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-stats-wasm-fasta",
+      "workload": "seq-stats FASTA [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "6.51 MB (1,000 records, 6,400,576 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 14.30 ms (IQR 0.09 ms); total median 14.46 ms (IQR 0.08 ms)",
+      "result": "454.87 MB/s core; 449.93 MB/s end-to-end; compile 0.14 ms, copy-in 0.12 ms, copy-out 0.00 ms",
+      "peakMemory": "7.3 MiB (7,667,712 B) WASM linear memory",
+      "artifactSize": "77.4 KiB (79,301 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
     }
   ],
   "scientificValidation": {

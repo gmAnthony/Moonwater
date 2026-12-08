@@ -10,11 +10,21 @@
     "domain": "sequence",
     "kind": "transform",
     "maturity": "experimental",
-    "tags": ["sequence", "fasta", "fastq", "filter", "qc", "wasm"],
+    "tags": [
+      "sequence",
+      "fasta",
+      "fastq",
+      "filter",
+      "qc",
+      "wasm"
+    ],
     "inputs": [
       {
         "name": "sequences",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
@@ -22,7 +32,10 @@
     "outputs": [
       {
         "name": "filtered",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
@@ -81,7 +94,10 @@
       {
         "name": "format",
         "kind": "enum",
-        "values": ["fasta", "fastq"],
+        "values": [
+          "fasta",
+          "fastq"
+        ],
         "default": "fasta"
       },
       {
@@ -230,16 +246,68 @@
   ],
   "benchmarks": [
     {
-      "id": "bench-seq-filter-unmeasured",
-      "workload": "Representative streaming FASTA/FASTQ filter throughput benchmark (pending)",
-      "inputSize": "Not measured",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "not-measured"
+      "id": "bench-seq-filter-native-fastq-len-120-n-2",
+      "workload": "seq-filter FASTQ (len>=120, N<=2) (preset=standard)",
+      "inputSize": "75.52 MB (250,000 records, 35,512,488 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 130.28 ms, IQR 0.43 ms (min 129.76 ms, max 130.64 ms)",
+      "result": "130.28 ms median (579.71 MB/s (10^6 B/s), 1,918,951 rec/s)",
+      "peakMemory": "1.5 MiB (1,540,096 B) median RSS (max 1.5 MiB (1,540,096 B))",
+      "artifactSize": "401.5 KiB (411,104 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-filter-native-fasta-len-2000-n-50",
+      "workload": "seq-filter FASTA (len>=2000, N<=50) (preset=standard)",
+      "inputSize": "32.22 MB (5,000 records, 31,704,126 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss; stdout to /dev/null",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 40.59 ms, IQR 0.11 ms (min 40.47 ms, max 40.70 ms)",
+      "result": "40.59 ms median (793.88 MB/s (10^6 B/s), 123,182 rec/s)",
+      "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
+      "artifactSize": "401.5 KiB (411,104 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-filter-wasm-fastq",
+      "workload": "seq-filter FASTQ [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "9.06 MB (30,000 records, 4,261,440 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 16.08 ms (IQR 0.18 ms); total median 16.79 ms (IQR 0.47 ms)",
+      "result": "563.54 MB/s core; 539.9 MB/s end-to-end; compile 0.14 ms, copy-in 0.44 ms, copy-out 0.32 ms",
+      "peakMemory": "25.4 MiB (26,673,152 B) WASM linear memory",
+      "artifactSize": "70.6 KiB (72,260 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
+    },
+    {
+      "id": "bench-seq-filter-wasm-fasta",
+      "workload": "seq-filter FASTA [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "6.51 MB (1,000 records, 6,400,576 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating WebAssembly.compile, mw_alloc+copy-in, mw_execute, and output copy-out",
+      "repetitions": "1 warmup + 7 timed runs (innerIters=1)",
+      "variability": "core median 8.37 ms (IQR 0.07 ms); total median 8.51 ms (IQR 0.07 ms)",
+      "result": "777.43 MB/s core; 764.81 MB/s end-to-end; compile 0.15 ms, copy-in 0.12 ms, copy-out 0.02 ms",
+      "peakMemory": "8.4 MiB (8,847,360 B) WASM linear memory",
+      "artifactSize": "70.6 KiB (72,260 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1d405bd24c5f-dirty on 2026-12-08T18:07:57Z."
     }
   ],
   "scientificValidation": {
