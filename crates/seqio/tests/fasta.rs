@@ -137,6 +137,11 @@ fn rejects_compressed_input() {
     for input in [&gzip[..], &zstd[..], &xz[..], b"BZh91AY&SY"] {
         let e = FastaReader::new(input).next().unwrap().unwrap_err();
         assert_eq!(e.kind(), ErrorKind::CompressedInput, "{input:?}");
+        let e1 = FastaReader::new(std::io::BufReader::with_capacity(1, input))
+            .next()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(e1.kind(), ErrorKind::CompressedInput, "1-byte {input:?}");
     }
 }
 

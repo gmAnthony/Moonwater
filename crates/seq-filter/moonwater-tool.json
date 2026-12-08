@@ -1,0 +1,238 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.seq-filter",
+      "version": "0.1.0"
+    },
+    "name": "Sequence filter",
+    "summary": "Exact O(1)-record-memory streaming filter for plain-text FASTA and FASTQ by inclusive length bounds and case-insensitive N count.",
+    "domain": "sequence",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": ["sequence", "fasta", "fastq", "filter", "qc", "wasm"],
+    "inputs": [
+      {
+        "name": "sequences",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "filtered",
+        "type": { "id": "bytes", "version": "1" },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      }
+    ],
+    "documentationRef": "doc.moonwater.seq-filter.0.1.0",
+    "configSchemaRef": "schema.moonwater.seq-filter.v1",
+    "resolvedDefaults": {
+      "format": "fasta",
+      "lineWidth": 0,
+      "maxLength": 1000000000,
+      "maxNBases": 1000000000,
+      "minLength": 0
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.seq-filter.0.1.0",
+    "title": "Sequence filter 0.1.0",
+    "whenToUse": "Use it to stream-filter plain-text FASTA or FASTQ records by exact length bounds and case-insensitive N count before computing summary statistics or downstream analyses, or copy crates/seq-filter/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, and do not use it for Phred quality-score trimming or filtering.",
+    "assumptions": [
+      "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
+      "Length bounds (minLength, maxLength) and maxNBases are inclusive integers with no sentinel values.",
+      "Output preserves original record order, verbatim headers, sequence case, and raw FASTQ qualities while normalizing line breaks to LF and FASTQ separators to bare `+`."
+    ],
+    "limitations": [
+      "O(1) record memory (single reused buffer bounded by max_record_bytes).",
+      "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/seq-filter-v1.md",
+        "note": "Approved scientific contract for moonwater.seq-filter 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/seq-filter/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone seq-filter and the composed filter-and-stats recipe."
+      }
+    ],
+    "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.seq-filter.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": ["fasta", "fastq"],
+        "default": "fasta"
+      },
+      {
+        "name": "minLength",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 0
+      },
+      {
+        "name": "maxLength",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 1000000000
+      },
+      {
+        "name": "maxNBases",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 1000000000
+      },
+      {
+        "name": "lineWidth",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000,
+        "default": 0
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fasta-or-fastq",
+      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.seq-filter-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-seq-filter -- --format fasta --min-length 5 --max-n-bases 2 < input.fa` or verify standalone and piped recipe behavior via `python3 validation/seq-filter/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.seq-filter-v1",
+    "version": "1",
+    "name": "seq-filter v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/seq-filter/verify_reference.py and hand-derived exact fixtures. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/seq-filter/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-seq-filter-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_seq_filter_wasm.wasm",
+    "assetName": "moonwater_seq_filter_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.seq-filter-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-seq-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-seq-filter-fasta",
+      "label": "Filter contigs >= 5 bp with <= 2 N bases (FASTA)",
+      "inputPath": "fixtures/contigs.fa",
+      "assetName": "contigs.fa",
+      "config": {
+        "format": "fasta",
+        "lineWidth": 0,
+        "maxLength": 1000000000,
+        "maxNBases": 2,
+        "minLength": 5
+      },
+      "expectedPath": "fixtures/expected-contigs.fa",
+      "expectedAssetName": "expected-contigs.fa",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-seq-filter-fasta",
+        "detailsAssetName": "evidence-fasta.json",
+        "referenceName": "moonwater-seq-filter-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-filter/verify_reference.py (exact raw bytes). Component conformance only; not whole-workflow scientific validation."
+      }
+    },
+    {
+      "id": "ex-seq-filter-fastq",
+      "label": "Filter reads >= 5 bp with <= 2 N bases (FASTQ)",
+      "inputPath": "fixtures/reads.fq",
+      "assetName": "reads.fq",
+      "config": {
+        "format": "fastq",
+        "lineWidth": 0,
+        "maxLength": 1000000000,
+        "maxNBases": 2,
+        "minLength": 5
+      },
+      "expectedPath": "fixtures/expected-reads.fq",
+      "expectedAssetName": "expected-reads.fq",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-seq-filter-fastq",
+        "detailsAssetName": "evidence-fastq.json",
+        "referenceName": "moonwater-seq-filter-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/seq-filter/verify_reference.py on multi-read FASTQ (preserving headers and quality strings). Component conformance only."
+      }
+    },
+    {
+      "id": "ex-seq-filter-malformed-fastq",
+      "label": "Malformed FASTQ length mismatch (rejected)",
+      "inputPath": "fixtures/malformed-length.fq",
+      "assetName": "malformed-length.fq",
+      "config": {
+        "format": "fastq",
+        "lineWidth": 0,
+        "maxLength": 1000000000,
+        "maxNBases": 1000000000,
+        "minLength": 0
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-seq-filter-unmeasured",
+      "workload": "Representative streaming FASTA/FASTQ filter throughput benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured"
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

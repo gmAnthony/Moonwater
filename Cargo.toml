@@ -8,4 +8,11 @@ exclude = ["calibration"]
 
 [workspace.package]
 edition = "2021"
+license = "MIT OR Apache-2.0"
 publish = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

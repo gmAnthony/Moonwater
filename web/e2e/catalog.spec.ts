@@ -198,6 +198,51 @@ test('moves tool sections with the keyboard', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'contract' })).toBeFocused();
 });
 
+test('runs moonwater.seq-stats in the browser and exposes copyable Rust source', async ({ page }) => {
+  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=source');
+  await expect(page.getByRole('heading', { name: 'Sequence stats' })).toBeVisible();
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('#![forbid(unsafe_code)]');
+  await expect(page.getByRole('button', { name: 'Copy source' })).toBeEnabled();
+
+  await page.getByRole('tab', { name: 'examples' }).click();
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('"n50":8');
+  await expect(page.getByLabel('Observed output')).toContainText('"gcBases":8');
+
+  await page.locator('#example-select').selectOption({ label: 'Multi-read sample with empty read (FASTQ)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('"emptyRecordCount":1');
+
+  await page.locator('#example-select').selectOption({ label: 'Malformed FASTQ length mismatch (rejected)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
+});
+
+test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
+  await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=source');
+  await expect(page.getByRole('heading', { name: 'Sequence filter' })).toBeVisible();
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('pub fn filter_sequences');
+  await expect(page.getByRole('button', { name: 'Copy source' })).toBeEnabled();
+
+  await page.getByRole('tab', { name: 'examples' }).click();
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('>contig2');
+  await expect(page.getByLabel('Observed output')).toContainText('>contig5');
+
+  await page.locator('#example-select').selectOption({ label: 'Filter reads >= 5 bp with <= 2 N bases (FASTQ)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('@read1');
+
+  await page.goto('/recipes/moonwater.filter-and-stats/versions/0.1.0');
+  await expect(page.getByRole('heading', { name: 'Filter sequences and summarize' })).toBeVisible();
+  await expect(page.getByText('filter.filtered → stats.sequences')).toBeVisible();
+  await expect(page.getByText('Scientific validation: not-provided.')).toBeVisible();
+});
+
 async function openCensus(page: Page) {
   await page.goto(census);
   await expect(page.getByRole('heading', { name: 'Byte census calibration' })).toBeVisible();

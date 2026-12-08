@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-seq-stats"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact streaming FASTA and FASTQ summary statistics microtool."
+
+[lib]
+name = "moonwater_seq_stats"
+
+[[bin]]
+name = "moonwater-seq-stats"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-seqio = { path = "../seqio" }

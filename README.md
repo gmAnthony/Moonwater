@@ -1,29 +1,79 @@
-# Moonwater Catalog
+# Project Moonwater
 
-A searchable catalog of versioned tool contracts, with one interactive WebAssembly workbench. It is a discovery site for library records, not a hosted analysis service and not a component Storybook.
+Clean, zero-dependency, portable bioinformatics microtools in Rust—with explicit
+scientific contracts, verifiable conformance evidence, and a companion static
+catalog with a local WebAssembly workbench.
 
-The development snapshot is `dev-2026-10-27`. Every record in it is a fixture. None of them are released Moonwater tools, and none are scientifically validated.
+Moonwater follows a `shadcn/ui`-inspired model for scientific code: core
+microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
+`MIT OR Apache-2.0`, and designed to be audited line by line, copied directly
+into your own codebase, or adopted independently as crates, CLI tools, or WASM
+modules.
 
-## What actually runs
+## Project status
 
-`calibration/` is a small Rust crate compiled to `wasm32-unknown-unknown`. The site loads that module in a dedicated worker through the reviewed `calibration-abi-v1` adapter, checks SHA-256 and size before execution, and can cancel or time out the worker. The module reports byte length, a short hex prefix, an input rejection, a trap, or a long spin. It does not implement a biological transform.
+Moonwater is in early development:
 
-These records are labeled fixtures and have no runnable module:
+- **Shared plumbing**: [`crates/seqio`](crates/seqio/README.md) provides
+  zero-dependency streaming FASTA and FASTQ readers and writers for native and
+  WebAssembly targets, and `crates/wasm-abi` isolates the `moonwater-abi-v1`
+  linear-memory FFI boundary.
+- **Experimental microtools & first recipe**:
+  - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts).
+  - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`).
+  - [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) (`moonwater.filter-and-stats` v0.1.0): two-step recipe piping `moonwater.seq-filter` into `moonwater.seq-stats`, verified across native CLI, `wasm32-wasip1`, browser WASM, and independent Python reference scripts under [`validation/`](validation/).
+- **Companion catalog & workbench**: [`web/`](web/README.md) is a searchable
+  catalog of versioned tool contracts with an inspectable **Source** tab and an
+  isolated worker-based WASM workbench. `scripts/seal-catalog.mjs`
+  auto-discovers per-tool manifests (`crates/*/moonwater-tool.json`) and
+  curated recipes (`recipes/*.json`), verifying compiled WASM modules against
+  independent goldens while sealing snapshot `dev-2026-12-08`. No tool is
+  marked `released` or scientifically validated yet.
 
-- `fixture.plan-only` is planned. The page offers the contract, not a run or a download.
-- `fixture.window-count` has illustrative evidence and a recorded example. Nothing executes it.
-- `dev.byte-census` 0.0.1 is deprecated. Its note file is not offered for download because redistribution is unknown.
-- `fixture.linear-notes` is a curated recipe. Composition compatibility is structural. There is no build service and no compiled pipeline.
+## Governance and documentation
+
+- [CONSTITUTION.md](CONSTITUTION.md) — governing design policy, priorities,
+  scientific evidence standards, dependency rules, and licensing
+- [docs/catalog-specification.md](docs/catalog-specification.md) — companion
+  catalog website and WASM workbench specification
+- [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
+  validation gates, and human/agent authority boundaries
+- [AGENTS.md](AGENTS.md) — short working instructions for coding agents
+- [docs/decisions/](docs/decisions/) — recorded maintainer architecture,
+  scientific, licensing, and dependency decisions
+
+## Repository layout
+
+| Path | Role |
+| --- | --- |
+| `crates/` | Cargo workspace for Moonwater's Rust microtools and shared plumbing (starts with `crates/seqio`) |
+| `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
+| `web/` | Static Vite + React + TypeScript catalog and WASM workbench (see [`web/README.md`](web/README.md)) |
+| `scripts/` | Catalog sealing (`seal-catalog.mjs`), Node WASI test runner (`wasi-runner.mjs`), and CI scripts (`scripts/ci/rust.sh`) |
+| `docs/` | Specifications, development guide, and decision records |
 
 ## Commands
 
-From the repository root, with Node 22 and Rust:
+From the repository root, with Rust and Node 22:
+
+### Rust workspace & calibration module
 
 ```bash
-cargo test --manifest-path calibration/Cargo.toml
-cargo build --release --target wasm32-unknown-unknown --manifest-path calibration/Cargo.toml
+scripts/ci/rust.sh fmt
+scripts/ci/rust.sh clippy
+scripts/ci/rust.sh test
+scripts/ci/rust.sh wasm
+
+# Run workspace tests on 32-bit WASI under Node's built-in WASI runtime
+CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/scripts/wasi-runner.mjs" \
+  cargo test --target wasm32-wasip1 --workspace
+```
+
+### Catalog website
+
+```bash
 npm install --prefix web
-npm run seal
+npm run seal        # Rewrites web/public/catalog/ from compiled WASM + fixtures; do not hand-edit
 npm test
 npm run lint
 npm run dev
@@ -31,23 +81,13 @@ npm run build
 npm run test:e2e
 ```
 
-`npm run dev` serves the Vite app. `npm run test:e2e` builds the static site and runs Playwright against `vite preview` on `http://127.0.0.1:4173`, using the Chrome channel. The preview process sends the content security policy, including `wasm-unsafe-eval` so Chrome can compile the calibration module. That token does not allow JavaScript eval. The dev server does not send the policy, because Vite's client needs a websocket. A static host should apply `web/deploy-headers.txt`.
+See [`web/README.md`](web/README.md) for catalog fixtures, Content Security
+Policy headers (`web/deploy-headers.txt`), tested browser matrix, and privacy
+details.
 
-`npm run seal` rewrites `web/public/catalog/` from the release WASM file and the fixture bytes. Do not hand-edit that directory.
+## License
 
-## Rust workspace
-
-The repository root is a Cargo workspace for Moonwater's Rust crates. Its first member is [`crates/seqio`](crates/seqio/README.md), the shared FASTA/FASTQ reader and writer. `calibration/` is deliberately excluded so its lockfile, release profile, and module path stay as the seal script expects; its commands above are unchanged.
-
-```bash
-cargo test --workspace
-cargo build --release --target wasm32-unknown-unknown -p moonwater-seqio
-```
-
-## Tested browser
-
-Google Chrome 156.0.8078.47, Linux, through Playwright's Chrome channel. Other browsers are not claimed.
-
-## Privacy
-
-The site has no accounts, database, analytics, remote fonts, or upload control. URLs store the tool, version, tab, example id, and catalog filters. They do not store fixture bytes or parameter values. Run inputs and outputs are not written to browser storage.
+Core Moonwater microtools and `calibration/` are dual-licensed under
+`MIT OR Apache-2.0` (see
+[ADR-0001](docs/decisions/0001-licensing-source-model-and-first-tool.md) and
+[CONSTITUTION.md](CONSTITUTION.md), Article 11).
