@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1",
-  "snapshotId": "dev-2026-12-07",
-  "publishedAt": "2026-12-07T21:30:00.000Z",
+  "snapshotId": "dev-2026-12-08",
+  "publishedAt": "2026-12-08T14:40:00.000Z",
   "tools": [
     {
       "ref": {
@@ -739,7 +739,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -772,7 +772,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -805,7 +805,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -838,7 +838,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "illustrative",
       "details": {
@@ -871,7 +871,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "failed",
       "provenance": "illustrative",
       "details": {
@@ -903,7 +903,7 @@
         "version": "0"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed-with-documented-divergences",
       "provenance": "illustrative",
       "details": {
@@ -935,7 +935,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-07T21:30:00.000Z",
+      "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed-with-documented-divergences",
       "provenance": "illustrative",
       "details": {

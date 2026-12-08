@@ -215,10 +215,6 @@
   "benchmarks": [
     {
       "id": "bench-seq-stats-unmeasured",
-      "subject": {
-        "id": "moonwater.seq-stats",
-        "version": "0.1.0"
-      },
       "workload": "Representative FASTA/FASTQ throughput and peak memory benchmark (pending)",
       "inputSize": "Not measured",
       "machine": "Not measured",
@@ -227,7 +223,11 @@
       "method": "Not measured",
       "repetitions": "Not measured",
       "variability": "Not measured",
-      "status": "not-measured"
+      "status": "not-measured",
+      "subject": {
+        "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      }
     },
     {
       "id": "bench-census-unmeasured",
@@ -323,7 +323,7 @@
   "provenance": [
     {
       "id": "prov.development-fixtures",
-      "summary": "Bytes and JSON written by scripts/seal-catalog.mjs from this repository. Not a biological dataset.",
+      "summary": "Bytes and JSON sealed by scripts/seal-catalog.mjs from this repository. Not a clinical or patient dataset.",
       "licenseRef": "license.fixture-text"
     }
   ],
