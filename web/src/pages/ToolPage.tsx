@@ -18,7 +18,7 @@ import {
 import type { Asset, ConfigSchema, Example, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
-import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
+import { CodeBlock, ComplexityBadges, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
@@ -117,6 +117,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
           <Badge variant="outline">{tool.ref.version}</Badge>
           <StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge>
+          <ComplexityBadges complexity={doc?.complexity} />
           <span>{pinned ? 'Pinned version' : 'Default version'} {tool.ref.version}</span>
           {!pinned ? (
             <span>

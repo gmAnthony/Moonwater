@@ -89,3 +89,17 @@ export function DefinitionList({ items }: { items: Array<[string, ReactNode]> })
     </dl>
   );
 }
+
+export function ComplexityBadges({ complexity, className }: { complexity: { time: string; space: string } | undefined; className?: string }) {
+  if (!complexity) return null;
+  return (
+    <span className={cn('inline-flex flex-wrap items-center gap-1.5', className)}>
+      <Badge variant="outline" title="Analytical time complexity">
+        <span className="font-sans font-normal text-muted-foreground">time</span> {complexity.time}
+      </Badge>
+      <Badge variant="outline" title="Analytical space (RAM) complexity">
+        <span className="font-sans font-normal text-muted-foreground">space</span> {complexity.space}
+      </Badge>
+    </span>
+  );
+}

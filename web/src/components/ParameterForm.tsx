@@ -28,7 +28,7 @@ export function ParameterForm({
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">Scientific parameters come from the contract schema. Unsupported constructs stay visible and are not edited here.</p>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid items-start gap-x-4 gap-y-5 sm:grid-cols-2">
       {schema.fields.map((field) => {
         const id = `param-${field.name}`;
         if (field.kind === 'unsupported') {
@@ -44,7 +44,7 @@ export function ParameterForm({
         }
         if (field.kind === 'boolean') {
           return (
-            <label key={field.name} className="flex items-center gap-2 self-end font-mono text-[0.8125rem]" htmlFor={id}>
+            <label key={field.name} className="flex h-9 items-center gap-2 font-mono text-[0.8125rem] sm:mt-[1.625rem]" htmlFor={id}>
               <input
                 id={id}
                 type="checkbox"
@@ -58,7 +58,7 @@ export function ParameterForm({
         }
         if (field.kind === 'enum') {
           return (
-            <label key={field.name} className="grid gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
+            <label key={field.name} className="grid content-start gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
               {field.name}
               <NativeSelect
                 id={id}
@@ -73,7 +73,7 @@ export function ParameterForm({
         const draft = drafts[field.name];
         const shown = draft ?? (config[field.name] === undefined ? '' : String(config[field.name]));
         return (
-          <label key={field.name} className="grid gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
+          <label key={field.name} className="grid content-start gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
             {field.name}
             <Input
               id={id}

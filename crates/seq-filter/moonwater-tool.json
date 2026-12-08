@@ -6,7 +6,7 @@
       "version": "0.1.0"
     },
     "name": "Sequence filter",
-    "summary": "Exact O(1)-record-memory streaming filter for plain-text FASTA and FASTQ by inclusive length bounds and case-insensitive N count.",
+    "summary": "Exact streaming filter for plain-text FASTA and FASTQ by inclusive length bounds and case-insensitive N count.",
     "domain": "sequence",
     "kind": "transform",
     "maturity": "experimental",
@@ -40,7 +40,7 @@
   "documentation": {
     "id": "doc.moonwater.seq-filter.0.1.0",
     "title": "Sequence filter 0.1.0",
-    "whenToUse": "Use it to stream-filter plain-text FASTA or FASTQ records by exact length bounds and case-insensitive N count before computing summary statistics or downstream analyses, or copy crates/seq-filter/src/lib.rs directly into your Rust codebase.",
+    "whenToUse": "Use it to stream-filter plain-text FASTA or FASTQ records by exact length bounds and case-insensitive N count before computing summary statistics or downstream analyses.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, and do not use it for Phred quality-score trimming or filtering.",
     "assumptions": [
       "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
@@ -71,7 +71,7 @@
       ],
       "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes, independent of total input size."
     },
-    "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
+    "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
   },
   "configSchema": {
     "id": "schema.moonwater.seq-filter.v1",

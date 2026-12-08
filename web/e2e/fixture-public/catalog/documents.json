@@ -26,7 +26,7 @@
     {
       "id": "doc.moonwater.seq-filter.0.1.0",
       "title": "Sequence filter 0.1.0",
-      "whenToUse": "Use it to stream-filter plain-text FASTA or FASTQ records by exact length bounds and case-insensitive N count before computing summary statistics or downstream analyses, or copy crates/seq-filter/src/lib.rs directly into your Rust codebase.",
+      "whenToUse": "Use it to stream-filter plain-text FASTA or FASTQ records by exact length bounds and case-insensitive N count before computing summary statistics or downstream analyses.",
       "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, and do not use it for Phred quality-score trimming or filtering.",
       "assumptions": [
         "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
@@ -57,12 +57,12 @@
         ],
         "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes, independent of total input size."
       },
-      "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
+      "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
     },
     {
       "id": "doc.moonwater.seq-stats.0.1.0",
       "title": "Sequence stats 0.1.0",
-      "whenToUse": "Use it to compute exact, auditable summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) over plain-text FASTA or FASTQ streams, or copy crates/seq-stats/src/lib.rs directly into your Rust codebase.",
+      "whenToUse": "Use it to compute exact, auditable summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) over plain-text FASTA or FASTQ streams.",
       "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, do not expect automatic FASTA/FASTQ format guessing, and do not use it for Phred quality-score statistics.",
       "assumptions": [
         "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
@@ -95,7 +95,7 @@
         ],
         "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 stores one u64 length per record (8 bytes/record, ~400 MiB at 50M records; bounded by max_records)."
       },
-      "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
+      "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
     },
     {
       "id": "doc.dev.byte-census.0.1.0",
