@@ -6,7 +6,7 @@
       "version": "0.1.0"
     },
     "name": "Sequence reverse-complement",
-    "summary": "Exact O(1)-record-memory streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
+    "summary": "Exact streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
     "domain": "sequence",
     "kind": "transform",
     "maturity": "experimental",
@@ -39,7 +39,7 @@
   "documentation": {
     "id": "doc.moonwater.seq-revcomp.0.1.0",
     "title": "Sequence reverse-complement 0.1.0",
-    "whenToUse": "Use it to stream-compute exact DNA or RNA IUPAC reverse-complements over plain-text FASTA or FASTQ streams with case preservation and lockstep FASTQ quality reversal, or copy crates/seq-revcomp/src/lib.rs directly into your Rust codebase.",
+    "whenToUse": "Use it to stream-compute exact DNA or RNA IUPAC reverse-complements over plain-text FASTA or FASTQ streams with case preservation and lockstep FASTQ quality reversal.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly (inspect with moonwater.seq-detect and decompress first), and do not use it on protein/amino-acid sequences.",
     "assumptions": [
       "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
@@ -63,6 +63,7 @@
       }
     ],
     "complexity": {
+      "summary": "Single streaming pass; memory bounded by the longest record",
       "time": "O(B)",
       "space": "O(L_max)",
       "variables": [
@@ -71,7 +72,7 @@
       ],
       "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes; complement and reversal execute in-place in linear time."
     },
-    "markdown": "Streaming DNA/RNA IUPAC reverse-complement microtool (`moonwater-seq-revcomp`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting cleanly with `moonwater.seq-filter` and `moonwater.seq-stats`."
+    "markdown": "Streaming DNA/RNA IUPAC reverse-complement microtool (`moonwater-seq-revcomp`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting cleanly with `moonwater.seq-filter` and `moonwater.seq-stats`."
   },
   "configSchema": {
     "id": "schema.moonwater.seq-revcomp.v1",

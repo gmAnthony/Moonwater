@@ -15,15 +15,16 @@ import {
   selectExpectation,
   toolVersions,
 } from '../catalog/model.ts';
-import type { Asset, ConfigSchema, Example, ToolDoc, ToolVersion } from '../catalog/types.ts';
+import type { Asset, ConfigSchema, Example, Port, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
-import { CodeBlock, ComplexityBadges, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
+import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
@@ -115,13 +116,11 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     <div className="space-y-8">
       <PageHeader eyebrow={tool.ref.id} title={tool.name} description={tool.summary}>
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
-          <Badge variant="outline">{tool.ref.version}</Badge>
+          <span>{pinned ? 'Pinned version' : 'Default version'} <Mono className="text-foreground">{tool.ref.version}</Mono></span>
           <StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge>
-          <ComplexityBadges complexity={doc?.complexity} to={contractHref(search)} />
-          <span>{pinned ? 'Pinned version' : 'Default version'} {tool.ref.version}</span>
           {!pinned ? (
             <span>
-              · This URL tracks the default version.{' '}
+              This URL tracks the default version.{' '}
               <Link className="font-medium text-foreground underline underline-offset-4" to={versionHref(tool, search)}>Open the pinned version</Link>
             </span>
           ) : null}
@@ -132,8 +131,11 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
           <Info />
           <AlertDescription>
             {isFixtureRecord
-              ? 'Development fixture. Not a released Moonwater tool. Not scientifically validated.'
-              : 'Experimental Moonwater microtool in a development snapshot. Not a released version. Not scientifically validated.'}
+              ? 'Development fixture. Not a released Moonwater tool. '
+              : 'Experimental Moonwater microtool in a development snapshot. Not a released version. '}
+            {validation?.state === 'provided-with-scope'
+              ? `Scientifically validated within this scope: ${validation.scope ?? 'not stated'}.`
+              : 'Not scientifically validated.'}
           </AlertDescription>
         </Alert>
         {tool.maturity === 'deprecated' ? (
@@ -152,7 +154,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
               ))}
             </TabsList>
             <TabsContent value={tab} className="pt-2">
-              {tab === 'overview' && doc ? <Overview doc={doc} tool={tool} validation={validation?.state ?? 'not-provided'} /> : null}
+              {tab === 'overview' && doc ? <Overview doc={doc} tool={tool} /> : null}
               {tab === 'contract' && schema ? (
                 <ContractPanel tool={tool} doc={doc} schema={schema} config={config} onChange={setConfig} onInvalid={setFormInvalid} />
               ) : null}
@@ -178,12 +180,16 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
             </TabsContent>
           </Tabs>
           <Separator />
-          <div>
-            <Button type="button" variant="ghost" size="sm" className="-ml-3 text-muted-foreground" aria-pressed={rawOpen} onClick={() => setRawOpen((open) => !open)}>
-              <FileCode2 /> {rawOpen ? 'Hide raw metadata' : 'Show raw metadata'}
-            </Button>
-            {rawOpen ? <CodeBlock id="raw-metadata" className="mt-2">{JSON.stringify(tool.ref, null, 2)}</CodeBlock> : null}
-          </div>
+          <Collapsible open={rawOpen} onOpenChange={setRawOpen}>
+            <CollapsibleTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className="-ml-3 text-muted-foreground">
+                <FileCode2 /> {rawOpen ? 'Hide raw metadata' : 'Show raw metadata'}
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <CodeBlock id="raw-metadata" className="mt-2">{JSON.stringify(tool.ref, null, 2)}</CodeBlock>
+            </CollapsibleContent>
+          </Collapsible>
         </div>
         <aside className="order-1 lg:order-2">
           <Card className="gap-4 py-5 lg:sticky lg:top-20">
@@ -191,14 +197,6 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
               <CardTitle className="text-sm">This version</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4 px-5">
-              <div className="space-y-2 text-sm">
-                <MetaRow label="Version"><Mono>{tool.ref.version}</Mono></MetaRow>
-                <MetaRow label="Maturity"><StatusBadge kind={maturityKind(tool.maturity)}>{tool.maturity}</StatusBadge></MetaRow>
-                <p className="text-sm">
-                  <span className="text-muted-foreground">Scientific validation:</span>{' '}
-                  <Mono>{validation?.state ?? 'not-provided'}</Mono>
-                </p>
-              </div>
               <div className="flex flex-col gap-2">
                 {runnable && artifact ? (
                   <Button
@@ -262,15 +260,6 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   );
 }
 
-function MetaRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-muted-foreground">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 function Section({ title, description, children, id }: { title: string; description?: ReactNode; children: ReactNode; id?: string }) {
   return (
     <section id={id} className="scroll-mt-20 space-y-3">
@@ -287,14 +276,13 @@ function BulletList({ items }: { items: string[] }) {
   return <ul className="list-disc space-y-1.5 pl-5 text-sm leading-6 marker:text-muted-foreground">{items.map((item) => <li key={item}>{item}</li>)}</ul>;
 }
 
-function Overview({ doc, tool, validation }: { doc: ToolDoc; tool: ToolVersion; validation: string }) {
+function Overview({ doc, tool }: { doc: ToolDoc; tool: ToolVersion }) {
   return (
     <div className="max-w-3xl space-y-8">
       <p className="text-[0.9375rem] leading-7">{doc.whenToUse}</p>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <MetaTile label="Inputs" value={tool.inputs.map((port) => port.name).join(', ') || 'none'} />
-        <MetaTile label="Outputs" value={tool.outputs.map((port) => port.name).join(', ') || 'none'} />
-        <MetaTile label="Scientific validation" value={validation} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <PortCard label="Inputs" ports={tool.inputs} />
+        <PortCard label="Outputs" ports={tool.outputs} />
       </div>
       <Section title="When not to use it"><p className="text-sm leading-6">{doc.whenNotToUse}</p></Section>
       <Section title="Assumptions"><BulletList items={doc.assumptions} /></Section>
@@ -307,12 +295,25 @@ function Overview({ doc, tool, validation }: { doc: ToolDoc; tool: ToolVersion; 
   );
 }
 
-function MetaTile({ label, value }: { label: string; value: string }) {
+function PortCard({ label, ports }: { label: string; ports: Port[] }) {
   return (
-    <div className="rounded-lg border p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 font-mono text-[0.8125rem]">{value}</p>
-    </div>
+    <Card className="gap-0 py-0 shadow-none">
+      <Link
+        to="?tab=contract"
+        className="block rounded-xl p-3 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <p className="text-xs text-muted-foreground">{label}</p>
+        {ports.length === 0 ? <p className="mt-1 font-mono text-[0.8125rem]">none</p> : null}
+        <ul className="mt-1 space-y-1.5">
+          {ports.map((port) => (
+            <li key={port.name}>
+              <p className="font-mono text-[0.8125rem]">{port.name}</p>
+              <p className="break-all font-mono text-xs text-muted-foreground">{port.type.id} v{port.type.version}</p>
+            </li>
+          ))}
+        </ul>
+      </Link>
+    </Card>
   );
 }
 
@@ -768,12 +769,6 @@ function useAssetText(asset: Asset | undefined, maxChars = 8000): string {
 
 function readTab(value: string | null): Tab {
   return TABS.includes(value as Tab) ? value as Tab : 'overview';
-}
-
-function contractHref(search: URLSearchParams): string {
-  const next = new URLSearchParams(search);
-  next.set('tab', 'contract');
-  return `?${next.toString()}`;
 }
 
 function versionHref(tool: ToolVersion, search: URLSearchParams): string {

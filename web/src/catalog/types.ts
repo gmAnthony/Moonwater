@@ -99,7 +99,7 @@ export type ConfigSchema = { id: string; version: string; fields: SchemaField[] 
 
 export type Complexity = {
   /** Plain-language summary written by the tool author, shown in the tools table. */
-  summary?: string;
+  summary: string;
   time: string;
   space: string;
   variables: string[];

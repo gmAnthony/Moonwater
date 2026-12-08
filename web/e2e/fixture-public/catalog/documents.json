@@ -34,7 +34,7 @@
     {
       "id": "doc.moonwater.seq-detect.0.1.0",
       "title": "Sequence format detect 0.1.0",
-      "whenToUse": "Use it to inspect the leading bytes of an unknown sequence stream and branch or decompress explicitly before invoking moonwater.seq-filter, moonwater.seq-revcomp, or moonwater.seq-stats with an explicit format, or copy crates/seq-detect/src/lib.rs directly into your Rust codebase.",
+      "whenToUse": "Use it to inspect the leading bytes of an unknown sequence stream and branch or decompress explicitly before invoking moonwater.seq-filter, moonwater.seq-revcomp, or moonwater.seq-stats with an explicit format.",
       "whenNotToUse": "Do not use it as a full-file validator: it inspects only the leading signature (and leading empty lines) without scanning record bodies, and it does not classify formats beyond FASTA, FASTQ, and gzip/bzip2/xz/zstd.",
       "assumptions": [
         "Compressed container magic bytes (gzip, bzip2, zstd, xz) are recognized strictly at byte offset 0, matching moonwater-seqio.",
@@ -57,6 +57,7 @@
         }
       ],
       "complexity": {
+        "summary": "Reads only the first few bytes; constant memory",
         "time": "O(K)",
         "space": "O(1)",
         "variables": [
@@ -64,7 +65,7 @@
         ],
         "note": "Inspects at most 6 bytes for compressed magic signatures or skips leading empty lines in constant auxiliary memory without reading the body of the file; O(1) when input has no leading blank lines."
       },
-      "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only—not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
+      "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only—not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
     },
     {
       "id": "doc.moonwater.seq-filter.0.1.0",
@@ -106,7 +107,7 @@
     {
       "id": "doc.moonwater.seq-revcomp.0.1.0",
       "title": "Sequence reverse-complement 0.1.0",
-      "whenToUse": "Use it to stream-compute exact DNA or RNA IUPAC reverse-complements over plain-text FASTA or FASTQ streams with case preservation and lockstep FASTQ quality reversal, or copy crates/seq-revcomp/src/lib.rs directly into your Rust codebase.",
+      "whenToUse": "Use it to stream-compute exact DNA or RNA IUPAC reverse-complements over plain-text FASTA or FASTQ streams with case preservation and lockstep FASTQ quality reversal.",
       "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly (inspect with moonwater.seq-detect and decompress first), and do not use it on protein/amino-acid sequences.",
       "assumptions": [
         "Input is plain-text FASTA or four-line unwrapped FASTQ matching moonwater-seqio rules.",
@@ -130,6 +131,7 @@
         }
       ],
       "complexity": {
+        "summary": "Single streaming pass; memory bounded by the longest record",
         "time": "O(B)",
         "space": "O(L_max)",
         "variables": [
@@ -138,7 +140,7 @@
         ],
         "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes; complement and reversal execute in-place in linear time."
       },
-      "markdown": "Streaming DNA/RNA IUPAC reverse-complement microtool (`moonwater-seq-revcomp`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting cleanly with `moonwater.seq-filter` and `moonwater.seq-stats`."
+      "markdown": "Streaming DNA/RNA IUPAC reverse-complement microtool (`moonwater-seq-revcomp`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting cleanly with `moonwater.seq-filter` and `moonwater.seq-stats`."
     },
     {
       "id": "doc.moonwater.seq-stats.0.1.0",

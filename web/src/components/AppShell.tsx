@@ -12,6 +12,8 @@ import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { NativeSelect } from './ui/native-select.tsx';
+import { Skeleton } from './ui/skeleton.tsx';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx';
 
 const NAV = [
   { to: '/tools', label: 'Tools' },
@@ -83,9 +85,12 @@ export function AppShell() {
           </nav>
           <div className="ml-auto hidden items-center gap-2 sm:flex">
             {catalog ? (
-              <Badge variant="outline" title="Catalog snapshot">
-                snapshot {catalog.snapshot.snapshotId}
-              </Badge>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge variant="outline" tabIndex={0}>snapshot {catalog.snapshot.snapshotId}</Badge>
+                </TooltipTrigger>
+                <TooltipContent>Catalog snapshot this site is serving. Development snapshot: nothing in it is released.</TooltipContent>
+              </Tooltip>
             ) : null}
           </div>
         </div>
@@ -192,7 +197,14 @@ export function AppShell() {
                 {navOpen ? 'Hide catalog' : 'Show catalog'}
               </Button>
             ) : null}
-            {state.status === 'loading' ? <p className="text-sm text-muted-foreground">Loading catalog snapshot.</p> : null}
+            {state.status === 'loading' ? (
+              <div className="space-y-4" aria-busy="true">
+                <p className="sr-only">Loading catalog snapshot.</p>
+                <Skeleton className="h-9 w-48" />
+                <Skeleton className="h-5 w-full max-w-xl" />
+                <Skeleton className="h-40 w-full" />
+              </div>
+            ) : null}
             {state.status === 'error' ? (
               <Alert role="alert" variant="destructive">
                 <AlertTitle>Catalog failed to load.</AlertTitle>

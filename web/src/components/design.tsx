@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Complexity } from '../catalog/types.ts';
 import { Badge } from './ui/badge.tsx';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx';
 import { cn } from '../lib/utils.ts';
 
 const BADGE = {
@@ -92,47 +93,29 @@ export function DefinitionList({ items }: { items: Array<[string, ReactNode]> })
   );
 }
 
-export function ComplexityBadges({
-  complexity,
-  to,
-  className,
-}: {
-  complexity: Complexity | undefined;
-  to?: string;
-  className?: string;
-}) {
-  if (!complexity) return null;
-  const where = complexity.variables.length > 0 ? ` where ${complexity.variables.join('; ')}` : '';
-  const badges = (
-    <>
-      <Badge variant="outline" title={`Time complexity ${complexity.time}${where}`}>
-        <span className="font-sans font-normal text-muted-foreground">time</span> {complexity.time}
-      </Badge>
-      <Badge variant="outline" title={`Space (RAM) complexity ${complexity.space}${where}`}>
-        <span className="font-sans font-normal text-muted-foreground">space</span> {complexity.space}
-      </Badge>
-    </>
-  );
-  const classes = cn('inline-flex flex-wrap items-center gap-1.5', className);
-  if (!to) return <span className={classes}>{badges}</span>;
-  return (
-    <Link to={to} className={cn(classes, 'rounded-md hover:[&_[data-slot=badge]]:bg-accent')} aria-label={`Complexity: time ${complexity.time}, space ${complexity.space}. Open the complexity contract.`}>
-      {badges}
-    </Link>
-  );
-}
-
-/** Plain-language complexity for tables; falls back to the formulas when no summary is published. */
+/** Plain-language complexity for the tools table; the tooltip gives the formulas and variables. */
 export function ComplexitySummary({ complexity, to }: { complexity: Complexity | undefined; to: string }) {
   if (!complexity) return <span className="text-muted-foreground">Not published</span>;
-  if (!complexity.summary) return <ComplexityBadges complexity={complexity} to={to} className="flex-col items-start" />;
   return (
-    <Link
-      to={to}
-      title={`Time ${complexity.time}, space ${complexity.space} where ${complexity.variables.join('; ')}`}
-      className="text-sm text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-foreground"
-    >
-      {complexity.summary}
-    </Link>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link
+          to={to}
+          className="rounded-sm text-sm text-muted-foreground underline decoration-border underline-offset-4 outline-none hover:text-foreground hover:decoration-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {complexity.summary}
+        </Link>
+      </TooltipTrigger>
+      <TooltipContent>
+        <div className="space-y-1.5">
+          <p>
+            Time <span className="font-mono">{complexity.time}</span> · Space <span className="font-mono">{complexity.space}</span>
+          </p>
+          <ul className="space-y-0.5 font-mono text-[0.7rem] opacity-80">
+            {complexity.variables.map((item) => <li key={item}>{item}</li>)}
+          </ul>
+        </div>
+      </TooltipContent>
+    </Tooltip>
   );
 }
