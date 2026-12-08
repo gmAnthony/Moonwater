@@ -48,13 +48,14 @@ Commands:
         --max-records <COUNT>          Execution limit on record/interval count
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
+        --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress)
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear recipe in-process (no temp files or shell pipes).
-      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>
+      Options: --input <FILE>, --output <FILE>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -273,6 +274,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
                 })?;
             }
+            "--max-output-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-output-bytes requires an integer"))?;
+                limits.max_output_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
+            }
             other if other.starts_with('-') => {
                 return Err(CliError::config(format!(
                     "unknown option `{other}` for `run`"
@@ -414,6 +424,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_distinct_kmers = raw.parse::<usize>().map_err(|_| {
                     CliError::config(format!("invalid --max-distinct-kmers `{raw}`"))
                 })?;
+            }
+            "--max-output-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-output-bytes requires an integer"))?;
+                limits.max_output_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
             }
             other if other.starts_with('-') => {
                 return Err(CliError::config(format!(

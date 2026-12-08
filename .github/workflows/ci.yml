@@ -37,6 +37,9 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Dependency boundary guard (Constitution Art. 10)
+        run: python3 scripts/ci/check-deps.py
+
       - name: Format
         run: scripts/ci/rust.sh fmt
 

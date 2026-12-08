@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against Python stdlib gzip.decompress in validation/gzip-decompress/verify_reference.py. Component conformance only."}

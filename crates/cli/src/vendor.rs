@@ -80,6 +80,7 @@ pub struct VendorTool {
     pub crate_name: &'static str,
     pub lib_name: &'static str,
     pub layout: VendorLayout,
+    pub external_dependencies: i64,
     shared_dep: SharedDep,
     cargo_toml: &'static str,
     lib_rs: &'static str,
@@ -158,6 +159,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-bed-merge",
         lib_name: "moonwater_bed_merge",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::BedIo,
         cargo_toml: include_str!("../../bed-merge/Cargo.toml"),
         lib_rs: include_str!("../../bed-merge/src/lib.rs"),
@@ -168,9 +170,21 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-bed-stats",
         lib_name: "moonwater_bed_stats",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::BedIo,
         cargo_toml: include_str!("../../bed-stats/Cargo.toml"),
         lib_rs: include_str!("../../bed-stats/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.gzip-decompress",
+        version: "0.1.0",
+        crate_name: "moonwater-gzip-decompress",
+        lib_name: "moonwater_gzip_decompress",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_dep: SharedDep::None,
+        cargo_toml: include_str!("../../gzip-decompress/Cargo.toml"),
+        lib_rs: include_str!("../../gzip-decompress/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.seq-detect",
@@ -178,6 +192,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-seq-detect",
         lib_name: "moonwater_seq_detect",
         layout: VendorLayout::SingleFile,
+        external_dependencies: 0,
         shared_dep: SharedDep::None,
         cargo_toml: include_str!("../../seq-detect/Cargo.toml"),
         lib_rs: include_str!("../../seq-detect/src/lib.rs"),
@@ -188,6 +203,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-seq-filter",
         lib_name: "moonwater_seq_filter",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::SeqIo,
         cargo_toml: include_str!("../../seq-filter/Cargo.toml"),
         lib_rs: include_str!("../../seq-filter/src/lib.rs"),
@@ -198,6 +214,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-seq-kmer",
         lib_name: "moonwater_seq_kmer",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::SeqIo,
         cargo_toml: include_str!("../../seq-kmer/Cargo.toml"),
         lib_rs: include_str!("../../seq-kmer/src/lib.rs"),
@@ -208,6 +225,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-seq-qual",
         lib_name: "moonwater_seq_qual",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::SeqIo,
         cargo_toml: include_str!("../../seq-qual/Cargo.toml"),
         lib_rs: include_str!("../../seq-qual/src/lib.rs"),
@@ -218,6 +236,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-seq-revcomp",
         lib_name: "moonwater_seq_revcomp",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::SeqIo,
         cargo_toml: include_str!("../../seq-revcomp/Cargo.toml"),
         lib_rs: include_str!("../../seq-revcomp/src/lib.rs"),
@@ -228,6 +247,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         crate_name: "moonwater-seq-stats",
         lib_name: "moonwater_seq_stats",
         layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
         shared_dep: SharedDep::SeqIo,
         cargo_toml: include_str!("../../seq-stats/Cargo.toml"),
         lib_rs: include_str!("../../seq-stats/src/lib.rs"),
@@ -425,7 +445,10 @@ pub fn list_vendor_json() -> String {
                 "crateName".to_string(),
                 JsonValue::String(tool.crate_name.to_string()),
             );
-            map.insert("externalDependencies".to_string(), JsonValue::Int(0));
+            map.insert(
+                "externalDependencies".to_string(),
+                JsonValue::Int(tool.external_dependencies),
+            );
             map.insert(
                 "files".to_string(),
                 JsonValue::Array(
@@ -566,7 +589,10 @@ pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
             "crateName".to_string(),
             JsonValue::String(tool.crate_name.to_string()),
         );
-        out.insert("externalDependencies".to_string(), JsonValue::Int(0));
+        out.insert(
+            "externalDependencies".to_string(),
+            JsonValue::Int(tool.external_dependencies),
+        );
         out.insert(
             "files".to_string(),
             JsonValue::Array(
@@ -598,10 +624,16 @@ pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
         println!("{}", JsonValue::Object(out).to_canonical_string());
     } else {
         println!(
-            "Vendored {}@{} ({}, MIT OR Apache-2.0, 0 external crates):",
+            "Vendored {}@{} ({}, MIT OR Apache-2.0, {} external {}):",
             tool.id,
             tool.version,
-            tool.layout.as_str()
+            tool.layout.as_str(),
+            tool.external_dependencies,
+            if tool.external_dependencies == 1 {
+                "crate"
+            } else {
+                "crates"
+            }
         );
         for path in &written {
             println!("  {}", path.display());

@@ -10,6 +10,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.gzip-decompress",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.seq-detect",
       "defaultVersion": "0.1.0"
     },
@@ -109,6 +113,47 @@
         "note": "Reads unsorted plain-text BED3+ input, selects the exact discrete lower median in O(N) time, and sorts per-chromosome intervals in O(N log N) time for exact union coverage; bounded by max_records and max_line_bytes."
       },
       "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+    },
+    {
+      "id": "doc.moonwater.gzip-decompress.0.1.0",
+      "title": "Gzip / BGZF decompress 0.1.0",
+      "whenToUse": "Use it at the I/O boundary to decompress RFC 1952 gzip or multi-member BGZF streams (.fa.gz, .fq.gz, .bed.gz) into exact uncompressed bytes before passing them to Moonwater's zero-dependency sequence or interval microtools.",
+      "whenNotToUse": "Do not use it on bzip2, xz, zstd, or uncompressed plain-text inputs (inspect unknown streams with moonwater.seq-detect first), and do not expect it to validate downstream FASTA/FASTQ/BED syntax.",
+      "assumptions": [
+        "Input is a non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF stream starting with magic bytes 0x1f 0x8b.",
+        "Empty 0-byte input, truncated streams, corrupt DEFLATE payloads, CRC32/ISIZE mismatches, and trailing non-gzip garbage are rejected with exit code 2.",
+        "Output size is guarded incrementally against decompression bombs via max_output_bytes (1 GiB native default, 10 MiB browser WASM)."
+      ],
+      "limitations": [
+        "Optional boundary adapter depending on flate2 (rust_backend / miniz_oxide + crc32fast; 6 pure-Rust crates, 0 C dependencies) recorded under Constitution Article 10 in ADR-0004.",
+        "Does not decompress bzip2, xz, or zstd containers.",
+        "Component conformance is verified byte-for-byte against Python stdlib gzip on synthetic single-member and BGZF fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/gzip-decompress-v1.md",
+          "note": "Approved adapter contract for moonwater.gzip-decompress 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "docs/decisions/0004-gzip-decompression-adapter-dependency.md",
+          "note": "ADR-0004 recording the approved pure-Rust flate2 rust_backend optional adapter dependency."
+        },
+        {
+          "label": "validation/gzip-decompress/verify_reference.py",
+          "note": "Independent Python stdlib gzip reference verifier for single-member, BGZF, malformed, and bomb-limit cases."
+        }
+      ],
+      "complexity": {
+        "summary": "Linear streaming inflation over input and output bytes; constant auxiliary memory",
+        "time": "O(B_in + B_out)",
+        "space": "O(1)",
+        "variables": [
+          "B_in = compressed input bytes",
+          "B_out = decompressed output bytes (bounded by max_output_bytes)"
+        ],
+        "note": "Streaming CLI uses a fixed 64 KiB I/O chunk buffer plus the 32 KiB DEFLATE sliding window; WASM moonwater-abi-v1 linear memory materializes the input and output buffers up to max_output_bytes (10 MiB)."
+      },
+      "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
     },
     {
       "id": "doc.moonwater.seq-detect.0.1.0",
@@ -358,6 +403,11 @@
       "fields": []
     },
     {
+      "id": "schema.moonwater.gzip-decompress.v1",
+      "version": "1",
+      "fields": []
+    },
+    {
       "id": "schema.moonwater.seq-detect.v1",
       "version": "1",
       "fields": []
@@ -560,6 +610,22 @@
       "note": "Formal native and WASM benchmarks have not been recorded yet.",
       "subject": {
         "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      }
+    },
+    {
+      "id": "bench-gzip-decompress-unmeasured",
+      "workload": "Representative gzip/BGZF decompression throughput and peak memory benchmark (pending)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "subject": {
+        "id": "moonwater.gzip-decompress",
         "version": "0.1.0"
       }
     },
@@ -1348,6 +1414,12 @@
       "note": "Cross-checked byte-for-byte against validation/bed-stats/verify_reference.py and a brute-force coordinate-set oracle. Component conformance only."
     },
     {
+      "id": "suite.gzip-decompress-v1",
+      "version": "1",
+      "name": "gzip-decompress v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against Python stdlib gzip in validation/gzip-decompress/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.seq-detect-v1",
       "version": "1",
       "name": "seq-detect v1 independent reference suite",
@@ -1392,6 +1464,10 @@
     {
       "id": "manifest.bed-stats-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.gzip-decompress-wasm.0.1.0",
+      "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-detect-wasm.0.1.0",
@@ -1445,6 +1521,14 @@
     {
       "id": "semantic.intervals.exact-summary-v1",
       "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
+    },
+    {
+      "id": "semantic.io.gzip-stream",
+      "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
+    },
+    {
+      "id": "semantic.io.raw-bytes",
+      "summary": "Exact uncompressed byte stream recovered from an I/O decompression adapter without downstream format validation."
     },
     {
       "id": "semantic.sequence.raw-bytes",
@@ -1521,6 +1605,10 @@
     {
       "id": "doc.command.bed-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-stats -- < intervals.bed` or `moonwater run moonwater.bed-stats --config '{}' --input intervals.bed`, or verify via `python3 validation/bed-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.gzip-decompress-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-gzip-decompress -- sample.fa.gz` or `moonwater run moonwater.gzip-decompress --config '{}' --input sample.fa.gz`, or verify via `python3 validation/gzip-decompress/verify_reference.py`."
     },
     {
       "id": "doc.command.seq-detect-v1",
@@ -1773,6 +1861,13 @@
     {
       "subject": {
         "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.gzip-decompress",
         "version": "0.1.0"
       },
       "state": "not-provided"
