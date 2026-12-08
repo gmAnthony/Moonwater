@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-filter/verify_reference.py using Python decimal.Decimal (drops 29.9999999999999999 < 30, keeps 3e1 == 30, drops monomorphic '.' and missing QUAL '.'). Component conformance only."}
