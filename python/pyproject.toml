@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moonwater"
+version = "0.1.0"
+description = "Zero-dependency typed Python interface to the Moonwater bioinformatics CLI"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+requires-python = ">=3.10"
+dependencies = []
+keywords = [
+    "bioinformatics",
+    "genomics",
+    "fasta",
+    "fastq",
+    "bed",
+    "kmer",
+    "moonwater",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/gmAnthony/Moonwater"
+Repository = "https://github.com/gmAnthony/Moonwater"
+Issues = "https://github.com/gmAnthony/Moonwater/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["moonwater*"]
+
+[tool.setuptools.package-data]
+moonwater = ["py.typed"]

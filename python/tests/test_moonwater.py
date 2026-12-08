@@ -1,0 +1,658 @@
+"""Zero-dependency stdlib unittest suite for the Moonwater Python interface.
+
+Exercises all 9 shipped microtools against the canonical repository fixtures
+and goldens, all 4 pinned recipes, discovery/vendoring commands, binary
+resolution precedence, explicit ``None`` preservation on empty inputs, and
+all structured error classes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import moonwater
+from moonwater import (
+    EXIT_CONFIG,
+    EXIT_INPUT,
+    EXIT_IO,
+    EXIT_LIMIT,
+    BedStatsResult,
+    ExecLimits,
+    Moonwater,
+    MoonwaterBinaryNotFoundError,
+    MoonwaterConfigError,
+    MoonwaterInputError,
+    MoonwaterIoError,
+    MoonwaterLimitError,
+    SeqDetectResult,
+    SeqKmerResult,
+    SeqQualResult,
+    SeqStatsResult,
+    resolve_binary,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CRATES_DIR = REPO_ROOT / "crates"
+RECIPES_DIR = REPO_ROOT / "recipes"
+
+
+def _load_json(path: Path) -> dict[str, object]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class BinaryResolutionTests(unittest.TestCase):
+    def test_explicit_binary_takes_precedence_over_env_and_path(self) -> None:
+        real_bin = resolve_binary()
+        with mock.patch.dict(
+            os.environ,
+            {"MOONWATER_BIN": "/nonexistent/env/moonwater", "PATH": ""},
+            clear=False,
+        ):
+            self.assertEqual(resolve_binary(real_bin), real_bin)
+            client = Moonwater(binary=Path(real_bin))
+            self.assertEqual(client.binary_path, real_bin)
+            self.assertEqual(len(client.list_tools()), 9)
+
+    def test_env_var_takes_precedence_over_path(self) -> None:
+        real_bin = resolve_binary()
+        with mock.patch.dict(
+            os.environ,
+            {"MOONWATER_BIN": real_bin, "PATH": ""},
+            clear=False,
+        ):
+            self.assertEqual(resolve_binary(), real_bin)
+
+    def test_path_discovery_when_no_explicit_or_env(self) -> None:
+        real_bin = Path(resolve_binary())
+        with mock.patch.dict(
+            os.environ,
+            {"PATH": str(real_bin.parent)},
+            clear=False,
+        ):
+            os.environ.pop("MOONWATER_BIN", None)
+            self.assertEqual(Path(resolve_binary()).resolve(), real_bin.resolve())
+
+    def test_missing_binary_raises_binary_not_found_error(self) -> None:
+        with self.assertRaises(MoonwaterBinaryNotFoundError) as ctx:
+            Moonwater(binary="/nonexistent/path/to/moonwater").list_tools()
+        self.assertIsNone(ctx.exception.exit_code)
+        self.assertEqual(ctx.exception.kind, "binary_not_found")
+
+        with mock.patch.dict(
+            os.environ,
+            {"MOONWATER_BIN": "/nonexistent/env/moonwater"},
+            clear=False,
+        ):
+            with self.assertRaises(MoonwaterBinaryNotFoundError):
+                resolve_binary()
+
+        with mock.patch.dict(os.environ, {"PATH": ""}, clear=False):
+            os.environ.pop("MOONWATER_BIN", None)
+            with self.assertRaises(MoonwaterBinaryNotFoundError):
+                resolve_binary()
+
+
+class DiscoveryAndVendorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+
+    def test_list_tools_and_describe(self) -> None:
+        tools = moonwater.list_tools()
+        ids = {entry["ref"]["id"] for entry in tools}
+        self.assertEqual(
+            ids,
+            {
+                "moonwater.bed-merge",
+                "moonwater.bed-stats",
+                "moonwater.gzip-decompress",
+                "moonwater.seq-detect",
+                "moonwater.seq-filter",
+                "moonwater.seq-kmer",
+                "moonwater.seq-qual",
+                "moonwater.seq-revcomp",
+                "moonwater.seq-stats",
+            },
+        )
+
+        manifest = moonwater.describe("moonwater.seq-filter@0.1.0")
+        self.assertEqual(manifest["tool"]["ref"]["id"], "moonwater.seq-filter")
+        self.assertEqual(manifest["tool"]["ref"]["version"], "0.1.0")
+        self.assertIn("resolvedDefaults", manifest["tool"])
+
+    def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
+        entries = moonwater.vendor_list()
+        self.assertEqual(len(entries), 9)
+        by_id = {entry["id"]: entry for entry in entries}
+        self.assertEqual(by_id["moonwater.seq-detect"]["layout"], "single-file")
+        self.assertEqual(by_id["moonwater.seq-stats"]["layout"], "path-crates")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            single_out = Path(tmp) / "detect"
+            res = moonwater.vendor("moonwater.seq-detect", single_out)
+            self.assertEqual(res["tool"], "moonwater.seq-detect@0.1.0")
+            self.assertEqual(res["layout"], "single-file")
+            self.assertEqual(res["license"], "MIT OR Apache-2.0")
+            self.assertEqual(res["externalDependencies"], 0)
+            self.assertTrue((single_out / "seq_detect.rs").is_file())
+            self.assertTrue((single_out / "README.md").is_file())
+
+            # Refuses overwrite without force=True (exit code 2 -> MoonwaterInputError)
+            with self.assertRaises(MoonwaterInputError) as ctx:
+                self.client.vendor("moonwater.seq-detect", single_out)
+            self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(ctx.exception.kind, "file_exists")
+
+            # Overwrites cleanly with force=True
+            forced = self.client.vendor("moonwater.seq-detect", single_out, force=True)
+            self.assertEqual(forced["tool"], "moonwater.seq-detect@0.1.0")
+
+            # Path-crates tool emits shared parser crate + tool crate
+            crates_out = Path(tmp) / "stats"
+            stats_res = self.client.vendor("moonwater.seq-stats@0.1.0", crates_out)
+            self.assertEqual(stats_res["layout"], "path-crates")
+            self.assertTrue((crates_out / "moonwater-seqio" / "Cargo.toml").is_file())
+            self.assertTrue((crates_out / "moonwater-seq-stats" / "src" / "lib.rs").is_file())
+
+
+class MicrotoolFixtureConformanceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+
+    def test_seq_detect_fixtures_and_empty(self) -> None:
+        fx = CRATES_DIR / "seq-detect" / "fixtures"
+        cases = [
+            ("sample.fa", "expected-sample-fa.json"),
+            ("sample.fq", "expected-sample-fq.json"),
+            ("sample.fa.gz", "expected-sample-gz.json"),
+            ("unknown.txt", "expected-unknown.json"),
+        ]
+        for input_name, expected_name in cases:
+            expected = _load_json(fx / expected_name)
+            from_path = moonwater.seq_detect(fx / input_name)
+            from_bytes = self.client.seq_detect((fx / input_name).read_bytes())
+            self.assertIsInstance(from_path, SeqDetectResult)
+            self.assertEqual(from_path, from_bytes)
+            self.assertEqual(from_path.to_dict(), expected)
+
+        empty = moonwater.seq_detect(b"")
+        self.assertEqual(empty.format, "empty")
+        self.assertIsNone(empty.compression)
+        self.assertEqual(empty.bytes_inspected, 0)
+        self.assertEqual(empty.leading_empty_lines, 0)
+
+    def test_seq_stats_fixtures_and_explicit_none(self) -> None:
+        fx = CRATES_DIR / "seq-stats" / "fixtures"
+
+        mixed_expected = _load_json(fx / "expected-mixed-contigs.json")
+        mixed_path = moonwater.seq_stats(fx / "mixed-contigs.fa", format="fasta")
+        mixed_bytes = self.client.seq_stats(
+            (fx / "mixed-contigs.fa").read_bytes(), format="fasta"
+        )
+        self.assertIsInstance(mixed_path, SeqStatsResult)
+        self.assertEqual(mixed_path, mixed_bytes)
+        self.assertEqual(mixed_path.to_dict(), mixed_expected)
+        self.assertAlmostEqual(mixed_path.mean_length or 0.0, 25 / 4)
+        self.assertAlmostEqual(mixed_path.gc_fraction_total or 0.0, 8 / 25)
+        self.assertAlmostEqual(mixed_path.gc_fraction_called or 0.0, 8 / 16)
+
+        reads_expected = _load_json(fx / "expected-sample-reads.json")
+        reads_res = moonwater.seq_stats(fx / "sample-reads.fq", format="fastq")
+        self.assertEqual(reads_res.to_dict(), reads_expected)
+
+        empty_expected = _load_json(fx / "expected-empty.json")
+        empty_res = moonwater.seq_stats(fx / "empty.fa", format="fasta")
+        self.assertEqual(empty_res.to_dict(), empty_expected)
+        self.assertEqual(empty_res.record_count, 0)
+        self.assertIsNone(empty_res.min_length)
+        self.assertIsNone(empty_res.max_length)
+        self.assertIsNone(empty_res.n50)
+        self.assertIsNone(empty_res.l50)
+        self.assertIsNone(empty_res.mean_length)
+        self.assertIsNone(empty_res.gc_fraction_total)
+        self.assertIsNone(empty_res.gc_fraction_called)
+
+    def test_seq_qual_fixtures_and_explicit_none(self) -> None:
+        fx = CRATES_DIR / "seq-qual" / "fixtures"
+
+        p33_expected = _load_json(fx / "expected-sample-phred33.json")
+        p33_path = moonwater.seq_qual(fx / "sample-phred33.fq", encoding="phred33")
+        p33_bytes = self.client.seq_qual(
+            (fx / "sample-phred33.fq").read_bytes(), encoding="phred33"
+        )
+        self.assertIsInstance(p33_path, SeqQualResult)
+        self.assertEqual(p33_path, p33_bytes)
+        self.assertEqual(p33_path.to_dict(), p33_expected)
+        self.assertAlmostEqual(p33_path.mean_q or 0.0, 321 / 10)
+
+        p64_expected = _load_json(fx / "expected-sample-phred64.json")
+        p64_res = moonwater.seq_qual(fx / "sample-phred64.fq", encoding="phred64")
+        self.assertEqual(p64_res.to_dict(), p64_expected)
+
+        empty_expected = _load_json(fx / "expected-empty.json")
+        empty_res = moonwater.seq_qual(fx / "empty.fq", encoding="phred33")
+        self.assertEqual(empty_res.to_dict(), empty_expected)
+        self.assertIsNone(empty_res.min_q)
+        self.assertIsNone(empty_res.max_q)
+        self.assertIsNone(empty_res.median_q)
+        self.assertIsNone(empty_res.mean_q)
+        self.assertEqual(empty_res.q_histogram, ())
+
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.seq_qual(fx / "invalid-phred64.fq", encoding="phred64")
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "invalid_quality_score")
+        self.assertEqual(ctx.exception.record, 0)
+
+    def test_seq_filter_fixtures(self) -> None:
+        fx = CRATES_DIR / "seq-filter" / "fixtures"
+
+        fa_expected = (fx / "expected-contigs.fa").read_bytes()
+        fa_path = moonwater.seq_filter(
+            fx / "contigs.fa", format="fasta", min_length=5, max_n_bases=2
+        )
+        fa_bytes = self.client.seq_filter(
+            (fx / "contigs.fa").read_bytes(),
+            format="fasta",
+            min_length=5,
+            max_n_bases=2,
+        )
+        self.assertEqual(fa_path, fa_expected)
+        self.assertEqual(fa_bytes, fa_expected)
+
+        fq_expected = (fx / "expected-reads.fq").read_bytes()
+        fq_res = moonwater.seq_filter(
+            fx / "reads.fq", format="fastq", min_length=5, max_n_bases=2
+        )
+        self.assertEqual(fq_res, fq_expected)
+
+    def test_seq_revcomp_fixtures(self) -> None:
+        fx = CRATES_DIR / "seq-revcomp" / "fixtures"
+
+        dna_expected = (fx / "expected-dna-iupac.fa").read_bytes()
+        self.assertEqual(
+            moonwater.seq_revcomp(fx / "dna-iupac.fa", format="fasta", alphabet="dna"),
+            dna_expected,
+        )
+        self.assertEqual(
+            self.client.seq_revcomp(
+                (fx / "dna-iupac.fa").read_bytes(), format="fasta", alphabet="dna"
+            ),
+            dna_expected,
+        )
+
+        fq_expected = (fx / "expected-reads.fq").read_bytes()
+        self.assertEqual(
+            moonwater.seq_revcomp(fx / "reads.fq", format="fastq", alphabet="dna"),
+            fq_expected,
+        )
+
+        rna_expected = (fx / "expected-rna-sample.fa").read_bytes()
+        self.assertEqual(
+            moonwater.seq_revcomp(fx / "rna-sample.fa", format="fasta", alphabet="rna"),
+            rna_expected,
+        )
+
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.seq_revcomp(
+                fx / "invalid-dna-uracil.fa",
+                format="fasta",
+                alphabet="dna",
+                unknown_byte_policy="reject",
+            )
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "invalid_alphabet_byte")
+        self.assertEqual(ctx.exception.record, 0)
+
+    def test_seq_kmer_fixtures(self) -> None:
+        fx = CRATES_DIR / "seq-kmer" / "fixtures"
+
+        dna_expected = _load_json(fx / "expected-sample-dna.json")
+        dna_path = moonwater.seq_kmer(
+            fx / "sample-dna.fa",
+            format="fasta",
+            alphabet="dna",
+            k=3,
+            canonical=True,
+            ambiguous_base_policy="skip",
+            min_count=1,
+        )
+        dna_bytes = self.client.seq_kmer(
+            (fx / "sample-dna.fa").read_bytes(),
+            format="fasta",
+            alphabet="dna",
+            k=3,
+            canonical=True,
+            ambiguous_base_policy="skip",
+            min_count=1,
+        )
+        self.assertIsInstance(dna_path, SeqKmerResult)
+        self.assertEqual(dna_path, dna_bytes)
+        self.assertEqual(dna_path.to_dict(), dna_expected)
+
+        rna_expected = _load_json(fx / "expected-sample-rna.json")
+        rna_res = moonwater.seq_kmer(
+            fx / "sample-rna.fq",
+            format="fastq",
+            alphabet="rna",
+            k=3,
+            canonical=False,
+            ambiguous_base_policy="skip",
+            min_count=1,
+        )
+        self.assertEqual(rna_res.to_dict(), rna_expected)
+
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.seq_kmer(
+                fx / "invalid-n-reject.fa",
+                format="fasta",
+                alphabet="dna",
+                k=3,
+                ambiguous_base_policy="reject",
+            )
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "invalid_base")
+
+    def test_bed_merge_fixtures(self) -> None:
+        fx = CRATES_DIR / "bed-merge" / "fixtures"
+
+        self.assertEqual(
+            moonwater.bed_merge(fx / "unsorted.bed", distance=0),
+            (fx / "expected-unsorted-d0.bed").read_bytes(),
+        )
+        self.assertEqual(
+            self.client.bed_merge((fx / "unsorted.bed").read_bytes(), distance=5),
+            (fx / "expected-unsorted-d5.bed").read_bytes(),
+        )
+        self.assertEqual(
+            moonwater.bed_merge(fx / "empty.bed", distance=0),
+            (fx / "expected-empty.bed").read_bytes(),
+        )
+
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.bed_merge(fx / "malformed-inverted.bed")
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "empty_or_inverted_interval")
+
+    def test_bed_stats_fixtures_and_explicit_none(self) -> None:
+        fx = CRATES_DIR / "bed-stats" / "fixtures"
+
+        unsorted_expected = _load_json(fx / "expected-unsorted.json")
+        unsorted_path = moonwater.bed_stats(fx / "unsorted.bed")
+        unsorted_bytes = self.client.bed_stats((fx / "unsorted.bed").read_bytes())
+        self.assertIsInstance(unsorted_path, BedStatsResult)
+        self.assertEqual(unsorted_path, unsorted_bytes)
+        self.assertEqual(unsorted_path.to_dict(), unsorted_expected)
+        self.assertAlmostEqual(unsorted_path.mean_length or 0.0, 83 / 7)
+        self.assertAlmostEqual(unsorted_path.mean_merged_length or 0.0, 80 / 5)
+        self.assertAlmostEqual(unsorted_path.redundancy_ratio or 0.0, 83 / 80)
+
+        even_expected = _load_json(fx / "expected-even-median.json")
+        self.assertEqual(
+            moonwater.bed_stats(fx / "even-median.bed").to_dict(),
+            even_expected,
+        )
+
+        empty_expected = _load_json(fx / "expected-empty.json")
+        empty_res = moonwater.bed_stats(fx / "empty.bed")
+        self.assertEqual(empty_res.to_dict(), empty_expected)
+        self.assertEqual(empty_res.interval_count, 0)
+        self.assertEqual(empty_res.chromosomes, ())
+        self.assertIsNone(empty_res.min_length)
+        self.assertIsNone(empty_res.median_length)
+        self.assertIsNone(empty_res.max_length)
+        self.assertIsNone(empty_res.mean_length)
+        self.assertIsNone(empty_res.mean_merged_length)
+        self.assertIsNone(empty_res.redundancy_ratio)
+
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.bed_stats(fx / "malformed-empty-interval.bed")
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "empty_or_inverted_interval")
+
+    def test_gzip_decompress_fixtures(self) -> None:
+        fx = CRATES_DIR / "gzip-decompress" / "fixtures"
+
+        expected_fa = (fx / "expected-sample.fa").read_bytes()
+        self.assertEqual(moonwater.gzip_decompress(fx / "sample.fa.gz"), expected_fa)
+        self.assertEqual(
+            self.client.gzip_decompress((fx / "sample.fa.gz").read_bytes()),
+            expected_fa,
+        )
+
+        expected_bed = (fx / "expected-bgzf-multi.bed").read_bytes()
+        self.assertEqual(
+            moonwater.gzip_decompress(fx / "bgzf-multi.bed.gz"),
+            expected_bed,
+        )
+
+        for bad_name in (
+            "invalid-plain.txt",
+            "invalid-corrupt-crc.gz",
+            "invalid-truncated.gz",
+            "invalid-trailing-garbage.gz",
+        ):
+            with self.assertRaises(MoonwaterInputError) as ctx:
+                moonwater.gzip_decompress(fx / bad_name)
+            self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(ctx.exception.kind, "invalid_gzip")
+
+        with self.assertRaises(MoonwaterInputError) as empty_ctx:
+            moonwater.gzip_decompress(b"")
+        self.assertEqual(empty_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(empty_ctx.exception.kind, "empty_input")
+
+
+class RecipeTests(unittest.TestCase):
+    def test_all_four_recipes_check_and_run(self) -> None:
+        contigs_path = CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa"
+        bed_path = CRATES_DIR / "bed-merge" / "fixtures" / "unsorted.bed"
+
+        cases = [
+            (
+                "filter-and-stats.json",
+                "moonwater.filter-and-stats",
+                2,
+                contigs_path,
+                json.loads(
+                    '{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},'
+                    '"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,'
+                    '"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}'
+                ),
+            ),
+            (
+                "filter-revcomp-stats.json",
+                "moonwater.filter-revcomp-stats",
+                3,
+                contigs_path,
+                json.loads(
+                    '{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},'
+                    '"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,'
+                    '"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}'
+                ),
+            ),
+            (
+                "filter-and-kmer.json",
+                "moonwater.filter-and-kmer",
+                2,
+                contigs_path,
+                json.loads(
+                    '{"alphabet":"dna","canonical":true,"distinctKmers":6,"emittedKmers":4,'
+                    '"k":4,"kmers":[{"count":2,"kmer":"ACGT"},{"count":2,"kmer":"CGTA"},'
+                    '{"count":2,"kmer":"CTAG"},{"count":4,"kmer":"GCTA"}],"minCount":2,'
+                    '"recordCount":2,"skippedBases":0,"totalKmers":12}'
+                ),
+            ),
+            (
+                "bed-merge-and-stats.json",
+                "moonwater.bed-merge-and-stats",
+                2,
+                bed_path,
+                json.loads(
+                    '{"chromCount":3,"chromosomes":['
+                    '{"chrom":"chr1","intervalCount":2,"mergedBases":25,"mergedIntervalCount":2,"totalBases":25},'
+                    '{"chrom":"chr10","intervalCount":1,"mergedBases":10,"mergedIntervalCount":1,"totalBases":10},'
+                    '{"chrom":"chr2","intervalCount":2,"mergedBases":45,"mergedIntervalCount":2,"totalBases":45}],'
+                    '"intervalCount":5,"maxLength":30,"medianLength":15,"mergedBases":80,'
+                    '"mergedIntervalCount":5,"minLength":10,"totalBases":80}'
+                ),
+            ),
+        ]
+
+        for filename, expected_id, expected_steps, fixture, expected_obj in cases:
+            recipe_path = RECIPES_DIR / filename
+            report = moonwater.check_recipe(recipe_path)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["composition"], "compatible")
+            self.assertEqual(report["recipe"]["id"], expected_id)
+            self.assertEqual(report["scientificValidation"], "not-provided")
+            self.assertEqual(len(report["steps"]), expected_steps)
+
+            out_from_path = moonwater.run_recipe(recipe_path, input_path=fixture)
+            out_from_bytes = moonwater.run_recipe(
+                recipe_path, input_bytes=fixture.read_bytes()
+            )
+            self.assertEqual(json.loads(out_from_path.decode("utf-8")), expected_obj)
+            self.assertEqual(out_from_path, out_from_bytes)
+
+        # Output file path support on run_recipe
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "recipe-out.json"
+            stdout = moonwater.run_recipe(
+                RECIPES_DIR / "filter-and-stats.json",
+                input_path=contigs_path,
+                output_path=out_file,
+            )
+            self.assertEqual(stdout, b"")
+            self.assertEqual(
+                json.loads(out_file.read_text(encoding="utf-8"))["recordCount"],
+                2,
+            )
+
+
+class ErrorAndValidationTests(unittest.TestCase):
+    def test_io_error_exit_1(self) -> None:
+        with self.assertRaises(MoonwaterIoError) as ctx:
+            moonwater.run(
+                "moonwater.seq-stats",
+                {"format": "fasta"},
+                input_path="/nonexistent/moonwater-missing-input.fa",
+            )
+        self.assertEqual(ctx.exception.exit_code, EXIT_IO)
+        self.assertEqual(ctx.exception.kind, "io_error")
+
+    def test_input_error_exit_2_preserves_line_and_record(self) -> None:
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.seq_stats(b"@r1\nACGT\n+\n!!\n", format="fastq")
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "length_mismatch")
+        self.assertEqual(ctx.exception.line, 4)
+        self.assertEqual(ctx.exception.record, 0)
+
+    def test_config_errors_exit_3(self) -> None:
+        # Invalid scientific config enum
+        with self.assertRaises(MoonwaterConfigError) as ctx:
+            moonwater.run("moonwater.seq-stats", {"format": "bam"}, input_bytes=b"")
+        self.assertEqual(ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx.exception.kind, "invalid_config")
+
+        # Unknown tool
+        with self.assertRaises(MoonwaterConfigError) as ctx2:
+            moonwater.describe("moonwater.nonexistent")
+        self.assertEqual(ctx2.exception.exit_code, EXIT_CONFIG)
+
+        # lineWidth > 0 rejected on FASTQ
+        with self.assertRaises(MoonwaterConfigError) as ctx3:
+            moonwater.seq_filter(b"", format="fastq", line_width=60)
+        self.assertEqual(ctx3.exception.exit_code, EXIT_CONFIG)
+
+        # k=0 rejected by seq-kmer
+        with self.assertRaises(MoonwaterConfigError) as ctx4:
+            moonwater.seq_kmer(b"", format="fasta", k=0)
+        self.assertEqual(ctx4.exception.exit_code, EXIT_CONFIG)
+
+        # Providing both input_bytes and input_path is rejected
+        with self.assertRaises(MoonwaterConfigError) as ctx5:
+            moonwater.run(
+                "moonwater.seq-detect",
+                {},
+                input_bytes=b">a\nACGT\n",
+                input_path="ignored.fa",
+            )
+        self.assertEqual(ctx5.exception.exit_code, EXIT_CONFIG)
+
+    def test_limit_errors_exit_4(self) -> None:
+        # max_records on bed-stats
+        bed_fixture = CRATES_DIR / "bed-stats" / "fixtures" / "unsorted.bed"
+        with self.assertRaises(MoonwaterLimitError) as ctx:
+            moonwater.bed_stats(bed_fixture, limits=ExecLimits(max_records=2))
+        self.assertEqual(ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx.exception.kind, "too_many_records")
+
+        # max_output_bytes on gzip-decompress
+        gz_fixture = CRATES_DIR / "gzip-decompress" / "fixtures" / "sample.fa.gz"
+        with self.assertRaises(MoonwaterLimitError) as ctx2:
+            moonwater.gzip_decompress(gz_fixture, limits=ExecLimits(max_output_bytes=10))
+        self.assertEqual(ctx2.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx2.exception.kind, "output_too_large")
+
+        # max_distinct_kmers on seq-kmer
+        with self.assertRaises(MoonwaterLimitError) as ctx3:
+            moonwater.seq_kmer(
+                b">a\nACGTACGT\n",
+                format="fasta",
+                k=3,
+                limits=ExecLimits(max_distinct_kmers=1),
+            )
+        self.assertEqual(ctx3.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx3.exception.kind, "too_many_distinct_kmers")
+
+        # max_leading_empty_lines on seq-detect
+        with self.assertRaises(MoonwaterLimitError) as ctx4:
+            moonwater.seq_detect(
+                b"\n\n>a\nACGT\n",
+                limits=ExecLimits(max_leading_empty_lines=1),
+            )
+        self.assertEqual(ctx4.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx4.exception.kind, "too_many_leading_empty_lines")
+
+        # max_record_bytes on seq-stats
+        with self.assertRaises(MoonwaterLimitError) as ctx5:
+            moonwater.seq_stats(
+                b">a\nACGTACGTACGT\n",
+                format="fasta",
+                limits=ExecLimits(max_record_bytes=5),
+            )
+        self.assertEqual(ctx5.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx5.exception.kind, "record_too_large")
+
+    def test_explicit_parameters_and_input_type_guards(self) -> None:
+        # Required explicit format / encoding cannot be omitted
+        with self.assertRaises(TypeError):
+            moonwater.seq_stats(b">a\nACGT\n")  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            moonwater.seq_qual(b"@r\nA\n+\nI\n")  # type: ignore[call-arg]
+
+        # Passing str instead of bytes | Path is rejected explicitly
+        with self.assertRaises(TypeError):
+            moonwater.seq_detect(">a\nACGT\n")  # type: ignore[arg-type]
+
+        # Output file support in low-level run()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "stats.json"
+            stdout = moonwater.run(
+                "moonwater.seq-stats",
+                {"format": "fasta"},
+                input_bytes=b">a\nACGT\n",
+                output_path=out_file,
+            )
+            self.assertEqual(stdout, b"")
+            self.assertEqual(json.loads(out_file.read_text(encoding="utf-8"))["totalBases"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
