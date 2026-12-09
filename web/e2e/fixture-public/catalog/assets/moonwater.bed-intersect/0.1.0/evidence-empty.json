@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified byte-for-byte against validation/bed-intersect/verify_reference.py confirming header-only A input emits 0 bytes while still validating port b. Component conformance only."}

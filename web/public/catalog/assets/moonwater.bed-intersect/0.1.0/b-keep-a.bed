@@ -1,9 +1,0 @@
-# Target/mask intervals (unsorted, overlapping & book-ended B intervals)
-browser position chr1:1-200
-chr1	25	30	b_chr1_left
-chr1	12	18	b_chr1_inner
-chr1	105	110	b_chr1_hit1
-chr1	112	115	b_chr1_hit2
-chr2	60	70	b_chr2_mid
-chr2	70	90	b_chr2_bookend
-chr3	0	10	b_chr3_unmatched

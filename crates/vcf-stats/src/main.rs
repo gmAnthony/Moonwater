@@ -22,6 +22,7 @@ omitted or `-`.
 Execution settings (never change scientific results):
   --max-records <COUNT>        Maximum input VCF records (default: 50000000)
   --max-line-bytes <BYTES>     Maximum bytes per input line (default: 1048576)
+  --threads <N>                Explicit worker threads >= 1 (default: 1)
 
 Display:
   --human                      Print a human-readable table instead of canonical JSON
@@ -60,6 +61,14 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --max-line-bytes `{value}`"))?;
             }
+            "--threads" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                limits.threads = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{value}`"))?;
+            }
             "-" => {
                 if path.is_some() {
                     return Err("at most one input file may be provided".to_string());
@@ -76,6 +85,10 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                 path = Some(file.to_string());
             }
         }
+    }
+
+    if limits.threads == 0 {
+        return Err("--threads must be >= 1".to_string());
     }
 
     Ok(Some(CliArgs {

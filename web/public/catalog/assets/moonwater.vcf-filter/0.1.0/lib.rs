@@ -155,25 +155,36 @@ impl Default for Config {
     }
 }
 
-/// Execution limits (Constitution Articles 4 & 6). Bound memory and work without
-/// changing scientific results of valid inputs.
+/// Execution limits (Constitution Articles 4 & 6). Bound memory and concurrency
+/// without changing scientific results of valid inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Maximum bytes allowed for a single VCF input line.
     pub max_line_bytes: usize,
     /// Maximum number of VCF data records processed.
     pub max_records: usize,
+    /// Explicit worker thread count (`>= 1`). Default `1` uses the single-threaded fast path.
+    pub threads: usize,
 }
 
 impl Limits {
     pub const DEFAULT_MAX_LINE_BYTES: usize = VcfIoLimits::DEFAULT_MAX_LINE_BYTES;
     pub const DEFAULT_MAX_RECORDS: usize = VcfIoLimits::DEFAULT_MAX_RECORDS;
+    /// Default explicit worker thread count (single-threaded fast path).
+    pub const DEFAULT_THREADS: usize = 1;
 
     pub const fn new(max_line_bytes: usize, max_records: usize) -> Self {
         Self {
             max_line_bytes,
             max_records,
+            threads: Self::DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 }
 
@@ -451,7 +462,7 @@ pub fn exact_qual_ge(qual: &str, min_qual: u64) -> Result<Option<bool>, InvalidQ
     Ok(Some(true))
 }
 
-fn matches_variant_type(record: &VcfRecord, expected: VariantType) -> bool {
+fn matches_variant_type_fields(ref_allele: &str, alt_raw: &str, expected: VariantType) -> bool {
     let target = match expected {
         VariantType::All => return true,
         VariantType::Snp => AlleleClass::Snp,
@@ -460,14 +471,44 @@ fn matches_variant_type(record: &VcfRecord, expected: VariantType) -> bool {
         VariantType::Other => AlleleClass::Other,
     };
 
-    if record.alt_raw == "." {
+    if alt_raw == "." {
         return target == AlleleClass::Other;
     }
 
-    let ref_bytes = record.ref_allele.as_bytes();
-    record
-        .alt_alleles()
+    let ref_bytes = ref_allele.as_bytes();
+    alt_raw
+        .split(',')
         .all(|alt| classify_allele(ref_bytes, alt.as_bytes()) == target)
+}
+
+fn keep_fields(
+    chrom: &str,
+    ref_allele: &str,
+    alt_raw: &str,
+    qual: &str,
+    filter: &str,
+    config: &Config,
+) -> Result<bool, InvalidQualError> {
+    let qual_pass = match exact_qual_ge(qual, config.min_qual)? {
+        None => config.missing_qual_policy == MissingQualPolicy::Keep,
+        Some(ge) => ge,
+    };
+    if !qual_pass {
+        return Ok(false);
+    }
+    if config.pass_only && filter != "PASS" {
+        return Ok(false);
+    }
+    if config.biallelic_only && (alt_raw == "." || alt_raw.contains(',')) {
+        return Ok(false);
+    }
+    if !config.chrom.is_empty() && chrom != config.chrom {
+        return Ok(false);
+    }
+    if !matches_variant_type_fields(ref_allele, alt_raw, config.variant_type) {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// Evaluate exact `moonwater.vcf-filter` predicates on one validated [`VcfRecord`].
@@ -475,26 +516,435 @@ fn matches_variant_type(record: &VcfRecord, expected: VariantType) -> bool {
 /// Validates `record.qual` unconditionally so malformed `QUAL` values are rejected
 /// deterministically regardless of filter thresholds.
 pub fn keep_record(record: &VcfRecord, config: &Config) -> Result<bool, InvalidQualError> {
-    let qual_pass = match exact_qual_ge(&record.qual, config.min_qual)? {
-        None => config.missing_qual_policy == MissingQualPolicy::Keep,
-        Some(ge) => ge,
-    };
-    if !qual_pass {
-        return Ok(false);
+    keep_fields(
+        &record.chrom,
+        &record.ref_allele,
+        &record.alt_raw,
+        &record.qual,
+        &record.filter,
+        config,
+    )
+}
+
+/// Target raw VCF payload bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_MAX_RECORDS: usize = 16_384;
+
+#[cfg(not(target_arch = "wasm32"))]
+struct VcfFilterWorkBatch {
+    batch_id: u64,
+    first_record: u64,
+    line_nos: Vec<u64>,
+    chroms: String,
+    chrom_ends: Vec<usize>,
+    refs: String,
+    ref_ends: Vec<usize>,
+    alts: String,
+    alt_ends: Vec<usize>,
+    quals: String,
+    qual_ends: Vec<usize>,
+    filters: String,
+    filter_ends: Vec<usize>,
+    raw_lines: Vec<u8>,
+    raw_line_ends: Vec<usize>,
+    out_buf: Vec<u8>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl VcfFilterWorkBatch {
+    fn new() -> Self {
+        Self {
+            batch_id: 0,
+            first_record: 0,
+            line_nos: Vec::with_capacity(4096),
+            chroms: String::with_capacity(32 * 1024),
+            chrom_ends: Vec::with_capacity(4096),
+            refs: String::with_capacity(32 * 1024),
+            ref_ends: Vec::with_capacity(4096),
+            alts: String::with_capacity(32 * 1024),
+            alt_ends: Vec::with_capacity(4096),
+            quals: String::with_capacity(32 * 1024),
+            qual_ends: Vec::with_capacity(4096),
+            filters: String::with_capacity(32 * 1024),
+            filter_ends: Vec::with_capacity(4096),
+            raw_lines: Vec::with_capacity(PARALLEL_BATCH_TARGET_BYTES),
+            raw_line_ends: Vec::with_capacity(4096),
+            out_buf: Vec::new(),
+        }
     }
-    if config.pass_only && !record.is_pass() {
-        return Ok(false);
+
+    fn reset(&mut self, batch_id: u64, first_record: u64, out_buf: Vec<u8>) {
+        self.batch_id = batch_id;
+        self.first_record = first_record;
+        self.line_nos.clear();
+        self.chroms.clear();
+        self.chrom_ends.clear();
+        self.refs.clear();
+        self.ref_ends.clear();
+        self.alts.clear();
+        self.alt_ends.clear();
+        self.quals.clear();
+        self.qual_ends.clear();
+        self.filters.clear();
+        self.filter_ends.clear();
+        self.raw_lines.clear();
+        self.raw_line_ends.clear();
+        self.out_buf = out_buf;
     }
-    if config.biallelic_only && (record.alt_raw == "." || record.alt_raw.contains(',')) {
-        return Ok(false);
+
+    fn push(&mut self, record: &VcfRecord, line_no: u64, raw_line: &[u8]) {
+        self.line_nos.push(line_no);
+        self.chroms.push_str(&record.chrom);
+        self.chrom_ends.push(self.chroms.len());
+        self.refs.push_str(&record.ref_allele);
+        self.ref_ends.push(self.refs.len());
+        self.alts.push_str(&record.alt_raw);
+        self.alt_ends.push(self.alts.len());
+        self.quals.push_str(&record.qual);
+        self.qual_ends.push(self.quals.len());
+        self.filters.push_str(&record.filter);
+        self.filter_ends.push(self.filters.len());
+        self.raw_lines.extend_from_slice(raw_line);
+        self.raw_line_ends.push(self.raw_lines.len());
     }
-    if !config.chrom.is_empty() && record.chrom != config.chrom {
-        return Ok(false);
+
+    fn record_count(&self) -> usize {
+        self.line_nos.len()
     }
-    if !matches_variant_type(record, config.variant_type) {
-        return Ok(false);
+
+    fn is_full(&self) -> bool {
+        self.raw_lines.len() >= PARALLEL_BATCH_TARGET_BYTES
+            || self.line_nos.len() >= PARALLEL_BATCH_MAX_RECORDS
     }
-    Ok(true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct FormattedBatch {
+    bytes: Vec<u8>,
+    records_read: u64,
+    records_kept: u64,
+    records_dropped: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum BatchReadStatus {
+    Full,
+    Eof,
+    Err(VcfIoError),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_vcf_batch<R: BufRead>(
+    vcf_reader: &mut VcfReader<R>,
+    rec: &mut VcfRecord,
+    batch: &mut VcfFilterWorkBatch,
+) -> BatchReadStatus {
+    loop {
+        match vcf_reader.read_record(rec) {
+            Ok(true) => {
+                let line_no = vcf_reader.lines_read();
+                batch.push(rec, line_no, vcf_reader.last_line());
+                if batch.is_full() {
+                    return BatchReadStatus::Full;
+                }
+            }
+            Ok(false) => return BatchReadStatus::Eof,
+            Err(err) => return BatchReadStatus::Err(err),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_vcf_filter_batch(
+    batch: &VcfFilterWorkBatch,
+    config: &Config,
+    out_buf: &mut Vec<u8>,
+) -> Result<(u64, u64, u64), Error> {
+    out_buf.clear();
+    let count = batch.record_count();
+    let mut kept: u64 = 0;
+    let mut dropped: u64 = 0;
+
+    let mut c_start = 0usize;
+    let mut r_start = 0usize;
+    let mut a_start = 0usize;
+    let mut q_start = 0usize;
+    let mut f_start = 0usize;
+    let mut l_start = 0usize;
+
+    for idx in 0..count {
+        let rec_idx = batch.first_record + idx as u64;
+        let line_no = batch.line_nos[idx];
+        let c_end = batch.chrom_ends[idx];
+        let r_end = batch.ref_ends[idx];
+        let a_end = batch.alt_ends[idx];
+        let q_end = batch.qual_ends[idx];
+        let f_end = batch.filter_ends[idx];
+        let l_end = batch.raw_line_ends[idx];
+
+        let chrom = &batch.chroms[c_start..c_end];
+        let ref_allele = &batch.refs[r_start..r_end];
+        let alt_raw = &batch.alts[a_start..a_end];
+        let qual = &batch.quals[q_start..q_end];
+        let filter = &batch.filters[f_start..f_end];
+        let raw_line = &batch.raw_lines[l_start..l_end];
+
+        c_start = c_end;
+        r_start = r_end;
+        a_start = a_end;
+        q_start = q_end;
+        f_start = f_end;
+        l_start = l_end;
+
+        let keep = keep_fields(chrom, ref_allele, alt_raw, qual, filter, config).map_err(|_| {
+            Error::InvalidQual {
+                line: line_no,
+                record: rec_idx,
+                value: qual.to_owned(),
+            }
+        })?;
+        if keep {
+            out_buf.extend_from_slice(raw_line);
+            out_buf.push(b'\n');
+            kept += 1;
+        } else {
+            dropped += 1;
+        }
+    }
+
+    Ok((count as u64, kept, dropped))
+}
+
+/// Deterministic order-preserving parallel VCF filter (`Limits::threads > 1`,
+/// ADR-0006 Pattern 2).
+///
+/// The calling thread owns both `reader` and `writer` (requiring no `Send` bounds)
+/// and enforces the strict global in-flight budget `in_flight + reorder_buf.len()
+/// <= 2 * threads`, ensuring deadlock freedom, bounded `O(threads)` batch memory,
+/// exact input-order emission, and exact earliest-error precedence.
+#[cfg(not(target_arch = "wasm32"))]
+fn filter_vcf_parallel<R: BufRead, W: Write>(
+    reader: R,
+    mut writer: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<FilterReport, Error> {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
+    let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
+
+    // Emit validated header verbatim with LF line endings.
+    for line in &vcf_reader.header().header_lines {
+        writer.write_all(line)?;
+        writer.write_all(b"\n")?;
+    }
+
+    let threads = limits.threads;
+    let max_in_flight = threads.saturating_mul(2).max(2);
+
+    let loop_res: Result<FilterReport, Error> = std::thread::scope(|scope| {
+        let (work_tx, work_rx) = mpsc::sync_channel::<VcfFilterWorkBatch>(max_in_flight);
+        let work_rx = Arc::new(Mutex::new(work_rx));
+        let (out_tx, out_rx) =
+            mpsc::sync_channel::<(u64, Result<FormattedBatch, Error>)>(max_in_flight);
+        let (recycle_tx, recycle_rx) =
+            mpsc::sync_channel::<VcfFilterWorkBatch>(max_in_flight.saturating_add(threads));
+        let earliest_error_batch = Arc::new(AtomicU64::new(u64::MAX));
+
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let tx = out_tx.clone();
+            let rec_tx = recycle_tx.clone();
+            let err_fence = Arc::clone(&earliest_error_batch);
+            handles.push(scope.spawn(move || loop {
+                let batch = {
+                    let guard = rx.lock().expect("vcf-filter work queue poisoned");
+                    guard.recv()
+                };
+                let Ok(mut batch) = batch else {
+                    break;
+                };
+
+                let batch_id = batch.batch_id;
+                let mut out_buf = std::mem::take(&mut batch.out_buf);
+
+                if batch_id > err_fence.load(Ordering::Acquire) {
+                    let _ = rec_tx.try_send(batch);
+                    if tx
+                        .send((
+                            batch_id,
+                            Ok(FormattedBatch {
+                                bytes: out_buf,
+                                records_read: 0,
+                                records_kept: 0,
+                                records_dropped: 0,
+                            }),
+                        ))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
+                let outcome = match process_vcf_filter_batch(&batch, config, &mut out_buf) {
+                    Ok((records_read, records_kept, records_dropped)) => Ok(FormattedBatch {
+                        bytes: out_buf,
+                        records_read,
+                        records_kept,
+                        records_dropped,
+                    }),
+                    Err(err) => {
+                        err_fence.fetch_min(batch_id, Ordering::AcqRel);
+                        Err(err)
+                    }
+                };
+
+                let _ = rec_tx.try_send(batch);
+                if tx.send((batch_id, outcome)).is_err() {
+                    break;
+                }
+            }));
+        }
+
+        // Drop coordinator's worker-side handles before entering the loop.
+        drop(work_rx);
+        drop(out_tx);
+        drop(recycle_tx);
+
+        let mut work_tx = Some(work_tx);
+        let mut rec = VcfRecord::default();
+
+        let mut next_read_batch: u64 = 0;
+        let mut next_write_batch: u64 = 0;
+        let mut next_record: u64 = 0;
+        let mut in_flight: usize = 0;
+        let mut reader_done = false;
+        let mut reader_err: Option<Error> = None;
+        let mut reorder_buf: BTreeMap<u64, Result<FormattedBatch, Error>> = BTreeMap::new();
+        let mut free_out_bufs: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
+        let mut report = FilterReport::default();
+
+        let result = loop {
+            // 1. Drain any ready worker outputs without blocking.
+            while let Ok((bid, outcome)) = out_rx.try_recv() {
+                in_flight -= 1;
+                reorder_buf.insert(bid, outcome);
+            }
+
+            // 2. Emit completed batches strictly in input order (`next_write_batch`).
+            let mut emit_err: Option<Error> = None;
+            while let Some(outcome) = reorder_buf.remove(&next_write_batch) {
+                match outcome {
+                    Ok(mut formatted) => {
+                        if !formatted.bytes.is_empty() {
+                            if let Err(io_err) = writer.write_all(&formatted.bytes) {
+                                emit_err = Some(Error::Io(io_err));
+                                break;
+                            }
+                        }
+                        report.records_read += formatted.records_read;
+                        report.records_kept += formatted.records_kept;
+                        report.records_dropped += formatted.records_dropped;
+                        formatted.bytes.clear();
+                        if free_out_bufs.len() < max_in_flight {
+                            free_out_bufs.push(formatted.bytes);
+                        }
+                        next_write_batch += 1;
+                    }
+                    Err(err) => {
+                        // All earlier batches succeeded; this is the exact earliest error.
+                        emit_err = Some(err);
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = emit_err {
+                break Err(err);
+            }
+
+            // 3. Stop reading further batches once an earlier worker batch errored.
+            if !reader_done && next_read_batch > earliest_error_batch.load(Ordering::Acquire) {
+                reader_done = true;
+                work_tx = None;
+            }
+
+            // 4. All read batches written -> surface any trailing reader error or finish.
+            if reader_done && next_write_batch == next_read_batch {
+                if let Some(err) = reader_err.take() {
+                    break Err(err);
+                }
+                break Ok(report);
+            }
+
+            // 5. Dispatch another batch if within the global in-flight budget,
+            //    otherwise block on `out_rx.recv()` (`in_flight > 0` guaranteed).
+            if !reader_done && (in_flight + reorder_buf.len()) < max_in_flight {
+                let out_buf = free_out_bufs
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(PARALLEL_BATCH_TARGET_BYTES + 64 * 1024));
+                let mut batch = recycle_rx
+                    .try_recv()
+                    .unwrap_or_else(|_| VcfFilterWorkBatch::new());
+                batch.reset(next_read_batch, next_record, out_buf);
+
+                let status = read_vcf_batch(&mut vcf_reader, &mut rec, &mut batch);
+                let rec_count = batch.record_count() as u64;
+                if rec_count > 0 {
+                    next_record += rec_count;
+                    if let Some(tx) = work_tx.as_ref() {
+                        if tx.send(batch).is_ok() {
+                            next_read_batch += 1;
+                            in_flight += 1;
+                        }
+                    }
+                } else if free_out_bufs.len() < max_in_flight {
+                    free_out_bufs.push(std::mem::take(&mut batch.out_buf));
+                }
+
+                match status {
+                    BatchReadStatus::Full => {}
+                    BatchReadStatus::Eof => {
+                        reader_done = true;
+                        work_tx = None;
+                    }
+                    BatchReadStatus::Err(vcf_err) => {
+                        reader_err = Some(Error::VcfIo(vcf_err));
+                        reader_done = true;
+                        work_tx = None;
+                    }
+                }
+            } else {
+                match out_rx.recv() {
+                    Ok((bid, outcome)) => {
+                        in_flight -= 1;
+                        reorder_buf.insert(bid, outcome);
+                    }
+                    Err(_) => {
+                        break Ok(report);
+                    }
+                }
+            }
+        };
+
+        // Close channels explicitly before joining workers so none can block.
+        drop(work_tx);
+        drop(out_rx);
+        for handle in handles {
+            handle.join().expect("vcf-filter worker thread panicked");
+        }
+        result
+    });
+
+    let report = loop_res?;
+    writer.flush()?;
+    Ok(report)
 }
 
 /// Stream-filter plain-text VCF 4.x records in `O(H + L_max)` memory.
@@ -509,6 +959,15 @@ pub fn filter_vcf<R: BufRead, W: Write>(
     limits: &Limits,
 ) -> Result<FilterReport, Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        return filter_vcf_parallel(reader, writer, config, limits);
+    }
+
     let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
 

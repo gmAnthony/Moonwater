@@ -322,3 +322,161 @@ fn randomized_conservation_invariants_and_permutation_invariance() {
         assert_eq!(stats.to_canonical_json(), stats_rev.to_canonical_json());
     }
 }
+
+fn make_multi_batch_vcf(target_bytes: usize, crlf: bool) -> Vec<u8> {
+    let eol = if crlf { "\r\n" } else { "\n" };
+    let chroms = [
+        "chr1", "chr2", "chr10", "chr11", "chr22", "chrX", "chrY", "chrM",
+    ];
+    let variants = [
+        ("A", "G"),
+        ("C", "T"),
+        ("a", "g"),
+        ("A", "C"),
+        ("G", "T"),
+        ("AT", "A"),
+        ("C", "CGT"),
+        ("AC", "GT"),
+        ("A", "G,T"),
+        ("AT", "A,ATT,*"),
+        ("G", "<DEL>"),
+        ("C", "."),
+        ("N", "A"),
+        ("T", "T"),
+    ];
+    let filters = ["PASS", "PASS", "LowQual", ".", "PASS;LowQual"];
+
+    let mut out = Vec::with_capacity(target_bytes + 4096);
+    out.extend_from_slice(format!("##fileformat=VCFv4.2{eol}").as_bytes());
+    out.extend_from_slice(format!("##source=moonwater-parallel-test{eol}").as_bytes());
+    out.extend_from_slice(
+        format!("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\tS3\tS4{eol}")
+            .as_bytes(),
+    );
+
+    let mut idx = 0usize;
+    while out.len() < target_bytes {
+        let chrom = chroms[idx % chroms.len()];
+        let pos = idx + 1;
+        let (r, a) = variants[(idx * 7 + idx / 3) % variants.len()];
+        let flt = filters[idx % filters.len()];
+        out.extend_from_slice(
+            format!(
+                "{chrom}\t{pos}\t.\t{r}\t{a}\t60\t{flt}\tDP={}\tGT\t0/1\t1/1\t0|1\t./.{eol}",
+                20 + (idx % 100)
+            )
+            .as_bytes(),
+        );
+        idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    let sample_vcf = include_bytes!("../fixtures/sample.vcf");
+    let header_only_vcf = include_bytes!("../fixtures/header-only.vcf");
+
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = compute_vcf_stats(
+        &sample_vcf[..],
+        &Config::default(),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Header-only VCF across threads = 1, 2, 4, 8.
+    let hdr_expected = compute_vcf_stats(
+        &header_only_vcf[..],
+        &Config::default(),
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    for threads in [2usize, 4, 8] {
+        let actual = compute_vcf_stats(
+            &header_only_vcf[..],
+            &Config::default(),
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap();
+        assert_eq!(actual, hdr_expected);
+        assert_eq!(actual.to_canonical_json(), hdr_expected.to_canonical_json());
+    }
+
+    // Multi-MB multi-chrom multi-sample VCF (~1.6 MiB, LF and CRLF) across threads = 1, 2, 4, 8.
+    for crlf in [false, true] {
+        let vcf = make_multi_batch_vcf(1_600_000, crlf);
+        let expected = compute_vcf_stats(
+            &vcf[..],
+            &Config::default(),
+            &Limits::default().with_threads(1),
+        )
+        .unwrap();
+        let expected_json = expected.to_canonical_json();
+        for threads in [2usize, 4, 8] {
+            let actual = compute_vcf_stats(
+                &vcf[..],
+                &Config::default(),
+                &Limits::default().with_threads(threads),
+            )
+            .unwrap();
+            assert_eq!(actual, expected, "mismatch threads={threads} crlf={crlf}");
+            assert_eq!(actual.to_canonical_json(), expected_json);
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4.
+    let expected_sample = compute_vcf_stats(
+        &sample_vcf[..],
+        &Config::default(),
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    let chunked_sample = compute_vcf_stats(
+        BufReader::with_capacity(1, &sample_vcf[..]),
+        &Config::default(),
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(chunked_sample, expected_sample);
+    assert_eq!(
+        chunked_sample.to_canonical_json(),
+        expected_sample.to_canonical_json()
+    );
+}
+
+#[test]
+fn parallel_malformed_input_and_limits_match_single_thread() {
+    // Malformed POS=0 after > 300 KiB of valid records so multiple batches are dispatched.
+    let mut bad_pos = make_multi_batch_vcf(320_000, false);
+    bad_pos.extend_from_slice(b"chr1\t0\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t0/1\t0/1\t0/1\n");
+    let exp_pos = compute_vcf_stats(
+        &bad_pos[..],
+        &Config::default(),
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    for threads in [2usize, 4, 8] {
+        let act = compute_vcf_stats(
+            &bad_pos[..],
+            &Config::default(),
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_pos.to_string());
+    }
+
+    // TooManyRecords limit across multiple batches.
+    let big = make_multi_batch_vcf(600_000, false);
+    let lim = Limits::new(Limits::DEFAULT_MAX_LINE_BYTES, 4_000);
+    let exp_lim =
+        compute_vcf_stats(&big[..], &Config::default(), &lim.with_threads(1)).unwrap_err();
+    assert!(exp_lim.is_limit());
+    for threads in [2usize, 4, 8] {
+        let act = compute_vcf_stats(&big[..], &Config::default(), &lim.with_threads(threads))
+            .unwrap_err();
+        assert!(act.is_limit());
+        assert_eq!(act.to_string(), exp_lim.to_string());
+    }
+}

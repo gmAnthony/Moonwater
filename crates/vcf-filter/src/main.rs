@@ -32,6 +32,7 @@ Scientific configuration:
 Execution settings (never change scientific results):
   --max-line-bytes <BYTES>            Maximum bytes per line (default: 1048576)
   --max-records <N>                   Maximum variant records (default: 50000000)
+  --threads <N>                       Explicit worker threads >= 1 (default: 1)
   --report-stderr                     Print read/kept/dropped record counts to stderr
   -h, --help                          Show this help text
 ";
@@ -117,6 +118,14 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --max-records `{value}`"))?;
             }
+            "--threads" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                limits.threads = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{value}`"))?;
+            }
             "-" => {
                 if path.is_some() {
                     return Err("at most one input file may be provided".to_string());
@@ -136,6 +145,9 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     }
 
     config.validate().map_err(|e| e.to_string())?;
+    if limits.threads == 0 {
+        return Err("--threads must be >= 1".to_string());
+    }
 
     Ok(Some(CliArgs {
         config,

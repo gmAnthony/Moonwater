@@ -237,3 +237,220 @@ fn randomized_idempotence_predicates_and_chunk_invariance() {
         }
     }
 }
+
+fn make_multi_batch_filter_input(format: Format, target_bytes: usize, crlf: bool) -> Vec<u8> {
+    let eol: &[u8] = if crlf { b"\r\n" } else { b"\n" };
+    let bases = b"ACGTACGTacgtacgtNn";
+    let mut rng = Rng(0x243f_6a88_85a3_08d3);
+    let mut out = Vec::with_capacity(target_bytes + 4096);
+    let mut rec_idx = 0usize;
+    while out.len() < target_bytes {
+        let len = match rec_idx % 200 {
+            0 => 140_000,
+            1 => 0,
+            2 => 5,
+            _ => 80 + rng.below(260),
+        };
+        let mut seq = Vec::with_capacity(len);
+        for i in 0..len {
+            let b = if rec_idx.is_multiple_of(4) && i.is_multiple_of(40) {
+                b'N'
+            } else {
+                bases[rng.below(bases.len() - 2)]
+            };
+            seq.push(b);
+        }
+        match format {
+            Format::Fasta => {
+                out.extend_from_slice(format!(">rec_{rec_idx} len={len}").as_bytes());
+                out.extend_from_slice(eol);
+                if !seq.is_empty() {
+                    out.extend_from_slice(&seq);
+                    out.extend_from_slice(eol);
+                }
+            }
+            Format::Fastq => {
+                out.extend_from_slice(format!("@read_{rec_idx}").as_bytes());
+                out.extend_from_slice(eol);
+                out.extend_from_slice(&seq);
+                out.extend_from_slice(eol);
+                out.push(b'+');
+                out.extend_from_slice(eol);
+                out.extend(std::iter::repeat_n(b'I', seq.len()));
+                out.extend_from_slice(eol);
+            }
+        }
+        rec_idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = filter_sequences(
+        &b">a\nACGT\n"[..],
+        &mut Vec::new(),
+        &Config::default(),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Empty input across FASTA and FASTQ and threads = 1, 2, 4, 8.
+    for format in [Format::Fasta, Format::Fastq] {
+        let cfg = Config {
+            format,
+            ..Config::default()
+        };
+        let mut exp = Vec::new();
+        let exp_rep =
+            filter_sequences(&b""[..], &mut exp, &cfg, &Limits::default().with_threads(1)).unwrap();
+        for threads in [2usize, 4, 8] {
+            let mut act = Vec::new();
+            let act_rep = filter_sequences(
+                &b""[..],
+                &mut act,
+                &cfg,
+                &Limits::default().with_threads(threads),
+            )
+            .unwrap();
+            assert_eq!(act_rep, exp_rep);
+            assert_eq!(act, exp);
+        }
+    }
+
+    // Multi-MB FASTA (unwrapped & line_width=60, plus all-dropped) & FASTQ across LF and CRLF.
+    let cases = [
+        (
+            Config {
+                format: Format::Fasta,
+                min_length: 100,
+                max_length: 200_000,
+                max_n_bases: 2,
+                line_width: 0,
+            },
+            false,
+        ),
+        (
+            Config {
+                format: Format::Fasta,
+                min_length: 50,
+                max_length: 200_000,
+                max_n_bases: 5,
+                line_width: 60,
+            },
+            true,
+        ),
+        // All-dropped case
+        (
+            Config {
+                format: Format::Fasta,
+                min_length: 999_999,
+                max_length: Config::MAX_BOUND,
+                max_n_bases: 0,
+                line_width: 0,
+            },
+            false,
+        ),
+        (
+            Config {
+                format: Format::Fastq,
+                min_length: 100,
+                max_length: 200_000,
+                max_n_bases: 2,
+                line_width: 0,
+            },
+            false,
+        ),
+        (
+            Config {
+                format: Format::Fastq,
+                min_length: 80,
+                max_length: 250,
+                max_n_bases: 0,
+                line_width: 0,
+            },
+            true,
+        ),
+    ];
+
+    for (cfg, crlf) in cases {
+        let input = make_multi_batch_filter_input(cfg.format, 1_300_000, crlf);
+        let mut expected = Vec::new();
+        let exp_rep = filter_sequences(
+            &input[..],
+            &mut expected,
+            &cfg,
+            &Limits::default().with_threads(1),
+        )
+        .unwrap();
+        for threads in [2usize, 4, 8] {
+            let mut actual = Vec::new();
+            let act_rep = filter_sequences(
+                &input[..],
+                &mut actual,
+                &cfg,
+                &Limits::default().with_threads(threads),
+            )
+            .unwrap();
+            assert_eq!(
+                act_rep, exp_rep,
+                "report mismatch threads={threads} crlf={crlf} cfg={cfg:?}"
+            );
+            assert_eq!(
+                actual, expected,
+                "bytes mismatch threads={threads} crlf={crlf} cfg={cfg:?}"
+            );
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4.
+    let fq = b"@r1\nACGTACGT\n+\nIIIIIIII\n@r2\nACNN\n+\nIIII\n@r3\nGGCCAATT\n+\nIIIIIIII\n";
+    let fq_cfg = Config {
+        format: Format::Fastq,
+        min_length: 5,
+        max_length: 100,
+        max_n_bases: 1,
+        line_width: 0,
+    };
+    let mut exp_fq = Vec::new();
+    let exp_rep = filter_sequences(
+        &fq[..],
+        &mut exp_fq,
+        &fq_cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    let mut act_fq = Vec::new();
+    let act_rep = filter_sequences(
+        BufReader::with_capacity(1, &fq[..]),
+        &mut act_fq,
+        &fq_cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(act_rep, exp_rep);
+    assert_eq!(act_fq, exp_fq);
+
+    // Malformed FASTA after >300 KiB matches single-thread error.
+    let mut bad = make_multi_batch_filter_input(Format::Fasta, 320_000, false);
+    bad.extend_from_slice(b";illegal_comment_line\nACGT\n");
+    let exp_err = filter_sequences(
+        &bad[..],
+        &mut Vec::new(),
+        &Config::default(),
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    for threads in [2usize, 4, 8] {
+        let act_err = filter_sequences(
+            &bad[..],
+            &mut Vec::new(),
+            &Config::default(),
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act_err.to_string(), exp_err.to_string());
+    }
+}

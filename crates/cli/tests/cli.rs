@@ -1219,3 +1219,239 @@ fn bed_intersect_multi_input_cli_and_error_cases() {
         Some("too_many_records")
     );
 }
+
+#[test]
+fn cli_threads_flag_wave2_variants_and_qc_tools_and_recipes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    // Multi-batch (>600 KiB) synthetic FASTA, FASTQ, and VCF inputs.
+    let mut fasta = Vec::with_capacity(700_000);
+    let mut fastq = Vec::with_capacity(1_400_000);
+    let seq = b"ACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGT";
+    let qual = b"!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~!\"#$%&";
+    for i in 0..6_000usize {
+        fasta.extend_from_slice(format!(">c_{i}\n").as_bytes());
+        fasta.extend_from_slice(seq);
+        fasta.push(b'\n');
+
+        fastq.extend_from_slice(format!("@r_{i}\n").as_bytes());
+        fastq.extend_from_slice(seq);
+        fastq.extend_from_slice(b"\n+\n");
+        fastq.extend_from_slice(qual);
+        fastq.push(b'\n');
+    }
+
+    let mut vcf = Vec::with_capacity(800_000);
+    vcf.extend_from_slice(
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n",
+    );
+    let alts = ["G", "T", "G,A", "AT", "."];
+    let quals = ["50.5", "29.9999999999999999", "3e1", ".", "12"];
+    let filters = ["PASS", "PASS", "LowQual", "PASS"];
+    for i in 0..12_000usize {
+        let chrom = match i % 3 {
+            0 => "chr1",
+            1 => "chr2",
+            _ => "chr10",
+        };
+        vcf.extend_from_slice(
+            format!(
+                "{chrom}\t{}\t.\tA\t{}\t{}\t{}\tDP={}\tGT\t0/1\t1/1\n",
+                i + 1,
+                alts[i % alts.len()],
+                quals[i % quals.len()],
+                filters[i % filters.len()],
+                20 + (i % 80),
+            )
+            .as_bytes(),
+        );
+    }
+
+    let run_piped = |args: &[&str], payload: &[u8]| -> Vec<u8> {
+        let mut child = moonwater_bin()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let data = payload.to_vec();
+        let mut stdin = child.stdin.take().unwrap();
+        let writer_thread = std::thread::spawn(move || {
+            stdin.write_all(&data).unwrap();
+        });
+        let out = child.wait_with_output().unwrap();
+        writer_thread.join().unwrap();
+        assert!(
+            out.status.success(),
+            "command {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    // 1. moonwater.vcf-stats --threads 4 == --threads 1
+    assert_eq!(
+        run_piped(
+            &[
+                "run",
+                "moonwater.vcf-stats",
+                "--config",
+                "{}",
+                "--threads",
+                "4"
+            ],
+            &vcf
+        ),
+        run_piped(
+            &[
+                "run",
+                "moonwater.vcf-stats",
+                "--config",
+                "{}",
+                "--threads",
+                "1"
+            ],
+            &vcf
+        )
+    );
+
+    // 2. moonwater.vcf-filter --threads 4 == --threads 1
+    let vcf_flt_cfg = r#"{"biallelicOnly":true,"chrom":"","minQual":30,"missingQualPolicy":"drop","passOnly":true,"variantType":"all"}"#;
+    assert_eq!(
+        run_piped(
+            &[
+                "run",
+                "moonwater.vcf-filter",
+                "--config",
+                vcf_flt_cfg,
+                "--threads",
+                "4"
+            ],
+            &vcf
+        ),
+        run_piped(
+            &[
+                "run",
+                "moonwater.vcf-filter",
+                "--config",
+                vcf_flt_cfg,
+                "--threads",
+                "1"
+            ],
+            &vcf
+        )
+    );
+
+    // 3. moonwater.seq-stats --threads 4 == --threads 1
+    let seq_stats_cfg = r#"{"format":"fasta"}"#;
+    assert_eq!(
+        run_piped(
+            &[
+                "run",
+                "moonwater.seq-stats",
+                "--config",
+                seq_stats_cfg,
+                "--threads",
+                "4"
+            ],
+            &fasta
+        ),
+        run_piped(
+            &[
+                "run",
+                "moonwater.seq-stats",
+                "--config",
+                seq_stats_cfg,
+                "--threads",
+                "1"
+            ],
+            &fasta
+        )
+    );
+
+    // 4. moonwater.seq-qual --threads 4 == --threads 1
+    let seq_qual_cfg = r#"{"encoding":"phred33"}"#;
+    assert_eq!(
+        run_piped(
+            &[
+                "run",
+                "moonwater.seq-qual",
+                "--config",
+                seq_qual_cfg,
+                "--threads",
+                "4"
+            ],
+            &fastq
+        ),
+        run_piped(
+            &[
+                "run",
+                "moonwater.seq-qual",
+                "--config",
+                seq_qual_cfg,
+                "--threads",
+                "1"
+            ],
+            &fastq
+        )
+    );
+
+    // 5. moonwater.seq-filter --threads 4 == --threads 1
+    let seq_flt_cfg =
+        r#"{"format":"fastq","minLength":50,"maxLength":200,"maxNBases":2,"lineWidth":0}"#;
+    assert_eq!(
+        run_piped(
+            &[
+                "run",
+                "moonwater.seq-filter",
+                "--config",
+                seq_flt_cfg,
+                "--threads",
+                "4"
+            ],
+            &fastq
+        ),
+        run_piped(
+            &[
+                "run",
+                "moonwater.seq-filter",
+                "--config",
+                seq_flt_cfg,
+                "--threads",
+                "1"
+            ],
+            &fastq
+        )
+    );
+
+    // 6. Curated recipes: vcf-filter-and-stats.json and filter-and-stats.json (--threads 4 == --threads 1)
+    let vcf_recipe = root.join("recipes/vcf-filter-and-stats.json");
+    assert_eq!(
+        run_piped(
+            &["run-recipe", vcf_recipe.to_str().unwrap(), "--threads", "4"],
+            &vcf
+        ),
+        run_piped(
+            &["run-recipe", vcf_recipe.to_str().unwrap(), "--threads", "1"],
+            &vcf
+        )
+    );
+
+    let seq_recipe = root.join("recipes/filter-and-stats.json");
+    assert_eq!(
+        run_piped(
+            &["run-recipe", seq_recipe.to_str().unwrap(), "--threads", "4"],
+            &fasta
+        ),
+        run_piped(
+            &["run-recipe", seq_recipe.to_str().unwrap(), "--threads", "1"],
+            &fasta
+        )
+    );
+}
