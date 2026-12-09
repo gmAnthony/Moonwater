@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-intersect/verify_reference.py on unsorted multi-chromosome BED3+ with UCSC headers, book-ended intervals, and duplicate records (mode=intersect). Component conformance only."}

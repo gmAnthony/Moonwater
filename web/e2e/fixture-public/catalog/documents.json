@@ -2,6 +2,10 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.bed-intersect",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bed-merge",
       "defaultVersion": "0.1.0"
     },
@@ -59,6 +63,48 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.bed-intersect.0.1.0",
+      "title": "BED interval intersect 0.1.0",
+      "whenToUse": "Use it to deterministically compute exact genomic interval intersections (union(A) ∩ union(B)) or overlap-filter primary BED3+ intervals (keep-a / exclude-a) against a target/mask BED3+ stream regardless of input row order, or copy crates/bed-intersect/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you require strand-specific matching, fractional overlap thresholds, or passthrough of BED4+ annotation columns.",
+      "assumptions": [
+        "Both input ports (a and b) are plain-text BED3+ streams conforming to moonwater-bedio: tab-separated with at least 3 fields (chrom, start, end), strict 0-based half-open intervals (start < end), and compressed signatures rejected at byte 0.",
+        "Blank lines and UCSC comment/header lines starting with '#', 'track ' / 'track\\t', or 'browser ' / 'browser\\t' are skipped deterministically; both ports are fully validated even when one stream is empty.",
+        "Two half-open intervals [s1, e1) and [s2, e2) overlap iff max(s1, s2) < min(e1, e2); book-ended intervals such as [0, 10) and [10, 20) do not overlap.",
+        "Output is canonical sorted BED3 (chrom\\tstart\\tend\\n) ordered by ascending ASCII lexicographical chrom, start, end."
+      ],
+      "limitations": [
+        "Materializes interval coordinates from both streams in O(N_a + N_b) memory to support arbitrary unsorted inputs (bounded by max_records and max_line_bytes per stream).",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference and exact coordinate-set oracle on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-intersect-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-intersect 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/bed-intersect/verify_reference.py",
+          "note": "Independent pure-Python reference oracle cross-checking all modes, fixtures, and randomized datasets."
+        }
+      ],
+      "complexity": {
+        "summary": "Sorts both interval sets per chromosome and sweeps in linear time",
+        "time": "O(B_a + B_b + N_a log N_a + N_b log N_b)",
+        "space": "O(N_a + N_b)",
+        "variables": [
+          "B_a, B_b = input bytes on ports a and b",
+          "N_a, N_b = number of BED intervals on ports a and b"
+        ],
+        "note": "Reads unsorted plain-text BED3+ from ports a and b, interns chromosomes, sorts per-chromosome intervals, merges union(B) (and union(A) in intersect mode), and runs a linear two-pointer sweep; bounded per stream by max_records and max_line_bytes."
+      },
+      "markdown": "Exact 2-input genomic interval intersection and overlap filter (`moonwater-bed-intersect`).\n\n- **First multi-input microtool (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `a` and `b`.\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Three exact modes**: `intersect` (`union(A) ∩ union(B)`), `keep-a` (matching `A` records emitted once in deterministic order), and `exclude-a` (non-overlapping `A` records; exact conservation `sort(keep-a ∪ exclude-a) == sort(A)`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
+    },
     {
       "id": "doc.moonwater.bed-merge.0.1.0",
       "title": "BED interval merge 0.1.0",
@@ -567,6 +613,22 @@
   ],
   "configSchemas": [
     {
+      "id": "schema.moonwater.bed-intersect.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "values": [
+            "intersect",
+            "keep-a",
+            "exclude-a"
+          ],
+          "default": "intersect"
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bed-merge.v1",
       "version": "1",
       "fields": [
@@ -881,6 +943,23 @@
     }
   ],
   "benchmarks": [
+    {
+      "id": "bench-bed-intersect-not-measured",
+      "workload": "2-input BED3 intersection (intersect, keep-a, exclude-a)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Controlled native and WASM benchmarks for moonwater.bed-intersect have not been recorded yet.",
+      "subject": {
+        "id": "moonwater.bed-intersect",
+        "version": "0.1.0"
+      }
+    },
     {
       "id": "bench-bed-merge-native-unsorted-bed3-d-0",
       "workload": "bed-merge unsorted BED3 (d=0) (preset=standard)",
@@ -2354,6 +2433,12 @@
   ],
   "suites": [
     {
+      "id": "suite.bed-intersect-v1",
+      "version": "1",
+      "name": "bed-intersect v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-intersect/verify_reference.py and an exact coordinate-set oracle across all three modes. Component conformance only."
+    },
+    {
       "id": "suite.bed-merge-v1",
       "version": "1",
       "name": "bed-merge v1 independent reference suite",
@@ -2433,6 +2518,10 @@
     }
   ],
   "manifests": [
+    {
+      "id": "manifest.bed-intersect-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
     {
       "id": "manifest.bed-merge-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
@@ -2644,6 +2733,10 @@
   ],
   "commandDocs": [
     {
+      "id": "doc.command.bed-intersect-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-intersect -- -a a.bed -b b.bed --mode intersect` or `moonwater run moonwater.bed-intersect --config '{\"mode\":\"intersect\"}' --input-port a=a.bed --input-port b=b.bed`, or verify via `python3 validation/bed-intersect/verify_reference.py`."
+    },
+    {
       "id": "doc.command.bed-merge-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-merge -- --distance 0 < intervals.bed` or `moonwater run moonwater.bed-merge --config '{\"distance\":0}' --input intervals.bed`, or verify via `python3 validation/bed-merge/verify_reference.py`."
     },
@@ -2704,6 +2797,14 @@
         "wasm32-browser"
       ],
       "summary": "Reviewed site adapter for zero-import, dynamically allocated Moonwater v1 WASM microtools."
+    },
+    {
+      "id": "moonwater-abi-v2",
+      "supportedAbi": "moonwater-abi-v2",
+      "supportedTargets": [
+        "wasm32-browser"
+      ],
+      "summary": "Reviewed site adapter for zero-import, multi-input Moonwater v2 WASM microtools."
     },
     {
       "id": "calibration-abi-v1",
@@ -3017,6 +3118,13 @@
     }
   ],
   "scientificValidation": [
+    {
+      "subject": {
+        "id": "moonwater.bed-intersect",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
     {
       "subject": {
         "id": "moonwater.bed-merge",
