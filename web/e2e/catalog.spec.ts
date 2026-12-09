@@ -407,8 +407,11 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report tr
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Scope, Verification Philosophy/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Release Horizons/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Explicit Non-Goals' })).toBeVisible();
   await expect(page.getByText('Benchmarked', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('moonwater.redact', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('vcf-normalize', { exact: false }).first()).toBeVisible();
   await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 
   // ADR links inside Roadmap navigate internally to /about/decisions/:slug

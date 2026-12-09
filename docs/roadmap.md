@@ -2,11 +2,11 @@
 
 > **Status note (Constitution Article 2):** This roadmap describes Project
 > Moonwater's mission, scope boundaries, shipped `v0.1.0`/`v0.2.0` foundations,
-> and upcoming priorities. Passing component conformance tests and recipe
-> structural checks (`composition: "compatible"`) do **not** constitute
-> biological or clinical validation (`scientificValidation: "not-provided"`).
-> Every new tool or contract requires explicit maintainer approval before
-> shipping.
+> and planned release horizons through `v1.0.0`. Passing component conformance
+> tests, differential characterization suites, and recipe structural checks
+> (`composition: "compatible"`) do **not** constitute biological or clinical
+> validation (`scientificValidation: "not-provided"`). Every new tool or
+> contract requires explicit maintainer approval before shipping.
 
 ## North Star Mission
 
@@ -29,9 +29,10 @@ We specifically design for three underserved realities in modern genomics:
 3. **Scientists in low-to-middle income countries (LMICs) and resource-bounded
    labs:** Heavy Docker/Conda stacks, multi-gigabyte container pulls, cloud
    egress fees, and HPC clusters should never be prerequisites for rigorous
-   computational biology. Single-binary native tools, `O(1)`-memory streaming
-   pipes, copy-pasteable zero-dependency Rust source (`shadcn/ui` style), and
-   offline WebAssembly modules lower the barrier to reproducible analysis.
+   computational biology. Single-binary native tools (< 1 MiB for all 14 tools
+   in `v0.2.0`), `O(1)`-memory streaming pipes, copy-pasteable zero-dependency
+   Rust source (`shadcn/ui` style), and offline WebAssembly modules lower the
+   barrier to reproducible analysis.
 
 **Beyond legacy flag parity:** Moonwater does not merely clone decades-old CLI
 conventions. Whenever a verifiable methodological or architectural improvement
@@ -62,9 +63,9 @@ lines of code or popularity:
 1. **Closed-form specifiability:** Can we write a complete, unambiguous
    mathematical contract where two independent implementations *must* agree on
    every valid input? Format parsers, exact QC summaries, interval algebra,
-   deterministic filters, concordance gates, bounded streaming backpressure,
-   deterministic threading, SHA-256 receipts, and grammar-preserving
-   anonymizers all meet this bar.
+   deterministic filters, concordance gates, variant normalization, bounded
+   streaming backpressure, deterministic threading, SHA-256 receipts, and
+   grammar-preserving anonymizers all meet this bar.
 2. **Validation ownership:** Complex aligners and callers encode years of
    interacting empirical heuristics calibrated against real sequencing physics
    (soft-clipping vs. gap penalties, MAPQ calibration, active-region assembly,
@@ -83,7 +84,7 @@ distinct activities visibly separate across code, CLI output, and
 | Tier | Question Answered | Where It Lives |
 | --- | --- | --- |
 | **1. Benchmarked** | How fast and how much memory on a specific workload and machine? | `benchmarks/run_benchmarks.py` & tool **Benchmarks** tab (same-machine provenance, median + IQR, warm-cache notes) |
-| **2. Component-Verified** | Does the tool obey its explicit specification across versions, inputs, edge cases, thread counts, and native/WASM/WASI targets? | `validation/` oracles, property tests, `1T == NT` equivalence, and real-data differential characterization |
+| **2. Component-Verified** | Does the tool obey its explicit specification across versions, inputs, edge cases, thread counts, and native/WASM/WASI targets? | `validation/` oracles, property tests, `1T == NT` equivalence, and live [Differential Characterization](differential-characterization.md) |
 | **3. Clinically / Scientifically Validated** | Is the full assay and workflow fit for a specific biological or medical decision on real patient samples? | Owned by the laboratory or study; Moonwater marks components `scientificValidation: "not-provided"` unless explicit scoped clinical/scientific validation exists |
 
 ### Ecosystem Stewardship
@@ -99,12 +100,12 @@ agreements and deliberate divergences.
 
 ---
 
-## Shipped Foundations (`v0.1.0` + `v0.2.0` Progress on `main`)
+## Shipped Foundations (`v0.1.0` & `v0.2.0`)
 
-All items below are shipped on `main` with `#![forbid(unsafe_code)]` across all
-scientific-core crates and zero external dependencies in the shipped scientific
-core (only `flate2` + pure-Rust backend isolated to the ADR-0004 optional gzip
-boundary adapter, enforced by `scripts/ci/check-deps.py`):
+Everything below is shipped in `v0.2.0` with `#![forbid(unsafe_code)]` across
+all scientific-core crates and zero external dependencies in the shipped
+scientific core (only `flate2` + pure-Rust backend isolated to the ADR-0004
+optional gzip boundary adapter, enforced by `scripts/ci/check-deps.py`):
 
 | Layer | Shipped Capability | Reference |
 | --- | --- | --- |
@@ -116,35 +117,89 @@ boundary adapter, enforced by `scripts/ci/check-deps.py`):
 | **Opt-in Boundary Decompression** | Explicit `--decompress gzip` (RFC 1952 single/multi-member gzip & BGZF) with decompression-bomb `--max-output-bytes` guard | [ADR-0004](decisions/0004-gzip-decompression-adapter-dependency.md) |
 | **Multi-Input Contracts & ABI v2** | Named `--input-port` CLI execution, multi-dep offline vendoring, and `moonwater-abi-v2` canonical multi-input WASM envelope (`bed-intersect`, `vcf-bed-intersect`, `fastq-pair-check`) | [ADR-0007](decisions/0007-multi-input-contracts-and-wasm-abi-v2.md) |
 | **Self-Certifying Provenance Receipts** | Zero-dep FIPS 180-4 SHA-256 receipts (`--receipt`, `moonwater verify-receipt`) with byte-for-byte compatible **Download Receipt** and offline **Verify Receipt** in Chrome at `moonwater.dev` | [ADR-0008](decisions/0008-self-certifying-provenance-receipts.md) |
-| **Adoption Interfaces** | Unified `moonwater` CLI, offline `moonwater vendor` / `moonwater copy`, typed zero-dep Python SDK (`python/moonwater`), and zero-upload catalog & WASM workbench (`moonwater.dev`) | `crates/cli`, `python/`, `web/` |
+| **Real-Tool Differential Suite** | 24-case executable suite verified live against `seqkit v2.3.0`, `bedtools v2.31.1`, and `bcftools 1.19` (15 exact agreements, 9 documented deliberate divergences) | [Differential Characterization](differential-characterization.md) |
+| **Unified Benchmarks & Releases** | Prebuilt Linux `x86_64` + macOS `arm64` single binaries (< 1 MiB) with `SHA256SUMS.txt`, typed zero-dep Python SDK (`python/moonwater`), and 57 unified Apple M1 benchmark entries across all 14 tools | `benchmarks/`, `python/` |
+| **Public Governance & Transparency** | Constitution v0.5, Roadmap, all [Architecture Decisions](decisions/), and the Differential Characterization report published directly on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) |
 
 ---
 
-## Four Leapfrog Pillars & Next Priorities
+## Four Leapfrog Pillars
 
-### Pillar 1 — Single-Pass Fan-Out ("Tee") Recipes (`ADR-0009`) — **Shipped**
-One streaming read (and one `--decompress gzip` pass) concurrently feeds `seq-stats`, `seq-qual`, and `seq-kmer` over zero-copy `Arc<Vec<u8>>` bounded edges (`recipes/fastq-qc-bundle.json`), eliminating redundant multi-gigabyte disk reads and fragile Bash `tee >(...)` process substitutions in both the native CLI and Chrome WASM.
+1. **Single-Pass Fan-Out ("Tee") Recipes (`ADR-0009`) — Shipped:** One streaming read (and one `--decompress gzip` pass) concurrently feeds `seq-stats`, `seq-qual`, and `seq-kmer` over zero-copy `Arc<Vec<u8>>` bounded edges (`recipes/fastq-qc-bundle.json`), eliminating redundant multi-gigabyte disk reads and fragile Bash `tee >(...)` process substitutions in both the native CLI and Chrome WASM.
+2. **Self-Certifying Provenance Receipts (`ADR-0008`) — Shipped:** Privacy-safe, deterministic SHA-256 receipts (zero timestamps, filenames, or hostnames; thread-count invariant across `--threads 1` and `--threads 4`) emitted and verified offline in both `moonwater` CLI and `moonwater.dev`.
+3. **Pre-Flight Data & Cross-Format Concordance Gates — Shipped & Expanding:** First-class 2-input `moonwater-abi-v2` guardrails catching silent genomics bugs before downstream compute is wasted (`vcf-bed-intersect` contig-naming guardrail, `fastq-pair-check` mate-swap & truncation auditor).
+4. **Zero-Upload Local Clinical / PHI Workflows at `moonwater.dev` — Shipped & Expanding:** Client-side WebAssembly execution inside an isolated worker under strict CSP (`web/deploy-headers.txt`)—supporting single-input, multi-input (`moonwater-abi-v2`), opt-in local gzip/BGZF decompression, fan-out recipes, and local provenance receipt verification with zero bytes leaving the user's machine.
 
-### Pillar 2 — Self-Certifying Provenance Receipts (`ADR-0008`) — **Shipped**
-Privacy-safe, deterministic SHA-256 receipts (zero timestamps, filenames, or hostnames; thread-count invariant across `--threads 1` and `--threads 4`) emitted and verified offline in both `moonwater` CLI and `moonwater.dev`.
+---
 
-### Pillar 3 — Pre-Flight Data & Cross-Format Concordance Gates — **Shipped (`vcf-bed-intersect`, `fastq-pair-check`)**
-First-class 2-input `moonwater-abi-v2` guardrails catching silent genomics bugs before downstream compute is wasted:
-- **`moonwater.vcf-bed-intersect`**: exact VCF 4.x `REF`-span overlap against BED panels with `chromMismatchPolicy: "reject"` catching silent `chr1` vs. `1` and `chrM` vs. `MT` mismatches with zero leaked output bytes.
-- **`moonwater.fastq-pair-check`**: streaming `O(L_max)`-RAM paired-end R1/R2 lockstep auditor catching swapped mate suffixes (`/2` in R1, `/1` in R2), shifted reads, and truncated files.
+## Release Horizons (`v0.3.0` → `v1.0.0`)
 
-### Pillar 4 — Zero-Upload Local Clinical / PHI Workflows at `moonwater.dev` — **Shipped & Expanding**
-Client-side WebAssembly execution inside an isolated worker under strict CSP (`web/deploy-headers.txt`)—supporting single-input, multi-input (`moonwater-abi-v2`), opt-in local gzip/BGZF decompression, fan-out recipes, and local provenance receipt verification with zero bytes leaving the user's machine.
+### `v0.3.0` — Privacy, Error Ergonomics, & Zero-Friction Distribution (Next)
 
-### Next Up (`v0.2.0` Polish → `v0.3.0`)
+Focused on making clinical bug sharing safe, agent/human error recovery airtight, installation effortless in resource-bounded environments, and completing high-frequency exact preprocessing primitives:
 
-1. **Real-Data Differential Characterization Suite (`validation/differential/`):**
-   - Run Moonwater microtools side-by-side against established community tools (`seqkit`, `bedtools`, `bcftools`) on real public slices (e.g., Genome in a Bottle challenging medically relevant genes, ClinVar VCF slices, real Illumina FASTQs).
-   - Publish explicit **agreement** and **deliberate-divergence** tables (for example, `vcf-bed-intersect` rejecting `chr1`-vs-`1` where `bcftools view -R` silently returns empty) and surface known unsupported real-world constructs in each tool's **When Not to Use** documentation.
+1. **Error Contract v2 (`ADR-0010`) — In Progress:**
+   - Extend canonical CLI stderr JSON with optional structured context (`tool`, `step`, `port`, `hint`) alongside `exitCode`, `kind`, `message`, `line`, and `record`.
+   - Refine `EXIT_CONFIG` (`3`) into distinct stable machine kinds (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) so agents never need to regex-parse error prose.
+   - Add `--error-format <json|text>` (default `json`) as a presentation-only flag that never alters exit codes or scientific results.
+   - Enforce a tested **PHI-safe diagnostics invariant** (Constitution Article 3): error messages and hints must never echo raw biological sequences, quality strings, or patient sample/genotype payloads.
 2. **PHI-Safe Grammar-Preserving Anonymizer (`moonwater.redact`):**
-   - "Keep the grammar, remove the biology": a local CLI + browser WASM tool that deterministically scrambles sequence bases, sample IDs, INFO values, and coordinates while preserving exact syntax, line endings, read/indel lengths, `QUAL`/`FILTER` grammar, and edge-case shapes—enabling clinical teams to safely share real-world bug reproducers without leaking PHI or therapy targets.
-3. **Final `v0.2.0` Parity & Distribution:**
-   - Add `fastq_pair_check(...)` to `python/moonwater/`, add `fastq-pair-check` & `fastq-qc-bundle` to `benchmarks/run_benchmarks.py`, refresh unified Apple M1 benchmarks across all 14 tools, and publish `v0.2.0` prebuilt binaries + PyPI/Homebrew packaging.
+   - *"Keep the grammar, remove the biology"*: a zero-dep CLI + zero-upload browser WASM tool that deterministically scrambles sequence bases, sample IDs, INFO values, and coordinates (with an explicit user-supplied seed) while preserving exact syntax, line endings, read/indel lengths, `QUAL`/`FILTER` grammar, and edge-case shapes—enabling clinical teams to share real-world bug reproducers safely without leaking PHI or therapy targets.
+3. **Distribution & LMIC Air-Gapped Offline Bundles:**
+   - Publish `moonwater` via **PyPI** (`pip install moonwater` bundling or locating the CLI cleanly) and **Homebrew** (`brew install moonwater`).
+   - Ship a single verifiable **offline LMIC release bundle** per release containing prebuilt native binaries, `SHA256SUMS.txt`, the static offline `moonwater.dev` bundle, and a self-check script so labs with intermittent or zero internet access can deploy and verify everything locally.
+4. **Closed-Form Preprocessing & Interval Algebra Microtools:**
+   - **`moonwater.seq-trim`:** Explicit, deterministic fixed-length, quality-threshold (exact Mott/sliding-window), and exact-substring adapter trimming—zero hidden heuristics, full `--threads` parity.
+   - **`moonwater.bed-complement` & `moonwater.bed-slop`:** Exact interval algebra against an explicit `.chrom.sizes` input port via `moonwater-abi-v2`, failing closed on unknown contigs or out-of-bounds coordinates.
+
+---
+
+### `v0.4.0` — Variant Precision, Multi-Port Recipes, & Gene Annotations
+
+Focused on exact clinical-grade variant normalization/concordance and lifting recipe composition from single-input trees to multi-port workflows:
+
+1. **`moonwater.vcf-normalize` (Exact Tan et al. Normalization):**
+   - Deterministic parsimony and left-alignment of indels/MNPs against an explicit reference FASTA (`moonwater-abi-v2`), verified differentially against `bcftools norm` and `vt normalize`. One of the highest-leverage closed-form algorithms in variant pipelines because unnormalized indels silently break clinical annotation and panel matching.
+2. **`moonwater.vcf-concordance`:**
+   - Exact site-level and genotype-level concordance matrix between two VCFs (optionally stratified over a BED high-confidence mask), giving labs and pipeline authors a transparent, zero-dependency verification primitive without making clinical validity claims.
+3. **Multi-Port Recipe Wiring (`toPort` & Bounded Fan-In):**
+   - Extend ADR-0009 recipes so multi-input `moonwater-abi-v2` microtools can be wired directly inside recipes (for example: `vcf-filter` + `bed-merge` → `vcf-bed-intersect` → `vcf-stats` in one self-certifying recipe with a single ADR-0008 receipt).
+4. **Gene Annotation Core (`moonwater-gffio`, `gff-stats`, `gff-to-bed`):**
+   - Zero-dependency streaming GFF3/GTF parser (`crates/gffio`) with strict attribute/coordinate validation and exact projection of exons, CDS, and genes into canonical BED intervals.
+
+---
+
+### `v0.5.0` — Real-World Corpus Scale, Browser Composer, & Optional Adapters
+
+Focused on proving robustness against large public genomics corpora, visual offline workflow authoring, and carefully gated format boundaries:
+
+1. **Public Real-Data Differential Corpus:**
+   - Reproducible download + differential characterization scripts covering real public slices (Genome in a Bottle medically relevant genes, ClinVar VCF releases, public Illumina/ONT FASTQ slices) alongside our deterministic synthetic stress fixtures, with updated agreement/divergence tables published at `/about/validation/differential`.
+2. **Offline Visual Recipe Composer on `moonwater.dev`:**
+   - Client-side node-graph editor that connects microtools visually, runs live port and semantic-contract compatibility checks in browser memory, executes directly in Chrome WASM on local files, and exports canonical recipe JSON + ready-to-run `moonwater run-recipe` CLI commands (100% offline, zero accounts, zero uploads).
+3. **Article-10-Gated Optional Format Adapters:**
+   - Evaluate optional, strictly isolated boundary adapters (following the ADR-0004 model, keeping the shipped scientific core 0-dep):
+     - Compressed output boundaries (`bgzf-compress`, `zstd` framing) for streaming end-to-end compressed pipelines.
+     - Read-only alignment summary inspection (`bam-stats` / `cram` boundary) evaluated for ecosystem interoperability with `noodles` / `rust-htslib` rather than re-inventing BAM/CRAM codecs from scratch.
+
+---
+
+### `v1.0.0` — Frozen Contracts & Formal Robustness
+
+1. **Frozen `1.0.0` Tool & ABI Contracts:** Graduate core microtools (`seq-*`, `bed-*`, `vcf-*`, `fastq-pair-check`, `redact`), `moonwater-abi-v1`/`v2`, ADR-0008 provenance receipts, and Error Contract v2 from `experimental` to `released` (`1.0.0`) with strict semantic-versioning guarantees (Constitution Article 12).
+2. **Continuous Fuzzing & Mutation-Testing Gates:** Sustained `cargo-fuzz` corpora across `moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio`, `moonwater-gffio`, and receipt/recipe parsers, plus mutation-testing audits to guarantee zero panics and zero silent parser regressions on adversarial inputs.
+3. **Ecosystem Crate Publication:** Publish individual zero-dependency microtool crates and format parsers to `crates.io` (dual-licensed `MIT OR Apache-2.0`) alongside copy-paste `moonwater vendor` / `moonwater copy`, enabling upstream bioinformatics authors to embed or inspect individual primitives freely.
+
+---
+
+## Explicit Non-Goals
+
+To keep Moonwater focused, auditable, and respectful of the broader bioinformatics ecosystem, we deliberately do **not** plan to build:
+
+- **Drive-by rewrites of empirically calibrated aligners or variant callers** (`BWA-MEM`, `Minimap2`, `GATK HaplotypeCaller`, `Mutect2`, `DeepVariant`) without dedicated biological validation ownership or upstream collaboration.
+- **Hosted cloud SaaS backends, user accounts, telemetry, or remote execution servers**—Moonwater runs locally by construction (Constitution Article 3).
+- **General-purpose cluster/workflow orchestrators** (replacing Nextflow, Snakemake, WDL, or SLURM)—Moonwater produces small, deterministic, self-certifying building blocks that drop cleanly *inside* those orchestrators or run standalone without them.
+- **Claims of clinical or diagnostic validation**—clinical fitness for any assay always belongs to the laboratory or study.
 
 ---
 
@@ -152,6 +207,9 @@ Client-side WebAssembly execution inside an isolated worker under strict CSP (`w
 
 | Initiative | ADR / Spec | Status | Target |
 | --- | --- | --- | --- |
+| Core License, Copyable Source & `seq-stats` | [ADR-0001](decisions/0001-licensing-source-model-and-first-tool.md), [ADR-0002](decisions/0002-seq-stats-and-wasm-abi-v1.md) | **Shipped** | `v0.1.0` |
+| Static Catalog UI & Browser WASM Workbench | [ADR-0003](decisions/0003-catalog-ui-shadcn.md) | **Shipped** | `v0.1.0` |
+| Opt-In Gzip/BGZF Decompression Boundary | [ADR-0004](decisions/0004-gzip-decompression-adapter-dependency.md) | **Shipped** | `v0.1.0` |
 | Layer 1 Bounded Streaming Edge Pipes | [ADR-0005](decisions/0005-bounded-edge-pipes-and-backpressure.md) | **Shipped** | `v0.1.0` |
 | Layer 2 Deterministic `--threads <N>` (7 tools) | [ADR-0006](decisions/0006-deterministic-intra-tool-parallelism.md) | **Shipped** | `v0.1.0` / `v0.2.0` |
 | Multi-Input `moonwater-abi-v2` & `bed-intersect` | [ADR-0007](decisions/0007-multi-input-contracts-and-wasm-abi-v2.md) | **Shipped** | `v0.2.0` |
@@ -160,8 +218,16 @@ Client-side WebAssembly execution inside an isolated worker under strict CSP (`w
 | Paired-End `fastq-pair-check` Pre-Flight Auditor | [fastq-pair-check-v1](specs/tools/fastq-pair-check-v1.md) | **Shipped** | `v0.2.0` |
 | Single-Pass Fan-Out ("Tee") Recipes (`fastq-qc-bundle`) | [ADR-0009](decisions/0009-single-pass-fanout-recipes.md) | **Shipped** | `v0.2.0` |
 | Public Constitution, Roadmap & Decisions on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) | **Shipped** | `v0.2.0` |
-| Real-Tool Differential Characterization Suite (`seqkit`/`bedtools`/`bcftools`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` |
+| Real-Tool Differential Characterization (`seqkit`/`bedtools`/`bcftools`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` |
+| Error Contract v2 (`port`/`step`/`tool`/`hint`, `--error-format`, PHI-safe) | ADR-0010 | **In progress** | `v0.3.0` |
 | PHI-Safe Grammar-Preserving Anonymizer (`moonwater.redact`) | Spec pending | **Planned** | `v0.3.0` |
+| PyPI, Homebrew & LMIC Offline Air-Gapped Bundles | Packaging spec pending | **Planned** | `v0.3.0` |
+| `seq-trim`, `bed-complement` & `bed-slop` | Spec pending | **Planned** | `v0.3.0` |
+| `vcf-normalize`, `vcf-concordance` & Multi-Port Recipes (`toPort`) | Spec pending | **Planned** | `v0.4.0` |
+| `moonwater-gffio` (`gff-stats`, `gff-to-bed`) | Spec pending | **Planned** | `v0.4.0` |
+| Public Real-Data Differential Corpus & Offline Visual Recipe Composer | Spec pending | **Planned** | `v0.5.0` |
+| Optional Format Adapters (BGZF/Zstd output, BAM read-only evaluation) | Article 10 ADR pending | **Exploratory** | `v0.5.0` |
+| Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---
 
@@ -171,5 +237,5 @@ Every roadmap milestone remains bound by [CONSTITUTION.md](../CONSTITUTION.md):
 
 - **Zero external dependencies by default** in shipped scientific-core crates (Article 10), enforced automatically by `scripts/ci/check-deps.py`.
 - **`#![forbid(unsafe_code)]`** in all scientific-core crates and CLI modules; any new unsafe boundary requires written safety review and maintainer approval (Article 11).
-- **Honest evidence before claims** (Article 2): receipts, benchmarks, and structural recipe checks prove performance, determinism, and contract compatibility—never biological or clinical validity.
-- **Offline-first & private by construction** (Article 3): no telemetry, no silent network fetches, and no ambient environment defaults altering scientific output (Article 4).
+- **Honest evidence before claims** (Article 2): receipts, benchmarks, differential tables, and structural recipe checks prove performance, determinism, and contract compatibility—never biological or clinical validity.
+- **Offline-first & private by construction** (Article 3): no telemetry, no silent network fetches, no PHI echoed in errors, and no ambient environment defaults altering scientific output (Article 4).
