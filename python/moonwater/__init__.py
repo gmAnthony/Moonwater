@@ -37,6 +37,7 @@ from .types import (
     DetectedFormat,
     ExecLimits,
     KmerCount,
+    MissingQualPolicy,
     PhredEncoding,
     QualHistogramBin,
     RecipeCheckResult,
@@ -49,6 +50,7 @@ from .types import (
     ToolRefDict,
     UnknownBytePolicy,
     VcfStatsResult,
+    VcfVariantType,
     VendorLayout,
     VendorListEntry,
     VendorResult,
@@ -270,6 +272,32 @@ def bed_stats(
     return _DEFAULT_CLIENT.bed_stats(data, decompress=decompress, limits=limits)
 
 
+def vcf_filter(
+    data: DataInput,
+    *,
+    pass_only: bool = False,
+    biallelic_only: bool = False,
+    variant_type: VcfVariantType = "all",
+    min_qual: int = 0,
+    missing_qual_policy: MissingQualPolicy = "keep",
+    chrom: str = "",
+    decompress: DecompressCodec | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Stream-filter plain-text VCF 4.x variant records by FILTER, biallelic status, variant type, QUAL, and CHROM."""
+    return _DEFAULT_CLIENT.vcf_filter(
+        data,
+        pass_only=pass_only,
+        biallelic_only=biallelic_only,
+        variant_type=variant_type,
+        min_qual=min_qual,
+        missing_qual_policy=missing_qual_policy,
+        chrom=chrom,
+        decompress=decompress,
+        limits=limits,
+    )
+
+
 def vcf_stats(
     data: DataInput,
     *,
@@ -307,6 +335,7 @@ __all__ = [
     "EXIT_OK",
     "ExecLimits",
     "KmerCount",
+    "MissingQualPolicy",
     "Moonwater",
     "MoonwaterBinaryNotFoundError",
     "MoonwaterConfigError",
@@ -326,6 +355,7 @@ __all__ = [
     "ToolRefDict",
     "UnknownBytePolicy",
     "VcfStatsResult",
+    "VcfVariantType",
     "VendorLayout",
     "VendorListEntry",
     "VendorResult",
@@ -345,6 +375,7 @@ __all__ = [
     "seq_qual",
     "seq_revcomp",
     "seq_stats",
+    "vcf_filter",
     "vcf_stats",
     "vendor",
     "vendor_list",

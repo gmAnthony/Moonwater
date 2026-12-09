@@ -33,6 +33,7 @@ from .types import (
     BedStatsResult,
     DecompressCodec,
     ExecLimits,
+    MissingQualPolicy,
     PhredEncoding,
     RecipeCheckResult,
     SeqDetectResult,
@@ -42,6 +43,7 @@ from .types import (
     SeqStatsResult,
     UnknownBytePolicy,
     VcfStatsResult,
+    VcfVariantType,
     VendorListEntry,
     VendorResult,
 )
@@ -329,7 +331,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 10 shipped microtools
+    # Typed high-level helpers for all 11 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -517,6 +519,35 @@ class Moonwater:
         )
         payload = _decode_json_output(raw, "moonwater.bed-stats")
         return BedStatsResult.from_dict(payload)
+
+    def vcf_filter(
+        self,
+        data: DataInput,
+        *,
+        pass_only: bool = False,
+        biallelic_only: bool = False,
+        variant_type: VcfVariantType = "all",
+        min_qual: int = 0,
+        missing_qual_policy: MissingQualPolicy = "keep",
+        chrom: str = "",
+        decompress: DecompressCodec | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Stream-filter plain-text VCF 4.x variant records by FILTER, biallelic status, variant type, QUAL, and CHROM."""
+        return self._run_data(
+            "moonwater.vcf-filter",
+            {
+                "passOnly": pass_only,
+                "biallelicOnly": biallelic_only,
+                "variantType": variant_type,
+                "minQual": min_qual,
+                "missingQualPolicy": missing_qual_policy,
+                "chrom": chrom,
+            },
+            data,
+            decompress=decompress,
+            limits=limits,
+        )
 
     def vcf_stats(
         self,

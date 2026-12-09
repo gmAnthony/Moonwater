@@ -7,7 +7,7 @@ bioinformatics CLI ([Constitution Article 11](../CONSTITUTION.md#article-11-one-
 - **One scientific core:** delegates every scientific computation to the compiled Rust `moonwater` executable rather than reimplementing scientific algorithms in Python.
 - **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), Phred encoding (`"phred33"` vs `"phred64"`), or compression; preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
 - **Execution settings separated from scientific parameters:** memory and output ceilings are passed via `ExecLimits` and never alter scientific results of valid inputs.
-- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 10 built-in tools, recipes, and vendoring.
+- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 11 built-in tools, 5 curated recipes, and vendoring.
 - **License:** `MIT OR Apache-2.0`.
 
 ## Prerequisites & Setup
@@ -69,8 +69,15 @@ bed_summary = client.bed_stats(
 )
 print(bed_summary.chrom_count, bed_summary.merged_bases)
 
-# Exact streaming VCF 4.x variant statistics
-vcf_summary = client.vcf_stats(Path("crates/vcf-stats/fixtures/sample.vcf"))
+# Exact streaming VCF 4.x variant filtering & statistics
+filtered_vcf = client.vcf_filter(
+    Path("crates/vcf-filter/fixtures/sample.vcf"),
+    pass_only=True,
+    biallelic_only=True,
+    min_qual=30,
+    missing_qual_policy="drop",
+)
+vcf_summary = client.vcf_stats(filtered_vcf)
 print(vcf_summary.record_count, vcf_summary.snp_count, vcf_summary.ti_tv_ratio)
 
 # Explicit opt-in gzip / BGZF decompression boundary (never auto-guessed)
@@ -82,14 +89,14 @@ gz_stats = client.seq_stats(
 )
 
 # Validate and execute a pinned multi-step recipe in-process
-check = client.check_recipe("recipes/filter-and-stats.json")
+check = client.check_recipe("recipes/vcf-filter-and-stats.json")
 raw_json = client.run_recipe(
-    "recipes/filter-and-stats.json",
-    input_path="crates/seq-filter/fixtures/contigs.fa",
+    "recipes/vcf-filter-and-stats.json",
+    input_path="crates/vcf-filter/fixtures/sample.vcf",
 )
 ```
 
-## Available Helpers (All 10 Shipped Microtools)
+## Available Helpers (All 11 Shipped Microtools)
 
 | Helper | Tool ID | Input | Return Type |
 | --- | --- | --- | --- |
@@ -101,15 +108,28 @@ raw_json = client.run_recipe(
 | `seq_kmer(data, *, format=..., decompress=None, ...)` | `moonwater.seq-kmer` | `bytes \| Path` | `SeqKmerResult` |
 | `bed_merge(data, *, distance=0, decompress=None)` | `moonwater.bed-merge` | `bytes \| Path` | `bytes` |
 | `bed_stats(data, *, decompress=None)` | `moonwater.bed-stats` | `bytes \| Path` | `BedStatsResult` |
+| `vcf_filter(data, *, pass_only=False, biallelic_only=False, variant_type="all", min_qual=0, missing_qual_policy="keep", chrom="", decompress=None)` | `moonwater.vcf-filter` | `bytes \| Path` | `bytes` |
 | `vcf_stats(data, *, decompress=None)` | `moonwater.vcf-stats` | `bytes \| Path` | `VcfStatsResult` |
 | `gzip_decompress(data)` | `moonwater.gzip-decompress` | `bytes \| Path` | `bytes` |
 
 Low-level schema-driven methods are also available on `Moonwater` (and at module level):
 `list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, decompress=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, decompress=None, ...)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
 
+## Curated Recipes (All 5 Shipped Recipes)
+
+All 5 pinned linear recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes with `run_recipe(...)` (optionally passing `decompress="gzip"` for gzip/BGZF inputs):
+
+| Recipe File | Recipe ID | Pipeline |
+| --- | --- | --- |
+| `recipes/filter-and-stats.json` | `moonwater.filter-and-stats` | `seq-filter` → `seq-stats` (FASTA) |
+| `recipes/filter-revcomp-stats.json` | `moonwater.filter-revcomp-stats` | `seq-filter` → `seq-revcomp` → `seq-stats` (FASTA) |
+| `recipes/filter-and-kmer.json` | `moonwater.filter-and-kmer` | `seq-filter` → `seq-kmer` (FASTA) |
+| `recipes/bed-merge-and-stats.json` | `moonwater.bed-merge-and-stats` | `bed-merge` → `bed-stats` (BED3+) |
+| `recipes/vcf-filter-and-stats.json` | `moonwater.vcf-filter-and-stats` | `vcf-filter` → `vcf-stats` (VCF 4.x) |
+
 ### Explicit Opt-In Decompression Boundary (`decompress="gzip"`)
 
-Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `bed_merge`, `bed_stats`, `vcf_stats`):
+Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `bed_merge`, `bed_stats`, `vcf_filter`, `vcf_stats`):
 
 - Forwards `--decompress gzip` to the `moonwater` CLI, which validates the full RFC 1952 / BGZF stream (magic, DEFLATE payload, CRC32/ISIZE, no trailing garbage) before invoking downstream tools.
 - Respects `ExecLimits(max_output_bytes=...)` as a decompression-bomb guard (raising `MoonwaterLimitError`, exit `4`, `kind="output_too_large"`).
