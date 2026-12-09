@@ -22,6 +22,7 @@ moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bedio = { path = "../bedio" }
 moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
 moonwater-gzip-decompress = { path = "../gzip-decompress" }
+moonwater-redact = { path = "../redact" }
 moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }
 moonwater-seq-kmer = { path = "../seq-kmer" }

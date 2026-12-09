@@ -105,6 +105,7 @@ dependencies = [
  "moonwater-bedio",
  "moonwater-fastq-pair-check",
  "moonwater-gzip-decompress",
+ "moonwater-redact",
  "moonwater-seq-detect",
  "moonwater-seq-filter",
  "moonwater-seq-kmer",
@@ -147,6 +148,26 @@ name = "moonwater-gzip-decompress-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-gzip-decompress",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-redact"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+ "moonwater-seqio",
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-redact-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+ "moonwater-redact",
+ "moonwater-seqio",
+ "moonwater-vcfio",
  "moonwater-wasm-abi",
 ]
 

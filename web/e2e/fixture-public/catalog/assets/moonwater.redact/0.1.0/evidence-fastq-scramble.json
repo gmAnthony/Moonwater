@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/redact/verify_reference.py confirming deterministic Phred+33 quality scrambling in ASCII 33..=73. Component conformance only."}
