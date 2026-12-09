@@ -22,6 +22,10 @@ UnknownBytePolicy = Literal["reject", "keep"]
 AmbiguousBasePolicy = Literal["skip", "reject"]
 VcfVariantType = Literal["all", "snp", "indel", "mnp", "other"]
 MissingQualPolicy = Literal["keep", "drop"]
+BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
+VcfBedIntersectMode = Literal["keep", "exclude"]
+ChromMismatchPolicy = Literal["reject", "ignore"]
+ReceiptKind = Literal["tool", "recipe"]
 DetectedFormat = Literal["fasta", "fastq", "compressed", "empty", "unknown"]
 CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
 DecompressCodec = Literal["gzip"]
@@ -599,6 +603,133 @@ class VcfStatsResult:
         }
 
 
+@dataclass(frozen=True)
+class StreamDigest:
+    """Content-addressed SHA-256 digest and exact byte length of a stream (ADR-0008)."""
+
+    bytes: int
+    sha256: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> StreamDigest:
+        return cls(
+            bytes=_require_int(data, "bytes"),
+            sha256=_require_str(data, "sha256"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bytes": self.bytes,
+            "sha256": self.sha256,
+        }
+
+
+@dataclass(frozen=True)
+class ReceiptVerificationResult:
+    """Canonical JSON verification report returned by ``moonwater verify-receipt --json`` (ADR-0008)."""
+
+    schema_version: str
+    kind: ReceiptKind
+    verified: bool
+    input_match: bool
+    recomputed_match: bool
+    output_match: bool | None
+    inputs: dict[str, StreamDigest]
+    output: StreamDigest
+    tool_id: str | None = None
+    tool_version: str | None = None
+    recipe_id: str | None = None
+    recipe_version: str | None = None
+    recipe_sha256: str | None = None
+    recipe_match: bool | None = None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ReceiptVerificationResult:
+        raw_inputs = data["inputs"]
+        if not isinstance(raw_inputs, Mapping):
+            raise TypeError(f"expected mapping for 'inputs', got {type(raw_inputs).__name__}")
+        inputs = {
+            str(port): StreamDigest.from_dict(digest)
+            for port, digest in sorted(raw_inputs.items())
+        }
+        raw_output = data["output"]
+        if not isinstance(raw_output, Mapping):
+            raise TypeError(f"expected mapping for 'output', got {type(raw_output).__name__}")
+
+        raw_output_match = data["outputMatch"]
+        if raw_output_match is not None and not isinstance(raw_output_match, bool):
+            raise TypeError(
+                f"expected bool or None for 'outputMatch', got {type(raw_output_match).__name__}"
+            )
+
+        kind = _require_str(data, "kind")
+        tool_id: str | None = None
+        tool_version: str | None = None
+        recipe_id: str | None = None
+        recipe_version: str | None = None
+        recipe_sha256: str | None = None
+        recipe_match: bool | None = None
+
+        if kind == "tool":
+            raw_tool = data["tool"]
+            if not isinstance(raw_tool, Mapping):
+                raise TypeError(f"expected mapping for 'tool', got {type(raw_tool).__name__}")
+            tool_id = _require_str(raw_tool, "id")
+            tool_version = _require_str(raw_tool, "version")
+        elif kind == "recipe":
+            raw_recipe = data["recipe"]
+            if not isinstance(raw_recipe, Mapping):
+                raise TypeError(f"expected mapping for 'recipe', got {type(raw_recipe).__name__}")
+            recipe_id = _require_str(raw_recipe, "id")
+            recipe_version = _require_str(raw_recipe, "version")
+            recipe_sha256 = _require_str(raw_recipe, "sha256")
+            recipe_match = _require_bool(data, "recipeMatch")
+        else:
+            raise ValueError(f"unsupported receipt verification kind: {kind!r}")
+
+        return cls(
+            schema_version=_require_str(data, "schemaVersion"),
+            kind=kind,  # type: ignore[arg-type]
+            verified=_require_bool(data, "verified"),
+            input_match=_require_bool(data, "inputMatch"),
+            recomputed_match=_require_bool(data, "recomputedMatch"),
+            output_match=raw_output_match,
+            inputs=inputs,
+            output=StreamDigest.from_dict(raw_output),
+            tool_id=tool_id,
+            tool_version=tool_version,
+            recipe_id=recipe_id,
+            recipe_version=recipe_version,
+            recipe_sha256=recipe_sha256,
+            recipe_match=recipe_match,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "inputMatch": self.input_match,
+            "inputs": {port: digest.to_dict() for port, digest in sorted(self.inputs.items())},
+            "kind": self.kind,
+            "output": self.output.to_dict(),
+            "outputMatch": self.output_match,
+            "recomputedMatch": self.recomputed_match,
+            "schemaVersion": self.schema_version,
+            "verified": self.verified,
+        }
+        if self.kind == "tool":
+            payload["tool"] = {
+                "id": self.tool_id,
+                "version": self.tool_version,
+            }
+        else:
+            payload["recipe"] = {
+                "id": self.recipe_id,
+                "sha256": self.recipe_sha256,
+                "version": self.recipe_version,
+            }
+            payload["recipeMatch"] = self.recipe_match
+        return payload
+
+
 class ToolRefDict(TypedDict):
     id: str
     version: str
@@ -647,8 +778,10 @@ __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
     "BaseCounts",
+    "BedIntersectMode",
     "BedStatsResult",
     "ChromBedStats",
+    "ChromMismatchPolicy",
     "ChromVcfStats",
     "CompressionCodec",
     "DecompressCodec",
@@ -658,6 +791,8 @@ __all__ = [
     "MissingQualPolicy",
     "PhredEncoding",
     "QualHistogramBin",
+    "ReceiptKind",
+    "ReceiptVerificationResult",
     "RecipeCheckResult",
     "RecipeStepCheckDict",
     "SeqDetectResult",
@@ -665,8 +800,10 @@ __all__ = [
     "SeqKmerResult",
     "SeqQualResult",
     "SeqStatsResult",
+    "StreamDigest",
     "ToolRefDict",
     "UnknownBytePolicy",
+    "VcfBedIntersectMode",
     "VcfStatsResult",
     "VcfVariantType",
     "VendorLayout",

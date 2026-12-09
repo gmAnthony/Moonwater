@@ -13,6 +13,7 @@ import {
 } from './gzipBoundary.ts';
 import { assertAssetBudget } from './limits.ts';
 import { capTimeout, sitePolicy } from './policy.ts';
+import type { ReceiptDecompressCodec, StreamDigest } from './receipt.ts';
 
 export type WorkbenchPhase =
   | 'idle'
@@ -39,6 +40,11 @@ export type WorkbenchView = {
   fixtureSha256?: string;
   configSha256?: string;
   outputSha256?: string;
+  receiptTool?: Ref;
+  receiptConfig?: Record<string, unknown>;
+  receiptDecompress?: ReceiptDecompressCodec;
+  receiptInputDigests?: Record<string, StreamDigest>;
+  receiptOutputDigest?: StreamDigest;
 };
 
 export type LocalRunInput = {
@@ -53,6 +59,7 @@ export type RunInput = {
   exampleId: string;
   artifact: Artifact;
   input?: Asset;
+  inputPortName?: string;
   inputs?: Record<string, Asset>;
   localInput?: LocalRunInput;
   localInputs?: Record<string, LocalRunInput>;
@@ -296,26 +303,44 @@ export function useWorkbench() {
       const comparison = finishComparison(input, expectedBytes, output);
       const preview = previewOutput(output, sitePolicy.previewBudgetBytes);
 
-      const fixtureSha256Promise = (async () => {
+      const inputDigestsPromise = (async (): Promise<{
+        fixtureSha256: string;
+        receiptInputDigests: Record<string, StreamDigest>;
+      }> => {
         if (isMultiInput && input.inputs && multiFixtures) {
-          const digestEntries = await Promise.all(
+          const portEntries = await Promise.all(
             Object.entries(input.inputs).map(async ([portName, asset]) => {
-              const digest = input.localInputs?.[portName]
-                ? await sha256Hex(multiFixtures[portName])
+              const bytes = multiFixtures[portName];
+              const sha256 = input.localInputs?.[portName]
+                ? await sha256Hex(bytes)
                 : asset.sha256;
-              return [portName, digest] as const;
+              return [portName, { bytes: bytes.byteLength, sha256 }] as const;
             }),
           );
-          return sha256Hex(new TextEncoder().encode(canonicalJson(Object.fromEntries(digestEntries))));
+          const digestMap = Object.fromEntries(portEntries.map(([portName, d]) => [portName, d.sha256]));
+          const fixtureSha256 = await sha256Hex(new TextEncoder().encode(canonicalJson(digestMap)));
+          return {
+            fixtureSha256,
+            receiptInputDigests: Object.fromEntries(portEntries),
+          };
         }
-        if (input.localInput && singleFixture) return sha256Hex(singleFixture);
-        return input.input?.sha256 ?? '';
+        const portName = input.inputPortName && input.inputPortName.length > 0 ? input.inputPortName : 'input';
+        const rawBytes = singleFixture ?? new Uint8Array(0);
+        const sha256 = input.localInput && singleFixture
+          ? await sha256Hex(singleFixture)
+          : (input.input?.sha256 ?? await sha256Hex(rawBytes));
+        return {
+          fixtureSha256: sha256,
+          receiptInputDigests: {
+            [portName]: { bytes: rawBytes.byteLength, sha256 },
+          },
+        };
       })();
 
-      const [outputSha256, configSha256, fixtureSha256] = await Promise.all([
+      const [outputSha256, configSha256, { fixtureSha256, receiptInputDigests }] = await Promise.all([
         sha256Hex(output),
         sha256Hex(new TextEncoder().encode(canonicalJson(input.config))),
-        fixtureSha256Promise,
+        inputDigestsPromise,
       ]);
       if (runSeq.current !== runId) return;
       setView({
@@ -331,6 +356,11 @@ export function useWorkbench() {
         fixtureSha256,
         configSha256,
         outputSha256,
+        receiptTool: input.tool,
+        receiptConfig: { ...input.config },
+        receiptDecompress: decompression ? 'gzip' : null,
+        receiptInputDigests,
+        receiptOutputDigest: { bytes: output.byteLength, sha256: outputSha256 },
       });
     } catch (error) {
       window.clearTimeout(timer);

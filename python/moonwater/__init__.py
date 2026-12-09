@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .cli import DataInput, Moonwater, resolve_binary
+from .cli import DataInput, Moonwater, PortInput, resolve_binary
 from .errors import (
     EXIT_CONFIG,
     EXIT_INPUT,
@@ -29,8 +29,10 @@ from .types import (
     Alphabet,
     AmbiguousBasePolicy,
     BaseCounts,
+    BedIntersectMode,
     BedStatsResult,
     ChromBedStats,
+    ChromMismatchPolicy,
     ChromVcfStats,
     CompressionCodec,
     DecompressCodec,
@@ -40,6 +42,8 @@ from .types import (
     MissingQualPolicy,
     PhredEncoding,
     QualHistogramBin,
+    ReceiptKind,
+    ReceiptVerificationResult,
     RecipeCheckResult,
     RecipeStepCheckDict,
     SeqDetectResult,
@@ -47,8 +51,10 @@ from .types import (
     SeqKmerResult,
     SeqQualResult,
     SeqStatsResult,
+    StreamDigest,
     ToolRefDict,
     UnknownBytePolicy,
+    VcfBedIntersectMode,
     VcfStatsResult,
     VcfVariantType,
     VendorLayout,
@@ -78,17 +84,39 @@ def run(
     input_bytes: bytes | None = None,
     input_path: str | Path | None = None,
     output_path: str | Path | None = None,
+    receipt_path: str | Path | None = None,
     decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
-    """Execute one microtool with an explicit JSON configuration."""
+    """Execute one single-input microtool with an explicit JSON configuration."""
     return _DEFAULT_CLIENT.run(
         tool_id,
         config,
         input_bytes=input_bytes,
         input_path=input_path,
         output_path=output_path,
+        receipt_path=receipt_path,
         decompress=decompress,
+        limits=limits,
+    )
+
+
+def run_multi(
+    tool_id: str,
+    config: Mapping[str, Any],
+    *,
+    input_ports: Mapping[str, PortInput],
+    output_path: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Execute a multi-input microtool with named ``input_ports`` bindings (ADR-0007)."""
+    return _DEFAULT_CLIENT.run_multi(
+        tool_id,
+        config,
+        input_ports=input_ports,
+        output_path=output_path,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -104,6 +132,7 @@ def run_recipe(
     input_bytes: bytes | None = None,
     input_path: str | Path | None = None,
     output_path: str | Path | None = None,
+    receipt_path: str | Path | None = None,
     decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
@@ -113,7 +142,30 @@ def run_recipe(
         input_bytes=input_bytes,
         input_path=input_path,
         output_path=output_path,
+        receipt_path=receipt_path,
         decompress=decompress,
+        limits=limits,
+    )
+
+
+def verify_receipt(
+    receipt_path: str | Path,
+    *,
+    input_bytes: bytes | None = None,
+    input_path: str | Path | None = None,
+    input_ports: Mapping[str, PortInput] | None = None,
+    recipe_path: str | Path | None = None,
+    output_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> ReceiptVerificationResult:
+    """Offline-verify an ADR-0008 provenance receipt via ``moonwater verify-receipt --json``."""
+    return _DEFAULT_CLIENT.verify_receipt(
+        receipt_path,
+        input_bytes=input_bytes,
+        input_path=input_path,
+        input_ports=input_ports,
+        recipe_path=recipe_path,
+        output_path=output_path,
         limits=limits,
     )
 
@@ -136,10 +188,15 @@ def vendor(
 def seq_detect(
     data: DataInput,
     *,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqDetectResult:
     """Inspect leading bytes to classify FASTA, FASTQ, compressed, empty, or unknown."""
-    return _DEFAULT_CLIENT.seq_detect(data, limits=limits)
+    return _DEFAULT_CLIENT.seq_detect(
+        data,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
 
 
 def seq_stats(
@@ -147,6 +204,7 @@ def seq_stats(
     *,
     format: SeqFormat,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqStatsResult:
     """Compute exact FASTA/FASTQ summary statistics (explicit ``format`` required)."""
@@ -154,6 +212,7 @@ def seq_stats(
         data,
         format=format,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -163,6 +222,7 @@ def seq_qual(
     *,
     encoding: PhredEncoding,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqQualResult:
     """Compute exact FASTQ Phred quality statistics (explicit ``encoding`` required)."""
@@ -170,6 +230,7 @@ def seq_qual(
         data,
         encoding=encoding,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -183,6 +244,7 @@ def seq_filter(
     max_n_bases: int = 1_000_000_000,
     line_width: int = 0,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Filter plain-text FASTA/FASTQ records by exact length and N-base bounds."""
@@ -194,6 +256,7 @@ def seq_filter(
         max_n_bases=max_n_bases,
         line_width=line_width,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -206,6 +269,7 @@ def seq_revcomp(
     unknown_byte_policy: UnknownBytePolicy = "reject",
     line_width: int = 0,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Reverse-complement DNA or RNA FASTA/FASTQ records using full IUPAC tables."""
@@ -216,6 +280,7 @@ def seq_revcomp(
         unknown_byte_policy=unknown_byte_policy,
         line_width=line_width,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -230,6 +295,7 @@ def seq_kmer(
     ambiguous_base_policy: AmbiguousBasePolicy = "skip",
     min_count: int = 1,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> SeqKmerResult:
     """Count exact 2-bit-packed DNA or RNA k-mers (1 <= k <= 31)."""
@@ -242,6 +308,7 @@ def seq_kmer(
         ambiguous_base_policy=ambiguous_base_policy,
         min_count=min_count,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -251,6 +318,7 @@ def bed_merge(
     *,
     distance: int = 0,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Sort and merge plain-text BED3+ intervals within ``distance`` bases."""
@@ -258,6 +326,7 @@ def bed_merge(
         data,
         distance=distance,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -266,10 +335,34 @@ def bed_stats(
     data: DataInput,
     *,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> BedStatsResult:
     """Compute exact genome-wide and per-chromosome BED3+ interval statistics."""
-    return _DEFAULT_CLIENT.bed_stats(data, decompress=decompress, limits=limits)
+    return _DEFAULT_CLIENT.bed_stats(
+        data,
+        decompress=decompress,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bed_intersect(
+    a: DataInput,
+    b: DataInput,
+    *,
+    mode: BedIntersectMode = "intersect",
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Deterministically intersect or overlap-filter two unsorted BED3+ streams (``a`` and ``b``)."""
+    return _DEFAULT_CLIENT.bed_intersect(
+        a,
+        b,
+        mode=mode,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
 
 
 def vcf_filter(
@@ -282,6 +375,7 @@ def vcf_filter(
     missing_qual_policy: MissingQualPolicy = "keep",
     chrom: str = "",
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Stream-filter plain-text VCF 4.x variant records by FILTER, biallelic status, variant type, QUAL, and CHROM."""
@@ -294,6 +388,7 @@ def vcf_filter(
         missing_qual_policy=missing_qual_policy,
         chrom=chrom,
         decompress=decompress,
+        receipt_path=receipt_path,
         limits=limits,
     )
 
@@ -302,27 +397,60 @@ def vcf_stats(
     data: DataInput,
     *,
     decompress: DecompressCodec | None = None,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> VcfStatsResult:
     """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
-    return _DEFAULT_CLIENT.vcf_stats(data, decompress=decompress, limits=limits)
+    return _DEFAULT_CLIENT.vcf_stats(
+        data,
+        decompress=decompress,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def vcf_bed_intersect(
+    variants: DataInput,
+    regions: DataInput,
+    *,
+    mode: VcfBedIntersectMode = "keep",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span overlap."""
+    return _DEFAULT_CLIENT.vcf_bed_intersect(
+        variants,
+        regions,
+        mode=mode,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
 
 
 def gzip_decompress(
     data: DataInput,
     *,
+    receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
     """Decompress RFC 1952 single-member, multi-member gzip, or BGZF streams."""
-    return _DEFAULT_CLIENT.gzip_decompress(data, limits=limits)
+    return _DEFAULT_CLIENT.gzip_decompress(
+        data,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
 
 
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
     "BaseCounts",
+    "BedIntersectMode",
     "BedStatsResult",
     "ChromBedStats",
+    "ChromMismatchPolicy",
     "ChromVcfStats",
     "CompressionCodec",
     "DataInput",
@@ -344,7 +472,10 @@ __all__ = [
     "MoonwaterIoError",
     "MoonwaterLimitError",
     "PhredEncoding",
+    "PortInput",
     "QualHistogramBin",
+    "ReceiptKind",
+    "ReceiptVerificationResult",
     "RecipeCheckResult",
     "RecipeStepCheckDict",
     "SeqDetectResult",
@@ -352,14 +483,17 @@ __all__ = [
     "SeqKmerResult",
     "SeqQualResult",
     "SeqStatsResult",
+    "StreamDigest",
     "ToolRefDict",
     "UnknownBytePolicy",
+    "VcfBedIntersectMode",
     "VcfStatsResult",
     "VcfVariantType",
     "VendorLayout",
     "VendorListEntry",
     "VendorResult",
     "__version__",
+    "bed_intersect",
     "bed_merge",
     "bed_stats",
     "check_recipe",
@@ -368,6 +502,7 @@ __all__ = [
     "list_tools",
     "resolve_binary",
     "run",
+    "run_multi",
     "run_recipe",
     "seq_detect",
     "seq_filter",
@@ -375,8 +510,10 @@ __all__ = [
     "seq_qual",
     "seq_revcomp",
     "seq_stats",
+    "vcf_bed_intersect",
     "vcf_filter",
     "vcf_stats",
     "vendor",
     "vendor_list",
+    "verify_receipt",
 ]

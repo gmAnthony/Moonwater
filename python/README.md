@@ -3,11 +3,12 @@
 A thin, Python 3.10+ standard-library-only interface to the Moonwater
 bioinformatics CLI ([Constitution Article 11](../CONSTITUTION.md#article-11-one-core-practical-interfaces-and-inspectable-source)).
 
-- **Zero runtime dependencies:** pure Python 3.10+ stdlib (`subprocess`, `json`, `dataclasses`, `pathlib`, `shutil`, `typing`).
+- **Zero runtime dependencies:** pure Python 3.10+ stdlib (`subprocess`, `json`, `dataclasses`, `pathlib`, `shutil`, `tempfile`, `typing`).
 - **One scientific core:** delegates every scientific computation to the compiled Rust `moonwater` executable rather than reimplementing scientific algorithms in Python.
-- **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), Phred encoding (`"phred33"` vs `"phred64"`), or compression; preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
-- **Execution settings separated from scientific parameters:** memory and output ceilings are passed via `ExecLimits` and never alter scientific results of valid inputs.
-- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 11 built-in tools, 5 curated recipes, and vendoring.
+- **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), Phred encoding (`"phred33"` vs `"phred64"`), compression, or mismatched chromosome naming (`chr1` vs `1`); preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
+- **Execution settings separated from scientific parameters:** memory limits, output ceilings, and deterministic thread counts are passed via `ExecLimits` and never alter scientific results of valid inputs.
+- **Self-certifying provenance receipts (ADR-0008):** emit and offline-verify canonical `schemaVersion: "1"` SHA-256 provenance receipts (`receipt_path=...` and `verify_receipt(...)`) across single-input tools, multi-input tools, recipes, gzip streams, and varying `--threads`.
+- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 13 built-in tools, 5 curated recipes, provenance verification, and vendoring.
 - **License:** `MIT OR Apache-2.0`.
 
 ## Prerequisites & Setup
@@ -69,6 +70,21 @@ bed_summary = client.bed_stats(
 )
 print(bed_summary.chrom_count, bed_summary.merged_bases)
 
+# Multi-input BED3+ intersection (ADR-0007)
+intersected_bed = client.bed_intersect(
+    Path("crates/bed-intersect/fixtures/a.bed"),
+    Path("crates/bed-intersect/fixtures/b.bed"),
+    mode="intersect",
+)
+
+# Multi-input VCF 4.x × BED3+ panel filter with chromosome-mismatch guardrail
+panel_vcf = client.vcf_bed_intersect(
+    Path("crates/vcf-bed-intersect/fixtures/variants.vcf"),
+    Path("crates/vcf-bed-intersect/fixtures/panel.bed"),
+    mode="keep",
+    chrom_mismatch_policy="reject",
+)
+
 # Exact streaming VCF 4.x variant filtering & statistics
 filtered_vcf = client.vcf_filter(
     Path("crates/vcf-filter/fixtures/sample.vcf"),
@@ -94,30 +110,63 @@ raw_json = client.run_recipe(
     "recipes/vcf-filter-and-stats.json",
     input_path="crates/vcf-filter/fixtures/sample.vcf",
 )
+
+# Emit and offline-verify a self-certifying ADR-0008 provenance receipt
+client.seq_kmer(
+    Path("crates/seq-kmer/fixtures/sample-dna.fa"),
+    format="fasta",
+    k=3,
+    receipt_path="kmer.receipt.json",
+    limits=ExecLimits(threads=1),
+)
+report = client.verify_receipt(
+    "kmer.receipt.json",
+    input_path="crates/seq-kmer/fixtures/sample-dna.fa",
+    limits=ExecLimits(threads=4),
+)
+assert report.verified and report.input_match and report.recomputed_match
 ```
 
-## Available Helpers (All 11 Shipped Microtools)
+## Available Helpers (All 13 Shipped Microtools)
 
 | Helper | Tool ID | Input | Return Type |
 | --- | --- | --- | --- |
-| `seq_detect(data)` | `moonwater.seq-detect` | `bytes \| Path` | `SeqDetectResult` |
-| `seq_stats(data, *, format=..., decompress=None)` | `moonwater.seq-stats` | `bytes \| Path` | `SeqStatsResult` |
-| `seq_qual(data, *, encoding=..., decompress=None)` | `moonwater.seq-qual` | `bytes \| Path` | `SeqQualResult` |
-| `seq_filter(data, *, format=..., decompress=None, ...)` | `moonwater.seq-filter` | `bytes \| Path` | `bytes` |
-| `seq_revcomp(data, *, format=..., decompress=None, ...)` | `moonwater.seq-revcomp` | `bytes \| Path` | `bytes` |
-| `seq_kmer(data, *, format=..., decompress=None, ...)` | `moonwater.seq-kmer` | `bytes \| Path` | `SeqKmerResult` |
-| `bed_merge(data, *, distance=0, decompress=None)` | `moonwater.bed-merge` | `bytes \| Path` | `bytes` |
-| `bed_stats(data, *, decompress=None)` | `moonwater.bed-stats` | `bytes \| Path` | `BedStatsResult` |
-| `vcf_filter(data, *, pass_only=False, biallelic_only=False, variant_type="all", min_qual=0, missing_qual_policy="keep", chrom="", decompress=None)` | `moonwater.vcf-filter` | `bytes \| Path` | `bytes` |
-| `vcf_stats(data, *, decompress=None)` | `moonwater.vcf-stats` | `bytes \| Path` | `VcfStatsResult` |
-| `gzip_decompress(data)` | `moonwater.gzip-decompress` | `bytes \| Path` | `bytes` |
+| `seq_detect(data, *, receipt_path=None)` | `moonwater.seq-detect` | `bytes \| Path` | `SeqDetectResult` |
+| `seq_stats(data, *, format=..., decompress=None, receipt_path=None)` | `moonwater.seq-stats` | `bytes \| Path` | `SeqStatsResult` |
+| `seq_qual(data, *, encoding=..., decompress=None, receipt_path=None)` | `moonwater.seq-qual` | `bytes \| Path` | `SeqQualResult` |
+| `seq_filter(data, *, format=..., decompress=None, receipt_path=None, ...)` | `moonwater.seq-filter` | `bytes \| Path` | `bytes` |
+| `seq_revcomp(data, *, format=..., decompress=None, receipt_path=None, ...)` | `moonwater.seq-revcomp` | `bytes \| Path` | `bytes` |
+| `seq_kmer(data, *, format=..., decompress=None, receipt_path=None, ...)` | `moonwater.seq-kmer` | `bytes \| Path` | `SeqKmerResult` |
+| `bed_merge(data, *, distance=0, decompress=None, receipt_path=None)` | `moonwater.bed-merge` | `bytes \| Path` | `bytes` |
+| `bed_stats(data, *, decompress=None, receipt_path=None)` | `moonwater.bed-stats` | `bytes \| Path` | `BedStatsResult` |
+| `bed_intersect(a, b, *, mode="intersect", receipt_path=None)` | `moonwater.bed-intersect` | `a: bytes \| Path`, `b: bytes \| Path` | `bytes` |
+| `vcf_filter(data, *, pass_only=False, biallelic_only=False, variant_type="all", min_qual=0, missing_qual_policy="keep", chrom="", decompress=None, receipt_path=None)` | `moonwater.vcf-filter` | `bytes \| Path` | `bytes` |
+| `vcf_stats(data, *, decompress=None, receipt_path=None)` | `moonwater.vcf-stats` | `bytes \| Path` | `VcfStatsResult` |
+| `vcf_bed_intersect(variants, regions, *, mode="keep", chrom_mismatch_policy="reject", receipt_path=None)` | `moonwater.vcf-bed-intersect` | `variants: bytes \| Path`, `regions: bytes \| Path` | `bytes` |
+| `gzip_decompress(data, *, receipt_path=None)` | `moonwater.gzip-decompress` | `bytes \| Path` | `bytes` |
 
 Low-level schema-driven methods are also available on `Moonwater` (and at module level):
-`list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, decompress=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, decompress=None, ...)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
+`list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, receipt_path=None, decompress=None, ...)`, `run_multi(tool_id, config, *, input_ports=..., receipt_path=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, receipt_path=None, decompress=None, ...)`, `verify_receipt(receipt_path, *, input_bytes=None, input_path=None, input_ports=None, recipe_path=None, output_path=None, limits=None)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
+
+## Multi-Input Microtools (`run_multi`, `bed_intersect`, `vcf_bed_intersect`)
+
+Multi-input tools follow ADR-0007 named port bindings (`--input-port <name>=<PATH>`):
+
+- `bed_intersect(a, b, *, mode="intersect")` accepts `bytes | Path` for both `a` and `b` across `"intersect"`, `"keep-a"`, and `"exclude-a"`.
+- `vcf_bed_intersect(variants, regions, *, mode="keep", chrom_mismatch_policy="reject")` intersects VCF 4.x `REF` spans (`[POS - 1, POS - 1 + len(REF))`) against unsorted BED3+ regions, rejecting silent chromosome-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`) with `MoonwaterInputError` (`exit_code=2`, `kind="chrom_naming_mismatch"`) unless `chrom_mismatch_policy="ignore"` is explicitly requested.
+- `run_multi(tool_id, config, *, input_ports=..., output_path=None, receipt_path=None, limits=None)` accepts any mapping of port names to `Path`, `str` file paths, or in-memory `bytes` (streaming a single `bytes` port over stdin `-`, or staging multiple `bytes` ports via automatically cleaned-up temporary files).
+
+## Self-Certifying Provenance Receipts (`receipt_path` & `verify_receipt`)
+
+All execution entry points (`run`, `run_multi`, `run_recipe`, and all 13 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
+
+- Contains zero wall-clock timestamps, hostnames, or file paths, and excludes execution settings (`--threads`, resource limits).
+- `verify_receipt(...)` invokes `moonwater verify-receipt <receipt> ... --json` offline and returns a frozen `ReceiptVerificationResult` dataclass (`verified`, `input_match`, `recomputed_match`, `output_match`, `inputs`, `output`, and tool/recipe metadata).
+- Any tampered input, recipe, receipt, or output file raises `MoonwaterInputError` (`exit_code=2`, `kind="receipt_mismatch"` or `"invalid_receipt"`).
 
 ## Curated Recipes (All 5 Shipped Recipes)
 
-All 5 pinned linear recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes with `run_recipe(...)` (optionally passing `decompress="gzip"` for gzip/BGZF inputs):
+All 5 pinned linear recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes with `run_recipe(...)` (optionally passing `decompress="gzip"` for gzip/BGZF inputs and `receipt_path=...` for provenance receipts):
 
 | Recipe File | Recipe ID | Pipeline |
 | --- | --- | --- |
@@ -129,7 +178,7 @@ All 5 pinned linear recipes can be validated with `check_recipe(...)` and execut
 
 ### Explicit Opt-In Decompression Boundary (`decompress="gzip"`)
 
-Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `bed_merge`, `bed_stats`, `vcf_filter`, `vcf_stats`):
+Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text single-input microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `bed_merge`, `bed_stats`, `vcf_filter`, `vcf_stats`):
 
 - Forwards `--decompress gzip` to the `moonwater` CLI, which validates the full RFC 1952 / BGZF stream (magic, DEFLATE payload, CRC32/ISIZE, no trailing garbage) before invoking downstream tools.
 - Respects `ExecLimits(max_output_bytes=...)` as a decompression-bomb guard (raising `MoonwaterLimitError`, exit `4`, `kind="output_too_large"`).
@@ -141,7 +190,7 @@ Plain-text microtools and recipes never auto-guess compressed inputs. To process
 Execution settings are passed via `ExecLimits` and are strictly separated from scientific configuration ([Constitution Article 5](../CONSTITUTION.md#article-5-portability-and-scheduling-invariance), [ADR-0006](../docs/decisions/0006-deterministic-intra-tool-parallelism.md)):
 
 - **Resource ceilings:** `max_record_bytes`, `max_line_bytes`, `max_records`, `max_distinct_kmers`, `max_leading_empty_lines`, and `max_output_bytes` bound memory and work without changing valid scientific outputs (exceeding a ceiling raises `MoonwaterLimitError`, exit `4`).
-- **Explicit deterministic multi-threading (`threads`):** `ExecLimits(threads=N)` forwards `--threads N` (`N >= 1`; `None` defers to the CLI default of `1`; host CPU count is never auto-detected silently). Supported by `seq_kmer`, `seq_revcomp`, and recipes containing them (`run_recipe`), with bit-for-bit identical output across all valid thread counts. Passing `threads=0` raises `MoonwaterConfigError` (exit `3`).
+- **Explicit deterministic multi-threading (`threads`):** `ExecLimits(threads=N)` forwards `--threads N` (`N >= 1`; `None` defers to the CLI default of `1`; host CPU count is never auto-detected silently). Output is bit-for-bit identical across all valid thread counts, and receipts generated at `threads=1` verify cleanly at `threads=4`. Passing `threads=0` raises `MoonwaterConfigError` (exit `3`).
 
 ```python
 kmers = client.seq_kmer(
@@ -159,14 +208,14 @@ Every non-zero exit from `moonwater` is decoded from its structured JSON stderr 
 | Exception | Exit Code | Meaning |
 | --- | --- | --- |
 | `MoonwaterIoError` | `1` | File or stream I/O failure |
-| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/gzip input or rejected alphabet/quality/overwrite |
+| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/gzip input, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, or rejected alphabet/quality/overwrite |
 | `MoonwaterConfigError` | `3` | Invalid scientific config JSON, CLI usage, unknown tool, invalid `--decompress` codec, invalid `--threads` (e.g. `0`), or incompatible recipe |
 | `MoonwaterLimitError` | `4` | Execution or arithmetic limit exceeded (`ExecLimits`) |
 | `MoonwaterBinaryNotFoundError` | `None` | `moonwater` executable could not be found or executed |
 
 ## Provenance & Validation Notes
 
-- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `BedStatsResult`, `VcfStatsResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
+- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `BedStatsResult`, `VcfStatsResult`, `ReceiptVerificationResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
 - Convenience floating-point properties (`mean_length`, `gc_fraction_total`, `gc_fraction_called`, `mean_q`, `mean_merged_length`, `redundancy_ratio`, `ti_tv_ratio`, `pass_rate`) are derived locally from the exact integer counts and are intentionally excluded from canonical JSON (`to_dict()`).
 - Recipe composition checks (`check_recipe`) validate structural port types and semantic contracts; they do not establish whole-workflow scientific validation (`scientificValidation` is surfaced explicitly).
 

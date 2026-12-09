@@ -2,15 +2,16 @@
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
 Measures representative synthetic FASTA/FASTQ, BED3+, VCF 4.2, and gzip/BGZF workloads across:
-  - Native release binaries (`moonwater-bed-merge`, `moonwater-bed-stats`,
-    `moonwater-gzip-decompress`, `moonwater-seq-detect`, `moonwater-seq-filter`,
-    `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, `moonwater-vcf-filter`, `moonwater-vcf-stats`,
-    and `moonwater run-recipe`)
+  - Native release binaries (`moonwater-bed-intersect`, `moonwater-bed-merge`,
+    `moonwater-bed-stats`, `moonwater-gzip-decompress`, `moonwater-seq-detect`,
+    `moonwater-seq-filter`, `moonwater-seq-kmer`, `moonwater-seq-qual`,
+    `moonwater-seq-revcomp`, `moonwater-seq-stats`, `moonwater-vcf-bed-intersect`,
+    `moonwater-vcf-filter`, `moonwater-vcf-stats`, and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
-  - WebAssembly `moonwater-abi-v1` modules via Node.js (`benchmarks/wasm_bench.mjs`),
-    separating cold compilation, host-to-WASM copy, pure execution, and output copy
+  - WebAssembly `moonwater-abi-v1` and `moonwater-abi-v2` modules via Node.js
+    (`benchmarks/wasm_bench.mjs`), separating cold compilation, host-to-WASM copy,
+    pure execution, and output copy
   - Optional reference baselines (`--compare-references`: Python stdlib + `seqkit -j 1` if installed)
 
 Records full Constitution Article 9 provenance (machine, CPU, RAM, OS, rustc,
@@ -471,6 +472,116 @@ def generate_vcf(
         "records": num_records,
         "bases": total_alt_alleles,
         "samples": num_samples,
+        "bytes": path.stat().st_size,
+    }
+
+
+def generate_bed_target(
+    path: Path,
+    num_intervals: int,
+    seed: int,
+    *,
+    a_seed: int,
+    a_num_intervals: int,
+) -> dict[str, int]:
+    """Generate an unsorted multi-chromosome BED3 target/mask stream for `bed-intersect`.
+
+    Draws half of its intervals around the same deterministic hotspot centers as
+    `generate_bed_pair(..., a_num_intervals, a_seed)` and half across background
+    coordinates so `intersect`, `keep-a`, and `exclude-a` exercise realistic
+    partial overlaps (~35-55% overlap rate) across all 24 chromosomes.
+    """
+    chroms = [f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"]
+    num_chroms = len(chroms)
+
+    a_rng = random.Random(a_seed)
+    hotspots_per_chrom = max(50, a_num_intervals // (num_chroms * 4))
+    hotspots = [
+        [a_rng.randrange(0, 50_000_000) for _ in range(hotspots_per_chrom)]
+        for _ in range(num_chroms)
+    ]
+
+    rng = random.Random(seed)
+    intervals: list[tuple[str, int, int]] = []
+    total_span = 0
+    for idx in range(num_intervals):
+        c_idx = idx % num_chroms
+        chrom = chroms[c_idx]
+        if (idx & 1) == 0:
+            center = hotspots[c_idx][rng.randrange(hotspots_per_chrom)]
+            start = max(0, center + rng.randrange(-600, 600))
+            length = 200 + rng.randrange(2_800)
+        else:
+            start = rng.randrange(0, 50_000_000)
+            length = 100 + rng.randrange(3_000)
+        end = start + length
+        intervals.append((chrom, start, end))
+        total_span += length
+
+    rng.shuffle(intervals)
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for chrom, start, end in intervals:
+            chunks.append(f"{chrom}\t{start}\t{end}\n".encode("ascii"))
+            if len(chunks) >= 10_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {
+        "records": num_intervals,
+        "bases": total_span,
+        "bytes": path.stat().st_size,
+    }
+
+
+def generate_vcf_panel_bed(
+    path: Path,
+    num_vcf_records: int,
+    seed: int,
+) -> dict[str, int]:
+    """Generate an unsorted BED3 clinical-panel / target mask aligned to `generate_vcf`.
+
+    Covers ~40% of the synthetic VCF coordinate span across all 24 chromosomes
+    (`chr1..chr22, chrX, chrY`) with occasional overlapping/adjacent exons so
+    `vcf-bed-intersect` `keep` and `exclude` modes exercise realistic filtering
+    and BED merging without triggering `chrom_naming_mismatch`.
+    """
+    rng = random.Random(seed)
+    chroms = [f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"]
+    num_chroms = len(chroms)
+    per_chrom_vcf = max(1, num_vcf_records // num_chroms)
+    approx_span = max(5_000, per_chrom_vcf * 140)
+    intervals_per_chrom = max(20, per_chrom_vcf // 6)
+
+    intervals: list[tuple[str, int, int]] = []
+    total_span = 0
+    step = max(400, approx_span // intervals_per_chrom)
+    for chrom in chroms:
+        cursor = 10_000
+        for _ in range(intervals_per_chrom):
+            start = max(0, cursor + rng.randrange(-120, 120))
+            length = max(120, int(step * 0.42) + rng.randrange(0, max(50, step // 4)))
+            end = start + length
+            intervals.append((chrom, start, end))
+            total_span += length
+            cursor += step
+
+    rng.shuffle(intervals)
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for chrom, start, end in intervals:
+            chunks.append(f"{chrom}\t{start}\t{end}\n".encode("ascii"))
+            if len(chunks) >= 10_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {
+        "records": len(intervals),
+        "bases": total_span,
         "bytes": path.stat().st_size,
     }
 
@@ -1443,22 +1554,30 @@ def bench_wasm(
     label: str,
     tool_id: str,
     wasm_path: Path,
-    input_path: Path,
+    input_path: Path | None,
     input_meta: dict[str, int],
     config: dict[str, Any],
     warmup: int,
     reps: int,
     inner_iters: int = 1,
     note: str | None = None,
+    input_ports: dict[str, Path] | None = None,
 ) -> dict[str, Any]:
-    """Benchmark a `moonwater-abi-v1` WASM module using `benchmarks/wasm_bench.mjs`."""
+    """Benchmark a `moonwater-abi-v1` or `moonwater-abi-v2` WASM module using `benchmarks/wasm_bench.mjs`."""
     cmd = [
         "node",
         str(WASM_BENCH_SCRIPT),
         "--wasm",
         str(wasm_path),
-        "--input",
-        str(input_path),
+    ]
+    if input_ports is not None:
+        for port_name, port_path in sorted(input_ports.items()):
+            cmd.extend(["--input-port", f"{port_name}={port_path}"])
+    elif input_path is not None:
+        cmd.extend(["--input", str(input_path)])
+    else:
+        raise ValueError("bench_wasm requires either input_path or input_ports")
+    cmd.extend([
         "--config",
         json.dumps(config, sort_keys=True, separators=(",", ":")),
         "--warmup",
@@ -1467,13 +1586,14 @@ def bench_wasm(
         str(reps),
         "--inner-iters",
         str(inner_iters),
-    ]
+    ])
     raw = subprocess.check_output(cmd, cwd=REPO_ROOT, text=True)
     data = json.loads(raw)
     result = {
         "label": label,
         "toolId": tool_id,
         "target": "wasm32-unknown-unknown",
+        "abiVersion": data.get("abiVersion", 2 if input_ports is not None else 1),
         "inputBytes": input_meta["bytes"],
         "inputRecords": input_meta.get("records", 0),
         "inputBases": input_meta.get("bases", 0),
@@ -1519,6 +1639,11 @@ def bench_python_references(
     reps: int,
     vcf_path: Path | None = None,
     vcf_meta: dict[str, int] | None = None,
+    bed_a_path: Path | None = None,
+    bed_b_path: Path | None = None,
+    bed_intersect_meta: dict[str, int] | None = None,
+    vcf_panel_bed_path: Path | None = None,
+    vcf_bed_intersect_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -1647,6 +1772,121 @@ def bench_python_references(
                 tool_id="reference.python3-stdlib",
                 cmd=[sys.executable, "-c", py_vcf_stats_code, str(vcf_path)],
                 input_meta=vcf_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if bed_a_path is not None and bed_b_path is not None and bed_intersect_meta:
+        py_bed_intersect_code = (
+            "import sys\n"
+            "def load_merge(p):\n"
+            "    by_c = {}\n"
+            "    with open(p, 'r', encoding='ascii') as f:\n"
+            "        for line in f:\n"
+            "            if not line or line[0] == '#' or line.startswith(('track ', 'track\\t', 'browser ', 'browser\\t')):\n"
+            "                continue\n"
+            "            s = line.strip()\n"
+            "            if not s: continue\n"
+            "            c, st, en = s.split('\\t', 3)[:3]\n"
+            "            by_c.setdefault(c, []).append((int(st), int(en)))\n"
+            "    merged = {}\n"
+            "    for c, ivs in by_c.items():\n"
+            "        ivs.sort()\n"
+            "        m = []\n"
+            "        cs, ce = ivs[0]\n"
+            "        for st, en in ivs[1:]:\n"
+            "            if st <= ce:\n"
+            "                if en > ce: ce = en\n"
+            "            else:\n"
+            "                m.append((cs, ce)); cs, ce = st, en\n"
+            "        m.append((cs, ce))\n"
+            "        merged[c] = m\n"
+            "    return merged\n"
+            "a = load_merge(sys.argv[1]); b = load_merge(sys.argv[2])\n"
+            "out = sys.stdout.buffer\n"
+            "for c in sorted(a.keys() & b.keys()):\n"
+            "    la = a[c]; lb = b[c]; i = j = 0; na = len(la); nb = len(lb)\n"
+            "    buf = []\n"
+            "    while i < na and j < nb:\n"
+            "        as_, ae = la[i]; bs, be = lb[j]\n"
+            "        lo = as_ if as_ > bs else bs\n"
+            "        hi = ae if ae < be else be\n"
+            "        if lo < hi:\n"
+            "            buf.append(f'{c}\\t{lo}\\t{hi}\\n'.encode('ascii'))\n"
+            "        if ae < be: i += 1\n"
+            "        else: j += 1\n"
+            "    if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-intersect (BED3 intersect baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bed_intersect_code,
+                    str(bed_a_path),
+                    str(bed_b_path),
+                ],
+                input_meta=bed_intersect_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if vcf_path is not None and vcf_panel_bed_path is not None and vcf_bed_intersect_meta:
+        py_vcf_bed_code = (
+            "import bisect, sys\n"
+            "by_c = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if not line or line[0] == '#' or line.startswith(('track ', 'track\\t', 'browser ', 'browser\\t')):\n"
+            "            continue\n"
+            "        s = line.strip()\n"
+            "        if not s: continue\n"
+            "        c, st, en = s.split('\\t', 3)[:3]\n"
+            "        by_c.setdefault(c, []).append((int(st), int(en)))\n"
+            "starts = {}; ends = {}\n"
+            "for c, ivs in by_c.items():\n"
+            "    ivs.sort()\n"
+            "    ms = []; me = []\n"
+            "    cs, ce = ivs[0]\n"
+            "    for st, en in ivs[1:]:\n"
+            "        if st <= ce:\n"
+            "            if en > ce: ce = en\n"
+            "        else:\n"
+            "            ms.append(cs); me.append(ce); cs, ce = st, en\n"
+            "    ms.append(cs); me.append(ce)\n"
+            "    starts[c] = ms; ends[c] = me\n"
+            "out = sys.stdout.buffer\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if line[0] == '#':\n"
+            "            out.write(line.encode('ascii')); continue\n"
+            "        cols = line.split('\\t', 5)\n"
+            "        c = cols[0]\n"
+            "        ms = starts.get(c)\n"
+            "        if ms is None: continue\n"
+            "        vs = int(cols[1]) - 1; ve = vs + len(cols[3])\n"
+            "        idx = bisect.bisect_left(ends[c], vs + 1)\n"
+            "        if idx < len(ms) and ms[idx] < ve:\n"
+            "            out.write(line.encode('ascii'))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib vcf-bed-intersect (VCF 4.2 x BED3 keep baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_vcf_bed_code,
+                    str(vcf_path),
+                    str(vcf_panel_bed_path),
+                ],
+                input_meta=vcf_bed_intersect_meta,
                 binary_path=Path(sys.executable),
                 warmup=warmup,
                 reps=min(reps, 3),
@@ -1850,9 +2090,10 @@ def build_catalog_snippets(
         bench_id = f"bench-{short}-wasm-{slug}"[:76].rstrip("-")
         ex_tp = f"{rec['executeThroughputMBs']} MB/s core" if rec["executeThroughputMBs"] is not None else "n/a"
         tot_tp = f"{rec['totalThroughputMBs']} MB/s end-to-end" if rec["totalThroughputMBs"] is not None else "n/a"
+        abi_label = f"moonwater-abi-v{rec.get('abiVersion', 1)}"
         entry = {
             "id": bench_id,
-            "workload": f"{rec['label']} [WASM moonwater-abi-v1] (preset={preset})",
+            "workload": f"{rec['label']} [WASM {abi_label}] (preset={preset})",
             "inputSize": _format_input_size(tid, rec),
             "machine": provenance["machine"],
             "threads": "1 (single-threaded Node V8 WebAssembly)",
@@ -1986,7 +2227,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     if report["wasm"]:
         lines.extend([
             "",
-            "## WebAssembly Benchmarks (`moonwater-abi-v1`, Node V8)",
+            "## WebAssembly Benchmarks (`moonwater-abi-v1` / `moonwater-abi-v2`, Node V8)",
             "",
             "| Benchmark | Input (MB) | Compile (ms) | Copy-In (ms) | Execute (ms) | Copy-Out (ms) | Core MB/s | Total MB/s | Linear Mem (MiB) | `.wasm` (KiB) |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -2109,7 +2350,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-filter,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bed-intersect,bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-bed-intersect,vcf-filter,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -2160,6 +2401,7 @@ def main() -> int:
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
         else {
+            "bed-intersect",
             "bed-merge",
             "bed-stats",
             "gzip-decompress",
@@ -2169,6 +2411,7 @@ def main() -> int:
             "seq-qual",
             "seq-revcomp",
             "seq-stats",
+            "vcf-bed-intersect",
             "vcf-filter",
             "vcf-stats",
             "recipes",
@@ -2211,19 +2454,55 @@ def main() -> int:
 
         bed_unsorted_path = tmp_dir / "intervals_unsorted.bed"
         bed_sorted_path = tmp_dir / "intervals_sorted.bed"
-        if selected & {"bed-merge", "bed-stats", "gzip-decompress", "recipes"}:
+        bed_b_unsorted_path = tmp_dir / "intervals_b_unsorted.bed"
+        need_bed = bool(
+            selected & {"bed-intersect", "bed-merge", "bed-stats", "gzip-decompress", "recipes"}
+            or args.compare_references
+        )
+        if need_bed:
             bed_unsorted_meta, bed_sorted_meta = generate_bed_pair(
                 bed_unsorted_path, bed_sorted_path, cfg["bed_intervals"], args.seed + 4
             )
         else:
             bed_unsorted_meta, bed_sorted_meta = {}, {}
 
+        if "bed-intersect" in selected or args.compare_references:
+            bed_b_meta = generate_bed_target(
+                bed_b_unsorted_path,
+                max(1_000, cfg["bed_intervals"] // 2),
+                args.seed + 7,
+                a_seed=args.seed + 4,
+                a_num_intervals=cfg["bed_intervals"],
+            )
+            bed_intersect_meta = {
+                "records": bed_unsorted_meta["records"] + bed_b_meta["records"],
+                "bases": bed_unsorted_meta["bases"] + bed_b_meta["bases"],
+                "bytes": bed_unsorted_meta["bytes"] + bed_b_meta["bytes"],
+            }
+        else:
+            bed_b_meta = {}
+            bed_intersect_meta = {}
+
         vcf_path = tmp_dir / "variants.vcf"
         vcf_meta = (
             generate_vcf(vcf_path, cfg["vcf_records"], args.seed + 5)
-            if (selected & {"vcf-filter", "vcf-stats", "recipes"} or args.compare_references)
+            if (selected & {"vcf-bed-intersect", "vcf-filter", "vcf-stats", "recipes"} or args.compare_references)
             else {}
         )
+
+        vcf_panel_bed_path = tmp_dir / "vcf_panel.bed"
+        if "vcf-bed-intersect" in selected or args.compare_references:
+            vcf_panel_bed_meta = generate_vcf_panel_bed(
+                vcf_panel_bed_path, cfg["vcf_records"], args.seed + 8
+            )
+            vcf_bed_intersect_meta = {
+                "records": vcf_meta["records"],
+                "bases": vcf_meta["bases"],
+                "bytes": vcf_meta["bytes"] + vcf_panel_bed_meta["bytes"],
+            }
+        else:
+            vcf_panel_bed_meta = {}
+            vcf_bed_intersect_meta = {}
 
         gzip_fastq_path = tmp_dir / "short_reads.fq.gz"
         bgzf_bed_path = tmp_dir / "intervals_unsorted.bed.gz"
@@ -2254,7 +2533,9 @@ def main() -> int:
         wasm_kmer_skewed_path = tmp_dir / "wasm_skewed_reads.fq"
         wasm_bed_unsorted_path = tmp_dir / "wasm_intervals_unsorted.bed"
         wasm_bed_sorted_path = tmp_dir / "wasm_intervals_sorted.bed"
+        wasm_bed_b_unsorted_path = tmp_dir / "wasm_intervals_b_unsorted.bed"
         wasm_vcf_path = tmp_dir / "wasm_variants.vcf"
+        wasm_vcf_panel_bed_path = tmp_dir / "wasm_vcf_panel.bed"
         wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
         wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
         if not args.skip_wasm:
@@ -2267,7 +2548,7 @@ def main() -> int:
                 if "seq-kmer" in selected
                 else {}
             )
-            if selected & {"bed-merge", "bed-stats", "gzip-decompress"}:
+            if selected & {"bed-intersect", "bed-merge", "bed-stats", "gzip-decompress"}:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = generate_bed_pair(
                     wasm_bed_unsorted_path,
                     wasm_bed_sorted_path,
@@ -2276,11 +2557,39 @@ def main() -> int:
                 )
             else:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = {}, {}
+            if "bed-intersect" in selected:
+                wasm_bed_b_meta = generate_bed_target(
+                    wasm_bed_b_unsorted_path,
+                    max(1_000, cfg["wasm_bed_intervals"] // 2),
+                    args.seed + 15,
+                    a_seed=args.seed + 13,
+                    a_num_intervals=cfg["wasm_bed_intervals"],
+                )
+                wasm_bed_intersect_meta = {
+                    "records": wasm_bed_unsorted_meta["records"] + wasm_bed_b_meta["records"],
+                    "bases": wasm_bed_unsorted_meta["bases"] + wasm_bed_b_meta["bases"],
+                    "bytes": wasm_bed_unsorted_meta["bytes"] + wasm_bed_b_meta["bytes"],
+                }
+            else:
+                wasm_bed_b_meta = {}
+                wasm_bed_intersect_meta = {}
             wasm_vcf_meta = (
                 generate_vcf(wasm_vcf_path, cfg["wasm_vcf_records"], args.seed + 14)
-                if (selected & {"vcf-filter", "vcf-stats"})
+                if (selected & {"vcf-bed-intersect", "vcf-filter", "vcf-stats"})
                 else {}
             )
+            if "vcf-bed-intersect" in selected:
+                wasm_vcf_panel_bed_meta = generate_vcf_panel_bed(
+                    wasm_vcf_panel_bed_path, cfg["wasm_vcf_records"], args.seed + 16
+                )
+                wasm_vcf_bed_intersect_meta = {
+                    "records": wasm_vcf_meta["records"],
+                    "bases": wasm_vcf_meta["bases"],
+                    "bytes": wasm_vcf_meta["bytes"] + wasm_vcf_panel_bed_meta["bytes"],
+                }
+            else:
+                wasm_vcf_panel_bed_meta = {}
+                wasm_vcf_bed_intersect_meta = {}
             if "gzip-decompress" in selected:
                 wasm_fastq_raw, wasm_gz_fastq_records = _slice_complete_fastq(
                     wasm_fastq_path.read_bytes(), WASM_GZIP_MAX_RAW_BYTES
@@ -2310,7 +2619,11 @@ def main() -> int:
             wasm_kmer_skewed_meta = {}
             wasm_bed_unsorted_meta = {}
             wasm_bed_sorted_meta = {}
+            wasm_bed_b_meta = {}
+            wasm_bed_intersect_meta = {}
             wasm_vcf_meta = {}
+            wasm_vcf_panel_bed_meta = {}
+            wasm_vcf_bed_intersect_meta = {}
             wasm_gzip_fastq_meta = {}
             wasm_bgzf_bed_meta = {}
 
@@ -3079,6 +3392,118 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.bed-intersect ---
+        if "bed-intersect" in selected:
+            bin_bed_intersect = native_dir / "moonwater-bed-intersect"
+            bed_ix_note = (
+                f"24-chrom unsorted BED3+ intersection: port a={bed_unsorted_meta['records']:,} "
+                f"intervals ({bed_unsorted_meta['bytes'] / 1e6:.2f} MB) x port b={bed_b_meta['records']:,} "
+                f"intervals ({bed_b_meta['bytes'] / 1e6:.2f} MB)."
+            )
+            for mode in ("intersect", "keep-a", "exclude-a"):
+                native_results.append(
+                    bench_native(
+                        f"bed-intersect unsorted BED3 ({mode})",
+                        "moonwater.bed-intersect",
+                        [
+                            str(bin_bed_intersect),
+                            "-a",
+                            str(bed_unsorted_path),
+                            "-b",
+                            str(bed_b_unsorted_path),
+                            "--mode",
+                            mode,
+                        ],
+                        bed_intersect_meta,
+                        bin_bed_intersect,
+                        warmup,
+                        reps,
+                        note=bed_ix_note,
+                    )
+                )
+            if not args.skip_wasm:
+                wasm_bed_intersect = wasm_dir / "moonwater_bed_intersect_wasm.wasm"
+                wasm_bed_ix_note = (
+                    f"24-chrom unsorted BED3+ intersection (moonwater-abi-v2): port a={wasm_bed_unsorted_meta['records']:,} "
+                    f"intervals ({wasm_bed_unsorted_meta['bytes'] / 1e6:.2f} MB) x port b={wasm_bed_b_meta['records']:,} "
+                    f"intervals ({wasm_bed_b_meta['bytes'] / 1e6:.2f} MB)."
+                )
+                for mode in ("intersect", "keep-a", "exclude-a"):
+                    wasm_results.append(
+                        bench_wasm(
+                            f"bed-intersect unsorted BED3 ({mode})",
+                            "moonwater.bed-intersect",
+                            wasm_bed_intersect,
+                            None,
+                            wasm_bed_intersect_meta,
+                            {"mode": mode},
+                            wasm_warmup,
+                            reps,
+                            note=wasm_bed_ix_note,
+                            input_ports={
+                                "a": wasm_bed_unsorted_path,
+                                "b": wasm_bed_b_unsorted_path,
+                            },
+                        )
+                    )
+
+        # --- moonwater.vcf-bed-intersect ---
+        if "vcf-bed-intersect" in selected:
+            bin_vcf_bed = native_dir / "moonwater-vcf-bed-intersect"
+            vcf_bed_note = (
+                f"24-chrom 4-sample VCF 4.2 ({vcf_meta['records']:,} records, {vcf_meta['bytes'] / 1e6:.2f} MB) "
+                f"x unsorted BED3 panel ({vcf_panel_bed_meta['records']:,} regions, {vcf_panel_bed_meta['bytes'] / 1e6:.2f} MB); "
+                f"chromMismatchPolicy=reject."
+            )
+            for mode in ("keep", "exclude"):
+                native_results.append(
+                    bench_native(
+                        f"vcf-bed-intersect VCF 4.2 x BED3 ({mode})",
+                        "moonwater.vcf-bed-intersect",
+                        [
+                            str(bin_vcf_bed),
+                            "-v",
+                            str(vcf_path),
+                            "-r",
+                            str(vcf_panel_bed_path),
+                            "--mode",
+                            mode,
+                            "--chrom-mismatch",
+                            "reject",
+                        ],
+                        vcf_bed_intersect_meta,
+                        bin_vcf_bed,
+                        warmup,
+                        reps,
+                        note=vcf_bed_note,
+                    )
+                )
+            if not args.skip_wasm:
+                wasm_vcf_bed = wasm_dir / "moonwater_vcf_bed_intersect_wasm.wasm"
+                wasm_vcf_bed_note = (
+                    f"24-chrom 4-sample VCF 4.2 ({wasm_vcf_meta['records']:,} records, {wasm_vcf_meta['bytes'] / 1e6:.2f} MB) "
+                    f"x unsorted BED3 panel ({wasm_vcf_panel_bed_meta['records']:,} regions, {wasm_vcf_panel_bed_meta['bytes'] / 1e6:.2f} MB); "
+                    f"moonwater-abi-v2, chromMismatchPolicy=reject."
+                )
+                for mode in ("keep", "exclude"):
+                    wasm_results.append(
+                        bench_wasm(
+                            f"vcf-bed-intersect VCF 4.2 x BED3 ({mode})",
+                            "moonwater.vcf-bed-intersect",
+                            wasm_vcf_bed,
+                            None,
+                            wasm_vcf_bed_intersect_meta,
+                            {"chromMismatchPolicy": "reject", "mode": mode},
+                            wasm_warmup,
+                            reps,
+                            note=wasm_vcf_bed_note,
+                            input_ports={
+                                "regions": wasm_vcf_panel_bed_path,
+                                "variants": wasm_vcf_path,
+                            },
+                        )
+                    )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         if "recipes" in selected:
@@ -3465,6 +3890,11 @@ def main() -> int:
                 reps,
                 vcf_path=vcf_path,
                 vcf_meta=vcf_meta,
+                bed_a_path=bed_unsorted_path,
+                bed_b_path=bed_b_unsorted_path,
+                bed_intersect_meta=bed_intersect_meta,
+                vcf_panel_bed_path=vcf_panel_bed_path,
+                vcf_bed_intersect_meta=vcf_bed_intersect_meta,
             )
 
     report = {

@@ -12,10 +12,12 @@ Binary resolution order (deterministic; never alters scientific configuration):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -30,11 +32,14 @@ from .errors import (
 from .types import (
     Alphabet,
     AmbiguousBasePolicy,
+    BedIntersectMode,
     BedStatsResult,
+    ChromMismatchPolicy,
     DecompressCodec,
     ExecLimits,
     MissingQualPolicy,
     PhredEncoding,
+    ReceiptVerificationResult,
     RecipeCheckResult,
     SeqDetectResult,
     SeqFormat,
@@ -42,6 +47,7 @@ from .types import (
     SeqQualResult,
     SeqStatsResult,
     UnknownBytePolicy,
+    VcfBedIntersectMode,
     VcfStatsResult,
     VcfVariantType,
     VendorListEntry,
@@ -49,6 +55,7 @@ from .types import (
 )
 
 DataInput = bytes | Path
+PortInput = bytes | Path | str
 
 
 def _is_explicit_path(candidate: str) -> bool:
@@ -142,6 +149,74 @@ def _decompress_cli_args(decompress: DecompressCodec | None) -> list[str]:
     return ["--decompress", decompress]
 
 
+def _encode_config_json(config: Mapping[str, Any]) -> str:
+    try:
+        return json.dumps(
+            config,
+            separators=(",", ":"),
+            sort_keys=True,
+            allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise MoonwaterConfigError(
+            f"config is not valid canonical JSON: {exc}",
+            exit_code=EXIT_CONFIG,
+        ) from exc
+
+
+def _prepare_input_ports(
+    input_ports: Mapping[str, PortInput],
+    stack: contextlib.ExitStack,
+) -> tuple[list[str], bytes | None]:
+    """Encode named input ports as ``--input-port <name>=<path>`` CLI args.
+
+    Supports ``Path`` / ``str`` filesystem paths and in-memory ``bytes`` (using
+    stdin ``-`` when a single bytes port is passed, or automatically cleaned-up
+    temporary files inside ``stack`` when multiple bytes ports are supplied).
+    """
+    if not isinstance(input_ports, Mapping) or not input_ports:
+        raise MoonwaterConfigError(
+            "`input_ports` must be a non-empty mapping of port names to Path, str, or bytes",
+            exit_code=EXIT_CONFIG,
+        )
+
+    bytes_ports: list[tuple[str, bytes]] = []
+    path_ports: list[tuple[str, str]] = []
+    for port_name, value in sorted(input_ports.items()):
+        if not isinstance(port_name, str) or not port_name:
+            raise MoonwaterConfigError(
+                "input port names must be non-empty strings",
+                exit_code=EXIT_CONFIG,
+            )
+        if isinstance(value, (Path, str)):
+            path_ports.append((port_name, os.fspath(value)))
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            bytes_ports.append((port_name, bytes(value)))
+        else:
+            raise TypeError(
+                f"input port {port_name!r} must be `bytes`, `Path`, or `str`, not {type(value).__name__}"
+            )
+
+    bindings: dict[str, str] = {name: path for name, path in path_ports}
+    stdin_payload: bytes | None = None
+
+    if len(bytes_ports) == 1:
+        port_name, payload = bytes_ports[0]
+        bindings[port_name] = "-"
+        stdin_payload = payload
+    elif len(bytes_ports) > 1:
+        tmp_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="moonwater-ports-")))
+        for idx, (port_name, payload) in enumerate(bytes_ports):
+            tmp_file = tmp_dir / f"port_{idx}.bin"
+            tmp_file.write_bytes(payload)
+            bindings[port_name] = os.fspath(tmp_file)
+
+    args: list[str] = []
+    for port_name in sorted(bindings):
+        args.extend(("--input-port", f"{port_name}={bindings[port_name]}"))
+    return args, stdin_payload
+
+
 class Moonwater:
     """Typed subprocess client for the Moonwater bioinformatics CLI.
 
@@ -225,27 +300,17 @@ class Moonwater:
         input_bytes: bytes | None = None,
         input_path: str | Path | None = None,
         output_path: str | Path | None = None,
+        receipt_path: str | Path | None = None,
         decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
-        """Execute one microtool with an explicit JSON configuration."""
+        """Execute one single-input microtool with an explicit JSON configuration."""
         if input_bytes is not None and input_path is not None:
             raise MoonwaterConfigError(
                 "specify only one of `input_bytes` or `input_path`",
                 exit_code=EXIT_CONFIG,
             )
-        try:
-            config_json = json.dumps(
-                config,
-                separators=(",", ":"),
-                sort_keys=True,
-                allow_nan=False,
-            )
-        except (TypeError, ValueError) as exc:
-            raise MoonwaterConfigError(
-                f"config is not valid canonical JSON: {exc}",
-                exit_code=EXIT_CONFIG,
-            ) from exc
+        config_json = _encode_config_json(config)
 
         args: list[str] = ["run", tool_id, "--config", config_json]
         args.extend(_decompress_cli_args(decompress))
@@ -253,11 +318,37 @@ class Moonwater:
             args.extend(("--input", os.fspath(input_path)))
         if output_path is not None:
             args.extend(("--output", os.fspath(output_path)))
+        if receipt_path is not None:
+            args.extend(("--receipt", os.fspath(receipt_path)))
         if limits is not None:
             args.extend(limits.to_cli_args())
 
         stdin_payload = None if input_path is not None else (input_bytes if input_bytes is not None else b"")
         return self._exec(args, stdin_bytes=stdin_payload)
+
+    def run_multi(
+        self,
+        tool_id: str,
+        config: Mapping[str, Any],
+        *,
+        input_ports: Mapping[str, PortInput],
+        output_path: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Execute a multi-input microtool with named ``input_ports`` bindings (ADR-0007)."""
+        config_json = _encode_config_json(config)
+
+        with contextlib.ExitStack() as stack:
+            port_args, stdin_payload = _prepare_input_ports(input_ports, stack)
+            args: list[str] = ["run", tool_id, "--config", config_json, *port_args]
+            if output_path is not None:
+                args.extend(("--output", os.fspath(output_path)))
+            if receipt_path is not None:
+                args.extend(("--receipt", os.fspath(receipt_path)))
+            if limits is not None:
+                args.extend(limits.to_cli_args())
+            return self._exec(args, stdin_bytes=stdin_payload)
 
     def check_recipe(self, recipe_path: str | Path) -> RecipeCheckResult:
         """Validate a pinned recipe JSON file's tool versions, configs, and port contracts."""
@@ -277,6 +368,7 @@ class Moonwater:
         input_bytes: bytes | None = None,
         input_path: str | Path | None = None,
         output_path: str | Path | None = None,
+        receipt_path: str | Path | None = None,
         decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
@@ -292,11 +384,69 @@ class Moonwater:
             args.extend(("--input", os.fspath(input_path)))
         if output_path is not None:
             args.extend(("--output", os.fspath(output_path)))
+        if receipt_path is not None:
+            args.extend(("--receipt", os.fspath(receipt_path)))
         if limits is not None:
             args.extend(limits.to_cli_args())
 
         stdin_payload = None if input_path is not None else (input_bytes if input_bytes is not None else b"")
         return self._exec(args, stdin_bytes=stdin_payload)
+
+    def verify_receipt(
+        self,
+        receipt_path: str | Path,
+        *,
+        input_bytes: bytes | None = None,
+        input_path: str | Path | None = None,
+        input_ports: Mapping[str, PortInput] | None = None,
+        recipe_path: str | Path | None = None,
+        output_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> ReceiptVerificationResult:
+        """Offline-verify an ADR-0008 provenance receipt via ``moonwater verify-receipt --json``.
+
+        Raises ``MoonwaterInputError`` (exit code 2) on malformed receipts or any
+        input, recipe, recomputed output, or supplied output digest mismatch.
+        """
+        if input_ports is not None and (input_bytes is not None or input_path is not None):
+            raise MoonwaterConfigError(
+                "cannot combine `input_ports` with `input_bytes` or `input_path`",
+                exit_code=EXIT_CONFIG,
+            )
+        if input_bytes is not None and input_path is not None:
+            raise MoonwaterConfigError(
+                "specify only one of `input_bytes` or `input_path`",
+                exit_code=EXIT_CONFIG,
+            )
+
+        with contextlib.ExitStack() as stack:
+            args: list[str] = ["verify-receipt", os.fspath(receipt_path)]
+            stdin_payload: bytes | None = None
+            if input_ports is not None:
+                port_args, stdin_payload = _prepare_input_ports(input_ports, stack)
+                args.extend(port_args)
+            elif input_path is not None:
+                args.extend(("--input", os.fspath(input_path)))
+            else:
+                stdin_payload = input_bytes if input_bytes is not None else b""
+
+            if recipe_path is not None:
+                args.extend(("--recipe", os.fspath(recipe_path)))
+            if output_path is not None:
+                args.extend(("--output", os.fspath(output_path)))
+            if limits is not None:
+                args.extend(limits.to_cli_args())
+            args.append("--json")
+
+            out = self._exec(args, stdin_bytes=stdin_payload)
+
+        payload = _decode_json_output(out, "moonwater verify-receipt --json")
+        if not isinstance(payload, dict):
+            raise MoonwaterError(
+                "expected JSON object from `moonwater verify-receipt --json`",
+                kind="invalid_output",
+            )
+        return ReceiptVerificationResult.from_dict(payload)
 
     def vendor_list(self) -> list[VendorListEntry]:
         """List all vendoreable microtools and the exact files emitted for each."""
@@ -331,7 +481,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 11 shipped microtools
+    # Typed high-level helpers for all 13 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -341,6 +491,7 @@ class Moonwater:
         data: DataInput,
         *,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         input_bytes, input_path = _split_data_input(data)
@@ -349,6 +500,7 @@ class Moonwater:
             config,
             input_bytes=input_bytes,
             input_path=input_path,
+            receipt_path=receipt_path,
             decompress=decompress,
             limits=limits,
         )
@@ -357,10 +509,17 @@ class Moonwater:
         self,
         data: DataInput,
         *,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqDetectResult:
         """Inspect leading bytes to classify FASTA, FASTQ, compressed, empty, or unknown."""
-        raw = self._run_data("moonwater.seq-detect", {}, data, limits=limits)
+        raw = self._run_data(
+            "moonwater.seq-detect",
+            {},
+            data,
+            receipt_path=receipt_path,
+            limits=limits,
+        )
         payload = _decode_json_output(raw, "moonwater.seq-detect")
         return SeqDetectResult.from_dict(payload)
 
@@ -370,6 +529,7 @@ class Moonwater:
         *,
         format: SeqFormat,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqStatsResult:
         """Compute exact FASTA/FASTQ summary statistics (explicit ``format`` required)."""
@@ -378,6 +538,7 @@ class Moonwater:
             {"format": format},
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.seq-stats")
@@ -389,6 +550,7 @@ class Moonwater:
         *,
         encoding: PhredEncoding,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqQualResult:
         """Compute exact FASTQ Phred quality statistics (explicit ``encoding`` required)."""
@@ -397,6 +559,7 @@ class Moonwater:
             {"encoding": encoding},
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.seq-qual")
@@ -412,6 +575,7 @@ class Moonwater:
         max_n_bases: int = 1_000_000_000,
         line_width: int = 0,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Filter plain-text FASTA/FASTQ records by exact length and N-base bounds."""
@@ -426,6 +590,7 @@ class Moonwater:
             },
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
 
@@ -438,6 +603,7 @@ class Moonwater:
         unknown_byte_policy: UnknownBytePolicy = "reject",
         line_width: int = 0,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Reverse-complement DNA or RNA FASTA/FASTQ records using full IUPAC tables."""
@@ -451,6 +617,7 @@ class Moonwater:
             },
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
 
@@ -465,6 +632,7 @@ class Moonwater:
         ambiguous_base_policy: AmbiguousBasePolicy = "skip",
         min_count: int = 1,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> SeqKmerResult:
         """Count exact 2-bit-packed DNA or RNA k-mers (1 <= k <= 31)."""
@@ -480,6 +648,7 @@ class Moonwater:
             },
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.seq-kmer")
@@ -491,6 +660,7 @@ class Moonwater:
         *,
         distance: int = 0,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Sort and merge plain-text BED3+ intervals within ``distance`` bases."""
@@ -499,6 +669,7 @@ class Moonwater:
             {"distance": distance},
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
 
@@ -507,6 +678,7 @@ class Moonwater:
         data: DataInput,
         *,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> BedStatsResult:
         """Compute exact genome-wide and per-chromosome BED3+ interval statistics."""
@@ -515,10 +687,31 @@ class Moonwater:
             {},
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.bed-stats")
         return BedStatsResult.from_dict(payload)
+
+    def bed_intersect(
+        self,
+        a: DataInput,
+        b: DataInput,
+        *,
+        mode: BedIntersectMode = "intersect",
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically intersect or overlap-filter two unsorted BED3+ streams (``a`` and ``b``)."""
+        _split_data_input(a)
+        _split_data_input(b)
+        return self.run_multi(
+            "moonwater.bed-intersect",
+            {"mode": mode},
+            input_ports={"a": a, "b": b},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
 
     def vcf_filter(
         self,
@@ -531,6 +724,7 @@ class Moonwater:
         missing_qual_policy: MissingQualPolicy = "keep",
         chrom: str = "",
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Stream-filter plain-text VCF 4.x variant records by FILTER, biallelic status, variant type, QUAL, and CHROM."""
@@ -546,6 +740,7 @@ class Moonwater:
             },
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
 
@@ -554,6 +749,7 @@ class Moonwater:
         data: DataInput,
         *,
         decompress: DecompressCodec | None = None,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> VcfStatsResult:
         """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
@@ -562,23 +758,56 @@ class Moonwater:
             {},
             data,
             decompress=decompress,
+            receipt_path=receipt_path,
             limits=limits,
         )
         payload = _decode_json_output(raw, "moonwater.vcf-stats")
         return VcfStatsResult.from_dict(payload)
 
+    def vcf_bed_intersect(
+        self,
+        variants: DataInput,
+        regions: DataInput,
+        *,
+        mode: VcfBedIntersectMode = "keep",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span overlap."""
+        _split_data_input(variants)
+        _split_data_input(regions)
+        return self.run_multi(
+            "moonwater.vcf-bed-intersect",
+            {
+                "mode": mode,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"variants": variants, "regions": regions},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+
     def gzip_decompress(
         self,
         data: DataInput,
         *,
+        receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Decompress RFC 1952 single-member, multi-member gzip, or BGZF streams."""
-        return self._run_data("moonwater.gzip-decompress", {}, data, limits=limits)
+        return self._run_data(
+            "moonwater.gzip-decompress",
+            {},
+            data,
+            receipt_path=receipt_path,
+            limits=limits,
+        )
 
 
 __all__ = [
     "DataInput",
     "Moonwater",
+    "PortInput",
     "resolve_binary",
 ]
