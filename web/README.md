@@ -86,6 +86,28 @@ step fails when the committed catalogs do not match a fresh seal.
 refreshing a page works) and sends the headers in `deploy-headers.txt`. A unit
 test keeps the two in sync.
 
+### Deploying to GitHub Pages
+
+`.github/workflows/pages.yml` builds and publishes the shipped `web/public`
+catalog (without development fixtures) on pushes to `main` and manual
+`workflow_dispatch` runs.
+
+- **One-time repository setting:** In GitHub, open
+  **Settings -> Pages -> Source** and select **GitHub Actions**.
+- **Subpath and custom-domain support:** The workflow passes
+  `MOONWATER_BASE_PATH="${{ steps.pages.outputs.base_path }}/"` from
+  `actions/configure-pages`, so the build resolves assets, catalog JSON, WASM
+  modules, Web Workers, and client routes under `/Moonwater/` for project Pages
+  and under `/` if a custom domain is configured.
+- **SPA deep links:** The workflow copies `web/dist/index.html` to
+  `web/dist/404.html` (no inline scripts) and writes `web/dist/.nojekyll`.
+- **Local subpath check:** Test a subpath build locally from the repository root:
+
+```bash
+MOONWATER_BASE_PATH=/Moonwater/ npm run build
+MOONWATER_BASE_PATH=/Moonwater/ npm --prefix web run preview
+```
+
 ## Tested browser
 
 Google Chrome 156.0.8078.47, Linux, through Playwright's Chrome channel. Other

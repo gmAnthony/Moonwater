@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Play, RotateCcw, Square, Upload } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
@@ -74,11 +74,12 @@ export function ToolPage() {
       </Empty>
     );
   }
-  return <ToolVersionPage tool={tool} pinned={Boolean(pinned)} />;
+  return <ToolVersionPage key={refKey(tool.ref)} tool={tool} pinned={Boolean(pinned)} />;
 }
 
 function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean }) {
   const state = useCatalog();
+  const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   const workbench = useWorkbench();
   const { dismiss } = workbench;
@@ -340,7 +341,8 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   onChange={(event) => {
                     const next = new URLSearchParams(search);
                     next.delete('example');
-                    window.location.assign(`/tools/${tool.ref.id}/versions/${event.target.value}?${next.toString()}`);
+                    const query = next.toString();
+                    void navigate(`/tools/${tool.ref.id}/versions/${event.target.value}${query ? `?${query}` : ''}`);
                   }}
                 >
                   {toolVersions(catalog, tool.ref.id).map((item) => <option key={item.ref.version} value={item.ref.version}>{item.ref.version}</option>)}

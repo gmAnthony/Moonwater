@@ -493,10 +493,24 @@ export function assetPathProblem(path: string): string | null {
   return null;
 }
 
-export function catalogAssetUrl(path: string): string {
-  const problem = assetPathProblem(path);
+export function normalizeBasePath(baseUrl = '/'): string {
+  const trimmed = baseUrl.trim().replace(/^\/+|\/+$/g, '');
+  return trimmed.length === 0 ? '/' : `/${trimmed}/`;
+}
+
+export function routerBasename(baseUrl = import.meta.env.BASE_URL): string | undefined {
+  const normalized = normalizeBasePath(baseUrl);
+  return normalized === '/' ? undefined : normalized.slice(0, -1);
+}
+
+export function catalogUrl(relPath: string, baseUrl = import.meta.env.BASE_URL): string {
+  const problem = assetPathProblem(relPath);
   if (problem) throw new Error(`Unsafe catalog path: ${problem}`);
-  return `/catalog/${path.split('/').map(encodeURIComponent).join('/')}`;
+  return `${normalizeBasePath(baseUrl)}catalog/${relPath.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+export function catalogAssetUrl(path: string, baseUrl = import.meta.env.BASE_URL): string {
+  return catalogUrl(path, baseUrl);
 }
 
 function indexIds(values: unknown[], path: string, claim: (id: string, path: string) => void, errors: string[]) {

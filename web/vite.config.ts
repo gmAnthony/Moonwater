@@ -26,12 +26,19 @@ function setPreviewHeaders(server: PreviewServer) {
   })
 }
 
+function normalizeBasePath(raw = '/'): string {
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, '')
+  return trimmed.length === 0 ? '/' : `/${trimmed}/`
+}
+
 // Playwright builds against the test catalog, which adds the labeled
 // development fixtures (calibration module and friends) to the real tools.
 // Every other build ships web/public, which holds only real tools.
 const publicDir = process.env.MOONWATER_PUBLIC_DIR ?? 'public'
+const base = normalizeBasePath(process.env.MOONWATER_BASE_PATH ?? '/')
 
 export default defineConfig({
+  base,
   publicDir,
   plugins: [
     react(),
