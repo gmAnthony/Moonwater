@@ -400,6 +400,27 @@ test('runs multi-input moonwater.fastq-pair-check (moonwater-abi-v2) live in Chr
   await expect(page.getByText('pair_mismatch', { exact: false })).toBeVisible();
 });
 
+test('publishes the Roadmap and Constitution transparently in primary navigation', async ({ page }) => {
+  await page.goto('/tools');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Roadmap' }).click();
+  await expect(page).toHaveURL(/\/about\/roadmap$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Scope, Verification Philosophy/ })).toBeVisible();
+  await expect(page.getByText('Benchmarked', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('moonwater.redact', { exact: false }).first()).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Constitution' }).click();
+  await expect(page).toHaveURL(/\/about\/constitution$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Constitution' })).toBeVisible();
+  await expect(page.getByText('Version 0.5', { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Purpose' })).toBeVisible();
+  await expect(page.getByText(/\bALMA\b/)).toHaveCount(0);
+
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Validation' }).click();
+  await expect(page.getByText('Benchmarked ≠ Component-Verified ≠ Clinically Validated')).toBeVisible();
+});
+
 async function openCensus(page: Page) {
   await page.goto(census);
   await expect(page.getByRole('heading', { name: 'Byte census calibration' })).toBeVisible();

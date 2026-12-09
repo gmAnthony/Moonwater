@@ -1,14 +1,16 @@
 # Project Moonwater Constitution
 
-Version 0.4 | 7 December 2026 | Founding maintainer: Anthony Miller
+Version 0.5 | 9 December 2026 | Founding maintainer: Anthony Miller
 
-This edition amends Moonwater Constitution 0.3 (27 October 2026). It is a
-governing design policy, not a claim that scientific tools, benchmarks, or
-scientific validation already exist. A Cargo workspace, the shared FASTA/FASTQ
-crate (`crates/seqio`), a catalog MVP/workbench with a calibration WASM module,
-and CI checks exist; scientific microtools and target certification remain in
-progress. This Markdown file in the repository is the authoritative editable
-source.
+This edition amends Moonwater Constitution 0.4 (7 December 2026). It is a
+governing design policy, not a claim of biological or clinical validation.
+Project Moonwater ships zero-dependency shared format crates (`seqio`, `bedio`,
+`vcfio`), 14 experimental microtools across four domains, 6 curated recipes,
+bounded streaming pipes and deterministic multi-threading, self-certifying
+SHA-256 provenance receipts, a typed Python SDK, and a local WebAssembly
+catalog (`moonwater.dev`). All shipped tools remain `experimental` with
+`scientificValidation: "not-provided"`. This Markdown file in the repository is
+the authoritative editable source.
 
 ## Purpose
 
@@ -31,8 +33,7 @@ Changing model weights is not a substitute for choosing appropriate
 preprocessing, study design, or scientific validation. Moonwater makes those
 choices visible and reusable; it does not make them disappear.
 
-ALMA is a candidate integration example, not the project's defining architecture
-or a mandatory first release. Initial users are researchers and research
+Initial users are researchers, clinical bioinformaticians, and research
 developers working in applied bioinformatics. This identifies an audience, not
 an institutional affiliation or endorsement.
 
@@ -531,26 +532,44 @@ custom ONNX engine.
 
 Current sequence:
 
-1. **Foundation (in place)**: Cargo workspace, zero-dependency streaming
-   FASTA/FASTQ plumbing (`crates/seqio`), catalog MVP and WASM workbench
-   (`web/`), and CI gates.
-2. **First real scientific microtool (`seq-stats`)**: streaming FASTA/FASTQ
-   summary statistics built on `moonwater-seqio`, proving the real tool ABI
-   (native CLI + WASM), reference differential testing (e.g., against `seqkit` /
-   Biopython), inspectable `Source` tab in the catalog, and automated sealing
-   from per-tool manifests.
-3. **Expand by concrete workflow demand**: add foundational sequence microtools
-   and/or a focused domain slice (such as methylation preprocessing and, later,
-   ALMA integration) based on real adoption and measured bottlenecks. Do not
-   architect all bioinformatics domains before validating real microtools end to
-   end.
+1. **Core microtools & shared plumbing (in place)**: Cargo workspace with
+   zero-dependency format crates (`seqio`, `bedio`, `vcfio`), 14 experimental
+   microtools across sequence, interval, variant, and opt-in decompression
+   domains, 6 curated recipes (linear and single-pass fan-out), Layer 1 bounded
+   streaming pipes, Layer 2 deterministic `--threads`, self-certifying SHA-256
+   provenance receipts, a typed Python SDK, and the companion WASM catalog
+   (`moonwater.dev`).
+2. **Verification depth & clinical/LMIC ergonomics (active)**: differential
+   characterization against established community tools (`seqkit`, `bedtools`,
+   `bcftools`) on real public datasets with explicit agreement and divergence
+   tables, plus privacy-preserving grammar-only anonymization so clinical teams
+   can safely share real-world edge-case reproducers.
+3. **Composable substrate for larger tools**: supply auditable microtools,
+   explicit contracts, and verification primitives that domain experts,
+   clinical labs, LMIC researchers, and AI agents can compose into larger tools
+   and workflows—integrating with or contributing upstream to established
+   domain engines rather than creating unvalidated lookalike forks.
 
-The companion [Agentic Development Guide](docs/agentic-development.md) turns
+The companion [Roadmap](docs/roadmap.md) records current priorities and scope
+boundaries, the [Agentic Development Guide](docs/agentic-development.md) turns
 this policy into task and review procedures, and the
 [Catalog Specification](docs/catalog-specification.md) defines the companion
 catalog website.
 
 ## Amendment summary
+
+### Version 0.5 (9 December 2026)
+
+- Updates project status and adoption sequence to reflect the shipped `v0.1.0`
+  and `v0.2.0` workspace (14 experimental microtools, 6 curated recipes,
+  `seqio`/`bedio`/`vcfio`, Layer 1/2 concurrency, provenance receipts, and the
+  live `moonwater.dev` catalog) while preserving `scientificValidation:
+  "not-provided"`.
+- Removes project-specific classifier references so the Constitution stands as
+  a clean, general public governance policy for Moonwater.
+- Links the public [Roadmap](docs/roadmap.md) and reinforces Moonwater's role
+  as auditable microtool and verification infrastructure rather than unvalidated
+  lookalike forks of empirically calibrated domain callers or aligners.
 
 ### Version 0.4 (7 December 2026)
 
@@ -570,7 +589,7 @@ catalog website.
 
 ### Version 0.3 (27 October 2026)
 
-- Broadens purpose beyond ALMA and methylation while keeping initial
+- Broadens purpose beyond a single domain or classifier while keeping initial
   implementation narrow.
 - Preserves strong self-containment with evidence-based dependency exceptions.
 - Replaces universal byte identity with explicit exact/equivalent profiles and

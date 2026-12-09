@@ -1,6 +1,12 @@
 import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.tsx';
-import { NotFoundPage, PrivacyAboutPage, ValidationAboutPage } from './pages/AboutPages.tsx';
+import {
+  ConstitutionAboutPage,
+  NotFoundPage,
+  PrivacyAboutPage,
+  RoadmapAboutPage,
+  ValidationAboutPage,
+} from './pages/AboutPages.tsx';
 import { RecipeCatalogPage, RecipePage } from './pages/RecipePages.tsx';
 import { ToolCatalogPage } from './pages/ToolCatalogPage.tsx';
 import { ToolPage } from './pages/ToolPage.tsx';
@@ -16,6 +22,8 @@ export function App() {
         <Route path="/recipes" element={<RecipeCatalogPage />} />
         <Route path="/recipes/:recipeId" element={<RecipePage />} />
         <Route path="/recipes/:recipeId/versions/:version" element={<RecipePage />} />
+        <Route path="/about/roadmap" element={<RoadmapAboutPage />} />
+        <Route path="/about/constitution" element={<ConstitutionAboutPage />} />
         <Route path="/about/validation" element={<ValidationAboutPage />} />
         <Route path="/about/privacy" element={<PrivacyAboutPage />} />
         <Route path="*" element={<NotFoundPage />} />
