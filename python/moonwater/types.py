@@ -60,9 +60,13 @@ def _require_str(data: Mapping[str, Any], key: str) -> str:
 
 @dataclass(frozen=True)
 class ExecLimits:
-    """Explicit execution resource limits (never alter valid scientific outputs).
+    """Explicit execution settings and resource limits (never alter valid scientific outputs).
 
-    Fields left as ``None`` defer to the ``moonwater`` CLI's built-in defaults.
+    Fields left as ``None`` defer to the ``moonwater`` CLI's built-in defaults
+    (for example ``threads=None`` defers to the CLI default of ``1``).
+    Per Constitution Article 5 and ADR-0006, ``threads`` is strictly an
+    execution setting and guarantees bit-for-bit identical output across all
+    valid thread counts (``>= 1``).
     """
 
     max_record_bytes: int | None = None
@@ -71,6 +75,7 @@ class ExecLimits:
     max_distinct_kmers: int | None = None
     max_leading_empty_lines: int | None = None
     max_output_bytes: int | None = None
+    threads: int | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -80,6 +85,7 @@ class ExecLimits:
             "max_distinct_kmers",
             "max_leading_empty_lines",
             "max_output_bytes",
+            "threads",
         ):
             val = getattr(self, field_name)
             if val is not None and (not isinstance(val, int) or isinstance(val, bool)):
@@ -88,7 +94,7 @@ class ExecLimits:
                 )
 
     def to_cli_args(self) -> list[str]:
-        """Render non-``None`` execution limits as ``moonwater`` CLI flags."""
+        """Render non-``None`` execution settings and limits as ``moonwater`` CLI flags."""
         args: list[str] = []
         flag_map = (
             ("--max-record-bytes", self.max_record_bytes),
@@ -97,6 +103,7 @@ class ExecLimits:
             ("--max-distinct-kmers", self.max_distinct_kmers),
             ("--max-leading-empty-lines", self.max_leading_empty_lines),
             ("--max-output-bytes", self.max_output_bytes),
+            ("--threads", self.threads),
         )
         for flag, value in flag_map:
             if value is not None:

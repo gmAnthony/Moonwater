@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -1294,6 +1295,150 @@ def bench_native(
     return result
 
 
+def _resolve_thread_counts(spec: str | None) -> list[int]:
+    """Resolve explicit `--thread-counts` specification or default `[1, min(4, cpu_count)]`."""
+    if spec is not None:
+        raw = spec.strip().lower()
+        if raw in ("", "none", "off", "skip"):
+            return []
+        counts: list[int] = []
+        for token in raw.split(","):
+            tok = token.strip()
+            if not tok:
+                continue
+            try:
+                n = int(tok)
+            except ValueError as exc:
+                raise SystemExit(f"invalid --thread-counts value: {tok!r}") from exc
+            if n < 1:
+                raise SystemExit(f"--thread-counts values must be >= 1, got {n}")
+            if n not in counts:
+                counts.append(n)
+        if not counts:
+            return []
+        if 1 not in counts:
+            counts.insert(0, 1)
+        return counts
+
+    cpus = os.cpu_count() or 1
+    if cpus < 2:
+        return [1]
+    target = min(4, cpus)
+    return [1, target] if target > 1 else [1]
+
+
+def _capture_stdout_sha256(cmd: list[str], check_json: bool = False) -> str:
+    """Run command once and return the SHA-256 hex digest of its exact stdout bytes."""
+    proc = subprocess.run(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    if check_json:
+        json.loads(proc.stdout.decode("utf-8"))
+    return hashlib.sha256(proc.stdout).hexdigest()
+
+
+def bench_threading_scaling(
+    *,
+    workload: str,
+    tool_id: str,
+    base_cmd: list[str],
+    input_path: Path,
+    input_meta: dict[str, int],
+    binary_path: Path,
+    thread_counts: list[int],
+    warmup: int,
+    reps: int,
+    check_json_stdout: bool = False,
+) -> list[dict[str, Any]]:
+    """Measure ADR-0006 `--threads <N>` scaling and verify bit-for-bit identical stdout SHA-256."""
+    if not thread_counts:
+        return []
+
+    ordered_counts = [1] + [t for t in thread_counts if t != 1]
+    digests: dict[int, str] = {}
+    cmds: dict[int, list[str]] = {}
+    for threads in ordered_counts:
+        cmd = [*base_cmd, "--threads", str(threads), str(input_path)]
+        cmds[threads] = cmd
+        digests[threads] = _capture_stdout_sha256(cmd, check_json=check_json_stdout)
+
+    baseline_sha = digests[1]
+    for threads, digest in digests.items():
+        if digest != baseline_sha:
+            raise RuntimeError(
+                f"ADR-0006 scheduling invariance violated on {workload}: "
+                f"--threads {threads} SHA-256 ({digest}) != --threads 1 ({baseline_sha})"
+            )
+
+    extra_warmup = max(0, warmup - 1)
+    entries: list[dict[str, Any]] = []
+    baseline_median_ms: float | None = None
+    input_mb = input_meta["bytes"] / 1e6
+
+    for threads in ordered_counts:
+        cmd = cmds[threads]
+        for _ in range(extra_warmup):
+            _run_child_timed(cmd)
+
+        times_ms: list[float] = []
+        rss_samples: list[int] = []
+        for _ in range(reps):
+            elapsed_ms, rss_bytes = _run_child_timed(cmd)
+            times_ms.append(elapsed_ms)
+            rss_samples.append(rss_bytes)
+
+        stats = summarize_ms(times_ms)
+        rss_sorted = sorted(rss_samples)
+        median_rss = rss_sorted[len(rss_sorted) // 2]
+        max_rss = rss_sorted[-1]
+        median_ms = stats["medianMs"]
+        median_s = median_ms / 1e3
+        throughput = round(input_mb / median_s, 2) if median_s > 0 else None
+        records_per_sec = (
+            round(input_meta["records"] / median_s, 1)
+            if median_s > 0 and input_meta.get("records", 0) > 0
+            else None
+        )
+        if threads == 1:
+            baseline_median_ms = median_ms
+            speedup = 1.0
+        else:
+            speedup = (
+                round(baseline_median_ms / median_ms, 2)
+                if baseline_median_ms is not None and median_ms > 0
+                else None
+            )
+
+        entries.append(
+            {
+                "workload": workload,
+                "toolId": tool_id,
+                "threads": threads,
+                "command": " ".join(cmd),
+                "inputBytes": input_meta["bytes"],
+                "inputRecords": input_meta.get("records", 0),
+                "inputBases": input_meta.get("bases", 0),
+                "binaryBytes": binary_path.stat().st_size,
+                "warmup": warmup,
+                "reps": reps,
+                **stats,
+                "throughputMBs": throughput,
+                "recordsPerSec": records_per_sec,
+                "medianPeakRssBytes": median_rss,
+                "maxPeakRssBytes": max_rss,
+                "speedupVsSingleThread": speedup,
+                "outputSha256": digests[threads],
+                "outputIdenticalToSingleThread": True,
+            }
+        )
+
+    return entries
+
+
 def bench_wasm(
     label: str,
     tool_id: str,
@@ -1811,6 +1956,33 @@ def render_markdown(report: dict[str, Any]) -> str:
             "On Linux, `wait4(ru_maxrss)` inherits a ~8–9 MiB floor from the minimal `python3 -I -S` spawner process when a Rust child uses less memory (isolated from harness workload-generation and JSON-validation RSS)._",
         ])
 
+    if report.get("threadingScaling"):
+        lines.extend([
+            "",
+            "## Deterministic Multi-Threading Scaling (ADR-0006 `--threads`)",
+            "",
+            "| Workload | Threads | Input (MB) | Median (ms) | IQR (ms) | Throughput (MB/s) | Speedup vs 1T | Peak RSS (MiB) | SHA-256 Match |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        ])
+        for r in report["threadingScaling"]:
+            tp = f"{r['throughputMBs']:.1f}" if r["throughputMBs"] is not None else "-"
+            sp = (
+                f"{r['speedupVsSingleThread']:.2f}x"
+                if r.get("speedupVsSingleThread") is not None
+                else "-"
+            )
+            sha_short = r["outputSha256"][:12]
+            match_text = f"exact (`{sha_short}`)" if r.get("outputIdenticalToSingleThread") else "MISMATCH"
+            lines.append(
+                f"| {r['workload']} | {r['threads']} | {r['inputBytes'] / 1e6:.2f} | {r['medianMs']:.2f} | "
+                f"{r['iqrMs']:.2f} | {tp} | {sp} | {r['medianPeakRssBytes'] / (1024 * 1024):.1f} | {match_text} |"
+            )
+        lines.extend([
+            "",
+            "_ADR-0006 verification note: every thread count is checked for bit-for-bit identical stdout SHA-256 against `--threads 1` before timing. "
+            "Input parsing remains single-threaded and peak working memory scales with `--threads` (ADR-0006)._",
+        ])
+
     if report["wasm"]:
         lines.extend([
             "",
@@ -1938,6 +2110,12 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default=None,
         help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-filter,vcf-stats,recipes.",
+    )
+    p.add_argument(
+        "--thread-counts",
+        type=str,
+        default=None,
+        help="Comma-separated `--threads` values for ADR-0006 scaling (e.g. '1,2,4' or 'none' to skip; default: '1,<min(4,cpus)>' when cpus >= 2).",
     )
     p.add_argument("--out", type=Path, default=None, help="Write full JSON report to this path.")
     p.add_argument(
@@ -3096,6 +3274,68 @@ def main() -> int:
                 )
             )
 
+        threading_scaling: list[dict[str, Any]] = []
+        thread_counts = _resolve_thread_counts(args.thread_counts)
+        if len(thread_counts) >= 2 and (selected & {"seq-kmer", "seq-revcomp"}):
+            print(
+                f"[bench] Running ADR-0006 --threads scaling ({','.join(str(t) for t in thread_counts)})...",
+                file=sys.stderr,
+            )
+            if "seq-kmer" in selected:
+                bin_kmer = native_dir / "moonwater-seq-kmer"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="seq-kmer FASTQ (DNA k=21 canonical)",
+                        tool_id="moonwater.seq-kmer",
+                        base_cmd=[
+                            str(bin_kmer),
+                            "--format",
+                            "fastq",
+                            "--alphabet",
+                            "dna",
+                            "--k",
+                            "21",
+                            "--canonical",
+                            "true",
+                            "--ambiguous-base",
+                            "skip",
+                            "--min-count",
+                            "2",
+                        ],
+                        input_path=fastq_path,
+                        input_meta=fastq_meta,
+                        binary_path=bin_kmer,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=True,
+                    )
+                )
+            if "seq-revcomp" in selected:
+                bin_revcomp = native_dir / "moonwater-seq-revcomp"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="seq-revcomp FASTQ (DNA)",
+                        tool_id="moonwater.seq-revcomp",
+                        base_cmd=[
+                            str(bin_revcomp),
+                            "--format",
+                            "fastq",
+                            "--alphabet",
+                            "dna",
+                            "--unknown-byte",
+                            "reject",
+                        ],
+                        input_path=fastq_path,
+                        input_meta=fastq_meta,
+                        binary_path=bin_revcomp,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
+
         references: list[dict[str, Any]] = []
         if args.compare_references:
             print("[bench] Running optional reference baselines...", file=sys.stderr)
@@ -3117,6 +3357,7 @@ def main() -> int:
         "provenance": provenance,
         "native": native_results,
         "recipeComparison": recipe_comparison,
+        "threadingScaling": threading_scaling,
         "wasm": wasm_results,
         "references": references,
         "catalogBenchmarks": build_catalog_snippets(
