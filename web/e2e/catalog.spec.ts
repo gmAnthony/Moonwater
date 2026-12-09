@@ -364,6 +364,42 @@ test('runs multi-input moonwater.vcf-bed-intersect (moonwater-abi-v2) live in Ch
   await expect(page.getByText('chrom_naming_mismatch', { exact: false })).toBeVisible();
 });
 
+test('runs multi-input moonwater.fastq-pair-check (moonwater-abi-v2) live in Chrome across sync, report, and reject policies', async ({ page }) => {
+  await page.goto('/tools/moonwater.fastq-pair-check/versions/0.1.0?tab=contract');
+  await expect(page.getByRole('heading', { name: 'Paired-end FASTQ pair check' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'r1', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'r2', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(B_1 + B_2)' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(L_max)' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'source' }).click();
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('#![forbid(unsafe_code)]');
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('pub fn check_fastq_pairs');
+
+  await page.getByRole('tab', { name: 'examples' }).click();
+  await expect(page.getByTestId('tool-input-port-r1')).toBeVisible();
+  await expect(page.getByTestId('tool-input-port-r2')).toBeVisible();
+
+  // 1. Default synchronized R1/R2 example -> Comparison passed
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('"synchronized":true');
+  await expect(page.getByLabel('Observed output')).toContainText('"matchedPairs":3');
+
+  // 2. Desynchronized R1/R2 under mismatchPolicy=report -> Comparison passed
+  await page.locator('#example-select').selectOption({ label: 'Desynchronized R1/R2 with ID mismatch & swapped mate (mismatchPolicy=report)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('"synchronized":false');
+  await expect(page.getByLabel('Observed output')).toContainText('"mismatchCount":2');
+
+  // 3. Switch mismatchPolicy to reject -> Scientific input error (pair_mismatch)
+  await page.getByRole('combobox', { name: 'mismatchPolicy' }).selectOption('reject');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
+  await expect(page.getByText('pair_mismatch', { exact: false })).toBeVisible();
+});
+
 async function openCensus(page: Page) {
   await page.goto(census);
   await expect(page.getByRole('heading', { name: 'Byte census calibration' })).toBeVisible();

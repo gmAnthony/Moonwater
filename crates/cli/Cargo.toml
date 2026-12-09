@@ -20,6 +20,7 @@ moonwater-bed-intersect = { path = "../bed-intersect" }
 moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bedio = { path = "../bedio" }
+moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
 moonwater-gzip-decompress = { path = "../gzip-decompress" }
 moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }

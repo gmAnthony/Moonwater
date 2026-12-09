@@ -241,6 +241,93 @@
     },
     {
       "ref": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "name": "Paired-end FASTQ pair check",
+      "summary": "Streaming O(L_max)-RAM 2-input paired-end FASTQ (R1/R2) lockstep synchronization auditor catching swapped mates, ID mismatches, and truncated read files.",
+      "domain": "sequence",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "sequence",
+        "fastq",
+        "paired-end",
+        "qc",
+        "pre-flight",
+        "illumina",
+        "multi-input",
+        "guardrail",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "r1",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+        },
+        {
+          "name": "r2",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "type": {
+            "id": "moonwater.fastq-pair-check.report",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.exact-pair-audit-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.fastq-pair-check.0.1.0",
+      "configSchemaRef": "schema.moonwater.fastq-pair-check.v1",
+      "resolvedDefaults": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/lib.rs",
+          "sha256": "3eebe9f7c2f645109999e4a215e64a6badc0ba9f0302b521d083d215230c196c",
+          "bytes": 26293,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-fastq-pair-check-sync",
+        "ex-fastq-pair-check-mismatch-report",
+        "ex-fastq-pair-check-truncated-report",
+        "ex-fastq-pair-check-mismatch-reject",
+        "ex-fastq-pair-check-invalid-fastq"
+      ],
+      "evidenceIds": [
+        "ev-fastq-pair-check-sync",
+        "ev-fastq-pair-check-mismatch-report",
+        "ev-fastq-pair-check-truncated-report"
+      ],
+      "benchmarkIds": [
+        "bench-fastq-pair-check-not-measured"
+      ],
+      "artifactIds": [
+        "art-fastq-pair-check-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.gzip-decompress",
         "version": "0.1.0"
       },
@@ -1296,6 +1383,25 @@
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
+      "id": "art-fastq-pair-check-wasm",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/moonwater_fastq_pair_check_wasm.wasm",
+        "sha256": "e202664c3aa76f22cffcba0fd7d33fb94deaf9a59df2b64e6db7dfcbe5e3b1b8",
+        "bytes": 71994,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.fastq-pair-check-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
       "id": "art-gzip-decompress-wasm",
       "subject": {
         "id": "moonwater.gzip-decompress",
@@ -1927,6 +2033,193 @@
       "config": {},
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-bed-stats-wasm"
+    },
+    {
+      "id": "ex-fastq-pair-check-sync",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "label": "Synchronized R1/R2 pairs (Casava 1.8+ and legacy /1 /2)",
+      "inputs": {
+        "r1": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/sync-r1.fq",
+          "sha256": "4c4cd38549fb1de557ac098f4c5d8c3b58e401ab59afd2c1a4457f822f818489",
+          "bytes": 114,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "r2": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/sync-r2.fq",
+          "sha256": "c317dd24d0387055a596ccfc09e3abfe304a86cb43c0b5a95b1e6f585751e25d",
+          "bytes": 114,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/expected-sync.json",
+        "sha256": "b91508bd51fae012f5c8d6f6239b27339d789ac954aac9b7b0dde5487e2c50ef",
+        "bytes": 181,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-fastq-pair-check-wasm"
+    },
+    {
+      "id": "ex-fastq-pair-check-mismatch-report",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "label": "Desynchronized R1/R2 with ID mismatch & swapped mate (mismatchPolicy=report)",
+      "inputs": {
+        "r1": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/mismatch-r1-report.fq",
+          "sha256": "1128a3f4c6e0208f8ad0585a77c9a9a7008ede11d08d11e0948faddb72c363ae",
+          "bytes": 68,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "r2": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/mismatch-r2-report.fq",
+          "sha256": "6b1743a1beeb340ea1e27bf30660051401a233222544dca3ab2fea620b7e21d0",
+          "bytes": 68,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/expected-mismatch-report.json",
+        "sha256": "b93b9f9756715d68a6b7aec6d1cf807b33c2243ec4d7d7a20e2cd6e7cae1eb36",
+        "bytes": 247,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-fastq-pair-check-wasm"
+    },
+    {
+      "id": "ex-fastq-pair-check-truncated-report",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "label": "Truncated R2 file with extra R1 records (mismatchPolicy=report)",
+      "inputs": {
+        "r1": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/sync-r1-truncated.fq",
+          "sha256": "4c4cd38549fb1de557ac098f4c5d8c3b58e401ab59afd2c1a4457f822f818489",
+          "bytes": 114,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "r2": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/truncated-r2.fq",
+          "sha256": "a74dba3148a68ed1a3c3135df59cae6927d6d652cb622426b4634b90cba29aa4",
+          "bytes": 53,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/expected-truncated-report.json",
+        "sha256": "17225aba1854d5afdb1bdf4fbe23befe0aaba5e45b96dcff66cfe167865ca3d5",
+        "bytes": 247,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-fastq-pair-check-wasm"
+    },
+    {
+      "id": "ex-fastq-pair-check-mismatch-reject",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "label": "Desynchronized R1/R2 rejected fail-fast (mismatchPolicy=reject)",
+      "inputs": {
+        "r1": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/mismatch-r1-reject.fq",
+          "sha256": "1128a3f4c6e0208f8ad0585a77c9a9a7008ede11d08d11e0948faddb72c363ae",
+          "bytes": 68,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "r2": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/mismatch-r2-reject.fq",
+          "sha256": "6b1743a1beeb340ea1e27bf30660051401a233222544dca3ab2fea620b7e21d0",
+          "bytes": 68,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-fastq-pair-check-wasm"
+    },
+    {
+      "id": "ex-fastq-pair-check-invalid-fastq",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "label": "Malformed FASTQ with sequence/quality length mismatch on r1 (rejected)",
+      "inputs": {
+        "r1": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/invalid-r1.fq",
+          "sha256": "a0777eaa4b101e2555d7cecb554d387f43b6d6b8baa925483983785de3425691",
+          "bytes": 22,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "r2": {
+          "path": "assets/moonwater.fastq-pair-check/0.1.0/sync-r2-invalid.fq",
+          "sha256": "c317dd24d0387055a596ccfc09e3abfe304a86cb43c0b5a95b1e6f585751e25d",
+          "bytes": 114,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-fastq-pair-check-wasm"
     },
     {
       "id": "ex-gzip-decompress-sample-fa",
@@ -3692,6 +3985,105 @@
         "path": "assets/moonwater.bed-stats/0.1.0/evidence-empty.json",
         "sha256": "d8c3ffaf4d566c20bf7c64f14f95532475b1060680501560d8573dcbdd1033c5",
         "bytes": 199,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-fastq-pair-check-sync",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e202664c3aa76f22cffcba0fd7d33fb94deaf9a59df2b64e6db7dfcbe5e3b1b8",
+      "configSha256": "30d0f25a8b24b876cd093873791309810bb5816d66cb256de453c8b4a8cd13a0",
+      "fixtureSha256": "11482e9fc803f72a6c7ef8a9382187a7030ec4412414ea68c43dbef2e4e1db10",
+      "expectedSha256": "b91508bd51fae012f5c8d6f6239b27339d789ac954aac9b7b0dde5487e2c50ef",
+      "reference": {
+        "name": "moonwater-fastq-pair-check-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.fastq-pair-check-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.fastq-pair-check-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/evidence-sync.json",
+        "sha256": "40a231c88281b0e8b92647050069440ff6e3cc99478b01090e17fdfa01dde1b8",
+        "bytes": 203,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-fastq-pair-check-mismatch-report",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e202664c3aa76f22cffcba0fd7d33fb94deaf9a59df2b64e6db7dfcbe5e3b1b8",
+      "configSha256": "30d0f25a8b24b876cd093873791309810bb5816d66cb256de453c8b4a8cd13a0",
+      "fixtureSha256": "654e319b549174564f2ccf58823225bf6838571a3266fd991dab9192357975f7",
+      "expectedSha256": "b93b9f9756715d68a6b7aec6d1cf807b33c2243ec4d7d7a20e2cd6e7cae1eb36",
+      "reference": {
+        "name": "moonwater-fastq-pair-check-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.fastq-pair-check-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.fastq-pair-check-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/evidence-mismatch-report.json",
+        "sha256": "2f060514c756b095c982cd86b47b1fba3102e3e474894a3c073ed26d2678d1cd",
+        "bytes": 249,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-fastq-pair-check-truncated-report",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e202664c3aa76f22cffcba0fd7d33fb94deaf9a59df2b64e6db7dfcbe5e3b1b8",
+      "configSha256": "30d0f25a8b24b876cd093873791309810bb5816d66cb256de453c8b4a8cd13a0",
+      "fixtureSha256": "bb99ce6200351e6e3c205a97aefa49b763f60e5290c74d196eaae5118ee31a7c",
+      "expectedSha256": "17225aba1854d5afdb1bdf4fbe23befe0aaba5e45b96dcff66cfe167865ca3d5",
+      "reference": {
+        "name": "moonwater-fastq-pair-check-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.fastq-pair-check-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.fastq-pair-check-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.fastq-pair-check/0.1.0/evidence-truncated-report.json",
+        "sha256": "46a0a789e97798b565fda9906309823f4bef87b0761b2d476e01a655f716b38c",
+        "bytes": 206,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

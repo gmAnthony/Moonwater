@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 13);
+    assert_eq!(arr.len(), 14);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -1584,5 +1584,148 @@ fn vcf_bed_intersect_multi_input_cli_and_mismatch_guardrail() {
             .get("kind")
             .and_then(JsonValue::as_str),
         Some("invalid_pos")
+    );
+}
+
+#[test]
+fn fastq_pair_check_multi_input_cli_report_and_reject() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let fx = root.join("crates/fastq-pair-check/fixtures");
+    let sync_r1 = fx.join("sync-r1.fq");
+    let sync_r2 = fx.join("sync-r2.fq");
+    let mismatch_r1 = fx.join("mismatch-r1.fq");
+    let mismatch_r2 = fx.join("mismatch-r2.fq");
+    let truncated_r2 = fx.join("truncated-r2.fq");
+    let invalid_r1 = fx.join("invalid-r1.fq");
+
+    let expected_sync = std::fs::read_to_string(fx.join("expected-sync.json")).unwrap();
+    let expected_mismatch =
+        std::fs::read_to_string(fx.join("expected-mismatch-report.json")).unwrap();
+    let expected_truncated =
+        std::fs::read_to_string(fx.join("expected-truncated-report.json")).unwrap();
+
+    // 1. Synchronized R1/R2 matches golden under default/explicit report config
+    let ok = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", sync_r1.display()),
+            "--input-port",
+            &format!("r2={}", sync_r2.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&ok.stdout).unwrap().trim(),
+        expected_sync.trim()
+    );
+
+    // 2. Desynchronized R1/R2 under report policy matches golden
+    let mis_rep = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", mismatch_r1.display()),
+            "--input-port",
+            &format!("r2={}", mismatch_r2.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        mis_rep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&mis_rep.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&mis_rep.stdout).unwrap().trim(),
+        expected_mismatch.trim()
+    );
+
+    // 3. Truncated R2 under report policy matches golden
+    let trunc_rep = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", sync_r1.display()),
+            "--input-port",
+            &format!("r2={}", truncated_r2.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        trunc_rep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&trunc_rep.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&trunc_rep.stdout).unwrap().trim(),
+        expected_truncated.trim()
+    );
+
+    // 4. Desynchronized R1/R2 under reject policy fails with exit code 2 and kind `pair_mismatch`
+    let rej = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"reject"}"#,
+            "--input-port",
+            &format!("r1={}", mismatch_r1.display()),
+            "--input-port",
+            &format!("r2={}", mismatch_r2.display()),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(rej.status.code(), Some(2));
+    assert!(rej.stdout.is_empty());
+    let rej_err = parse_json(std::str::from_utf8(&rej.stderr).unwrap()).unwrap();
+    let rej_obj = rej_err.as_object().unwrap();
+    assert_eq!(
+        rej_obj.get("kind").and_then(JsonValue::as_str),
+        Some("pair_mismatch")
+    );
+    assert_eq!(rej_obj.get("record"), Some(&JsonValue::Int(1)));
+
+    // 5. Malformed FASTQ on r1 -> exit code 2 with `length_mismatch`
+    let inv = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", invalid_r1.display()),
+            "--input-port",
+            &format!("r2={}", sync_r2.display()),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(inv.status.code(), Some(2));
+    let inv_err = parse_json(std::str::from_utf8(&inv.stderr).unwrap()).unwrap();
+    assert_eq!(
+        inv_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("length_mismatch")
     );
 }

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/fastq-pair-check/verify_reference.py confirming firstMismatch capture and exact conservation matchedPairs + mismatchCount == max(r1Records, r2Records). Component conformance only."}

@@ -103,6 +103,7 @@ dependencies = [
  "moonwater-bed-merge",
  "moonwater-bed-stats",
  "moonwater-bedio",
+ "moonwater-fastq-pair-check",
  "moonwater-gzip-decompress",
  "moonwater-seq-detect",
  "moonwater-seq-filter",
@@ -115,6 +116,22 @@ dependencies = [
  "moonwater-vcf-filter",
  "moonwater-vcf-stats",
  "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-fastq-pair-check"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seqio",
+]
+
+[[package]]
+name = "moonwater-fastq-pair-check-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-fastq-pair-check",
+ "moonwater-seqio",
+ "moonwater-wasm-abi",
 ]
 
 [[package]]

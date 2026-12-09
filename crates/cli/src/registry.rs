@@ -242,6 +242,16 @@ const BED_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-stats/tests/stats.rs"),
 }];
 
+const FASTQ_PAIR_CHECK_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "fastq_pair_check.rs",
+    contents: include_str!("../../fastq-pair-check/src/lib.rs"),
+}];
+
+const FASTQ_PAIR_CHECK_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/fastq_pair_check_conformance.rs",
+    contents: include_str!("../../fastq-pair-check/tests/pair_check.rs"),
+}];
+
 const GZIP_DECOMPRESS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "gzip_decompress.rs",
     contents: include_str!("../../gzip-decompress/src/lib.rs"),
@@ -409,6 +419,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-stats/moonwater-tool.json"),
         source_files: BED_STATS_SOURCES,
         test_files: BED_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.fastq-pair-check",
+        version: "0.1.0",
+        crate_name: "moonwater-fastq-pair-check",
+        uses_seqio: true,
+        uses_bedio: false,
+        uses_vcfio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../fastq-pair-check/moonwater-tool.json"),
+        source_files: FASTQ_PAIR_CHECK_SOURCES,
+        test_files: FASTQ_PAIR_CHECK_TESTS,
     },
     ToolEntry {
         id: "moonwater.gzip-decompress",
@@ -706,6 +728,11 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.fastq-pair-check", "0.1.0") => {
+            moonwater_fastq_pair_check::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.gzip-decompress", "0.1.0") => {
             moonwater_gzip_decompress::parse_config(config_json)
                 .map(|_| ())
@@ -784,6 +811,9 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::config(
+            "moonwater.fastq-pair-check requires multiple named input ports (`r1`, `r2`); pass `--input-port r1=<R1.fq> --input-port r2=<R2.fq>`",
+        )),
         ("moonwater.gzip-decompress", "0.1.0") => {
             let config = moonwater_gzip_decompress::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -904,7 +934,7 @@ pub fn run_tool_multi<W: Write>(
     tool: &ToolEntry,
     config_json: &[u8],
     inputs: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
-    writer: W,
+    mut writer: W,
     limits: &ExecLimits,
 ) -> Result<(), CliError> {
     if limits.threads == 0 {
@@ -951,6 +981,32 @@ pub fn run_tool_multi<W: Write>(
             .map(|_| ())
             .map_err(map_bed_intersect_err)
         }
+        ("moonwater.fastq-pair-check", "0.1.0") => {
+            let config = moonwater_fastq_pair_check::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let pair_limits = moonwater_fastq_pair_check::Limits::new(
+                limits.max_record_bytes,
+                limits.max_records,
+            );
+            let r1_reader = inputs
+                .remove("r1")
+                .ok_or_else(|| CliError::config("missing required input port `r1`"))?;
+            let r2_reader = inputs
+                .remove("r2")
+                .ok_or_else(|| CliError::config("missing required input port `r2`"))?;
+            let report = moonwater_fastq_pair_check::check_fastq_pairs(
+                r1_reader,
+                r2_reader,
+                &config,
+                &pair_limits,
+            )
+            .map_err(map_fastq_pair_check_err)?;
+            writer
+                .write_all(&report.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.vcf-bed-intersect", "0.1.0") => {
             let config = moonwater_vcf_bed_intersect::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -983,6 +1039,30 @@ pub fn run_tool_multi<W: Write>(
                 "no multi-input runner wired for {}@{}",
                 tool.id, tool.version
             )))
+        }
+    }
+}
+
+fn map_fastq_pair_check_err(err: moonwater_fastq_pair_check::Error) -> CliError {
+    match err {
+        moonwater_fastq_pair_check::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_fastq_pair_check::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_fastq_pair_check::Error::TooManyRecords { .. } => {
+            CliError::limit("too_many_records", err.to_string())
+        }
+        moonwater_fastq_pair_check::Error::PairMismatch(mismatch) => CliError::input(
+            "pair_mismatch",
+            mismatch.to_string(),
+            None,
+            Some(mismatch.record),
+        ),
+        moonwater_fastq_pair_check::Error::InvalidReadId { record, .. } => {
+            CliError::input("invalid_read_id", err.to_string(), None, Some(record))
+        }
+        moonwater_fastq_pair_check::Error::SeqIo { port, source } => {
+            let mut mapped = map_seqio_err(source);
+            mapped.message = format!("port `{port}`: {}", mapped.message);
+            mapped
         }
     }
 }

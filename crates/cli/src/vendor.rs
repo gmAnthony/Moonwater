@@ -213,6 +213,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bed-stats/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.fastq-pair-check",
+        version: "0.1.0",
+        crate_name: "moonwater-fastq-pair-check",
+        lib_name: "moonwater_fastq_pair_check",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::SeqIo],
+        cargo_toml: include_str!("../../fastq-pair-check/Cargo.toml"),
+        lib_rs: include_str!("../../fastq-pair-check/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.gzip-decompress",
         version: "0.1.0",
         crate_name: "moonwater-gzip-decompress",
@@ -818,6 +829,8 @@ mod tests {
         assert!(human.contains("moonwater.bed-merge@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-bed-merge/Cargo.toml"));
         assert!(human.contains("moonwater-bedio/Cargo.toml"));
+        assert!(human.contains("moonwater.fastq-pair-check@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-fastq-pair-check/Cargo.toml"));
         assert!(human.contains("moonwater.seq-detect@0.1.0 [single-file]"));
         assert!(human.contains("seq_detect.rs"));
         assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
