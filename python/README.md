@@ -8,7 +8,7 @@ bioinformatics CLI ([Constitution Article 11](../CONSTITUTION.md#article-11-one-
 - **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), Phred encoding (`"phred33"` vs `"phred64"`), compression, or mismatched chromosome naming (`chr1` vs `1`); preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
 - **Execution settings separated from scientific parameters:** memory limits, output ceilings, and deterministic thread counts are passed via `ExecLimits` and never alter scientific results of valid inputs.
 - **Self-certifying provenance receipts (ADR-0008):** emit and offline-verify canonical `schemaVersion: "1"` SHA-256 provenance receipts (`receipt_path=...` and `verify_receipt(...)`) across single-input tools, multi-input tools, recipes, gzip streams, and varying `--threads`.
-- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 13 built-in tools, 5 curated recipes, provenance verification, and vendoring.
+- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 14 built-in tools, 6 curated recipes (including single-pass ADR-0009 fan-out bundles), provenance verification, and vendoring.
 - **License:** `MIT OR Apache-2.0`.
 
 ## Prerequisites & Setup
@@ -70,6 +70,15 @@ bed_summary = client.bed_stats(
 )
 print(bed_summary.chrom_count, bed_summary.merged_bases)
 
+# Multi-input paired-end FASTQ lockstep audit (ADR-0007)
+pair_audit = client.fastq_pair_check(
+    Path("crates/fastq-pair-check/fixtures/sync-r1.fq"),
+    Path("crates/fastq-pair-check/fixtures/sync-r2.fq"),
+    id_matching="illumina",
+    mismatch_policy="report",
+)
+assert pair_audit.synchronized and pair_audit.matched_pairs == 3
+
 # Multi-input BED3+ intersection (ADR-0007)
 intersected_bed = client.bed_intersect(
     Path("crates/bed-intersect/fixtures/a.bed"),
@@ -104,11 +113,11 @@ gz_stats = client.seq_stats(
     limits=ExecLimits(max_output_bytes=16 * 1024 * 1024),
 )
 
-# Validate and execute a pinned multi-step recipe in-process
-check = client.check_recipe("recipes/vcf-filter-and-stats.json")
-raw_json = client.run_recipe(
-    "recipes/vcf-filter-and-stats.json",
-    input_path="crates/vcf-filter/fixtures/sample.vcf",
+# Validate and execute a pinned multi-step or 1-to-3 fan-out recipe in-process
+check = client.check_recipe("recipes/fastq-qc-bundle.json")
+bundle_json = client.run_recipe(
+    "recipes/fastq-qc-bundle.json",
+    input_path="crates/seq-filter/fixtures/reads.fq",
 )
 
 # Emit and offline-verify a self-certifying ADR-0008 provenance receipt
@@ -127,7 +136,7 @@ report = client.verify_receipt(
 assert report.verified and report.input_match and report.recomputed_match
 ```
 
-## Available Helpers (All 13 Shipped Microtools)
+## Available Helpers (All 14 Shipped Microtools)
 
 | Helper | Tool ID | Input | Return Type |
 | --- | --- | --- | --- |
@@ -137,6 +146,7 @@ assert report.verified and report.input_match and report.recomputed_match
 | `seq_filter(data, *, format=..., decompress=None, receipt_path=None, ...)` | `moonwater.seq-filter` | `bytes \| Path` | `bytes` |
 | `seq_revcomp(data, *, format=..., decompress=None, receipt_path=None, ...)` | `moonwater.seq-revcomp` | `bytes \| Path` | `bytes` |
 | `seq_kmer(data, *, format=..., decompress=None, receipt_path=None, ...)` | `moonwater.seq-kmer` | `bytes \| Path` | `SeqKmerResult` |
+| `fastq_pair_check(r1, r2, *, id_matching="illumina", mismatch_policy="report", receipt_path=None)` | `moonwater.fastq-pair-check` | `r1: bytes \| Path`, `r2: bytes \| Path` | `FastqPairCheckResult` |
 | `bed_merge(data, *, distance=0, decompress=None, receipt_path=None)` | `moonwater.bed-merge` | `bytes \| Path` | `bytes` |
 | `bed_stats(data, *, decompress=None, receipt_path=None)` | `moonwater.bed-stats` | `bytes \| Path` | `BedStatsResult` |
 | `bed_intersect(a, b, *, mode="intersect", receipt_path=None)` | `moonwater.bed-intersect` | `a: bytes \| Path`, `b: bytes \| Path` | `bytes` |
@@ -148,33 +158,35 @@ assert report.verified and report.input_match and report.recomputed_match
 Low-level schema-driven methods are also available on `Moonwater` (and at module level):
 `list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, receipt_path=None, decompress=None, ...)`, `run_multi(tool_id, config, *, input_ports=..., receipt_path=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, receipt_path=None, decompress=None, ...)`, `verify_receipt(receipt_path, *, input_bytes=None, input_path=None, input_ports=None, recipe_path=None, output_path=None, limits=None)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
 
-## Multi-Input Microtools (`run_multi`, `bed_intersect`, `vcf_bed_intersect`)
+## Multi-Input Microtools (`run_multi`, `fastq_pair_check`, `bed_intersect`, `vcf_bed_intersect`)
 
 Multi-input tools follow ADR-0007 named port bindings (`--input-port <name>=<PATH>`):
 
+- `fastq_pair_check(r1, r2, *, id_matching="illumina", mismatch_policy="report")` audits two plain-text four-line FASTQ streams (`r1` and `r2`) in single-pass $O(L_{\max})$-RAM lockstep, returning a frozen `FastqPairCheckResult` (with optional `FastqFirstMismatch`) under `mismatch_policy="report"` or failing fast with `MoonwaterInputError` (`exit_code=2`, `kind="pair_mismatch"`) under `mismatch_policy="reject"`.
 - `bed_intersect(a, b, *, mode="intersect")` accepts `bytes | Path` for both `a` and `b` across `"intersect"`, `"keep-a"`, and `"exclude-a"`.
 - `vcf_bed_intersect(variants, regions, *, mode="keep", chrom_mismatch_policy="reject")` intersects VCF 4.x `REF` spans (`[POS - 1, POS - 1 + len(REF))`) against unsorted BED3+ regions, rejecting silent chromosome-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`) with `MoonwaterInputError` (`exit_code=2`, `kind="chrom_naming_mismatch"`) unless `chrom_mismatch_policy="ignore"` is explicitly requested.
 - `run_multi(tool_id, config, *, input_ports=..., output_path=None, receipt_path=None, limits=None)` accepts any mapping of port names to `Path`, `str` file paths, or in-memory `bytes` (streaming a single `bytes` port over stdin `-`, or staging multiple `bytes` ports via automatically cleaned-up temporary files).
 
 ## Self-Certifying Provenance Receipts (`receipt_path` & `verify_receipt`)
 
-All execution entry points (`run`, `run_multi`, `run_recipe`, and all 13 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
+All execution entry points (`run`, `run_multi`, `run_recipe`, and all 14 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
 
 - Contains zero wall-clock timestamps, hostnames, or file paths, and excludes execution settings (`--threads`, resource limits).
 - `verify_receipt(...)` invokes `moonwater verify-receipt <receipt> ... --json` offline and returns a frozen `ReceiptVerificationResult` dataclass (`verified`, `input_match`, `recomputed_match`, `output_match`, `inputs`, `output`, and tool/recipe metadata).
 - Any tampered input, recipe, receipt, or output file raises `MoonwaterInputError` (`exit_code=2`, `kind="receipt_mismatch"` or `"invalid_receipt"`).
 
-## Curated Recipes (All 5 Shipped Recipes)
+## Curated Recipes (All 6 Shipped Recipes)
 
-All 5 pinned linear recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes with `run_recipe(...)` (optionally passing `decompress="gzip"` for gzip/BGZF inputs and `receipt_path=...` for provenance receipts):
+All 6 pinned linear and single-pass fan-out recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes (ADR-0005 / ADR-0009) with `run_recipe(...)` (optionally passing `decompress="gzip"` for gzip/BGZF inputs and `receipt_path=...` for provenance receipts):
 
-| Recipe File | Recipe ID | Pipeline |
+| Recipe File | Recipe ID | Topology & Pipeline |
 | --- | --- | --- |
-| `recipes/filter-and-stats.json` | `moonwater.filter-and-stats` | `seq-filter` → `seq-stats` (FASTA) |
-| `recipes/filter-revcomp-stats.json` | `moonwater.filter-revcomp-stats` | `seq-filter` → `seq-revcomp` → `seq-stats` (FASTA) |
-| `recipes/filter-and-kmer.json` | `moonwater.filter-and-kmer` | `seq-filter` → `seq-kmer` (FASTA) |
-| `recipes/bed-merge-and-stats.json` | `moonwater.bed-merge-and-stats` | `bed-merge` → `bed-stats` (BED3+) |
-| `recipes/vcf-filter-and-stats.json` | `moonwater.vcf-filter-and-stats` | `vcf-filter` → `vcf-stats` (VCF 4.x) |
+| `recipes/filter-and-stats.json` | `moonwater.filter-and-stats` | Linear: `seq-filter` → `seq-stats` (FASTA) |
+| `recipes/filter-revcomp-stats.json` | `moonwater.filter-revcomp-stats` | Linear: `seq-filter` → `seq-revcomp` → `seq-stats` (FASTA) |
+| `recipes/filter-and-kmer.json` | `moonwater.filter-and-kmer` | Linear: `seq-filter` → `seq-kmer` (FASTA) |
+| `recipes/fastq-qc-bundle.json` | `moonwater.fastq-qc-bundle` | Fan-out (1→3, ADR-0009): `seq-filter` → `seq-stats` + `seq-qual` + `seq-kmer` (FASTQ) |
+| `recipes/bed-merge-and-stats.json` | `moonwater.bed-merge-and-stats` | Linear: `bed-merge` → `bed-stats` (BED3+) |
+| `recipes/vcf-filter-and-stats.json` | `moonwater.vcf-filter-and-stats` | Linear: `vcf-filter` → `vcf-stats` (VCF 4.x) |
 
 ### Explicit Opt-In Decompression Boundary (`decompress="gzip"`)
 
@@ -190,7 +202,7 @@ Plain-text microtools and recipes never auto-guess compressed inputs. To process
 Execution settings are passed via `ExecLimits` and are strictly separated from scientific configuration ([Constitution Article 5](../CONSTITUTION.md#article-5-portability-and-scheduling-invariance), [ADR-0006](../docs/decisions/0006-deterministic-intra-tool-parallelism.md)):
 
 - **Resource ceilings:** `max_record_bytes`, `max_line_bytes`, `max_records`, `max_distinct_kmers`, `max_leading_empty_lines`, and `max_output_bytes` bound memory and work without changing valid scientific outputs (exceeding a ceiling raises `MoonwaterLimitError`, exit `4`).
-- **Explicit deterministic multi-threading (`threads`):** `ExecLimits(threads=N)` forwards `--threads N` (`N >= 1`; `None` defers to the CLI default of `1`; host CPU count is never auto-detected silently). Output is bit-for-bit identical across all valid thread counts, and receipts generated at `threads=1` verify cleanly at `threads=4`. Passing `threads=0` raises `MoonwaterConfigError` (exit `3`).
+- **Explicit deterministic multi-threading (`threads`):** `ExecLimits(threads=N)` forwards `--threads N` (`N >= 1`; `None` defers to the CLI default of `1`; host CPU count is never auto-detected silently). Supported across all 7 Layer-2 microtools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `vcf-stats`, `vcf-filter`) and recipes containing them. Output is bit-for-bit identical across all valid thread counts, and receipts generated at `threads=1` verify cleanly at `threads=4`. Passing `threads=0` raises `MoonwaterConfigError` (exit `3`).
 
 ```python
 kmers = client.seq_kmer(
@@ -208,14 +220,14 @@ Every non-zero exit from `moonwater` is decoded from its structured JSON stderr 
 | Exception | Exit Code | Meaning |
 | --- | --- | --- |
 | `MoonwaterIoError` | `1` | File or stream I/O failure |
-| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/gzip input, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, or rejected alphabet/quality/overwrite |
+| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/gzip input, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, or rejected alphabet/quality/overwrite |
 | `MoonwaterConfigError` | `3` | Invalid scientific config JSON, CLI usage, unknown tool, invalid `--decompress` codec, invalid `--threads` (e.g. `0`), or incompatible recipe |
 | `MoonwaterLimitError` | `4` | Execution or arithmetic limit exceeded (`ExecLimits`) |
 | `MoonwaterBinaryNotFoundError` | `None` | `moonwater` executable could not be found or executed |
 
 ## Provenance & Validation Notes
 
-- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `BedStatsResult`, `VcfStatsResult`, `ReceiptVerificationResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
+- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `FastqPairCheckResult`, `BedStatsResult`, `VcfStatsResult`, `ReceiptVerificationResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
 - Convenience floating-point properties (`mean_length`, `gc_fraction_total`, `gc_fraction_called`, `mean_q`, `mean_merged_length`, `redundancy_ratio`, `ti_tv_ratio`, `pass_rate`) are derived locally from the exact integer counts and are intentionally excluded from canonical JSON (`to_dict()`).
 - Recipe composition checks (`check_recipe`) validate structural port types and semantic contracts; they do not establish whole-workflow scientific validation (`scientificValidation` is surfaced explicitly).
 

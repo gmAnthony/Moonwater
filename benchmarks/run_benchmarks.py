@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
-Measures representative synthetic FASTA/FASTQ, BED3+, VCF 4.2, and gzip/BGZF workloads across:
+Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+, VCF 4.2, and gzip/BGZF workloads across:
   - Native release binaries (`moonwater-bed-intersect`, `moonwater-bed-merge`,
-    `moonwater-bed-stats`, `moonwater-gzip-decompress`, `moonwater-seq-detect`,
-    `moonwater-seq-filter`, `moonwater-seq-kmer`, `moonwater-seq-qual`,
-    `moonwater-seq-revcomp`, `moonwater-seq-stats`, `moonwater-vcf-bed-intersect`,
-    `moonwater-vcf-filter`, `moonwater-vcf-stats`, and `moonwater run-recipe`)
+    `moonwater-bed-stats`, `moonwater-fastq-pair-check`, `moonwater-gzip-decompress`,
+    `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
+    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
+    `moonwater-vcf-bed-intersect`, `moonwater-vcf-filter`, `moonwater-vcf-stats`,
+    and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
+  - ADR-0009 single-pass 1->3 fan-out comparison (`moonwater run-recipe recipes/fastq-qc-bundle.json`
+    vs. 3 separate sequential `seq-filter | {seq-stats, seq-qual, seq-kmer}` passes)
   - WebAssembly `moonwater-abi-v1` and `moonwater-abi-v2` modules via Node.js
     (`benchmarks/wasm_bench.mjs`), separating cold compilation, host-to-WASM copy,
     pure execution, and output copy
@@ -152,6 +155,80 @@ def generate_fastq(path: Path, num_reads: int, seed: int) -> dict[str, int]:
             fh.write(b"".join(chunks))
 
     return {"records": num_reads, "bases": total_bases, "bytes": path.stat().st_size}
+
+
+def generate_paired_fastq(
+    r1_path: Path,
+    r2_path: Path,
+    num_pairs: int,
+    seed: int,
+) -> dict[str, int]:
+    """Generate deterministic synchronized paired-end R1/R2 4-line FASTQ streams.
+
+    Alternates modern Illumina Casava 1.8+ headers (`@INST:... 1:N:0:ATCG` / `2:N:0:ATCG`)
+    and legacy `/1` & `/2` mate-suffix headers while reusing the standard sequence and
+    Phred+33 quality pools.
+    """
+    rng = random.Random(seed)
+    seq_pool = _build_sequence_pool(rng)
+    qual_pool = _build_qual_pool(rng)
+    pool_mask = len(seq_pool) - 1024
+
+    r1_bases = 0
+    r2_bases = 0
+    with (
+        r1_path.open("wb", buffering=1024 * 1024) as fh1,
+        r2_path.open("wb", buffering=1024 * 1024) as fh2,
+    ):
+        chunks1: list[bytes] = []
+        chunks2: list[bytes] = []
+        for idx in range(num_pairs):
+            len1 = 150 if (idx % 20) >= 3 else 75 + ((idx * 17) % 61)
+            len2 = 150 if ((idx + 7) % 20) >= 3 else 75 + ((idx * 13) % 61)
+            off1 = rng.randrange(pool_mask)
+            off2 = rng.randrange(pool_mask)
+            if (idx & 1) == 0:
+                hdr1 = f"@INST:1:FC:1:1101:{idx:07d}:1000 1:N:0:ATCG\n".encode("ascii")
+                hdr2 = f"@INST:1:FC:1:1101:{idx:07d}:1000 2:N:0:ATCG\n".encode("ascii")
+            else:
+                hdr1 = f"@pair_{idx:07d}/1\n".encode("ascii")
+                hdr2 = f"@pair_{idx:07d}/2\n".encode("ascii")
+            chunks1.extend((
+                hdr1,
+                seq_pool[off1 : off1 + len1],
+                b"\n+\n",
+                qual_pool[off1 : off1 + len1],
+                b"\n",
+            ))
+            chunks2.extend((
+                hdr2,
+                seq_pool[off2 : off2 + len2],
+                b"\n+\n",
+                qual_pool[off2 : off2 + len2],
+                b"\n",
+            ))
+            r1_bases += len1
+            r2_bases += len2
+            if len(chunks1) >= 5_000:
+                fh1.write(b"".join(chunks1))
+                fh2.write(b"".join(chunks2))
+                chunks1.clear()
+                chunks2.clear()
+        if chunks1:
+            fh1.write(b"".join(chunks1))
+            fh2.write(b"".join(chunks2))
+
+    r1_bytes = r1_path.stat().st_size
+    r2_bytes = r2_path.stat().st_size
+    return {
+        "records": num_pairs,
+        "bases": r1_bases + r2_bases,
+        "bytes": r1_bytes + r2_bytes,
+        "r1Bytes": r1_bytes,
+        "r2Bytes": r2_bytes,
+        "r1Bases": r1_bases,
+        "r2Bases": r2_bases,
+    }
 
 
 def generate_skewed_fastq(path: Path, num_reads: int, seed: int) -> dict[str, int]:
@@ -1329,6 +1406,172 @@ def bench_recipe_comparison(
     ]
 
 
+def bench_fanout_comparison(
+    *,
+    workload: str,
+    recipe_path: Path,
+    bin_cli: Path,
+    filter_cmd: list[str],
+    sink_cmds: list[tuple[str, list[str]]],
+    input_path: Path,
+    input_meta: dict[str, int],
+    warmup: int,
+    reps: int,
+) -> list[dict[str, Any]]:
+    """Compare ADR-0009 single-pass 1->N fan-out (`moonwater run-recipe`) against N separate
+    sequential `filter | sink` OS-pipe passes on the same FASTQ input.
+
+    Verifies exact canonical JSON bundle equivalence across both execution strategies
+    before recording timed repetitions.
+    """
+    recipe_cmd = [
+        str(bin_cli),
+        "run-recipe",
+        str(recipe_path),
+        "--input",
+        str(input_path),
+    ]
+
+    # 1. Verify exact canonical JSON bundle equivalence before timing.
+    expected_out = subprocess.run(
+        recipe_cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    ).stdout
+    expected_obj = json.loads(expected_out.decode("utf-8"))
+
+    assembled_outputs: dict[str, Any] = {}
+    for sink_name, sink_cmd in sink_cmds:
+        _, _, _, sink_stdout = _run_pipeline_timed(
+            [filter_cmd, sink_cmd], stdin_path=input_path, capture_stdout=True
+        )
+        assembled_outputs[sink_name] = json.loads(sink_stdout.decode("utf-8"))
+
+    assembled_bundle = {
+        "outputs": dict(sorted(assembled_outputs.items())),
+        "recipe": expected_obj["recipe"],
+        "schemaVersion": expected_obj["schemaVersion"],
+    }
+    assembled_canonical = (
+        json.dumps(assembled_bundle, separators=(",", ":"), sort_keys=True) + "\n"
+    ).encode("utf-8")
+    if assembled_bundle != expected_obj or assembled_canonical != expected_out:
+        raise RuntimeError(
+            f"3-pass sequential bundle diverged from ADR-0009 single-pass fan-out on {workload}"
+        )
+
+    def _run_three_pass_once() -> tuple[float, int, int]:
+        total_ms = 0.0
+        max_pass_sum_rss = 0
+        max_single_stage_rss = 0
+        for _, sink_cmd in sink_cmds:
+            ms, sum_rss, max_stage_rss, _ = _run_pipeline_timed(
+                [filter_cmd, sink_cmd], stdin_path=input_path, capture_stdout=False
+            )
+            total_ms += ms
+            if sum_rss > max_pass_sum_rss:
+                max_pass_sum_rss = sum_rss
+            if max_stage_rss > max_single_stage_rss:
+                max_single_stage_rss = max_stage_rss
+        return total_ms, max_pass_sum_rss, max_single_stage_rss
+
+    extra_warmup = max(0, warmup - 1)
+    input_mb = input_meta["bytes"] / 1e6
+
+    # Mode 1: ADR-0009 single-pass 1->3 fan-out (`moonwater run-recipe`).
+    for _ in range(extra_warmup):
+        _run_child_timed(recipe_cmd)
+    fanout_times: list[float] = []
+    fanout_rss: list[int] = []
+    for _ in range(reps):
+        ms, rss = _run_child_timed(recipe_cmd)
+        fanout_times.append(ms)
+        fanout_rss.append(rss)
+
+    # Mode 2: 3 separate sequential `seq-filter | <sink>` passes.
+    for _ in range(extra_warmup):
+        _run_three_pass_once()
+    seq_pass_times: list[float] = []
+    seq_pass_rss: list[int] = []
+    seq_pass_max_stage_rss: list[int] = []
+    for _ in range(reps):
+        ms, pass_sum_rss, max_stage_rss = _run_three_pass_once()
+        seq_pass_times.append(ms)
+        seq_pass_rss.append(pass_sum_rss)
+        seq_pass_max_stage_rss.append(max_stage_rss)
+
+    fanout_stats = summarize_ms(fanout_times)
+    seq_stats = summarize_ms(seq_pass_times)
+    fanout_rss_sorted = sorted(fanout_rss)
+    seq_rss_sorted = sorted(seq_pass_rss)
+    seq_stage_sorted = sorted(seq_pass_max_stage_rss)
+
+    fanout_tp = (
+        round(input_mb / (fanout_stats["medianMs"] / 1e3), 2)
+        if fanout_stats["medianMs"] > 0
+        else None
+    )
+    seq_tp = (
+        round(input_mb / (seq_stats["medianMs"] / 1e3), 2)
+        if seq_stats["medianMs"] > 0
+        else None
+    )
+    speedup = (
+        round(seq_stats["medianMs"] / fanout_stats["medianMs"], 2)
+        if fanout_stats["medianMs"] > 0
+        else None
+    )
+
+    return [
+        {
+            "workload": workload,
+            "mode": "single-pass-fanout",
+            "label": f"{workload}: moonwater run-recipe (ADR-0009 single-pass 1->3 fan-out)",
+            "inputBytes": input_meta["bytes"],
+            "inputRecords": input_meta.get("records", 0),
+            "warmup": warmup,
+            "reps": reps,
+            **fanout_stats,
+            "throughputMBs": fanout_tp,
+            "medianPeakRssBytes": fanout_rss_sorted[len(fanout_rss_sorted) // 2],
+            "maxPeakRssBytes": fanout_rss_sorted[-1],
+            "peakRssKind": "single-process-maxrss",
+            "intermediateDiskBytes": 0,
+            "speedupVsThreePass": speedup,
+            "bundleEquivalenceVerified": True,
+            "note": (
+                "Single-pass 1->3 fan-out: reads and filters FASTQ once and tees filtered bytes "
+                "concurrently over bounded 1 MiB pipes into seq-stats, seq-qual, and seq-kmer."
+            ),
+        },
+        {
+            "workload": workload,
+            "mode": "three-pass-sequential",
+            "label": f"{workload}: 3-pass sequential (filter|stats + filter|qual + filter|kmer)",
+            "inputBytes": input_meta["bytes"],
+            "inputRecords": input_meta.get("records", 0),
+            "warmup": warmup,
+            "reps": reps,
+            **seq_stats,
+            "throughputMBs": seq_tp,
+            "medianPeakRssBytes": seq_rss_sorted[len(seq_rss_sorted) // 2],
+            "maxPeakRssBytes": seq_rss_sorted[-1],
+            "maxSingleStageMedianPeakRssBytes": seq_stage_sorted[len(seq_stage_sorted) // 2],
+            "peakRssKind": "max-pass-sum-stages-maxrss",
+            "intermediateDiskBytes": 0,
+            "speedupVsThreePass": 1.0,
+            "bundleEquivalenceVerified": True,
+            "note": (
+                "Runs 3 separate sequential OS-pipe passes (seq-filter|seq-stats, seq-filter|seq-qual, "
+                "seq-filter|seq-kmer), re-reading and re-filtering the input FASTQ 3 times; "
+                "exact canonical JSON bundle equivalence verified before timing."
+            ),
+        },
+    ]
+
+
 def bench_native(
     label: str,
     tool_id: str,
@@ -1644,6 +1887,9 @@ def bench_python_references(
     bed_intersect_meta: dict[str, int] | None = None,
     vcf_panel_bed_path: Path | None = None,
     vcf_bed_intersect_meta: dict[str, int] | None = None,
+    pair_r1_path: Path | None = None,
+    pair_r2_path: Path | None = None,
+    pair_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -1893,6 +2139,58 @@ def bench_python_references(
             )
         )
 
+    if pair_r1_path is not None and pair_r2_path is not None and pair_meta:
+        py_pair_check_code = (
+            "import sys\n"
+            "def read_rec(f):\n"
+            "    h = f.readline()\n"
+            "    if not h: return None\n"
+            "    s = f.readline().rstrip(b'\\r\\n')\n"
+            "    p = f.readline()\n"
+            "    q = f.readline().rstrip(b'\\r\\n')\n"
+            "    if not h.startswith(b'@') or not p.startswith(b'+') or len(s) != len(q):\n"
+            "        raise ValueError('malformed FASTQ')\n"
+            "    tok = h[1:].rstrip(b'\\r\\n').split(None, 1)[0]\n"
+            "    return tok, len(s)\n"
+            "matched = mism = r1_n = r2_n = r1_b = r2_b = 0\n"
+            "with open(sys.argv[1], 'rb') as f1, open(sys.argv[2], 'rb') as f2:\n"
+            "    while True:\n"
+            "        a = read_rec(f1); b = read_rec(f2)\n"
+            "        if a is None and b is None: break\n"
+            "        if a is not None and b is not None:\n"
+            "            t1, l1 = a; t2, l2 = b\n"
+            "            r1_n += 1; r2_n += 1; r1_b += l1; r2_b += l2\n"
+            "            if t1.endswith(b'/2') or t1 == b'/1' or t2.endswith(b'/1') or t2 == b'/2':\n"
+            "                mism += 1\n"
+            "            else:\n"
+            "                b1 = t1[:-2] if t1.endswith(b'/1') else t1\n"
+            "                b2 = t2[:-2] if t2.endswith(b'/2') else t2\n"
+            "                if b1 == b2: matched += 1\n"
+            "                else: mism += 1\n"
+            "        elif a is not None:\n"
+            "            r1_n += 1; r1_b += a[1]; mism += 1\n"
+            "        else:\n"
+            "            r2_n += 1; r2_b += b[1]; mism += 1\n"
+            "print(matched, mism, r1_n, r2_n, r1_b, r2_b)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib fastq-pair-check (paired FASTQ illumina baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_pair_check_code,
+                    str(pair_r1_path),
+                    str(pair_r2_path),
+                ],
+                input_meta=pair_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
     seqkit = shutil.which("seqkit")
     if seqkit:
         seqkit_path = Path(seqkit)
@@ -2010,6 +2308,7 @@ def _metrics(
 
 CATALOG_TOOL_PREFIXES = (
     "moonwater.seq-",
+    "moonwater.fastq-",
     "moonwater.bed-",
     "moonwater.gzip-",
     "moonwater.vcf-",
@@ -2019,6 +2318,8 @@ CATALOG_TOOL_PREFIXES = (
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
     if tid.startswith("moonwater.bed-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} intervals, {rec['inputBases']:,} bp span)"
+    if tid.startswith("moonwater.fastq-"):
+        return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} pairs, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.gzip-"):
         return (
             f"{rec['inputBytes'] / 1e6:.2f} MB compressed "
@@ -2197,6 +2498,32 @@ def render_markdown(report: dict[str, Any]) -> str:
             "On Linux, `wait4(ru_maxrss)` inherits a ~8–9 MiB floor from the minimal `python3 -I -S` spawner process when a Rust child uses less memory (isolated from harness workload-generation and JSON-validation RSS)._",
         ])
 
+    if report.get("fanoutComparison"):
+        lines.extend([
+            "",
+            "## Single-Pass Fan-Out Comparison (ADR-0009 1→3 Fan-Out vs. 3-Pass Sequential)",
+            "",
+            "| Workload & Mode | Input (MB) | Median (ms) | IQR (ms) | Throughput (MB/s) | Speedup vs 3-Pass | Peak RSS (MiB) | RSS Basis |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        ])
+        for r in report["fanoutComparison"]:
+            tp = f"{r['throughputMBs']:.1f}" if r["throughputMBs"] is not None else "-"
+            sp = (
+                f"{r['speedupVsThreePass']:.2f}x"
+                if r.get("speedupVsThreePass") is not None
+                else "-"
+            )
+            lines.append(
+                f"| {r['label']} | {r['inputBytes'] / 1e6:.2f} | {r['medianMs']:.2f} | {r['iqrMs']:.2f} | "
+                f"{tp} | {sp} | {r['medianPeakRssBytes'] / (1024 * 1024):.1f} | `{r['peakRssKind']}` |"
+            )
+        lines.extend([
+            "",
+            "_ADR-0009 verification note: both modes verify exact canonical JSON bundle equivalence before timing. "
+            "`single-process-maxrss` measures the single `moonwater run-recipe` process teeing filtered reads concurrently to all 3 sinks; "
+            "`max-pass-sum-stages-maxrss` reports `max(sum(ru_maxrss))` across the 3 sequential `seq-filter | sink` OS-pipe passes._",
+        ])
+
     if report.get("threadingScaling"):
         lines.extend([
             "",
@@ -2350,7 +2677,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-intersect,bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-bed-intersect,vcf-filter,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bed-intersect,bed-merge,bed-stats,fastq-pair-check,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-bed-intersect,vcf-filter,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -2404,6 +2731,7 @@ def main() -> int:
             "bed-intersect",
             "bed-merge",
             "bed-stats",
+            "fastq-pair-check",
             "gzip-decompress",
             "seq-detect",
             "seq-filter",
@@ -2437,6 +2765,19 @@ def main() -> int:
         fasta_path = tmp_dir / "contigs.fa"
         fastq_meta = generate_fastq(fastq_path, cfg["fastq_reads"], args.seed)
         fasta_meta = generate_fasta(fasta_path, cfg["fasta_contigs"], args.seed + 1)
+
+        pair_r1_path = tmp_dir / "paired_r1.fq"
+        pair_r2_path = tmp_dir / "paired_r2.fq"
+        pair_meta = (
+            generate_paired_fastq(
+                pair_r1_path,
+                pair_r2_path,
+                max(1_000, cfg["fastq_reads"] // 2),
+                args.seed + 9,
+            )
+            if ("fastq-pair-check" in selected or args.compare_references)
+            else {}
+        )
 
         streaming_fasta_path = tmp_dir / "streaming_contigs.fa"
         streaming_fasta_meta = (
@@ -2530,6 +2871,8 @@ def main() -> int:
 
         wasm_fastq_path = tmp_dir / "wasm_reads.fq"
         wasm_fasta_path = tmp_dir / "wasm_contigs.fa"
+        wasm_pair_r1_path = tmp_dir / "wasm_paired_r1.fq"
+        wasm_pair_r2_path = tmp_dir / "wasm_paired_r2.fq"
         wasm_kmer_skewed_path = tmp_dir / "wasm_skewed_reads.fq"
         wasm_bed_unsorted_path = tmp_dir / "wasm_intervals_unsorted.bed"
         wasm_bed_sorted_path = tmp_dir / "wasm_intervals_sorted.bed"
@@ -2541,6 +2884,16 @@ def main() -> int:
         if not args.skip_wasm:
             wasm_fastq_meta = generate_fastq(wasm_fastq_path, cfg["wasm_fastq_reads"], args.seed + 10)
             wasm_fasta_meta = generate_fasta(wasm_fasta_path, cfg["wasm_fasta_contigs"], args.seed + 11)
+            wasm_pair_meta = (
+                generate_paired_fastq(
+                    wasm_pair_r1_path,
+                    wasm_pair_r2_path,
+                    max(500, cfg["wasm_fastq_reads"] // 2),
+                    args.seed + 17,
+                )
+                if "fastq-pair-check" in selected
+                else {}
+            )
             wasm_kmer_skewed_meta = (
                 generate_skewed_fastq(
                     wasm_kmer_skewed_path, cfg["wasm_kmer_skewed_reads"], args.seed + 12
@@ -2616,6 +2969,7 @@ def main() -> int:
         else:
             wasm_fastq_meta = {}
             wasm_fasta_meta = {}
+            wasm_pair_meta = {}
             wasm_kmer_skewed_meta = {}
             wasm_bed_unsorted_meta = {}
             wasm_bed_sorted_meta = {}
@@ -3504,8 +3858,67 @@ def main() -> int:
                         )
                     )
 
+        # --- moonwater.fastq-pair-check ---
+        if "fastq-pair-check" in selected:
+            bin_pair = native_dir / "moonwater-fastq-pair-check"
+            pair_note = (
+                f"Synchronized paired-end FASTQ ({pair_meta['records']:,} pairs: "
+                f"r1={pair_meta['r1Bytes'] / 1e6:.2f} MB, r2={pair_meta['r2Bytes'] / 1e6:.2f} MB; "
+                "mixed Casava 1.8+ and legacy /1 & /2 headers)."
+            )
+            for policy in ("report", "reject"):
+                native_results.append(
+                    bench_native(
+                        f"fastq-pair-check paired FASTQ (illumina, {policy})",
+                        "moonwater.fastq-pair-check",
+                        [
+                            str(bin_pair),
+                            "-1",
+                            str(pair_r1_path),
+                            "-2",
+                            str(pair_r2_path),
+                            "--id-matching",
+                            "illumina",
+                            "--mismatch-policy",
+                            policy,
+                        ],
+                        pair_meta,
+                        bin_pair,
+                        warmup,
+                        reps,
+                        check_json_stdout=True,
+                        note=pair_note,
+                    )
+                )
+            if not args.skip_wasm:
+                wasm_pair = wasm_dir / "moonwater_fastq_pair_check_wasm.wasm"
+                wasm_pair_note = (
+                    f"Synchronized paired-end FASTQ ({wasm_pair_meta['records']:,} pairs: "
+                    f"r1={wasm_pair_meta['r1Bytes'] / 1e6:.2f} MB, r2={wasm_pair_meta['r2Bytes'] / 1e6:.2f} MB; "
+                    "moonwater-abi-v2, mixed Casava 1.8+ and legacy /1 & /2 headers)."
+                )
+                for policy in ("report", "reject"):
+                    wasm_results.append(
+                        bench_wasm(
+                            f"fastq-pair-check paired FASTQ (illumina, {policy})",
+                            "moonwater.fastq-pair-check",
+                            wasm_pair,
+                            None,
+                            wasm_pair_meta,
+                            {"idMatching": "illumina", "mismatchPolicy": policy},
+                            wasm_warmup,
+                            reps,
+                            note=wasm_pair_note,
+                            input_ports={
+                                "r1": wasm_pair_r1_path,
+                                "r2": wasm_pair_r2_path,
+                            },
+                        )
+                    )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
+        fanout_comparison: list[dict[str, Any]] = []
         if "recipes" in selected:
             bin_cli = native_dir / "moonwater"
             native_results.append(
@@ -3563,6 +3976,25 @@ def main() -> int:
                     reps,
                     check_json_stdout=True,
                     note="In-process ADR-0005 bounded edge pipes (~75% contigs pass maxNBases=2 through all 3 stages).",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "recipe fastq-qc-bundle (1->3 fan-out FASTQ)",
+                    "moonwater.fastq-qc-bundle",
+                    [
+                        str(bin_cli),
+                        "run-recipe",
+                        str(REPO_ROOT / "recipes" / "fastq-qc-bundle.json"),
+                        "--input",
+                        str(fastq_path),
+                    ],
+                    fastq_meta,
+                    bin_cli,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note="In-process ADR-0009 1->3 fan-out tee streaming seq-filter concurrently into seq-stats, seq-qual, and seq-kmer.",
                 )
             )
             native_results.append(
@@ -3694,6 +4126,68 @@ def main() -> int:
                     input_path=vcf_path,
                     input_meta=vcf_meta,
                     tmp_dir=tmp_dir,
+                    warmup=warmup,
+                    reps=reps,
+                )
+            )
+
+            print("[bench] Running ADR-0009 single-pass fan-out vs. 3-pass sequential comparison...", file=sys.stderr)
+            fanout_comparison.extend(
+                bench_fanout_comparison(
+                    workload="fastq-qc-bundle (FASTQ 1->3 fan-out)",
+                    recipe_path=REPO_ROOT / "recipes" / "fastq-qc-bundle.json",
+                    bin_cli=bin_cli,
+                    filter_cmd=[
+                        str(native_dir / "moonwater-seq-filter"),
+                        "--format",
+                        "fastq",
+                        "--min-length",
+                        "1",
+                        "--max-length",
+                        "1000000000",
+                        "--max-n-bases",
+                        "1000000000",
+                        "--line-width",
+                        "0",
+                    ],
+                    sink_cmds=[
+                        (
+                            "stats",
+                            [
+                                str(native_dir / "moonwater-seq-stats"),
+                                "--format",
+                                "fastq",
+                            ],
+                        ),
+                        (
+                            "qual",
+                            [
+                                str(native_dir / "moonwater-seq-qual"),
+                                "--encoding",
+                                "phred33",
+                            ],
+                        ),
+                        (
+                            "kmer",
+                            [
+                                str(native_dir / "moonwater-seq-kmer"),
+                                "--format",
+                                "fastq",
+                                "--alphabet",
+                                "dna",
+                                "--k",
+                                "4",
+                                "--canonical",
+                                "true",
+                                "--ambiguous-base",
+                                "skip",
+                                "--min-count",
+                                "2",
+                            ],
+                        ),
+                    ],
+                    input_path=fastq_path,
+                    input_meta=fastq_meta,
                     warmup=warmup,
                     reps=reps,
                 )
@@ -3895,6 +4389,9 @@ def main() -> int:
                 bed_intersect_meta=bed_intersect_meta,
                 vcf_panel_bed_path=vcf_panel_bed_path,
                 vcf_bed_intersect_meta=vcf_bed_intersect_meta,
+                pair_r1_path=pair_r1_path,
+                pair_r2_path=pair_r2_path,
+                pair_meta=pair_meta,
             )
 
     report = {
@@ -3904,6 +4401,7 @@ def main() -> int:
         "provenance": provenance,
         "native": native_results,
         "recipeComparison": recipe_comparison,
+        "fanoutComparison": fanout_comparison,
         "threadingScaling": threading_scaling,
         "wasm": wasm_results,
         "references": references,

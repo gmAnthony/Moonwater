@@ -20,6 +20,14 @@ Alphabet = Literal["dna", "rna"]
 PhredEncoding = Literal["phred33", "phred64"]
 UnknownBytePolicy = Literal["reject", "keep"]
 AmbiguousBasePolicy = Literal["skip", "reject"]
+FastqIdMatching = Literal["illumina", "exact"]
+FastqMismatchPolicy = Literal["report", "reject"]
+FastqMismatchKind = Literal[
+    "id_mismatch",
+    "invalid_mate_suffix",
+    "r1_extra_records",
+    "r2_extra_records",
+]
 VcfVariantType = Literal["all", "snp", "indel", "mnp", "other"]
 MissingQualPolicy = Literal["keep", "drop"]
 BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
@@ -59,6 +67,15 @@ def _require_str(data: Mapping[str, Any], key: str) -> str:
     val = data[key]
     if not isinstance(val, str):
         raise TypeError(f"expected str for {key!r}, got {type(val).__name__}")
+    return val
+
+
+def _optional_str(data: Mapping[str, Any], key: str) -> str | None:
+    val = data[key]
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise TypeError(f"expected str or None for {key!r}, got {type(val).__name__}")
     return val
 
 
@@ -391,6 +408,89 @@ class SeqKmerResult:
             "recordCount": self.record_count,
             "skippedBases": self.skipped_bases,
             "totalKmers": self.total_kmers,
+        }
+
+
+@dataclass(frozen=True)
+class FastqFirstMismatch:
+    """First pair divergence encountered in lockstep order by ``moonwater.fastq-pair-check``."""
+
+    kind: FastqMismatchKind
+    r1_id: str | None
+    r2_id: str | None
+    record: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> FastqFirstMismatch:
+        return cls(
+            kind=_require_str(data, "kind"),  # type: ignore[arg-type]
+            r1_id=_optional_str(data, "r1Id"),
+            r2_id=_optional_str(data, "r2Id"),
+            record=_require_int(data, "record"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "r1Id": self.r1_id,
+            "r2Id": self.r2_id,
+            "record": self.record,
+        }
+
+
+@dataclass(frozen=True)
+class FastqPairCheckResult:
+    """Exact result of ``moonwater.fastq-pair-check`` v0.1.0."""
+
+    first_mismatch: FastqFirstMismatch | None
+    id_matching: FastqIdMatching
+    matched_pairs: int
+    mismatch_count: int
+    mismatch_policy: FastqMismatchPolicy
+    r1_bases: int
+    r1_records: int
+    r2_bases: int
+    r2_records: int
+    synchronized: bool
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> FastqPairCheckResult:
+        raw_mismatch = data["firstMismatch"]
+        if raw_mismatch is None:
+            first_mismatch = None
+        elif isinstance(raw_mismatch, Mapping):
+            first_mismatch = FastqFirstMismatch.from_dict(raw_mismatch)
+        else:
+            raise TypeError(
+                f"expected mapping or None for 'firstMismatch', got {type(raw_mismatch).__name__}"
+            )
+        return cls(
+            first_mismatch=first_mismatch,
+            id_matching=_require_str(data, "idMatching"),  # type: ignore[arg-type]
+            matched_pairs=_require_int(data, "matchedPairs"),
+            mismatch_count=_require_int(data, "mismatchCount"),
+            mismatch_policy=_require_str(data, "mismatchPolicy"),  # type: ignore[arg-type]
+            r1_bases=_require_int(data, "r1Bases"),
+            r1_records=_require_int(data, "r1Records"),
+            r2_bases=_require_int(data, "r2Bases"),
+            r2_records=_require_int(data, "r2Records"),
+            synchronized=_require_bool(data, "synchronized"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "firstMismatch": (
+                self.first_mismatch.to_dict() if self.first_mismatch is not None else None
+            ),
+            "idMatching": self.id_matching,
+            "matchedPairs": self.matched_pairs,
+            "mismatchCount": self.mismatch_count,
+            "mismatchPolicy": self.mismatch_policy,
+            "r1Bases": self.r1_bases,
+            "r1Records": self.r1_records,
+            "r2Bases": self.r2_bases,
+            "r2Records": self.r2_records,
+            "synchronized": self.synchronized,
         }
 
 
@@ -787,6 +887,11 @@ __all__ = [
     "DecompressCodec",
     "DetectedFormat",
     "ExecLimits",
+    "FastqFirstMismatch",
+    "FastqIdMatching",
+    "FastqMismatchKind",
+    "FastqMismatchPolicy",
+    "FastqPairCheckResult",
     "KmerCount",
     "MissingQualPolicy",
     "PhredEncoding",

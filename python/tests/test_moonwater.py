@@ -1,9 +1,10 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 11 shipped microtools against the canonical repository fixtures
-and goldens, all 5 pinned recipes, discovery/vendoring commands, binary
-resolution precedence, explicit ``None`` preservation on empty inputs, and
-all structured error classes.
+Exercises all 14 shipped microtools against the canonical repository fixtures
+and goldens, all 6 pinned recipes (including ADR-0009 fan-out bundles),
+discovery/vendoring commands, binary resolution precedence, explicit ``None``
+preservation on empty inputs, provenance receipts, and all structured error
+classes.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from moonwater import (
     EXIT_LIMIT,
     BedStatsResult,
     ExecLimits,
+    FastqFirstMismatch,
+    FastqPairCheckResult,
     Moonwater,
     MoonwaterBinaryNotFoundError,
     MoonwaterConfigError,
@@ -453,12 +456,17 @@ class MicrotoolFixtureConformanceTests(unittest.TestCase):
 
 
 class RecipeTests(unittest.TestCase):
-    def test_all_five_recipes_check_and_run(self) -> None:
+    def test_all_six_recipes_check_and_run(self) -> None:
         import gzip
 
         contigs_path = CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa"
+        reads_path = CRATES_DIR / "seq-filter" / "fixtures" / "reads.fq"
         bed_path = CRATES_DIR / "bed-merge" / "fixtures" / "unsorted.bed"
         vcf_path = CRATES_DIR / "vcf-filter" / "fixtures" / "sample.vcf"
+
+        # Confirm every curated recipe in recipes/*.json is covered.
+        recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
+        self.assertEqual(len(recipe_files), 6)
 
         cases = [
             (
@@ -540,6 +548,86 @@ class RecipeTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(out_from_path.decode("utf-8")), expected_obj)
             self.assertEqual(out_from_path, out_from_bytes)
+
+        # 6th curated recipe: ADR-0009 1-to-3 fan-out recipes/fastq-qc-bundle.json
+        bundle_recipe = RECIPES_DIR / "fastq-qc-bundle.json"
+        bundle_check = moonwater.check_recipe(bundle_recipe)
+        self.assertTrue(bundle_check["ok"])
+        self.assertEqual(bundle_check["composition"], "compatible")
+        self.assertEqual(bundle_check["recipe"]["id"], "moonwater.fastq-qc-bundle")
+        self.assertEqual(bundle_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(bundle_check["steps"]), 4)
+        self.assertEqual(bundle_check.get("topology"), "fanout")
+
+        reads_raw = reads_path.read_bytes()
+        bundle_from_path = moonwater.run_recipe(bundle_recipe, input_path=reads_path)
+        bundle_from_bytes = moonwater.run_recipe(bundle_recipe, input_bytes=reads_raw)
+        self.assertEqual(bundle_from_path, bundle_from_bytes)
+
+        # Verify bundle matches independent filter -> (stats, qual, kmer) runs exactly
+        filtered_reads = moonwater.seq_filter(
+            reads_raw,
+            format="fastq",
+            min_length=1,
+            max_length=1_000_000_000,
+            max_n_bases=1_000_000_000,
+            line_width=0,
+        )
+        expected_bundle = {
+            "outputs": {
+                "kmer": moonwater.seq_kmer(
+                    filtered_reads,
+                    format="fastq",
+                    alphabet="dna",
+                    k=4,
+                    canonical=True,
+                    ambiguous_base_policy="skip",
+                    min_count=2,
+                ).to_dict(),
+                "qual": moonwater.seq_qual(
+                    filtered_reads,
+                    encoding="phred33",
+                ).to_dict(),
+                "stats": moonwater.seq_stats(
+                    filtered_reads,
+                    format="fastq",
+                ).to_dict(),
+            },
+            "recipe": {"id": "moonwater.fastq-qc-bundle", "version": "0.1.0"},
+            "schemaVersion": "1",
+        }
+        self.assertEqual(json.loads(bundle_from_path.decode("utf-8")), expected_bundle)
+
+        # Opt-in gzip decompression + ADR-0008 provenance receipt on fastq-qc-bundle
+        reads_gz = gzip.compress(reads_raw, mtime=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            gz_in = tmp_dir / "reads.fq.gz"
+            gz_in.write_bytes(reads_gz)
+            bundle_out_path = tmp_dir / "bundle.json"
+            bundle_receipt = tmp_dir / "bundle.receipt.json"
+
+            bundle_gz_stdout = moonwater.run_recipe(
+                bundle_recipe,
+                input_path=gz_in,
+                output_path=bundle_out_path,
+                receipt_path=bundle_receipt,
+                decompress="gzip",
+            )
+            self.assertEqual(bundle_gz_stdout, b"")
+            self.assertEqual(bundle_out_path.read_bytes(), bundle_from_path)
+
+            verified_bundle = moonwater.verify_receipt(
+                bundle_receipt,
+                recipe_path=bundle_recipe,
+                input_path=gz_in,
+                output_path=bundle_out_path,
+            )
+            self.assertTrue(verified_bundle.verified)
+            self.assertEqual(verified_bundle.kind, "recipe")
+            self.assertEqual(verified_bundle.recipe_id, "moonwater.fastq-qc-bundle")
+            self.assertIs(verified_bundle.recipe_match, True)
+            self.assertIs(verified_bundle.output_match, True)
 
         # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
         vcf_raw = vcf_path.read_bytes()
@@ -1656,6 +1744,153 @@ class ProvenanceReceiptTests(unittest.TestCase):
                     input_ports={"sequences": gz_fasta},
                 )
             self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+
+
+class FastqPairCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "fastq-pair-check" / "fixtures"
+
+    def test_sync_mismatch_and_truncated_fixtures(self) -> None:
+        sync_r1 = self.fx / "sync-r1.fq"
+        sync_r2 = self.fx / "sync-r2.fq"
+        expected_sync = _load_json(self.fx / "expected-sync.json")
+
+        from_paths = moonwater.fastq_pair_check(sync_r1, sync_r2)
+        from_bytes = self.client.fastq_pair_check(sync_r1.read_bytes(), sync_r2.read_bytes())
+        from_mixed_a = moonwater.fastq_pair_check(sync_r1.read_bytes(), sync_r2)
+        from_mixed_b = moonwater.fastq_pair_check(sync_r1, sync_r2.read_bytes())
+
+        self.assertIsInstance(from_paths, FastqPairCheckResult)
+        self.assertEqual(from_paths, from_bytes)
+        self.assertEqual(from_paths, from_mixed_a)
+        self.assertEqual(from_paths, from_mixed_b)
+        self.assertEqual(from_paths.to_dict(), expected_sync)
+        self.assertTrue(from_paths.synchronized)
+        self.assertIsNone(from_paths.first_mismatch)
+        self.assertEqual(from_paths.matched_pairs, 3)
+        self.assertEqual(from_paths.mismatch_count, 0)
+        self.assertEqual(from_paths.r1_records, 3)
+        self.assertEqual(from_paths.r2_records, 3)
+        self.assertEqual(from_paths.r1_bases, 15)
+        self.assertEqual(from_paths.r2_bases, 15)
+
+        # Desynchronized R1/R2 report
+        expected_mismatch = _load_json(self.fx / "expected-mismatch-report.json")
+        mismatch_res = moonwater.fastq_pair_check(
+            self.fx / "mismatch-r1.fq",
+            self.fx / "mismatch-r2.fq",
+            id_matching="illumina",
+            mismatch_policy="report",
+        )
+        self.assertEqual(mismatch_res.to_dict(), expected_mismatch)
+        self.assertFalse(mismatch_res.synchronized)
+        self.assertIsInstance(mismatch_res.first_mismatch, FastqFirstMismatch)
+        assert mismatch_res.first_mismatch is not None
+        self.assertEqual(mismatch_res.first_mismatch.kind, "id_mismatch")
+        self.assertEqual(mismatch_res.first_mismatch.r1_id, "read_2/1")
+        self.assertEqual(mismatch_res.first_mismatch.r2_id, "read_3/2")
+        self.assertEqual(mismatch_res.first_mismatch.record, 1)
+
+        # Truncated R2 report (r2_id is explicit None)
+        expected_trunc = _load_json(self.fx / "expected-truncated-report.json")
+        trunc_res = self.client.fastq_pair_check(
+            sync_r1,
+            self.fx / "truncated-r2.fq",
+            id_matching="illumina",
+            mismatch_policy="report",
+        )
+        self.assertEqual(trunc_res.to_dict(), expected_trunc)
+        self.assertFalse(trunc_res.synchronized)
+        assert trunc_res.first_mismatch is not None
+        self.assertEqual(trunc_res.first_mismatch.kind, "r1_extra_records")
+        self.assertEqual(trunc_res.first_mismatch.r1_id, "SRR001.2/1")
+        self.assertIsNone(trunc_res.first_mismatch.r2_id)
+        self.assertEqual(trunc_res.first_mismatch.record, 1)
+
+    def test_reject_policy_exact_matching_and_errors(self) -> None:
+        sync_r1 = self.fx / "sync-r1.fq"
+        sync_r2 = self.fx / "sync-r2.fq"
+
+        # mismatch_policy="reject" on desynchronized pair exits 2 (pair_mismatch)
+        with self.assertRaises(MoonwaterInputError) as reject_ctx:
+            moonwater.fastq_pair_check(
+                self.fx / "mismatch-r1.fq",
+                self.fx / "mismatch-r2.fq",
+                mismatch_policy="reject",
+            )
+        self.assertEqual(reject_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(reject_ctx.exception.kind, "pair_mismatch")
+
+        # id_matching="exact": Casava 1.8+ record 0 matches, legacy /1 vs /2 records 1 & 2 mismatch
+        exact_res = moonwater.fastq_pair_check(
+            sync_r1,
+            sync_r2,
+            id_matching="exact",
+            mismatch_policy="report",
+        )
+        self.assertFalse(exact_res.synchronized)
+        self.assertEqual(exact_res.id_matching, "exact")
+        self.assertEqual(exact_res.matched_pairs, 1)
+        self.assertEqual(exact_res.mismatch_count, 2)
+        assert exact_res.first_mismatch is not None
+        self.assertEqual(exact_res.first_mismatch.kind, "id_mismatch")
+        self.assertEqual(exact_res.first_mismatch.r1_id, "SRR001.2/1")
+        self.assertEqual(exact_res.first_mismatch.r2_id, "SRR001.2/2")
+        self.assertEqual(exact_res.first_mismatch.record, 1)
+
+        # Malformed FASTQ (invalid-r1.fq) exits 2
+        with self.assertRaises(MoonwaterInputError) as invalid_ctx:
+            moonwater.fastq_pair_check(self.fx / "invalid-r1.fq", sync_r2)
+        self.assertEqual(invalid_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(invalid_ctx.exception.kind, "length_mismatch")
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.fastq_pair_check(
+                sync_r1,
+                sync_r2,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "too_many_records")
+
+        # Passing str instead of bytes | Path is explicitly rejected
+        with self.assertRaises(TypeError):
+            moonwater.fastq_pair_check(str(sync_r1), sync_r2)  # type: ignore[arg-type]
+
+    def test_receipt_generation_and_verification(self) -> None:
+        sync_r1 = self.fx / "sync-r1.fq"
+        sync_r2 = self.fx / "sync-r2.fq"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "fastq-pair-check.receipt.json"
+            res = moonwater.fastq_pair_check(
+                sync_r1,
+                sync_r2,
+                id_matching="illumina",
+                mismatch_policy="report",
+                receipt_path=receipt_path,
+            )
+            self.assertTrue(res.synchronized)
+            self.assertTrue(receipt_path.is_file())
+
+            verified_paths = moonwater.verify_receipt(
+                receipt_path,
+                input_ports={"r1": sync_r1, "r2": sync_r2},
+            )
+            self.assertTrue(verified_paths.verified)
+            self.assertTrue(verified_paths.input_match)
+            self.assertTrue(verified_paths.recomputed_match)
+            self.assertEqual(verified_paths.tool_id, "moonwater.fastq-pair-check")
+            self.assertEqual(verified_paths.tool_version, "0.1.0")
+            self.assertEqual(set(verified_paths.inputs.keys()), {"r1", "r2"})
+
+            verified_bytes = self.client.verify_receipt(
+                receipt_path,
+                input_ports={"r1": sync_r1.read_bytes(), "r2": sync_r2.read_bytes()},
+            )
+            self.assertEqual(verified_bytes, verified_paths)
 
 
 if __name__ == "__main__":
