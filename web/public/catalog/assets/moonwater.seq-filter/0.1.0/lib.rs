@@ -138,16 +138,30 @@ impl Default for Config {
     }
 }
 
-/// Execution limits (Article 4 & 6). Bound memory without changing scientific results.
+/// Execution limits (Article 4 & 6). Bound memory and concurrency without changing scientific results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Maximum bytes held for a single record by `moonwater-seqio`.
     pub max_record_bytes: usize,
+    /// Explicit worker thread count (`>= 1`). Default `1` uses the single-threaded fast path.
+    pub threads: usize,
 }
 
 impl Limits {
+    /// Default explicit worker thread count (single-threaded fast path).
+    pub const DEFAULT_THREADS: usize = 1;
+
     pub const fn new(max_record_bytes: usize) -> Self {
-        Self { max_record_bytes }
+        Self {
+            max_record_bytes,
+            threads: Self::DEFAULT_THREADS,
+        }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 }
 
@@ -228,6 +242,434 @@ pub fn keep_sequence(seq: &[u8], config: &Config) -> bool {
     true
 }
 
+/// Target payload bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_MAX_RECORDS: usize = 16_384;
+
+#[cfg(not(target_arch = "wasm32"))]
+struct FilterWorkBatch {
+    batch_id: u64,
+    headers: Vec<u8>,
+    header_ends: Vec<usize>,
+    seqs: Vec<u8>,
+    seq_ends: Vec<usize>,
+    quals: Vec<u8>,
+    qual_ends: Vec<usize>,
+    out_buf: Vec<u8>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FilterWorkBatch {
+    fn new(is_fastq: bool) -> Self {
+        Self {
+            batch_id: 0,
+            headers: Vec::with_capacity(64 * 1024),
+            header_ends: Vec::with_capacity(2048),
+            seqs: Vec::with_capacity(PARALLEL_BATCH_TARGET_BYTES),
+            seq_ends: Vec::with_capacity(2048),
+            quals: if is_fastq {
+                Vec::with_capacity(PARALLEL_BATCH_TARGET_BYTES)
+            } else {
+                Vec::new()
+            },
+            qual_ends: if is_fastq {
+                Vec::with_capacity(2048)
+            } else {
+                Vec::new()
+            },
+            out_buf: Vec::new(),
+        }
+    }
+
+    fn reset(&mut self, batch_id: u64, out_buf: Vec<u8>) {
+        self.batch_id = batch_id;
+        self.headers.clear();
+        self.header_ends.clear();
+        self.seqs.clear();
+        self.seq_ends.clear();
+        self.quals.clear();
+        self.qual_ends.clear();
+        self.out_buf = out_buf;
+    }
+
+    fn push_fasta(&mut self, rec: &FastaRecord) {
+        self.headers.extend_from_slice(&rec.header);
+        self.header_ends.push(self.headers.len());
+        self.seqs.extend_from_slice(&rec.seq);
+        self.seq_ends.push(self.seqs.len());
+    }
+
+    fn push_fastq(&mut self, rec: &FastqRecord) {
+        self.headers.extend_from_slice(&rec.header);
+        self.header_ends.push(self.headers.len());
+        self.seqs.extend_from_slice(&rec.seq);
+        self.seq_ends.push(self.seqs.len());
+        self.quals.extend_from_slice(&rec.qual);
+        self.qual_ends.push(self.quals.len());
+    }
+
+    fn payload_bytes(&self) -> usize {
+        self.headers.len() + self.seqs.len() + self.quals.len()
+    }
+
+    fn record_count(&self) -> usize {
+        self.header_ends.len()
+    }
+
+    fn is_full(&self) -> bool {
+        self.payload_bytes() >= PARALLEL_BATCH_TARGET_BYTES
+            || self.header_ends.len() >= PARALLEL_BATCH_MAX_RECORDS
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct FormattedBatch {
+    bytes: Vec<u8>,
+    records_read: u64,
+    records_kept: u64,
+    records_dropped: u64,
+    bases_kept: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_filter_batch(
+    batch: &FilterWorkBatch,
+    config: &Config,
+    out_buf: &mut Vec<u8>,
+) -> Result<(u64, u64, u64, u64), Error> {
+    out_buf.clear();
+    let count = batch.record_count() as u64;
+    let mut kept: u64 = 0;
+    let mut dropped: u64 = 0;
+    let mut bases_kept: u64 = 0;
+
+    match config.format {
+        Format::Fasta => {
+            let mut w = FastaWriter::new(out_buf, config.fasta_line_width());
+            let mut h_start = 0usize;
+            let mut s_start = 0usize;
+            for (&h_end, &s_end) in batch.header_ends.iter().zip(batch.seq_ends.iter()) {
+                let header = &batch.headers[h_start..h_end];
+                let seq = &batch.seqs[s_start..s_end];
+                if keep_sequence(seq, config) {
+                    w.write_record(header, seq)?;
+                    kept += 1;
+                    bases_kept += seq.len() as u64;
+                } else {
+                    dropped += 1;
+                }
+                h_start = h_end;
+                s_start = s_end;
+            }
+        }
+        Format::Fastq => {
+            let mut w = FastqWriter::new(out_buf);
+            let mut h_start = 0usize;
+            let mut s_start = 0usize;
+            let mut q_start = 0usize;
+            for ((&h_end, &s_end), &q_end) in batch
+                .header_ends
+                .iter()
+                .zip(batch.seq_ends.iter())
+                .zip(batch.qual_ends.iter())
+            {
+                let header = &batch.headers[h_start..h_end];
+                let seq = &batch.seqs[s_start..s_end];
+                let qual = &batch.quals[q_start..q_end];
+                if keep_sequence(seq, config) {
+                    w.write_record(header, seq, qual)?;
+                    kept += 1;
+                    bases_kept += seq.len() as u64;
+                } else {
+                    dropped += 1;
+                }
+                h_start = h_end;
+                s_start = s_end;
+                q_start = q_end;
+            }
+        }
+    }
+
+    Ok((count, kept, dropped, bases_kept))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum SeqBatchReader<R: BufRead> {
+    Fasta(FastaReader<R>, FastaRecord),
+    Fastq(FastqReader<R>, FastqRecord),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum BatchReadStatus {
+    Full,
+    Eof,
+    Err(SeqIoError),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<R: BufRead> SeqBatchReader<R> {
+    fn new(reader: R, format: Format, limits: ReaderLimits) -> Self {
+        match format {
+            Format::Fasta => Self::Fasta(
+                FastaReader::with_limits(reader, limits),
+                FastaRecord::default(),
+            ),
+            Format::Fastq => Self::Fastq(
+                FastqReader::with_limits(reader, limits),
+                FastqRecord::default(),
+            ),
+        }
+    }
+
+    fn read_batch(&mut self, batch: &mut FilterWorkBatch) -> BatchReadStatus {
+        match self {
+            Self::Fasta(r, rec) => loop {
+                match r.read_record(rec) {
+                    Ok(true) => {
+                        batch.push_fasta(rec);
+                        if batch.is_full() {
+                            return BatchReadStatus::Full;
+                        }
+                    }
+                    Ok(false) => return BatchReadStatus::Eof,
+                    Err(err) => return BatchReadStatus::Err(err),
+                }
+            },
+            Self::Fastq(r, rec) => loop {
+                match r.read_record(rec) {
+                    Ok(true) => {
+                        batch.push_fastq(rec);
+                        if batch.is_full() {
+                            return BatchReadStatus::Full;
+                        }
+                    }
+                    Ok(false) => return BatchReadStatus::Eof,
+                    Err(err) => return BatchReadStatus::Err(err),
+                }
+            },
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn seqio_io_error(err: std::io::Error) -> SeqIoError {
+    struct FailFlush(Option<std::io::Error>);
+    impl Write for FailFlush {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(self
+                .0
+                .take()
+                .unwrap_or_else(|| std::io::Error::other("I/O error")))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self
+                .0
+                .take()
+                .unwrap_or_else(|| std::io::Error::other("I/O error")))
+        }
+    }
+    FastaWriter::new(FailFlush(Some(err)), LineWidth::Unwrapped)
+        .flush()
+        .expect_err("FailFlush always returns Err")
+}
+
+/// Deterministic order-preserving parallel sequence filter (`Limits::threads > 1`,
+/// ADR-0006 Pattern 2).
+///
+/// The calling thread owns both `reader` and `writer` (requiring no `Send` bounds)
+/// and enforces the strict global in-flight budget `in_flight + reorder_buf.len()
+/// <= 2 * threads`, making reorder-buffer deadlock impossible and bounding memory
+/// to `O(threads * batch_size)`.
+#[cfg(not(target_arch = "wasm32"))]
+fn filter_sequences_parallel<R: BufRead, W: Write>(
+    reader: R,
+    mut writer: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<FilterReport, Error> {
+    use std::collections::BTreeMap;
+    use std::sync::{mpsc, Arc, Mutex};
+
+    let threads = limits.threads;
+    let max_in_flight = threads.saturating_mul(2).max(2);
+    let is_fastq = config.format == Format::Fastq;
+    let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+
+    let loop_res: Result<FilterReport, Error> = std::thread::scope(|scope| {
+        let (work_tx, work_rx) = mpsc::sync_channel::<FilterWorkBatch>(max_in_flight);
+        let work_rx = Arc::new(Mutex::new(work_rx));
+        let (out_tx, out_rx) =
+            mpsc::sync_channel::<(u64, Result<FormattedBatch, Error>)>(max_in_flight);
+        let (recycle_tx, recycle_rx) =
+            mpsc::sync_channel::<FilterWorkBatch>(max_in_flight.saturating_add(threads));
+
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let tx = out_tx.clone();
+            let rec_tx = recycle_tx.clone();
+            handles.push(scope.spawn(move || loop {
+                let batch = {
+                    let guard = rx.lock().expect("seq-filter work queue poisoned");
+                    guard.recv()
+                };
+                let Ok(mut batch) = batch else {
+                    break;
+                };
+
+                let batch_id = batch.batch_id;
+                let mut out_buf = std::mem::take(&mut batch.out_buf);
+
+                let outcome = match process_filter_batch(&batch, config, &mut out_buf) {
+                    Ok((records_read, records_kept, records_dropped, bases_kept)) => {
+                        Ok(FormattedBatch {
+                            bytes: out_buf,
+                            records_read,
+                            records_kept,
+                            records_dropped,
+                            bases_kept,
+                        })
+                    }
+                    Err(err) => Err(err),
+                };
+
+                let _ = rec_tx.try_send(batch);
+                if tx.send((batch_id, outcome)).is_err() {
+                    break;
+                }
+            }));
+        }
+
+        // Drop coordinator's worker-side handles before entering the loop.
+        drop(work_rx);
+        drop(out_tx);
+        drop(recycle_tx);
+
+        let mut work_tx = Some(work_tx);
+        let mut seq_reader = SeqBatchReader::new(reader, config.format, reader_limits);
+
+        let mut next_read_batch: u64 = 0;
+        let mut next_write_batch: u64 = 0;
+        let mut in_flight: usize = 0;
+        let mut reader_done = false;
+        let mut reader_err: Option<Error> = None;
+        let mut reorder_buf: BTreeMap<u64, Result<FormattedBatch, Error>> = BTreeMap::new();
+        let mut free_out_bufs: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
+        let mut report = FilterReport::default();
+
+        let result = loop {
+            // 1. Drain any ready worker outputs without blocking.
+            while let Ok((bid, outcome)) = out_rx.try_recv() {
+                in_flight -= 1;
+                reorder_buf.insert(bid, outcome);
+            }
+
+            // 2. Emit completed batches strictly in input order (`next_write_batch`).
+            let mut emit_err: Option<Error> = None;
+            while let Some(outcome) = reorder_buf.remove(&next_write_batch) {
+                match outcome {
+                    Ok(mut formatted) => {
+                        if !formatted.bytes.is_empty() {
+                            if let Err(io_err) = writer.write_all(&formatted.bytes) {
+                                emit_err = Some(Error::SeqIo(seqio_io_error(io_err)));
+                                break;
+                            }
+                        }
+                        report.records_read += formatted.records_read;
+                        report.records_kept += formatted.records_kept;
+                        report.records_dropped += formatted.records_dropped;
+                        report.bases_kept += formatted.bases_kept;
+                        formatted.bytes.clear();
+                        if free_out_bufs.len() < max_in_flight {
+                            free_out_bufs.push(formatted.bytes);
+                        }
+                        next_write_batch += 1;
+                    }
+                    Err(err) => {
+                        emit_err = Some(err);
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = emit_err {
+                break Err(err);
+            }
+
+            // 3. All read batches written -> surface any trailing reader error or finish.
+            if reader_done && next_write_batch == next_read_batch {
+                if let Some(err) = reader_err.take() {
+                    break Err(err);
+                }
+                break Ok(report);
+            }
+
+            // 4. Dispatch another batch if within the global in-flight budget,
+            //    otherwise block on `out_rx.recv()` (`in_flight > 0` guaranteed).
+            if !reader_done && (in_flight + reorder_buf.len()) < max_in_flight {
+                let out_buf = free_out_bufs
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(PARALLEL_BATCH_TARGET_BYTES + 64 * 1024));
+                let mut batch = recycle_rx
+                    .try_recv()
+                    .unwrap_or_else(|_| FilterWorkBatch::new(is_fastq));
+                batch.reset(next_read_batch, out_buf);
+
+                let status = seq_reader.read_batch(&mut batch);
+                let rec_count = batch.record_count();
+                if rec_count > 0 {
+                    if let Some(tx) = work_tx.as_ref() {
+                        if tx.send(batch).is_ok() {
+                            next_read_batch += 1;
+                            in_flight += 1;
+                        }
+                    }
+                } else if free_out_bufs.len() < max_in_flight {
+                    free_out_bufs.push(std::mem::take(&mut batch.out_buf));
+                }
+
+                match status {
+                    BatchReadStatus::Full => {}
+                    BatchReadStatus::Eof => {
+                        reader_done = true;
+                        work_tx = None;
+                    }
+                    BatchReadStatus::Err(seq_err) => {
+                        reader_err = Some(Error::SeqIo(seq_err));
+                        reader_done = true;
+                        work_tx = None;
+                    }
+                }
+            } else {
+                match out_rx.recv() {
+                    Ok((bid, outcome)) => {
+                        in_flight -= 1;
+                        reorder_buf.insert(bid, outcome);
+                    }
+                    Err(_) => {
+                        break Ok(report);
+                    }
+                }
+            }
+        };
+
+        // Close channels explicitly before joining workers so none can block.
+        drop(work_tx);
+        drop(out_rx);
+        for handle in handles {
+            handle.join().expect("seq-filter worker thread panicked");
+        }
+        result
+    });
+
+    let report = loop_res?;
+    writer
+        .flush()
+        .map_err(|e| Error::SeqIo(seqio_io_error(e)))?;
+    Ok(report)
+}
+
 /// Stream-filter plain-text FASTA or FASTQ records with O(1) record memory.
 pub fn filter_sequences<R: BufRead, W: Write>(
     reader: R,
@@ -236,6 +678,15 @@ pub fn filter_sequences<R: BufRead, W: Write>(
     limits: &Limits,
 ) -> Result<FilterReport, Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        return filter_sequences_parallel(reader, writer, config, limits);
+    }
+
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
     let mut report = FilterReport::default();
 
