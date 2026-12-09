@@ -156,24 +156,35 @@ impl Default for Config {
     }
 }
 
-/// Execution limits (Article 4 & 6). Bound memory without changing scientific results.
+/// Execution limits (Article 4 & 6). Bound memory and concurrency without changing scientific results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Maximum bytes held for a single record by `moonwater-seqio`.
     pub max_record_bytes: usize,
     /// Maximum distinct k-mer keys held in the in-memory count map.
     pub max_distinct_kmers: usize,
+    /// Explicit worker thread count (`>= 1`). Default `1` uses the single-threaded fast path.
+    pub threads: usize,
 }
 
 impl Limits {
     /// Default cap on distinct k-mers for native execution.
     pub const DEFAULT_MAX_DISTINCT_KMERS: usize = 10_000_000;
+    /// Default explicit worker thread count (single-threaded fast path).
+    pub const DEFAULT_THREADS: usize = 1;
 
     pub const fn new(max_record_bytes: usize, max_distinct_kmers: usize) -> Self {
         Self {
             max_record_bytes,
             max_distinct_kmers,
+            threads: Self::DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 }
 
@@ -565,15 +576,19 @@ impl KmerAccumulator {
         }
     }
 
+    #[inline]
     fn push_record(&mut self, seq: &[u8]) -> Result<(), Error> {
+        self.push_record_at(seq, self.record_count)
+    }
+
+    fn push_record_at(&mut self, seq: &[u8], record_idx: u64) -> Result<(), Error> {
         // Because every counted k-mer increments `total_kmers` by 1 and at most `seq.len()`
         // k-mers can arise from this record, neither `total_kmers` nor any per-key count can
         // overflow `u64` when `seq.len() <= u64::MAX - self.total_kmers`.
         if (seq.len() as u64) > (u64::MAX - self.total_kmers) {
-            return self.push_record_checked(seq);
+            return self.push_record_checked_at(seq, record_idx);
         }
 
-        let record_idx = self.record_count;
         let table = self.table;
         let alphabet = self.alphabet;
         let k = self.k;
@@ -654,8 +669,7 @@ impl KmerAccumulator {
     }
 
     #[cold]
-    fn push_record_checked(&mut self, seq: &[u8]) -> Result<(), Error> {
-        let record_idx = self.record_count;
+    fn push_record_checked_at(&mut self, seq: &[u8], record_idx: u64) -> Result<(), Error> {
         let reject_ambiguous = self.policy == AmbiguousBasePolicy::Reject;
         let mut fwd: u64 = 0;
         let mut rc: u64 = 0;
@@ -707,6 +721,36 @@ impl KmerAccumulator {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn merge_from(&mut self, other: KmerAccumulator) -> Result<(), Error> {
+        self.record_count = self
+            .record_count
+            .checked_add(other.record_count)
+            .ok_or(Error::CountOverflow)?;
+        self.total_kmers = self
+            .total_kmers
+            .checked_add(other.total_kmers)
+            .ok_or(Error::CountOverflow)?;
+        self.skipped_bases = self
+            .skipped_bases
+            .checked_add(other.skipped_bases)
+            .ok_or(Error::CountOverflow)?;
+
+        for (key, count) in other.counts {
+            if let Some(slot) = self.counts.get_mut(&key) {
+                *slot = slot.checked_add(count).ok_or(Error::CountOverflow)?;
+            } else {
+                if self.counts.len() >= self.max_distinct_kmers {
+                    return Err(Error::TooManyDistinctKmers {
+                        limit: self.max_distinct_kmers,
+                    });
+                }
+                self.counts.insert(key, count);
+            }
+        }
+        Ok(())
+    }
+
     fn finish(self, min_count: u64) -> KmerCounts {
         let distinct_kmers = self.counts.len() as u64;
         let mut pairs: Vec<(u64, u64)> = if min_count <= 1 {
@@ -744,6 +788,255 @@ impl KmerAccumulator {
     }
 }
 
+/// Target sequence bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+struct SeqBatch {
+    first_record: u64,
+    data: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SeqBatch {
+    fn with_capacity(bytes: usize) -> Self {
+        Self {
+            first_record: 0,
+            data: Vec::with_capacity(bytes),
+            ends: Vec::with_capacity(2048),
+        }
+    }
+
+    fn reset(&mut self, first_record: u64) {
+        self.first_record = first_record;
+        self.data.clear();
+        self.ends.clear();
+    }
+
+    fn push(&mut self, seq: &[u8]) {
+        self.data.extend_from_slice(seq);
+        self.ends.push(self.data.len());
+    }
+}
+
+/// Deterministic parallel k-mer reducer (`Limits::threads > 1`, ADR-0006 Pattern 1).
+///
+/// The calling thread parses records sequentially (so `R` requires no `Send` bound)
+/// into flat recycled batches sent over a bounded `sync_channel` (`2 * threads`
+/// capacity). `threads` scoped workers pull batches via `Arc<Mutex<Receiver>>`,
+/// accumulate thread-local k-mer maps, track the exact earliest failing `record_idx`,
+/// and merge deterministically before numeric radix sort.
+#[cfg(not(target_arch = "wasm32"))]
+fn count_kmers_parallel<R: BufRead>(
+    reader: R,
+    config: &Config,
+    limits: &Limits,
+) -> Result<KmerCounts, Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    let threads = limits.threads;
+    let channel_cap = threads.saturating_mul(2).max(2);
+    let (work_tx, work_rx) = mpsc::sync_channel::<SeqBatch>(channel_cap);
+    let work_rx = Arc::new(Mutex::new(work_rx));
+    let (recycle_tx, recycle_rx) =
+        mpsc::sync_channel::<SeqBatch>(channel_cap.saturating_add(threads));
+    let earliest_error = Arc::new(AtomicU64::new(u64::MAX));
+    let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+
+    let (reader_err, mut worker_results) = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let rec_tx = recycle_tx.clone();
+            let err_fence = Arc::clone(&earliest_error);
+            handles.push(scope.spawn(move || {
+                let mut acc = KmerAccumulator::new(config, limits);
+                let mut first_err: Option<(u64, Error)> = None;
+
+                loop {
+                    let batch = {
+                        let guard = rx.lock().expect("seq-kmer work queue poisoned");
+                        guard.recv()
+                    };
+                    let Ok(batch) = batch else {
+                        break;
+                    };
+
+                    // Batches are enqueued in strictly ascending `first_record` order over a FIFO
+                    // channel, so once `first_record >= err_fence`, no remaining batch can contain
+                    // an earlier error.
+                    if batch.first_record >= err_fence.load(Ordering::Acquire) {
+                        let _ = rec_tx.try_send(batch);
+                        break;
+                    }
+
+                    let mut start = 0usize;
+                    let mut hit_err = false;
+                    for (offset, &end) in batch.ends.iter().enumerate() {
+                        let record_idx = batch.first_record + offset as u64;
+                        if record_idx >= err_fence.load(Ordering::Acquire) {
+                            hit_err = true;
+                            break;
+                        }
+                        let seq = &batch.data[start..end];
+                        start = end;
+                        if let Err(err) = acc.push_record_at(seq, record_idx) {
+                            err_fence.fetch_min(record_idx, Ordering::AcqRel);
+                            first_err = Some((record_idx, err));
+                            hit_err = true;
+                            break;
+                        }
+                    }
+
+                    let _ = rec_tx.try_send(batch);
+                    if hit_err {
+                        break;
+                    }
+                }
+
+                (acc, first_err)
+            }));
+        }
+
+        // Drop the calling thread's receiver handle immediately so if all workers
+        // exit early on an error fence, `work_tx.send` unblocks with `SendError`.
+        drop(work_rx);
+        drop(recycle_tx);
+
+        let take_batch = |first_record: u64| -> SeqBatch {
+            let mut b = recycle_rx
+                .try_recv()
+                .unwrap_or_else(|_| SeqBatch::with_capacity(PARALLEL_BATCH_TARGET_BYTES));
+            b.reset(first_record);
+            b
+        };
+
+        let mut reader_err: Option<(u64, Error)> = None;
+        let mut next_record: u64 = 0;
+        let mut batch = take_batch(0);
+
+        match config.format {
+            Format::Fasta => {
+                let mut r = FastaReader::with_limits(reader, reader_limits);
+                let mut rec = FastaRecord::default();
+                loop {
+                    if next_record >= earliest_error.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match r.read_record(&mut rec) {
+                        Ok(true) => {
+                            batch.push(&rec.seq);
+                            next_record += 1;
+                            if batch.data.len() >= PARALLEL_BATCH_TARGET_BYTES {
+                                let filled = std::mem::replace(&mut batch, take_batch(next_record));
+                                if work_tx.send(filled).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(false) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            break;
+                        }
+                        Err(seq_err) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                            reader_err = Some((next_record, Error::SeqIo(seq_err)));
+                            break;
+                        }
+                    }
+                }
+            }
+            Format::Fastq => {
+                let mut r = FastqReader::with_limits(reader, reader_limits);
+                let mut rec = FastqRecord::default();
+                loop {
+                    if next_record >= earliest_error.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match r.read_record(&mut rec) {
+                        Ok(true) => {
+                            batch.push(&rec.seq);
+                            next_record += 1;
+                            if batch.data.len() >= PARALLEL_BATCH_TARGET_BYTES {
+                                let filled = std::mem::replace(&mut batch, take_batch(next_record));
+                                if work_tx.send(filled).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(false) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            break;
+                        }
+                        Err(seq_err) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                            reader_err = Some((next_record, Error::SeqIo(seq_err)));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        drop(work_tx);
+
+        let mut results = Vec::with_capacity(handles.len());
+        for handle in handles {
+            results.push(handle.join().expect("seq-kmer worker thread panicked"));
+        }
+        (reader_err, results)
+    });
+
+    // Exact single-thread error precedence: globally smallest `record_idx` wins.
+    let mut earliest: Option<(u64, Error)> = reader_err;
+    for (_, worker_err) in &mut worker_results {
+        if let Some((rec_idx, err)) = worker_err.take() {
+            match &earliest {
+                Some((best_rec, _)) if *best_rec <= rec_idx => {}
+                _ => earliest = Some((rec_idx, err)),
+            }
+        }
+    }
+    if let Some((_, err)) = earliest {
+        return Err(err);
+    }
+
+    // Merge into the largest worker map to minimize re-insertions.
+    let largest_idx = worker_results
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, (acc, _))| acc.counts.len())
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let (mut merged, _) = worker_results.swap_remove(largest_idx);
+    for (other, _) in worker_results {
+        merged.merge_from(other)?;
+    }
+
+    Ok(merged.finish(config.min_count))
+}
+
 /// Count exact 2-bit-packed DNA or RNA k-mers (`1 <= k <= 31`) over plain-text
 /// FASTA or FASTQ in `O(B + U log U)` time and `O(L_max + U)` space.
 pub fn count_kmers<R: BufRead>(
@@ -752,6 +1045,15 @@ pub fn count_kmers<R: BufRead>(
     limits: &Limits,
 ) -> Result<KmerCounts, Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        return count_kmers_parallel(reader, config, limits);
+    }
+
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
     let mut acc = KmerAccumulator::new(config, limits);
 
