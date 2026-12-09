@@ -112,6 +112,7 @@ dependencies = [
  "moonwater-seq-qual",
  "moonwater-seq-revcomp",
  "moonwater-seq-stats",
+ "moonwater-seq-trim",
  "moonwater-seqio",
  "moonwater-vcf-bed-intersect",
  "moonwater-vcf-filter",
@@ -258,6 +259,22 @@ name = "moonwater-seq-stats-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-seq-stats",
+ "moonwater-seqio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-seq-trim"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seqio",
+]
+
+[[package]]
+name = "moonwater-seq-trim-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seq-trim",
  "moonwater-seqio",
  "moonwater-wasm-abi",
 ]

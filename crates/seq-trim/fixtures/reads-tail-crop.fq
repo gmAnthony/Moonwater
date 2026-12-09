@@ -1,0 +1,12 @@
+@r1_crop_and_both_ends
+NNACGTACGTCC
++
+II!#IIIIII#I
+@r2_overcropped
+ACG
++
+III
+@r3_exact_boundary
+GGACGTAA
++
+II5555!I

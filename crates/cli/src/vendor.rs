@@ -312,6 +312,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../seq-stats/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.seq-trim",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-trim",
+        lib_name: "moonwater_seq_trim",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::SeqIo],
+        cargo_toml: include_str!("../../seq-trim/Cargo.toml"),
+        lib_rs: include_str!("../../seq-trim/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.vcf-bed-intersect",
         version: "0.1.0",
         crate_name: "moonwater-vcf-bed-intersect",

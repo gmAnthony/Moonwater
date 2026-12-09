@@ -50,6 +50,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.seq-trim",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.vcf-bed-intersect",
       "defaultVersion": "0.1.0"
     },
@@ -533,6 +537,45 @@
       "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
     },
     {
+      "id": "doc.moonwater.seq-trim.0.1.0",
+      "title": "FASTQ trimmer 0.1.0",
+      "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing—fixed 5'/3' cropping, exact full and partial-suffix 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering—before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
+      "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when fuzzy/mismatch-tolerant adapter alignment or poly-G auto-detection heuristics are required.",
+      "assumptions": [
+        "Input is strict four-line unwrapped plain-text FASTQ conforming to moonwater-seqio (matching sequence/quality lengths, printable ASCII 0x21..=0x7E, compressed inputs rejected).",
+        "phredOffset (33 or 64) is explicit and never auto-guessed; every quality byte in every input read is validated against phredOffset..=126 before any cropping or trimming (fail-closed).",
+        "Stages execute in strict order: (1) full-read Phred validation, (2) fixed trimLeft/trimRight crop, (3) exact case-insensitive 3' adapter cut (leftmost full match, else longest exact suffix-prefix overlap >= adapterMinOverlap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
+        "Output preserves original read order, verbatim headers, and original ASCII sequence case while normalizing line breaks to LF and FASTQ separator lines to bare `+`."
+      ],
+      "limitations": [
+        "O(1) record memory in single-threaded mode (single reused FastqRecord buffer bounded by max_record_bytes) and bounded O(threads * batch_bytes + L_max) memory with --threads N.",
+        "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/seq-trim-v1.md",
+          "note": "Approved scientific contract for moonwater.seq-trim 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "validation/seq-trim/verify_reference.py",
+          "note": "Independent pure-Python reference verifier cross-checking every trimming stage, Phred+33/64 validation, and multi-thread equivalence."
+        }
+      ],
+      "complexity": {
+        "summary": "Single streaming pass; O(B) without adapter or O(B * M) with exact adapter of length M <= 256; memory bounded by longest record",
+        "time": "O(B * M)",
+        "space": "O(L_max)",
+        "variables": [
+          "B = total input bytes",
+          "M = 3' adapter length (1 without adapter; <= 256 with adapter3Prime)",
+          "L_max = largest single FASTQ record in bytes"
+        ],
+        "note": "Single-threaded execution streams in O(1) records in memory using one reused FastqRecord buffer bounded by max_record_bytes. Multi-threaded execution (--threads N, ADR-0006 Pattern 2) bounds in-flight memory to O(threads * batch_bytes + L_max) while producing bit-for-bit identical output."
+      },
+      "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across fixed cropping, exact 3' adapter removal, `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
+    },
+    {
       "id": "doc.moonwater.vcf-bed-intersect.0.1.0",
       "title": "VCF × BED interval intersect 0.1.0",
       "whenToUse": "Use it to restrict plain-text VCF 4.x variants to a clinical gene panel or capture BED3+ target set (mode=keep) or remove variants overlapping a blacklist BED3+ mask (mode=exclude), while automatically rejecting silent chromosome-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT/M) before they silently produce empty or unfiltered output.",
@@ -953,6 +996,77 @@
             "fastq"
           ],
           "default": "fasta"
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.seq-trim.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "phredOffset",
+          "kind": "integer",
+          "minimum": 33,
+          "maximum": 64,
+          "default": 33
+        },
+        {
+          "name": "trimLeft",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "trimRight",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "adapter3Prime",
+          "kind": "string",
+          "nullable": true,
+          "minLength": 1,
+          "maxLength": 256,
+          "default": null
+        },
+        {
+          "name": "adapterMinOverlap",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 5
+        },
+        {
+          "name": "qualityTrimMode",
+          "kind": "enum",
+          "values": [
+            "none",
+            "tail_threshold",
+            "mott"
+          ],
+          "default": "none"
+        },
+        {
+          "name": "qualityThreshold",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 93,
+          "default": 20
+        },
+        {
+          "name": "trim5PrimeQuality",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "minLength",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 1
         }
       ]
     },
@@ -3005,6 +3119,12 @@
       "note": "Cross-checked byte-for-byte against validation/seq-stats/verify_reference.py and hand-derived exact fixtures. Component conformance only."
     },
     {
+      "id": "suite.seq-trim-v1",
+      "version": "1",
+      "name": "seq-trim v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/seq-trim/verify_reference.py and hand-derived exact fixtures across all 5 stages and 1T/2T/4T/8T execution. Component conformance only."
+    },
+    {
       "id": "suite.vcf-bed-intersect-v1",
       "version": "1",
       "name": "vcf-bed-intersect v1 independent reference suite",
@@ -3071,6 +3191,10 @@
     {
       "id": "manifest.seq-stats-wasm.0.1.0",
       "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.seq-trim-wasm.0.1.0",
+      "summary": "Release build of moonwater-seq-trim-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-bed-intersect-wasm.0.1.0",
@@ -3264,6 +3388,10 @@
     {
       "id": "doc.command.seq-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-seq-stats -- --format fasta < input.fa` or verify against the independent Python oracle via `python3 validation/seq-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.seq-trim-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-seq-trim -- --phred-offset 33 --adapter-3-prime AGATCGGAAG --quality-trim-mode mott --quality-threshold 20 --min-length 6 < reads.fq` or `moonwater run moonwater.seq-trim --config '{\"phredOffset\":33,\"adapter3Prime\":\"AGATCGGAAG\",\"qualityTrimMode\":\"mott\",\"qualityThreshold\":20,\"minLength\":6}' --input reads.fq`, or verify via `python3 validation/seq-trim/verify_reference.py`."
     },
     {
       "id": "doc.command.vcf-bed-intersect-v1",
@@ -3710,6 +3838,13 @@
     {
       "subject": {
         "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.seq-trim",
         "version": "0.1.0"
       },
       "state": "not-provided"

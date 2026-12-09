@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/seq-trim/verify_reference.py covering full adapter, partial 3' overlap, Mott trimming past a 3' high-Q tip, Q==threshold tie retention, and minLength filtering. Component conformance only."}

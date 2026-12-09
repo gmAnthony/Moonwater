@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-seq-trim-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 cdylib wrapper for moonwater-seq-trim."
+
+[lib]
+name = "moonwater_seq_trim_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-seq-trim = { path = "../seq-trim" }
+moonwater-seqio = { path = "../seqio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

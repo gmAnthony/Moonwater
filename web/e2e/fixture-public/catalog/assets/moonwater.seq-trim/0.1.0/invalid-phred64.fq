@@ -1,0 +1,8 @@
+@r1_valid_phred64
+ACGT
++
+@Bfh
+@r2_bad_phred33_byte
+ACGT
++
+I!II

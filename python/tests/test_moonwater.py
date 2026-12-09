@@ -122,6 +122,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.seq-qual",
                 "moonwater.seq-revcomp",
                 "moonwater.seq-stats",
+                "moonwater.seq-trim",
                 "moonwater.vcf-bed-intersect",
                 "moonwater.vcf-filter",
                 "moonwater.vcf-stats",

@@ -70,6 +70,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.seq-qual",
         "moonwater.seq-revcomp",
         "moonwater.seq-stats",
+        "moonwater.seq-trim",
         "moonwater.vcf-bed-intersect",
         "moonwater.vcf-filter",
         "moonwater.vcf-stats",
@@ -85,6 +86,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-redact/Cargo.toml"));
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
     assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
+    assert!(stdout.contains("moonwater-seq-trim/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcfio/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-bed-intersect/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-filter/Cargo.toml"));

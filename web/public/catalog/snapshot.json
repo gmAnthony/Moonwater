@@ -966,6 +966,85 @@
     },
     {
       "ref": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "name": "FASTQ trimmer",
+      "summary": "Explicit, deterministic plain-text FASTQ trimmer with fixed cropping, exact 3' adapter removal, tail-threshold or Mott quality trimming, and length filtering.",
+      "domain": "sequence",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "sequence",
+        "fastq",
+        "trim",
+        "adapter",
+        "mott",
+        "phred",
+        "qc",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "reads",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fastq"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "trimmed",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fastq"
+        }
+      ],
+      "documentationRef": "doc.moonwater.seq-trim.0.1.0",
+      "configSchemaRef": "schema.moonwater.seq-trim.v1",
+      "resolvedDefaults": {
+        "adapter3Prime": null,
+        "adapterMinOverlap": 5,
+        "minLength": 1,
+        "phredOffset": 33,
+        "qualityThreshold": 20,
+        "qualityTrimMode": "none",
+        "trim5PrimeQuality": false,
+        "trimLeft": 0,
+        "trimRight": 0
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.seq-trim/0.1.0/lib.rs",
+          "sha256": "2e2080cfbf6d0f87cdc59fa7dbf1f9016a5a77dda4fc5068e070c8d32e82abbb",
+          "bytes": 45572,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-seq-trim-mott-adapter",
+        "ex-seq-trim-tail-crop",
+        "ex-seq-trim-invalid-phred64"
+      ],
+      "evidenceIds": [
+        "ev-seq-trim-mott-adapter",
+        "ev-seq-trim-tail-crop"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-seq-trim-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.vcf-bed-intersect",
         "version": "0.1.0"
       },
@@ -1439,6 +1518,25 @@
         "licenseRef": "license.moonwater-core"
       },
       "buildManifestRef": "manifest.seq-stats-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-seq-trim-wasm",
+      "subject": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.seq-trim/0.1.0/moonwater_seq_trim_wasm.wasm",
+        "sha256": "d68444c2b6dc69c4361947717b9cd9bdb720f7bc78b22f282819058e808e9281",
+        "bytes": 76238,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.seq-trim-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -3074,6 +3172,111 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-seq-stats-wasm"
+    },
+    {
+      "id": "ex-seq-trim-mott-adapter",
+      "subject": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "label": "Exact 3' adapter + Mott Q20 trimming (Phred+33)",
+      "input": {
+        "path": "assets/moonwater.seq-trim/0.1.0/reads-mott-adapter.fq",
+        "sha256": "75f565fca4e08c488a76e0584305467e82d9d7a2d283917f635eaa76d7827b84",
+        "bytes": 284,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "adapter3Prime": "AGATCGGAAG",
+        "adapterMinOverlap": 5,
+        "minLength": 6,
+        "phredOffset": 33,
+        "qualityThreshold": 20,
+        "qualityTrimMode": "mott",
+        "trim5PrimeQuality": false,
+        "trimLeft": 0,
+        "trimRight": 0
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-trim/0.1.0/expected-mott-adapter.fq",
+        "sha256": "075ece52710b7f21b1c8cb2c7d773fb2987f4bd23b2ab33ea584d7be9a81fa12",
+        "bytes": 183,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-seq-trim-wasm"
+    },
+    {
+      "id": "ex-seq-trim-tail-crop",
+      "subject": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "label": "Fixed 5'/3' crop + 5'/3' tail threshold Q20 (Phred+33)",
+      "input": {
+        "path": "assets/moonwater.seq-trim/0.1.0/reads-tail-crop.fq",
+        "sha256": "3305b8152f87c282a99551d35ec5c18bfd3a9f166a9ce0c6acf6ab895effb979",
+        "bytes": 116,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "adapter3Prime": null,
+        "adapterMinOverlap": 5,
+        "minLength": 4,
+        "phredOffset": 33,
+        "qualityThreshold": 20,
+        "qualityTrimMode": "tail_threshold",
+        "trim5PrimeQuality": true,
+        "trimLeft": 2,
+        "trimRight": 1
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.seq-trim/0.1.0/expected-tail-crop.fq",
+        "sha256": "323d268a1b8b5e681484d7e9b8c5dcce8de2b6d9a1af4b995622aa3f86f2bc3f",
+        "bytes": 70,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-seq-trim-wasm"
+    },
+    {
+      "id": "ex-seq-trim-invalid-phred64",
+      "subject": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "label": "Phred+33 quality byte rejected under Phred+64 (fail-closed)",
+      "input": {
+        "path": "assets/moonwater.seq-trim/0.1.0/invalid-phred64.fq",
+        "sha256": "bed2cec41dff4692aa3e1d899d853149d22bc3bc7eac3ca288a5636d619b4444",
+        "bytes": 63,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "adapter3Prime": null,
+        "adapterMinOverlap": 5,
+        "minLength": 1,
+        "phredOffset": 64,
+        "qualityThreshold": 20,
+        "qualityTrimMode": "none",
+        "trim5PrimeQuality": false,
+        "trimLeft": 0,
+        "trimRight": 0
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-seq-trim-wasm"
     },
     {
       "id": "ex-vcf-bed-intersect-keep",
@@ -4764,6 +4967,72 @@
         "path": "assets/moonwater.seq-stats/0.1.0/evidence-empty.json",
         "sha256": "6eb13dd9e41043cde81f5e0395856a491cd2a76151ce1da4049cbac68ecf7289",
         "bytes": 188,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-trim-mott-adapter",
+      "subject": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "d68444c2b6dc69c4361947717b9cd9bdb720f7bc78b22f282819058e808e9281",
+      "configSha256": "08833a247d64bb9b8cfdab40a2115ea287340490f1fa359c1c191eaec9441b74",
+      "fixtureSha256": "75f565fca4e08c488a76e0584305467e82d9d7a2d283917f635eaa76d7827b84",
+      "expectedSha256": "075ece52710b7f21b1c8cb2c7d773fb2987f4bd23b2ab33ea584d7be9a81fa12",
+      "reference": {
+        "name": "moonwater-seq-trim-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-trim-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-trim-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-trim/0.1.0/evidence-mott-adapter.json",
+        "sha256": "281b0a67d581ae8257f8ba70cf0bfc12bd105a93d62198636b71374defeb9cf6",
+        "bytes": 258,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-seq-trim-tail-crop",
+      "subject": {
+        "id": "moonwater.seq-trim",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "d68444c2b6dc69c4361947717b9cd9bdb720f7bc78b22f282819058e808e9281",
+      "configSha256": "ad64b79d4e6c2037efb6dbbe730c77680370fd82ad17dcb8ce1cb0ba77f84900",
+      "fixtureSha256": "3305b8152f87c282a99551d35ec5c18bfd3a9f166a9ce0c6acf6ab895effb979",
+      "expectedSha256": "323d268a1b8b5e681484d7e9b8c5dcce8de2b6d9a1af4b995622aa3f86f2bc3f",
+      "reference": {
+        "name": "moonwater-seq-trim-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.seq-trim-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.seq-trim-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.seq-trim/0.1.0/evidence-tail-crop.json",
+        "sha256": "1323de039f8460f4d888497c642831911e6be22c4e42da51e260845ba393df61",
+        "bytes": 215,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
