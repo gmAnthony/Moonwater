@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/redact/verify_reference.py confirming UCSC header/comment stripping, contig pseudonymization, and book-ended length-preserving coordinate shift. Component conformance only."}

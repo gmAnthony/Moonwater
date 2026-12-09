@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/redact/verify_reference.py confirming header sanitization, contig/breakend sync, SNP/MNP/indel/symbolic class preservation, GT scrambling, and zero PHI sentinel leakage. Component conformance only."}

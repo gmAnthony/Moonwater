@@ -1,0 +1,20 @@
+##fileformat=VCFv4.2
+##source=HospitalClinicalPipeline_v9_PATIENT_ALICE
+##reference=file:///hospital/private/patients/hg38.fa
+##SAMPLE=<ID=PATIENT_ALICE_MRN998877,Description="Confidential patient sample">
+##contig=<ID=chr17,length=83257441>
+##contig=<ID=chr13,length=114364328>
+##FILTER=<ID=LowQual,Description="Hospital internal low quality threshold">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Read depth at clinical site">
+##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency">
+##INFO=<ID=SOMATIC,Number=0,Type=Flag,Description="Somatic tumor flag">
+##INFO=<ID=CLIN_NOTE,Number=1,Type=String,Description="Free-text clinician note">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Sample depth">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	PATIENT_ALICE_MRN998877	PATIENT_BOB_MRN112233
+chr17	43094464	rs80357906	A	G	99.5	PASS	DP=120;AF=0.45;SOMATIC;CLIN_NOTE=BRCA1_PATHOGENIC_JANE_DOE	GT:DP	0/1:60	1|0:60
+chr17	43094500	rs123456	ATG	A	25.0	LowQual	DP=15;CLIN_NOTE=MRN_998877_INDEL	GT:DP	0/0:8	./.:7
+chr13	32315474	.	AC	GT,AT	80	PASS	DP=88;AF=0.30,0.15;UNDECLARED_STR=SECRET_PATIENT_TAG;UNDECLARED_NUM=42	DP:GT	44:1/2	44:0|.
+chr13	32316000	CLIN_SV_001	C	<DEL>,<HOSPITAL_CUSTOM_INS>	60	PASS	SOMATIC;CLIN_NOTE=SECRET_SV	GT:DP	0/1:30	1/2:30
+chr17	43095000	CLIN_BND_002	G	G]chr13:32315474]	75	PASS	CLIN_NOTE=TRANSLOCATION_ALICE	GT:DP	0|1:50	0/0:50
+chr13	32316200	.	T	.	.	PASS	.	GT:DP	0/0:40	./.:0

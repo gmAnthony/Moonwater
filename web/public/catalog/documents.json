@@ -22,6 +22,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.redact",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.seq-detect",
       "defaultVersion": "0.1.0"
     },
@@ -262,6 +266,48 @@
         "note": "Streaming CLI uses a fixed 64 KiB I/O chunk buffer plus the 32 KiB DEFLATE sliding window; WASM moonwater-abi-v1 linear memory materializes the input and output buffers up to max_output_bytes (10 MiB)."
       },
       "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
+    },
+    {
+      "id": "doc.moonwater.redact.0.1.0",
+      "title": "PHI-safe format redactor 0.1.0",
+      "whenToUse": "Use it locally via CLI or offline in Chrome WASM to strip identifying headers, descriptions, sample names, variant IDs, INFO values, biological bases, and clinical coordinates from plain-text FASTA, FASTQ, BED3+, or VCF 4.x files while preserving exact grammar, lengths, mate suffixes, interval widths/overlaps, variant classes, QUAL/FILTER values, and genotype ploidy/phasing so structural bug reproducers can be shared safely. You can also copy crates/redact/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do NOT treat moonwater.redact as a cryptographic encryption tool, statistical de-identification guarantee, or legal HIPAA Safe Harbor / GDPR anonymization certification. Do not feed compressed (.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it when BED columns 4-12 must be retained verbatim.",
+      "assumptions": [
+        "Input is plain-text FASTA, FASTQ, BED3+, or VCF 4.x matching the explicitly declared format parameter (never auto-detected; compressed signatures rejected at byte offset 0 with exit code 2).",
+        "All pseudorandomness is strictly driven by the explicit unsigned 64-bit seed via bit-for-bit SplitMix64 (zero ambient entropy, clocks, or environment variables).",
+        "FASTA/FASTQ headers are replaced with sequential seq_000001 / read_000001 IDs (optionally preserving /1 or /2 mate suffixes from legacy or Casava 1.8+ headers so R1/R2 stay synchronized under moonwater.fastq-pair-check); DNA/RNA/IUPAC bases are scrambled preserving case, N-positions, and lengths.",
+        "BED and VCF coordinates under coordinateShift=\"random_offset\" add a deterministic per-contig offset in [1_000, 1_000_000] derived from (seed, original_chrom), so BED and VCF files redacted with the same seed preserve exact interval overlaps and sort order.",
+        "VCF meta-information lines are stripped down to minimal sanitized VCFv4.2 headers, samples are renamed to SAMPLE_001..N, variant IDs become var_000001, SNPs/MNPs/indels/symbolic/breakend classes are preserved, INFO is cleared or shape-redacted without raw string values, and FORMAT/samples emit GT with scrambled alleles preserving ploidy, phasing, and missingness."
+      ],
+      "limitations": [
+        "Non-cryptographic structural scrambler only—NOT encryption and NOT a legal HIPAA Safe Harbor or GDPR certification. Always review redacted output before external sharing.",
+        "O(1) record streaming memory for FASTA/FASTQ/BED/VCF plus O(C) distinct contig names for BED/VCF chromPolicy=\"pseudonymize\" and O(H) for VCF headers.",
+        "Shipped core has 0 external dependencies (internal moonwater-seqio, moonwater-bedio, moonwater-vcfio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified byte-for-byte against an independent pure-Python SplitMix64 reference oracle on synthetic PHI-sentinel fixtures and randomized stress inputs; scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/redact-v1.md",
+          "note": "Approved scientific contract for moonwater.redact 0.1.0 (Exact numerical profile, bit-for-bit SplitMix64 specification, and honest privacy disclaimer)."
+        },
+        {
+          "label": "validation/redact/verify_reference.py",
+          "note": "Independent pure-Python reference oracle and downstream composability verifier (fastq-pair-check, bed-stats, vcf-stats, vcf-bed-intersect, zero-PHI sentinel checks)."
+        }
+      ],
+      "complexity": {
+        "summary": "Single streaming pass; memory bounded by longest record/line plus distinct contigs",
+        "time": "O(B)",
+        "space": "O(L_max + H + C)",
+        "variables": [
+          "B = total input bytes",
+          "L_max = maximum single record or line length in bytes",
+          "H = VCF header bytes (0 for FASTA/FASTQ/BED)",
+          "C = distinct contig names tracked under chromPolicy=\"pseudonymize\" (0 for FASTA/FASTQ)"
+        ],
+        "note": "Streams FASTA, FASTQ, BED3+, and VCF 4.x records in one linear pass using a single reused record buffer bounded by max_record_bytes / max_line_bytes and max_records."
+      },
+      "markdown": "Deterministic, grammar-preserving non-cryptographic anonymizer (**\"keep the grammar, remove the biology\"**) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (`moonwater-redact`).\n\n> **Privacy notice:** `moonwater.redact` is a non-cryptographic structural scrambler for sharing bug reproducers—it is **not** an encryption tool or a legal HIPAA Safe Harbor certification (`scientificValidation: \"not-provided\"`).\n\n- **Zero external dependencies** (`moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **100% offline & deterministic**: explicit `format` and `seed` (`SplitMix64`), zero network uploads in Chrome WASM, bit-for-bit cross-checked against Python.\n- **Composable outputs**: redacted paired FASTQ passes `moonwater.fastq-pair-check`; redacted BED/VCF preserve interval stats, variant classes, and cross-file overlaps."
     },
     {
       "id": "doc.moonwater.seq-detect.0.1.0",
@@ -717,6 +763,71 @@
       "id": "schema.moonwater.gzip-decompress.v1",
       "version": "1",
       "fields": []
+    },
+    {
+      "id": "schema.moonwater.redact.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "fasta",
+            "fastq",
+            "bed",
+            "vcf"
+          ],
+          "default": "fastq"
+        },
+        {
+          "name": "seed",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "default": 42
+        },
+        {
+          "name": "qualities",
+          "kind": "enum",
+          "values": [
+            "keep",
+            "scramble"
+          ],
+          "default": "keep"
+        },
+        {
+          "name": "preserveMateSuffix",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "chromPolicy",
+          "kind": "enum",
+          "values": [
+            "keep",
+            "pseudonymize"
+          ],
+          "default": "keep"
+        },
+        {
+          "name": "coordinateShift",
+          "kind": "enum",
+          "values": [
+            "random_offset",
+            "none"
+          ],
+          "default": "random_offset"
+        },
+        {
+          "name": "infoPolicy",
+          "kind": "enum",
+          "values": [
+            "clear",
+            "preserve_shape"
+          ],
+          "default": "clear"
+        }
+      ]
     },
     {
       "id": "schema.moonwater.seq-detect.v1",
@@ -2966,6 +3077,12 @@
       "note": "Cross-checked byte-for-byte against Python stdlib gzip in validation/gzip-decompress/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.redact-v1",
+      "version": "1",
+      "name": "redact v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/redact/verify_reference.py (independent pure-Python SplitMix64 oracle, downstream composability checks, and zero-PHI sentinel assertions). Component conformance only."
+    },
+    {
       "id": "suite.seq-detect-v1",
       "version": "1",
       "name": "seq-detect v1 independent reference suite",
@@ -3046,6 +3163,10 @@
     {
       "id": "manifest.gzip-decompress-wasm.0.1.0",
       "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.redact-wasm.0.1.0",
+      "summary": "Release build of moonwater-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-detect-wasm.0.1.0",
@@ -3131,6 +3252,10 @@
     {
       "id": "semantic.io.raw-bytes",
       "summary": "Exact uncompressed byte stream recovered from an I/O decompression adapter without downstream format validation."
+    },
+    {
+      "id": "semantic.privacy.plain-text-genomics-record",
+      "summary": "Plain-text FASTA, FASTQ, BED3+, or VCF 4.x record stream conforming to moonwater-seqio, moonwater-bedio, or moonwater-vcfio according to the explicit format parameter; compressed container signatures rejected."
     },
     {
       "id": "semantic.sequence.raw-bytes",
@@ -3235,6 +3360,10 @@
     {
       "id": "doc.command.gzip-decompress-v1",
       "markdown": "Run locally with `cargo run -p moonwater-gzip-decompress -- sample.fa.gz` or `moonwater run moonwater.gzip-decompress --config '{}' --input sample.fa.gz`, or verify via `python3 validation/gzip-decompress/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.redact-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-redact -- --format vcf --seed 42 --chrom-policy pseudonymize < clinical.vcf` or `moonwater run moonwater.redact --config '{\"chromPolicy\":\"pseudonymize\",\"coordinateShift\":\"random_offset\",\"format\":\"vcf\",\"infoPolicy\":\"clear\",\"preserveMateSuffix\":true,\"qualities\":\"keep\",\"seed\":42}' --input clinical.vcf`, or verify via `python3 validation/redact/verify_reference.py`."
     },
     {
       "id": "doc.command.seq-detect-v1",
@@ -3660,6 +3789,13 @@
     {
       "subject": {
         "id": "moonwater.gzip-decompress",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.redact",
         "version": "0.1.0"
       },
       "state": "not-provided"
