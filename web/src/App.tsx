@@ -2,6 +2,9 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.tsx';
 import {
   ConstitutionAboutPage,
+  DecisionDetailPage,
+  DecisionsIndexPage,
+  DifferentialAboutPage,
   NotFoundPage,
   PrivacyAboutPage,
   RoadmapAboutPage,
@@ -23,8 +26,11 @@ export function App() {
         <Route path="/recipes/:recipeId" element={<RecipePage />} />
         <Route path="/recipes/:recipeId/versions/:version" element={<RecipePage />} />
         <Route path="/about/roadmap" element={<RoadmapAboutPage />} />
+        <Route path="/about/decisions" element={<DecisionsIndexPage />} />
+        <Route path="/about/decisions/:slug" element={<DecisionDetailPage />} />
         <Route path="/about/constitution" element={<ConstitutionAboutPage />} />
         <Route path="/about/validation" element={<ValidationAboutPage />} />
+        <Route path="/about/validation/differential" element={<DifferentialAboutPage />} />
         <Route path="/about/privacy" element={<PrivacyAboutPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

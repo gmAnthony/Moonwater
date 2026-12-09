@@ -25,7 +25,7 @@ Any unexpected divergence or uncharacterized behavior causes the suite to fail w
 
 ## Real-World-Shaped Stress Corpus
 
-All fixtures live in [`validation/differential/fixtures/`](../validation/differential/fixtures/) (13 files, ~4.5 KiB total, synthetic, zero-PHI, deterministic):
+All fixtures live in `validation/differential/fixtures/` (13 files, ~4.5 KiB total, synthetic, zero-PHI, deterministic):
 
 - **Sequence (`messy.fa`, `messy.fq`, `messy_nonempty.fq`, `empty.fa`, `unknown_byte.fa`):** multi-line wrapped FASTA with CRLF (`\r\n`) line endings, mixed-case coverage of all 15 DNA IUPAC bases (`A/C/G/T/N/R/Y/S/W/K/M/B/D/H/V`), tab/space descriptions, Illumina + legacy `/1` FASTQ with `@`-leading (`Q31`) and `+`-leading (`Q10`) quality strings, exact Phred+33 boundary scores (`Q0`, `Q19`, `Q20`, `Q29`, `Q30`, `Q40`), a 0-bp trimmed empty read (`len=0`), a 0-byte empty FASTA file, and a gap-containing DNA sequence (`ACGT-TGCA`).
 - **Genomic Intervals (`unsorted_a.bed`, `unsorted_b.bed`, `sorted_a.bed`, `sorted_b.bed`, `disjoint_a.bed`, `disjoint_b.bed`):** unsorted multi-chromosome BED6 + BED3 with UCSC `browser`/`track` headers and `#` comments, overlapping and book-ended intervals (`[100, 200)` and `[200, 300)`), exact gap boundaries (`d=10` vs `d=11`), duplicate `A` records, and `chr1`/`chr10`/`chr2`/`chrX` lexicographic vs natural ordering.

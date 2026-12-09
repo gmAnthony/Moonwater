@@ -1,6 +1,6 @@
 # Project Moonwater Constitution
 
-Version 0.5 | 9 December 2026 | Founding maintainer: Anthony Miller
+Version 0.5 | 9 December 2026 | Founding maintainer: [Anthony Miller](https://github.com/gmAnthony)
 
 This edition amends Moonwater Constitution 0.4 (7 December 2026). It is a
 governing design policy, not a claim of biological or clinical validation.
@@ -434,7 +434,7 @@ behavior, tolerances, accepted divergences, dependencies, licenses, public
 claims, and publication. Agents may propose changes to these policies but cannot
 approve their own exceptions or weaken acceptance gates.
 
-Anthony Miller is the initial decision owner and may designate scientific
+[Anthony Miller](https://github.com/gmAnthony) is the initial decision owner and may designate scientific
 reviewers and additional maintainers. A scientific question outside the
 available human expertise remains unresolved until a qualified reviewer is
 available. Lack of an answer is not approval.
@@ -443,7 +443,7 @@ Amendments and exceptions are versioned decisions naming rationale, evidence,
 scope, owner, and review date. Changes to Article 1 require approval from all
 designated core maintainers. Other amendments require the designated maintainer
 approval; scientific amendments also require the designated scientific reviewer.
-Until roles are assigned, Anthony coordinates those decisions. Routine
+Until roles are assigned, [Anthony](https://github.com/gmAnthony) coordinates those decisions. Routine
 implementation work inside an approved contract does not require repeated
 permission.
 

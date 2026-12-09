@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-08
 - **Status:** Accepted (maintainer request in the project thread on 2026-12-08; font choice picked by the maintainer the same day)
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `web/` (website build dependencies only). Nothing here touches the shipped scientific core, which stays zero-dependency.
 
 ## Decisions

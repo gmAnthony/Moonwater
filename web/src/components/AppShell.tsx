@@ -19,6 +19,7 @@ const NAV = [
   { to: '/tools', label: 'Tools' },
   { to: '/recipes', label: 'Recipes' },
   { to: '/about/roadmap', label: 'Roadmap' },
+  { to: '/about/decisions', label: 'Decisions' },
   { to: '/about/constitution', label: 'Constitution' },
   { to: '/about/validation', label: 'Validation' },
   { to: '/about/privacy', label: 'Privacy' },

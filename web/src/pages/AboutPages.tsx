@@ -1,14 +1,17 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useParams } from 'react-router';
 import constitutionSource from '../../../CONSTITUTION.md?raw';
+import differentialSource from '../../../docs/differential-characterization.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
 import { InlineCode, PageHeader } from '../components/design.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { extractHeadings } from '../components/markdown-helpers.ts';
+import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 import { testedBrowsers } from '../workbench/policy.ts';
+import { DECISIONS, findDecision } from './decisions.ts';
 
 function Prose({ children }: { children: ReactNode }) {
   return <div className="max-w-3xl space-y-4 text-[0.9375rem] leading-7 text-foreground/90">{children}</div>;
@@ -49,6 +52,83 @@ export function RoadmapAboutPage() {
   );
 }
 
+export function DecisionsIndexPage() {
+  return (
+    <article className="space-y-8">
+      <PageHeader
+        title="Architecture Decisions"
+        description="Recorded maintainer decisions governing licensing, zero-dependency boundaries, WASM ABIs, streaming pipes, deterministic threading, provenance receipts, and fan-out recipes."
+      />
+      <div className="max-w-3xl space-y-3">
+        {DECISIONS.map((decision) => (
+          <Link
+            key={decision.slug}
+            to={`/about/decisions/${decision.slug}`}
+            className="block rounded-lg border p-4 transition-colors hover:bg-muted/40"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-semibold text-foreground">{decision.id}</span>
+              <Badge variant="secondary">{decision.statusShort}</Badge>
+              {decision.date ? (
+                <span className="font-mono text-xs text-muted-foreground">{decision.date}</span>
+              ) : null}
+            </div>
+            <h2 className="mt-1.5 text-base font-semibold tracking-tight text-foreground">
+              {decision.title.replaceAll('`', '')}
+            </h2>
+            {decision.scope ? (
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                Scope: {decision.scope.replaceAll('`', '')}
+              </p>
+            ) : null}
+          </Link>
+        ))}
+      </div>
+      <Prose>
+        <p className="text-sm text-muted-foreground">
+          All decisions are bound by the{' '}
+          <Link to="/about/constitution" className="text-foreground underline underline-offset-4">
+            Constitution
+          </Link>{' '}
+          and linked from the{' '}
+          <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">
+            Roadmap
+          </Link>
+          .
+        </p>
+      </Prose>
+    </article>
+  );
+}
+
+export function DecisionDetailPage() {
+  const { slug } = useParams();
+  const decision = findDecision(slug);
+  if (!decision) return <NotFoundPage />;
+  return (
+    <article className="space-y-8">
+      <div className="space-y-3">
+        <Link
+          to="/about/decisions"
+          className="inline-flex items-center text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+        >
+          ← All Architecture Decisions
+        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs font-semibold text-muted-foreground">{decision.id}</span>
+          <Badge variant="secondary">{decision.statusShort}</Badge>
+          {decision.date ? (
+            <span className="font-mono text-xs text-muted-foreground">{decision.date}</span>
+          ) : null}
+        </div>
+        <PageHeader title={decision.title.replaceAll('`', '')} />
+      </div>
+      <DocumentToc source={decision.source} />
+      <Markdown source={decision.source} variant="article" docDir="docs/decisions" skipFirstH1 />
+    </article>
+  );
+}
+
 export function ConstitutionAboutPage() {
   return (
     <article className="space-y-8">
@@ -58,6 +138,27 @@ export function ConstitutionAboutPage() {
       />
       <DocumentToc source={constitutionSource} />
       <Markdown source={constitutionSource} variant="article" docDir="" skipFirstH1 />
+    </article>
+  );
+}
+
+export function DifferentialAboutPage() {
+  return (
+    <article className="space-y-8">
+      <div className="space-y-3">
+        <Link
+          to="/about/validation"
+          className="inline-flex items-center text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+        >
+          ← Validation Overview
+        </Link>
+        <PageHeader
+          title="Differential Characterization Report"
+          description="Live side-by-side comparison of Moonwater microtools against seqkit, bedtools, and bcftools—every exact agreement, every deliberate divergence, and known scope boundaries."
+        />
+      </div>
+      <DocumentToc source={differentialSource} />
+      <Markdown source={differentialSource} variant="article" docDir="docs" skipFirstH1 />
     </article>
   );
 }
@@ -72,7 +173,8 @@ export function ValidationAboutPage() {
           Benchmarks measure speed and memory on a workload. Component verification checks whether a microtool obeys its
           written contract across inputs, thread counts, and native/WASM targets. Clinical or scientific validation is
           fitness for a specific assay or medical decision on real samples—and always belongs to the laboratory or study.
-          Read more in the <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">Roadmap</Link> and{' '}
+          Read more in the <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">Roadmap</Link>,{' '}
+          <Link to="/about/decisions" className="text-foreground underline underline-offset-4">Decisions</Link>, and{' '}
           <Link to="/about/constitution" className="text-foreground underline underline-offset-4">Constitution</Link>.
         </p>
       </div>
@@ -104,14 +206,12 @@ export function ValidationAboutPage() {
           For live side-by-side comparisons against established community tools (<InlineCode>seqkit</InlineCode>,{' '}
           <InlineCode>bedtools</InlineCode>, and <InlineCode>bcftools</InlineCode>)—including every exact agreement,
           every documented deliberate divergence, and known scope boundaries—read the{' '}
-          <a
-            href="https://github.com/gmAnthony/Moonwater/blob/main/docs/differential-characterization.md"
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            to="/about/validation/differential"
             className="text-foreground underline underline-offset-4"
           >
             Differential Characterization Report
-          </a>{' '}
+          </Link>{' '}
           (Tier 2 component verification, not clinical validation).
         </p>
         <p>An illustrative record, when one is published, exercises the catalog and is not a laboratory result. A browser run is browser-observed and does not replace publisher evidence. Passing the cases in a suite does not prove universal correctness or clinical suitability.</p>

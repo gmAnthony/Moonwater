@@ -1,7 +1,7 @@
 # Project Moonwater Catalog
 ## Product and implementation specification
 
-Version 0.2 | 7 December 2026 | Project owner: Anthony Miller
+Version 0.2 | 7 December 2026 | Project owner: [Anthony Miller](https://github.com/gmAnthony)
 
 Audience: maintainers and coding agents building and extending the catalog
 website (`web/`) alongside the Moonwater scientific library (`crates/`).

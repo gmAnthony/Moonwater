@@ -4,7 +4,7 @@
 Version 0.2 | 7 December 2026 | Companion to [Constitution 0.4](../CONSTITUTION.md)
 
 This guide defines the operating model for AI-assisted development in Project
-Moonwater. Anthony Miller is the initial human decision owner. Read
+Moonwater. [Anthony Miller](https://github.com/gmAnthony) is the initial human decision owner. Read
 [CONSTITUTION.md](../CONSTITUTION.md) first; this guide cannot override it.
 
 ## 1. Operating principle

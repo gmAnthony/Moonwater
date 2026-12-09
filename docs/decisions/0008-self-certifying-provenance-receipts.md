@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/cli` (`crates/cli/src/sha256.rs`, `crates/cli/src/receipt.rs`, `crates/cli/src/lib.rs`, `crates/cli/src/main.rs`, `crates/cli/tests/receipt.rs`) and `skills/moonwater/SKILL.md`
 - **Constitutional basis:** `CONSTITUTION.md` Article 3 (Privacy and Execution Boundaries), Article 4 (Explicit Inputs, Outputs, and Provenance), Article 5 (Portability and Numerical Guarantees), Article 8 (Recipes and Reference Assets), Article 10 (Strong Self-Containment), Article 11 (Inspectable Source & Safe Code), and Article 12 (Versioning)
 
