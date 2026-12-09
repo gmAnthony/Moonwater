@@ -70,7 +70,10 @@
         "ev-bed-merge-empty"
       ],
       "benchmarkIds": [
-        "bench-bed-merge-unmeasured"
+        "bench-bed-merge-native-unsorted-bed3-d-0",
+        "bench-bed-merge-native-pre-sorted-bed3-d-0",
+        "bench-bed-merge-wasm-unsorted-bed3-d-0",
+        "bench-bed-merge-wasm-pre-sorted-bed3-d-0"
       ],
       "artifactIds": [
         "art-bed-merge-wasm"
@@ -142,7 +145,10 @@
         "ev-bed-stats-empty"
       ],
       "benchmarkIds": [
-        "bench-bed-stats-unmeasured"
+        "bench-bed-stats-native-unsorted-bed3",
+        "bench-bed-stats-native-pre-sorted-bed3",
+        "bench-bed-stats-wasm-unsorted-bed3",
+        "bench-bed-stats-wasm-pre-sorted-bed3"
       ],
       "artifactIds": [
         "art-bed-stats-wasm"
@@ -212,7 +218,10 @@
         "ev-gzip-decompress-bgzf-multi"
       ],
       "benchmarkIds": [
-        "bench-gzip-decompress-unmeasured"
+        "bench-gzip-decompress-native-fastq-single-member-gzip",
+        "bench-gzip-decompress-native-bed3-multi-member-bgzf",
+        "bench-gzip-decompress-wasm-fastq-single-member-gzip",
+        "bench-gzip-decompress-wasm-bed3-multi-member-bgzf"
       ],
       "artifactIds": [
         "art-gzip-decompress-wasm"
@@ -285,7 +294,7 @@
       ],
       "benchmarkIds": [
         "bench-seq-detect-native-small-fasta",
-        "bench-seq-detect-native-large-fasta-o-1-scaling",
+        "bench-seq-detect-native-large-fasta",
         "bench-seq-detect-native-gzip-magic",
         "bench-seq-detect-wasm-small-fasta",
         "bench-seq-detect-wasm-large-fasta-copy-vs-core"
@@ -445,8 +454,10 @@
       ],
       "benchmarkIds": [
         "bench-seq-kmer-native-fastq-dna-k-21-canonical",
+        "bench-seq-kmer-native-fastq-skewed-1-error-dna-k-21",
         "bench-seq-kmer-native-fasta-dna-k-21-canonical",
         "bench-seq-kmer-wasm-fastq-dna-k-21-canonical",
+        "bench-seq-kmer-wasm-fastq-skewed-1-error-dna-k-21",
         "bench-seq-kmer-wasm-fasta-dna-k-21-canonical"
       ],
       "artifactIds": [
@@ -761,7 +772,10 @@
         "ev-vcf-filter-header-only"
       ],
       "benchmarkIds": [
-        "bench-vcf-filter-unmeasured"
+        "bench-vcf-filter-native-vcf-4-2-pass-biallelic-q-30",
+        "bench-vcf-filter-native-vcf-4-2-pass-pure-snps-q-30",
+        "bench-vcf-filter-wasm-vcf-4-2-pass-biallelic-q-30",
+        "bench-vcf-filter-wasm-vcf-4-2-pass-pure-snps-q-30"
       ],
       "artifactIds": [
         "art-vcf-filter-wasm"
@@ -833,7 +847,8 @@
         "ev-vcf-stats-header-only"
       ],
       "benchmarkIds": [
-        "bench-vcf-stats-unmeasured"
+        "bench-vcf-stats-native-multi-sample-vcf-4-2",
+        "bench-vcf-stats-wasm-multi-sample-vcf-4-2"
       ],
       "artifactIds": [
         "art-vcf-stats-wasm"
