@@ -100,6 +100,20 @@ export function ValidationAboutPage() {
         </Table>
       </div>
       <Prose>
+        <p>
+          For live side-by-side comparisons against established community tools (<InlineCode>seqkit</InlineCode>,{' '}
+          <InlineCode>bedtools</InlineCode>, and <InlineCode>bcftools</InlineCode>)—including every exact agreement,
+          every documented deliberate divergence, and known scope boundaries—read the{' '}
+          <a
+            href="https://github.com/gmAnthony/Moonwater/blob/main/docs/differential-characterization.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-foreground underline underline-offset-4"
+          >
+            Differential Characterization Report
+          </a>{' '}
+          (Tier 2 component verification, not clinical validation).
+        </p>
         <p>An illustrative record, when one is published, exercises the catalog and is not a laboratory result. A browser run is browser-observed and does not replace publisher evidence. Passing the cases in a suite does not prove universal correctness or clinical suitability.</p>
         <p>Unknown comparison-policy versions are unavailable, not successful. Editing a demo parameter drops the published expected output unless another published example uses that exact configuration.</p>
         <p>Tested browsers: {testedBrowsers.join(', ')}. Other browsers are not claimed.</p>

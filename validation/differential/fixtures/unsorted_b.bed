@@ -1,0 +1,9 @@
+# comment: query/mask intervals (BED3)
+track name="panel_b" description="unsorted BED3 mask"
+chrX	550	650
+chr1	220	260
+chr2	300	350
+chr1	180	220
+chr1	190	230
+chr10	100	150
+chr2	120	180

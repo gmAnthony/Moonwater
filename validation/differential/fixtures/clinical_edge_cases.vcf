@@ -1,0 +1,29 @@
+##fileformat=VCFv4.2
+##source=MoonwaterDifferentialCharacterization
+##contig=<ID=chr1,length=248956422>
+##contig=<ID=chr2,length=242193529>
+##contig=<ID=chrM,length=16569>
+##ALT=<ID=DEL,Description="Deletion">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Total Depth">
+##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Structural variant type">
+##INFO=<ID=END,Number=1,Type=Integer,Description="End position of structural variant">
+##FILTER=<ID=PASS,Description="All filters passed">
+##FILTER=<ID=LowQual,Description="Low quality">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read Depth">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype Quality">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1	S2	S3
+chr1	100	rs1	A	G	55.2	PASS	DP=120	GT:DP:GQ	0|1:40:99	0|0:40:99	1|1:40:99
+chr1	150	rs2	c	a	29.9999999999999999	PASS	DP=80	GT:DP:GQ	0|1:30:60	0|0:25:99	0|0:25:99
+chr1	200	rs3	T	C	30.0	PASS	DP=95	GT:DP:GQ	1|0:35:99	0|0:30:99	0|1:30:99
+chr1	250	rs4	G	T	3e1	LowQual	DP=45	GT:DP:GQ	0|1:15:25	0|0:15:40	0|0:15:40
+chr1	300	flt3_itd	A	ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTA	120.5	PASS	DP=150	GT:DP:GQ	0|1:50:99	0|0:50:99	0|0:50:99
+chr1	396	del_boundary	ATGCGTA	A	88.0	PASS	DP=110	GT:DP:GQ	0|1:40:99	0|0:35:99	0|0:35:99
+chr1	450	mnp1	ACG	TTC	42.0	PASS	DP=90	GT:DP:GQ	1|1:30:99	0|1:30:99	0|0:30:99
+chr1	500	mixed_ma	A	G,ATG	75.0	PASS	DP=130	GT:DP:GQ	0|1:45:99	0|2:45:99	0|0:40:99
+chr1	550	pure_ma	C	A,T	.	PASS	DP=100	GT:DP:GQ	0|1:35:99	1|2:35:99	0|0:30:99
+chr1	600	sv_del	A	<DEL>	99.0	PASS	SVTYPE=DEL;END=800;DP=70	GT:DP:GQ	0|1:25:99	0|0:25:99	0|0:20:99
+chr2	1000	bnd1	G	G]chr2:12345]	60.0	.	DP=50	GT:DP:GQ	0|1:20:80	0|0:15:99	0|0:15:99
+chr2	1050	span_del	C	*	40.0	PASS	DP=60	GT:DP:GQ	0|1:20:99	0|0:20:99	0|0:20:99
+chr2	1100	ref_only	A	.	.	.	DP=90	GT:DP:GQ	0|0:30:99	0|0:30:99	0|0:30:99
+chrM	73	mt_snp	A	G	250.0	PASS	DP=500	GT:DP:GQ	1|1:200:99	1|1:150:99	0|0:150:99

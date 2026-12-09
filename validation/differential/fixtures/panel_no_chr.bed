@@ -1,0 +1,5 @@
+# Same clinical target panel with Ensembl/NCBI contig naming (1, 2, MT)
+1	99	205	panel_exon1
+1	400	510	panel_exon2_del_boundary
+2	1049	1050	panel_chr2_1bp
+MT	70	80	panel_mt
