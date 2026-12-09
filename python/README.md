@@ -7,7 +7,7 @@ bioinformatics CLI ([Constitution Article 11](../CONSTITUTION.md#article-11-one-
 - **One scientific core:** delegates every scientific computation to the compiled Rust `moonwater` executable rather than reimplementing scientific algorithms in Python.
 - **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), Phred encoding (`"phred33"` vs `"phred64"`), or compression; preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
 - **Execution settings separated from scientific parameters:** memory and output ceilings are passed via `ExecLimits` and never alter scientific results of valid inputs.
-- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 9 built-in tools, recipes, and vendoring.
+- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 10 built-in tools, recipes, and vendoring.
 - **License:** `MIT OR Apache-2.0`.
 
 ## Prerequisites & Setup
@@ -69,6 +69,18 @@ bed_summary = client.bed_stats(
 )
 print(bed_summary.chrom_count, bed_summary.merged_bases)
 
+# Exact streaming VCF 4.x variant statistics
+vcf_summary = client.vcf_stats(Path("crates/vcf-stats/fixtures/sample.vcf"))
+print(vcf_summary.record_count, vcf_summary.snp_count, vcf_summary.ti_tv_ratio)
+
+# Explicit opt-in gzip / BGZF decompression boundary (never auto-guessed)
+gz_stats = client.seq_stats(
+    Path("crates/gzip-decompress/fixtures/sample.fa.gz"),
+    format="fasta",
+    decompress="gzip",
+    limits=ExecLimits(max_output_bytes=16 * 1024 * 1024),
+)
+
 # Validate and execute a pinned multi-step recipe in-process
 check = client.check_recipe("recipes/filter-and-stats.json")
 raw_json = client.run_recipe(
@@ -77,22 +89,32 @@ raw_json = client.run_recipe(
 )
 ```
 
-## Available Helpers (All 9 Shipped Microtools)
+## Available Helpers (All 10 Shipped Microtools)
 
 | Helper | Tool ID | Input | Return Type |
 | --- | --- | --- | --- |
 | `seq_detect(data)` | `moonwater.seq-detect` | `bytes \| Path` | `SeqDetectResult` |
-| `seq_stats(data, *, format=...)` | `moonwater.seq-stats` | `bytes \| Path` | `SeqStatsResult` |
-| `seq_qual(data, *, encoding=...)` | `moonwater.seq-qual` | `bytes \| Path` | `SeqQualResult` |
-| `seq_filter(data, *, format=..., ...)` | `moonwater.seq-filter` | `bytes \| Path` | `bytes` |
-| `seq_revcomp(data, *, format=..., ...)` | `moonwater.seq-revcomp` | `bytes \| Path` | `bytes` |
-| `seq_kmer(data, *, format=..., ...)` | `moonwater.seq-kmer` | `bytes \| Path` | `SeqKmerResult` |
-| `bed_merge(data, *, distance=0)` | `moonwater.bed-merge` | `bytes \| Path` | `bytes` |
-| `bed_stats(data)` | `moonwater.bed-stats` | `bytes \| Path` | `BedStatsResult` |
+| `seq_stats(data, *, format=..., decompress=None)` | `moonwater.seq-stats` | `bytes \| Path` | `SeqStatsResult` |
+| `seq_qual(data, *, encoding=..., decompress=None)` | `moonwater.seq-qual` | `bytes \| Path` | `SeqQualResult` |
+| `seq_filter(data, *, format=..., decompress=None, ...)` | `moonwater.seq-filter` | `bytes \| Path` | `bytes` |
+| `seq_revcomp(data, *, format=..., decompress=None, ...)` | `moonwater.seq-revcomp` | `bytes \| Path` | `bytes` |
+| `seq_kmer(data, *, format=..., decompress=None, ...)` | `moonwater.seq-kmer` | `bytes \| Path` | `SeqKmerResult` |
+| `bed_merge(data, *, distance=0, decompress=None)` | `moonwater.bed-merge` | `bytes \| Path` | `bytes` |
+| `bed_stats(data, *, decompress=None)` | `moonwater.bed-stats` | `bytes \| Path` | `BedStatsResult` |
+| `vcf_stats(data, *, decompress=None)` | `moonwater.vcf-stats` | `bytes \| Path` | `VcfStatsResult` |
 | `gzip_decompress(data)` | `moonwater.gzip-decompress` | `bytes \| Path` | `bytes` |
 
 Low-level schema-driven methods are also available on `Moonwater` (and at module level):
-`list_tools()`, `describe(tool_id)`, `run(tool_id, config, ...)`, `check_recipe(path)`, `run_recipe(path, ...)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
+`list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, decompress=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, decompress=None, ...)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
+
+### Explicit Opt-In Decompression Boundary (`decompress="gzip"`)
+
+Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `bed_merge`, `bed_stats`, `vcf_stats`):
+
+- Forwards `--decompress gzip` to the `moonwater` CLI, which validates the full RFC 1952 / BGZF stream (magic, DEFLATE payload, CRC32/ISIZE, no trailing garbage) before invoking downstream tools.
+- Respects `ExecLimits(max_output_bytes=...)` as a decompression-bomb guard (raising `MoonwaterLimitError`, exit `4`, `kind="output_too_large"`).
+- Rejects unknown codecs (or combining `decompress="gzip"` with `moonwater.gzip-decompress`) with `MoonwaterConfigError` (exit `3`).
+- Rejects plain-text, empty, truncated, or corrupt-CRC payloads when `decompress="gzip"` is requested with `MoonwaterInputError` (exit `2`).
 
 ## Structured Error Handling
 
@@ -101,15 +123,15 @@ Every non-zero exit from `moonwater` is decoded from its structured JSON stderr 
 | Exception | Exit Code | Meaning |
 | --- | --- | --- |
 | `MoonwaterIoError` | `1` | File or stream I/O failure |
-| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/gzip input or rejected alphabet/quality/overwrite |
-| `MoonwaterConfigError` | `3` | Invalid scientific config JSON, CLI usage, unknown tool, or incompatible recipe |
+| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/gzip input or rejected alphabet/quality/overwrite |
+| `MoonwaterConfigError` | `3` | Invalid scientific config JSON, CLI usage, unknown tool, invalid `--decompress` codec, or incompatible recipe |
 | `MoonwaterLimitError` | `4` | Execution or arithmetic limit exceeded (`ExecLimits`) |
 | `MoonwaterBinaryNotFoundError` | `None` | `moonwater` executable could not be found or executed |
 
 ## Provenance & Validation Notes
 
-- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `BedStatsResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
-- Convenience floating-point properties (`mean_length`, `gc_fraction_total`, `gc_fraction_called`, `mean_q`, `mean_merged_length`, `redundancy_ratio`) are derived locally from the exact integer counts and are intentionally excluded from canonical JSON (`to_dict()`).
+- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `BedStatsResult`, `VcfStatsResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
+- Convenience floating-point properties (`mean_length`, `gc_fraction_total`, `gc_fraction_called`, `mean_q`, `mean_merged_length`, `redundancy_ratio`, `ti_tv_ratio`, `pass_rate`) are derived locally from the exact integer counts and are intentionally excluded from canonical JSON (`to_dict()`).
 - Recipe composition checks (`check_recipe`) validate structural port types and semantic contracts; they do not establish whole-workflow scientific validation (`scientificValidation` is surfaced explicitly).
 
 ## Running Tests
