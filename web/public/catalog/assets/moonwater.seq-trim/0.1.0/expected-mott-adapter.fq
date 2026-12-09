@@ -1,0 +1,16 @@
+@r1_full_adapter
+ACGTACGT
++
+IIIIIIII
+@r2_partial_adapter_and_mott
+acgtACGTNN
++
+IIIIIIIIII
+@r3_mott_tip_spike
+GGGCCC
++
+IIIIII
+@r5_short_overlap_not_trimmed
+TTTTCCCCAGAT
++
+IIIIIIIIII55

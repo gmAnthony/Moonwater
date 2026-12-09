@@ -503,8 +503,12 @@ function checkFieldDefault(field: SchemaField, path: string, errors: string[]) {
   if (field.kind === 'integer' && (!Number.isSafeInteger(field.default) || field.default < field.minimum || field.default > field.maximum)) {
     errors.push(`${path} default for ${field.name} is outside its bounds`);
   }
-  if (field.kind === 'string' && (field.default.length < field.minLength || field.default.length > field.maxLength)) {
-    errors.push(`${path} default for ${field.name} is outside its length bounds`);
+  if (field.kind === 'string') {
+    if (field.default === null) {
+      if (!field.nullable) errors.push(`${path} default for ${field.name} is null without nullable`);
+    } else if (field.default.length < field.minLength || field.default.length > field.maxLength) {
+      errors.push(`${path} default for ${field.name} is outside its length bounds`);
+    }
   }
   if ((field.kind === 'integer' || field.kind === 'number') && field.minimum > field.maximum) {
     errors.push(`${path} ${field.name} minimum is greater than its maximum`);
