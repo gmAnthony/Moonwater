@@ -22,11 +22,11 @@ python3 benchmarks/run_benchmarks.py \
 # Compare workspace default opt-level="z" against native opt-level=3
 python3 benchmarks/run_benchmarks.py --preset standard --native-opt-level 3 --skip-wasm
 
-# Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, VCF 4.2 Decimal filter, VCF 4.2 stats; plus single-threaded `seqkit -j 1` if installed)
+# Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, VCF 4.2 Decimal filter, VCF 4.2 stats, BED3 intersect, VCF x BED intersect; plus single-threaded `seqkit -j 1` if installed)
 python3 benchmarks/run_benchmarks.py --preset standard --compare-references
 
 # Run a targeted subset of suites (`--suites` and `--only` are aliases)
-python3 benchmarks/run_benchmarks.py --preset quick --suites vcf-filter,vcf-stats,recipes
+python3 benchmarks/run_benchmarks.py --preset quick --suites bed-intersect,vcf-bed-intersect,recipes
 ```
 
 ## Presets
@@ -46,15 +46,18 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
   21-mers alongside solid repeats, and a **low-N streaming FASTA** workload
   (~75% of contigs have `<= 2` `N` bases) so multi-step recipes using
   `maxNBases=2` stream real multi-megabyte payloads across every stage.
-- **BED3+ interval pairs**: 24 human-like chromosomes (`chr1`..`chr22`, `chrX`,
-  `chrY`) with hotspot clusters (~35–50% overlapping/touching) emitted in both
-  shuffled and pre-sorted ASCII `(chrom, start, end)` order.
-- **VCF 4.2 multi-sample stream**: 24 human-like chromosomes (`chr1`..`chr22`,
-  `chrX`, `chrY`) with 4 sample genotype columns (`S1`..`S4`), exercising
-  biallelic SNPs (~2:1 Ti/Tv with occasional lowercase bases), indels, MNPs,
-  multiallelic sites (including spanning deletion `*`), non-variant `.`,
+- **BED3+ interval pairs & targets**: 24 human-like chromosomes (`chr1`..`chr22`,
+  `chrX`, `chrY`) with hotspot clusters (~35–50% overlapping/touching) emitted in
+  both shuffled and pre-sorted ASCII `(chrom, start, end)` order, plus a paired
+  target BED3 mask (half the interval count sharing hotspot centers) for 2-input
+  `bed-intersect` (`intersect`, `keep-a`, `exclude-a`).
+- **VCF 4.2 multi-sample stream & target panel BED3**: 24 human-like chromosomes
+  (`chr1`..`chr22`, `chrX`, `chrY`) with 4 sample genotype columns (`S1`..`S4`),
+  exercising biallelic SNPs (~2:1 Ti/Tv with occasional lowercase bases), indels,
+  MNPs, multiallelic sites (including spanning deletion `*`), non-variant `.`,
   symbolic `<DEL>`, IUPAC `N`, `REF == ALT`, and `PASS` / `LowQual` / `.`
-  filters.
+  filters, paired with an unsorted clinical-panel BED3 covering ~40% of the
+  variant coordinate span for 2-input `vcf-bed-intersect` (`keep`, `exclude`).
 - **Gzip & BGZF compressed streams**: deterministic level-6 single-member RFC 1952
   gzip of the synthetic FASTQ workload and genuine multi-member BGZF (64 KiB
   uncompressed blocks with `FEXTRA` `BC` subfields + final 28-byte empty BGZF EOF
@@ -78,17 +81,19 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     Rust child uses less memory, and RSS above that floor reflects actual child
     growth.*
   - Release executable size on disk.
-  - Covers all 11 shipped microtools—`moonwater-bed-merge`, `moonwater-bed-stats`,
+  - Covers all 13 shipped microtools—`moonwater-bed-intersect` (`intersect`,
+    `keep-a`, `exclude-a`), `moonwater-bed-merge`, `moonwater-bed-stats`,
     `moonwater-gzip-decompress` (single-member gzip FASTQ + multi-member BGZF
     BED3), `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
     scaling), `moonwater-seq-filter`, `moonwater-seq-kmer` (uniform template pool
     + skewed ~1% error spectrum), `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, `moonwater-vcf-filter` (24-chrom, 4-sample VCF 4.2
-    with PASS biallelic `QUAL>=30` and pure-SNP filters), and
-    `moonwater-vcf-stats` (24-chrom, 4-sample VCF 4.2)—plus all 5 curated
-    in-process recipes (`recipes/bed-merge-and-stats.json`,
-    `recipes/filter-and-stats.json`, `recipes/filter-and-kmer.json`,
-    `recipes/filter-revcomp-stats.json`, and `recipes/vcf-filter-and-stats.json`).
+    `moonwater-seq-stats`, `moonwater-vcf-bed-intersect` (`keep`, `exclude`),
+    `moonwater-vcf-filter` (24-chrom, 4-sample VCF 4.2 with PASS biallelic
+    `QUAL>=30` and pure-SNP filters), and `moonwater-vcf-stats` (24-chrom,
+    4-sample VCF 4.2)—plus all 5 curated in-process recipes
+    (`recipes/bed-merge-and-stats.json`, `recipes/filter-and-stats.json`,
+    `recipes/filter-and-kmer.json`, `recipes/filter-revcomp-stats.json`, and
+    `recipes/vcf-filter-and-stats.json`).
 - **ADR-0005 Recipe Execution Comparison (`recipes` suite):**
   - Compares three execution strategies on the 3-step `filter-revcomp-stats`
     FASTA pipeline (streaming ~75% of contigs across both edges), the 2-step
@@ -109,33 +114,38 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
        upper bound (`sum-concurrent-stages-maxrss`; shared libc/text pages are
        not deduplicated), and `maxSingleStageMedianPeakRssBytes`.
 - **Deterministic Multi-Threading Scaling (`--thread-counts`, ADR-0006):**
-  - Measures `moonwater-seq-kmer` (`FASTQ`, DNA `k=21` canonical) and
-    `moonwater-seq-revcomp` (`FASTQ`, DNA) across explicit `--threads <N>`
-    counts (default: `1` and `min(4, os.cpu_count())` when `cpu_count >= 2`;
-    override with `--thread-counts 1,2,4,8` or `--thread-counts none` to skip).
+  - Measures `moonwater-seq-kmer`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
+    `moonwater-seq-qual`, `moonwater-seq-filter`, `moonwater-vcf-stats`, and
+    `moonwater-vcf-filter` across explicit `--threads <N>` counts (default: `1`
+    and `min(4, os.cpu_count())` when `cpu_count >= 2`; override with
+    `--thread-counts 1,2,4,8` or `--thread-counts none` to skip).
   - Verifies **bit-for-bit identical stdout SHA-256** against `--threads 1`
     before timing, records entries in the report's `threadingScaling` array
     (including `speedupVsSingleThread` and `outputSha256`), and prints a
     Markdown scaling table. Catalog `Benchmark` entries remain single-threaded
     (`1 (single-threaded)`) for apples-to-apples cross-tool comparison.
 - **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
+  - Supports both single-input `moonwater-abi-v1` (`--input <PATH>`) and
+    multi-input `moonwater-abi-v2` (`--input-port <name>=<PATH>`, ADR-0007
+    canonical little-endian envelope framing).
   - Cold `WebAssembly.compile` time (`compileMs`).
-  - Host allocation + buffer copy into WASM linear memory (`copyInMs`).
+  - Host envelope framing (v2) + allocation + buffer copy into WASM linear memory
+    (`copyInMs`).
   - Pure in-memory `mw_execute` core time (`executeMs`, plus core `MB/s`) after
     3 V8 tier-up warmup runs (Liftoff → TurboFan steady state).
   - Output extraction + `mw_dealloc` (`copyOutMs`, plus end-to-end `MB/s`).
   - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
-    and verification of `0` host imports across all 11 WASM modules.
+    and verification of `0` host imports across all 13 WASM modules.
 
 ## Publishing same-machine measured results into the catalog
 
 Per Constitution Article 9, **do not publish timings from noisy shared CI
-runners as official catalog budgets**. To refresh **all 11** tool manifests
+runners as official catalog budgets**. To refresh **all 13** tool manifests
 from one quiet local machine (for example an Apple M1 before tagging a release)
 with strict catalog-schema validation and atomic writes, run:
 
 ```bash
-# Measure all 11 tools and atomically update every crates/*/moonwater-tool.json
+# Measure all 13 tools and atomically update every crates/*/moonwater-tool.json
 python3 benchmarks/run_benchmarks.py --preset standard --out benchmarks/results/local-standard.json \
   && python3 scripts/apply-benchmarks.py --require-all benchmarks/results/local-standard.json
 ```
@@ -150,7 +160,7 @@ python3 scripts/apply-benchmarks.py --dry-run benchmarks/results/local-standard.
 python3 scripts/apply-benchmarks.py --check benchmarks/results/local-standard.json
 
 # Apply only a subset of tools (short names or full moonwater.<id>)
-python3 scripts/apply-benchmarks.py --tools seq-kmer,vcf-filter benchmarks/results/local-standard.json
+python3 scripts/apply-benchmarks.py --tools bed-intersect,vcf-bed-intersect benchmarks/results/local-standard.json
 ```
 
 (`npm run bench:publish` / `--apply-to-manifests` also remains available as a

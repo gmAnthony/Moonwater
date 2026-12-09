@@ -1351,5 +1351,311 @@ class DeterministicThreadsTests(unittest.TestCase):
             ExecLimits(threads="4")  # type: ignore[arg-type]
 
 
+class BedIntersectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-intersect" / "fixtures"
+
+    def test_bed_intersect_modes_paths_bytes_and_mixed(self) -> None:
+        a_path = self.fx / "a.bed"
+        b_path = self.fx / "b.bed"
+        a_bytes = a_path.read_bytes()
+        b_bytes = b_path.read_bytes()
+
+        cases = [
+            ("intersect", self.fx / "expected-intersect.bed"),
+            ("keep-a", self.fx / "expected-keep-a.bed"),
+            ("exclude-a", self.fx / "expected-exclude-a.bed"),
+        ]
+        for mode, expected_path in cases:
+            expected = expected_path.read_bytes()
+            self.assertEqual(moonwater.bed_intersect(a_path, b_path, mode=mode), expected)  # type: ignore[arg-type]
+            self.assertEqual(self.client.bed_intersect(a_bytes, b_bytes, mode=mode), expected)  # type: ignore[arg-type]
+            self.assertEqual(moonwater.bed_intersect(a_bytes, b_path, mode=mode), expected)  # type: ignore[arg-type]
+            self.assertEqual(moonwater.bed_intersect(a_path, b_bytes, mode=mode), expected)  # type: ignore[arg-type]
+
+        # Header-only empty BED input emits 0 bytes.
+        self.assertEqual(
+            moonwater.bed_intersect(self.fx / "empty.bed", b_path, mode="intersect"),
+            (self.fx / "expected-empty.bed").read_bytes(),
+        )
+
+        # Low-level run_multi accepts str paths and output_path.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "out.bed"
+            stdout = moonwater.run_multi(
+                "moonwater.bed-intersect",
+                {"mode": "intersect"},
+                input_ports={"a": str(a_path), "b": str(b_path)},
+                output_path=out_file,
+            )
+            self.assertEqual(stdout, b"")
+            self.assertEqual(
+                out_file.read_bytes(),
+                (self.fx / "expected-intersect.bed").read_bytes(),
+            )
+
+    def test_bed_intersect_errors_limits_and_type_guards(self) -> None:
+        b_path = self.fx / "b.bed"
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.bed_intersect(self.fx / "invalid-inverted.bed", b_path)
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "empty_or_inverted_interval")
+
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_intersect(
+                self.fx / "a.bed",
+                b_path,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+
+        with self.assertRaises(TypeError):
+            moonwater.bed_intersect("chr1\t0\t10\n", b_path)  # type: ignore[arg-type]
+
+
+class VcfBedIntersectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "vcf-bed-intersect" / "fixtures"
+
+    def test_vcf_bed_intersect_keep_exclude_and_empty_bed(self) -> None:
+        vcf_path = self.fx / "variants.vcf"
+        bed_path = self.fx / "panel.bed"
+        vcf_bytes = vcf_path.read_bytes()
+        bed_bytes = bed_path.read_bytes()
+
+        expected_keep = (self.fx / "expected-keep.vcf").read_bytes()
+        self.assertEqual(moonwater.vcf_bed_intersect(vcf_path, bed_path, mode="keep"), expected_keep)
+        self.assertEqual(self.client.vcf_bed_intersect(vcf_bytes, bed_bytes, mode="keep"), expected_keep)
+        self.assertEqual(moonwater.vcf_bed_intersect(vcf_bytes, bed_path, mode="keep"), expected_keep)
+        self.assertEqual(moonwater.vcf_bed_intersect(vcf_path, bed_bytes, mode="keep"), expected_keep)
+
+        expected_exclude = (self.fx / "expected-exclude.vcf").read_bytes()
+        self.assertEqual(
+            moonwater.vcf_bed_intersect(vcf_path, bed_path, mode="exclude"),
+            expected_exclude,
+        )
+
+        expected_empty = (self.fx / "expected-empty-keep.vcf").read_bytes()
+        self.assertEqual(
+            moonwater.vcf_bed_intersect(vcf_path, self.fx / "empty.bed", mode="keep"),
+            expected_empty,
+        )
+
+    def test_vcf_bed_intersect_chrom_naming_mismatch_and_errors(self) -> None:
+        vcf_path = self.fx / "variants.vcf"
+        mismatch_bed = self.fx / "mismatch-no-chr.bed"
+
+        # Default policy rejects silent chr1 vs 1 / chrM vs MT mismatch with exit 2.
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.vcf_bed_intersect(vcf_path, mismatch_bed)
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx.exception.kind, "chrom_naming_mismatch")
+
+        # Explicit ignore policy bypasses the guardrail and returns header-only VCF in keep mode.
+        ignored = moonwater.vcf_bed_intersect(
+            vcf_path,
+            mismatch_bed,
+            mode="keep",
+            chrom_mismatch_policy="ignore",
+        )
+        self.assertEqual(ignored, (self.fx / "expected-empty-keep.vcf").read_bytes())
+
+        # Malformed VCF POS=0 rejected with exit 2.
+        with self.assertRaises(MoonwaterInputError) as pos_ctx:
+            moonwater.vcf_bed_intersect(self.fx / "invalid-pos.vcf", self.fx / "panel.bed")
+        self.assertEqual(pos_ctx.exception.exit_code, EXIT_INPUT)
+
+        with self.assertRaises(TypeError):
+            moonwater.vcf_bed_intersect(str(vcf_path), self.fx / "panel.bed")  # type: ignore[arg-type]
+
+
+class ProvenanceReceiptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+
+    def test_single_tool_receipt_across_thread_counts_and_output_check(self) -> None:
+        fasta = CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            receipt_path = tmp_dir / "kmer.receipt.json"
+            out_path = tmp_dir / "kmer.out.json"
+
+            self.client.run(
+                "moonwater.seq-kmer",
+                {
+                    "alphabet": "dna",
+                    "ambiguousBasePolicy": "skip",
+                    "canonical": True,
+                    "format": "fasta",
+                    "k": 4,
+                    "minCount": 1,
+                },
+                input_path=fasta,
+                output_path=out_path,
+                receipt_path=receipt_path,
+                limits=ExecLimits(threads=1),
+            )
+            self.assertTrue(receipt_path.is_file())
+            receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt_data["schemaVersion"], "1")
+            self.assertEqual(receipt_data["kind"], "tool")
+            self.assertIsNone(receipt_data["decompress"])
+
+            # Verify at --threads 4 without output_path (output_match is None).
+            res_no_out = moonwater.verify_receipt(
+                receipt_path,
+                input_path=fasta,
+                limits=ExecLimits(threads=4),
+            )
+            self.assertIsInstance(res_no_out, moonwater.ReceiptVerificationResult)
+            self.assertTrue(res_no_out.verified)
+            self.assertTrue(res_no_out.input_match)
+            self.assertTrue(res_no_out.recomputed_match)
+            self.assertIsNone(res_no_out.output_match)
+            self.assertEqual(res_no_out.tool_id, "moonwater.seq-kmer")
+            self.assertEqual(res_no_out.tool_version, "0.1.0")
+            self.assertIn("sequences", res_no_out.inputs)
+
+            # Verify at --threads 4 with output_path (output_match is True).
+            res_with_out = self.client.verify_receipt(
+                receipt_path,
+                input_bytes=fasta.read_bytes(),
+                output_path=out_path,
+                limits=ExecLimits(threads=4),
+            )
+            self.assertTrue(res_with_out.verified)
+            self.assertIs(res_with_out.output_match, True)
+            self.assertEqual(res_with_out.to_dict()["outputMatch"], True)
+
+    def test_multi_input_receipt_generate_and_verify(self) -> None:
+        a_path = CRATES_DIR / "bed-intersect" / "fixtures" / "a.bed"
+        b_path = CRATES_DIR / "bed-intersect" / "fixtures" / "b.bed"
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "bed-intersect.receipt.json"
+            out_bytes = moonwater.bed_intersect(
+                a_path,
+                b_path,
+                mode="intersect",
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(
+                out_bytes,
+                (CRATES_DIR / "bed-intersect" / "fixtures" / "expected-intersect.bed").read_bytes(),
+            )
+
+            # Verify with file paths and with in-memory bytes ports.
+            verified_paths = moonwater.verify_receipt(
+                receipt_path,
+                input_ports={"a": a_path, "b": b_path},
+            )
+            self.assertTrue(verified_paths.verified)
+            self.assertEqual(set(verified_paths.inputs.keys()), {"a", "b"})
+
+            verified_bytes = self.client.verify_receipt(
+                receipt_path,
+                input_ports={"a": a_path.read_bytes(), "b": b_path.read_bytes()},
+            )
+            self.assertEqual(verified_bytes, verified_paths)
+
+    def test_recipe_and_gzip_receipts_and_tamper_detection(self) -> None:
+        contigs = CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa"
+        recipe = RECIPES_DIR / "filter-and-stats.json"
+        gz_fasta = CRATES_DIR / "gzip-decompress" / "fixtures" / "sample.fa.gz"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+
+            # 1. Recipe receipt
+            recipe_out = tmp_dir / "recipe-out.json"
+            recipe_receipt = tmp_dir / "recipe.receipt.json"
+            moonwater.run_recipe(
+                recipe,
+                input_path=contigs,
+                output_path=recipe_out,
+                receipt_path=recipe_receipt,
+            )
+            recipe_verified = moonwater.verify_receipt(
+                recipe_receipt,
+                recipe_path=recipe,
+                input_path=contigs,
+                output_path=recipe_out,
+            )
+            self.assertTrue(recipe_verified.verified)
+            self.assertEqual(recipe_verified.kind, "recipe")
+            self.assertIs(recipe_verified.recipe_match, True)
+            self.assertIs(recipe_verified.output_match, True)
+            self.assertEqual(recipe_verified.recipe_id, "moonwater.filter-and-stats")
+            self.assertEqual(recipe_verified.to_dict()["recipeMatch"], True)
+
+            # 2. Gzip opt-in receipt binds raw compressed bytes
+            gz_receipt = tmp_dir / "gz.receipt.json"
+            moonwater.seq_stats(
+                gz_fasta,
+                format="fasta",
+                decompress="gzip",
+                receipt_path=gz_receipt,
+            )
+            gz_raw = json.loads(gz_receipt.read_text(encoding="utf-8"))
+            self.assertEqual(gz_raw["decompress"], "gzip")
+            self.assertEqual(gz_raw["inputs"]["sequences"]["bytes"], gz_fasta.stat().st_size)
+
+            gz_verified = moonwater.verify_receipt(gz_receipt, input_path=gz_fasta)
+            self.assertTrue(gz_verified.verified)
+
+            # 3. Tamper detection: modified output.sha256 in receipt -> exit 2
+            tampered_receipt = tmp_dir / "tampered.receipt.json"
+            tampered_obj = dict(gz_raw)
+            orig_sha = tampered_obj["output"]["sha256"]
+            flipped = orig_sha[:-1] + ("0" if orig_sha[-1] != "0" else "1")
+            tampered_obj["output"] = {**tampered_obj["output"], "sha256": flipped}
+            tampered_receipt.write_text(json.dumps(tampered_obj) + "\n", encoding="utf-8")
+            with self.assertRaises(MoonwaterInputError) as tamper_ctx:
+                moonwater.verify_receipt(tampered_receipt, input_path=gz_fasta)
+            self.assertEqual(tamper_ctx.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(tamper_ctx.exception.kind, "receipt_mismatch")
+
+            # 4. Tamper detection: modified output file -> exit 2
+            bad_out = tmp_dir / "bad-recipe-out.json"
+            bad_out.write_bytes(recipe_out.read_bytes() + b" ")
+            with self.assertRaises(MoonwaterInputError) as out_ctx:
+                moonwater.verify_receipt(
+                    recipe_receipt,
+                    recipe_path=recipe,
+                    input_path=contigs,
+                    output_path=bad_out,
+                )
+            self.assertEqual(out_ctx.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(out_ctx.exception.kind, "receipt_mismatch")
+
+            # 5. Tamper detection: tampered input bytes -> exit 2
+            with self.assertRaises(MoonwaterInputError) as in_ctx:
+                moonwater.verify_receipt(
+                    recipe_receipt,
+                    recipe_path=recipe,
+                    input_bytes=contigs.read_bytes() + b"\n",
+                )
+            self.assertEqual(in_ctx.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(in_ctx.exception.kind, "receipt_mismatch")
+
+            # 6. Malformed receipt JSON -> exit 2 invalid_receipt
+            bad_receipt = tmp_dir / "invalid.receipt.json"
+            bad_receipt.write_text("{not valid json", encoding="utf-8")
+            with self.assertRaises(MoonwaterInputError) as bad_ctx:
+                moonwater.verify_receipt(bad_receipt, input_path=gz_fasta)
+            self.assertEqual(bad_ctx.exception.exit_code, EXIT_INPUT)
+            self.assertEqual(bad_ctx.exception.kind, "invalid_receipt")
+
+            # 7. Invalid Python invocation combining input_ports and input_path -> exit 3
+            with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+                moonwater.verify_receipt(
+                    gz_receipt,
+                    input_path=gz_fasta,
+                    input_ports={"sequences": gz_fasta},
+                )
+            self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+
+
 if __name__ == "__main__":
     unittest.main()

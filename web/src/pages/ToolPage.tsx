@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Play, RotateCcw, Square, Upload } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Play, RotateCcw, ShieldCheck, Square, Upload } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { configErrors } from '../catalog/config.ts';
@@ -22,7 +22,7 @@ import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { maturityKind, outcomeKind } from '../components/status.ts';
-import { downloadJson } from '../components/download.ts';
+import { downloadBytes, downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -43,6 +43,12 @@ import {
   isBinaryUpload,
 } from '../workbench/gzipBoundary.ts';
 import { capTimeout, sitePolicy } from '../workbench/policy.ts';
+import {
+  buildToolReceipt,
+  compareReceiptVerification,
+  parseReceiptJson,
+  type ReceiptVerificationResult,
+} from '../workbench/receipt.ts';
 import { formatByteCount } from '../workbench/recipeRunner.ts';
 import { useWorkbench } from '../workbench/useWorkbench.ts';
 
@@ -369,6 +375,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                         exampleId: selected.id,
                         artifact,
                         input: selected.input,
+                        inputPortName: tool.inputs[0]?.name,
                         inputs: selected.inputs,
                         localInput: localInput
                           ? { kind: 'local', filename: localInput.filename, bytes: localInput.bytes }
@@ -867,37 +874,272 @@ function ExamplesPanel(props: {
           </p>
         ) : null}
         {finished ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {props.view.phase === 'completed'
+              && props.view.receiptTool
+              && props.view.receiptConfig
+              && props.view.receiptInputDigests
+              && props.view.receiptOutputDigest ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (
+                      !props.view.receiptTool
+                      || !props.view.receiptConfig
+                      || !props.view.receiptInputDigests
+                      || !props.view.receiptOutputDigest
+                    ) {
+                      return;
+                    }
+                    const receiptJson = buildToolReceipt({
+                      tool: props.view.receiptTool,
+                      config: props.view.receiptConfig,
+                      decompress: props.view.receiptDecompress ?? null,
+                      inputs: props.view.receiptInputDigests,
+                      output: props.view.receiptOutputDigest,
+                    });
+                    downloadBytes(
+                      `${props.tool.ref.id}-${props.selected?.id ?? 'run'}.receipt.json`,
+                      new TextEncoder().encode(receiptJson),
+                      'application/json',
+                    );
+                  }}
+                >
+                  <Download /> Download receipt (.json)
+                </Button>
+              ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => downloadJson(`browser-run-${props.selected?.id}.json`, {
+                provenance: 'browser-observed',
+                doesNotReplacePublisherEvidence: true,
+                snapshotId: props.view.snapshotId,
+                tool: props.tool.ref,
+                exampleId: props.selected?.id,
+                artifactSha256: props.view.artifactSha256,
+                fixtureSha256: props.view.fixtureSha256,
+                configSha256: props.view.configSha256,
+                outputSha256: props.view.outputSha256,
+                decompression: props.view.decompression ?? null,
+                configCanonical: canonicalJson(props.config),
+                comparison: props.view.comparison ?? null,
+                preview: props.view.preview,
+                previewTruncated: props.view.previewTruncated,
+                limitations: [
+                  'Browser-observed result. It does not replace publisher evidence.',
+                  'The execution worker is not a general security sandbox.',
+                  'This run is not a published benchmark.',
+                ],
+              })}
+            >
+              <Download /> Export browser run report
+            </Button>
+          </div>
+        ) : null}
+      </Section>
+
+      {props.runnable ? (
+        <VerifyReceiptSection key={props.selected.id} view={props.view} />
+      ) : null}
+    </div>
+  );
+}
+
+type VerifyReceiptState =
+  | { status: 'idle' }
+  | { status: 'invalid'; error: string }
+  | { status: 'checked'; result: ReceiptVerificationResult; toolLabel: string; outputSha256: string };
+
+function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>['view'] }) {
+  const [open, setOpen] = useState(false);
+  const [receiptText, setReceiptText] = useState('');
+  const [checkState, setCheckState] = useState<VerifyReceiptState>({ status: 'idle' });
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const hasCompletedRun = Boolean(
+    view.phase === 'completed'
+    && view.receiptTool
+    && view.receiptConfig
+    && view.receiptInputDigests
+    && view.receiptOutputDigest,
+  );
+
+  const runSignature = `${view.phase}:${view.outputSha256 ?? ''}:${view.fixtureSha256 ?? ''}:${view.configSha256 ?? ''}`;
+  const [checkedRunSignature, setCheckedRunSignature] = useState(runSignature);
+  if (checkedRunSignature !== runSignature) {
+    setCheckedRunSignature(runSignature);
+    setCheckState({ status: 'idle' });
+  }
+
+  async function handleReceiptFileUpload(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setLoadError(`Receipt file "${file.name}" exceeds the 1 MiB receipt limit.`);
+      return;
+    }
+    try {
+      const text = await file.text();
+      setReceiptText(text);
+      setLoadError(null);
+      setCheckState({ status: 'idle' });
+    } catch {
+      setLoadError(`Could not read receipt file "${file.name}".`);
+    }
+  }
+
+  function handleVerify() {
+    if (
+      !view.receiptTool
+      || !view.receiptConfig
+      || !view.receiptInputDigests
+      || !view.receiptOutputDigest
+    ) {
+      return;
+    }
+    const parsed = parseReceiptJson(receiptText);
+    if (!parsed.ok) {
+      setCheckState({ status: 'invalid', error: parsed.error });
+      return;
+    }
+    const result = compareReceiptVerification(
+      parsed.receipt,
+      view.receiptInputDigests,
+      view.receiptOutputDigest,
+      undefined,
+      {
+        tool: view.receiptTool,
+        config: view.receiptConfig,
+        decompress: view.receiptDecompress ?? null,
+      },
+    );
+    setCheckState({
+      status: 'checked',
+      result,
+      toolLabel: `${parsed.receipt.tool.id}@${parsed.receipt.tool.version}`,
+      outputSha256: parsed.receipt.output.sha256,
+    });
+  }
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border">
+      <div className="flex items-center justify-between px-4 py-2.5">
+        <CollapsibleTrigger asChild>
+          <Button type="button" variant="ghost" size="sm" className="-ml-2">
+            <ShieldCheck /> {open ? 'Hide verify receipt' : 'Verify receipt'}
+          </Button>
+        </CollapsibleTrigger>
+        <span className="text-xs text-muted-foreground">ADR-0008 offline verification (zero upload)</span>
+      </div>
+      <CollapsibleContent className="space-y-4 border-t px-4 py-4">
+        <p className="text-xs leading-5 text-muted-foreground">
+          Load or paste a <Mono>schemaVersion: &quot;1&quot;</Mono> receipt generated by the <Mono>moonwater</Mono> CLI or <Mono>moonwater.dev</Mono> to compare its tool identity, scientific configuration, input digests, and output SHA-256 locally against the current browser run.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            aria-label="Upload receipt JSON file"
+            className="hidden"
+            accept=".json,application/json"
+            onChange={(event) => {
+              void handleReceiptFileUpload(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => downloadJson(`browser-run-${props.selected?.id}.json`, {
-              provenance: 'browser-observed',
-              doesNotReplacePublisherEvidence: true,
-              snapshotId: props.view.snapshotId,
-              tool: props.tool.ref,
-              exampleId: props.selected?.id,
-              artifactSha256: props.view.artifactSha256,
-              fixtureSha256: props.view.fixtureSha256,
-              configSha256: props.view.configSha256,
-              outputSha256: props.view.outputSha256,
-              decompression: props.view.decompression ?? null,
-              configCanonical: canonicalJson(props.config),
-              comparison: props.view.comparison ?? null,
-              preview: props.view.preview,
-              previewTruncated: props.view.previewTruncated,
-              limitations: [
-                'Browser-observed result. It does not replace publisher evidence.',
-                'The execution worker is not a general security sandbox.',
-                'This run is not a published benchmark.',
-              ],
-            })}
+            onClick={() => fileInputRef.current?.click()}
           >
-            <Download /> Export browser run report
+            <Upload /> Load receipt file
           </Button>
+          {receiptText.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setReceiptText('');
+                setLoadError(null);
+                setCheckState({ status: 'idle' });
+              }}
+            >
+              Clear
+            </Button>
+          ) : null}
+        </div>
+
+        {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
+
+        <textarea
+          aria-label="Receipt JSON"
+          rows={5}
+          value={receiptText}
+          onChange={(event) => {
+            setReceiptText(event.target.value);
+            setCheckState({ status: 'idle' });
+          }}
+          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"0.1.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"0.1.0"}}'
+          className="w-full rounded-md border border-input bg-transparent p-3 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        />
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            size="sm"
+            disabled={!hasCompletedRun || receiptText.trim().length === 0}
+            onClick={handleVerify}
+          >
+            <ShieldCheck /> Verify against current run
+          </Button>
+          {!hasCompletedRun ? (
+            <span className="text-xs text-muted-foreground">
+              Run the example first so local input and recomputed WASM output digests are available.
+            </span>
+          ) : null}
+        </div>
+
+        {checkState.status === 'invalid' ? (
+          <div data-testid="receipt-verification-result" className="space-y-1.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <p className="flex items-center gap-2 font-medium">
+              <StatusBadge kind="fail">fail</StatusBadge> Receipt invalid
+            </p>
+            <p className="text-xs text-muted-foreground">{checkState.error}</p>
+          </div>
         ) : null}
-      </Section>
-    </div>
+
+        {checkState.status === 'checked' && checkState.result.verified ? (
+          <div data-testid="receipt-verification-result" className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm">
+            <p className="flex items-center gap-2 font-medium">
+              <StatusBadge kind="pass">pass</StatusBadge> Receipt verified
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Tool <Mono className="text-foreground">{checkState.toolLabel}</Mono>, configuration, raw inputs, and recomputed WASM output all match SHA-256 <Hash value={checkState.outputSha256} />.
+            </p>
+          </div>
+        ) : null}
+
+        {checkState.status === 'checked' && !checkState.result.verified ? (
+          <div data-testid="receipt-verification-result" className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <p className="flex items-center gap-2 font-medium">
+              <StatusBadge kind="fail">fail</StatusBadge> Receipt mismatch
+            </p>
+            <ul className="list-disc space-y-1 pl-5 font-mono text-xs text-foreground">
+              {checkState.result.mismatches.map((mismatch) => (
+                <li key={mismatch} className="break-all">{mismatch}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
