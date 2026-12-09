@@ -82,9 +82,23 @@ step fails when the committed catalogs do not match a fresh seal.
 
 ## Deploying
 
-`web/vercel.json` rewrites client routes such as `/tools` to `index.html` (so
-refreshing a page works) and sends the headers in `deploy-headers.txt`. A unit
-test keeps the two in sync.
+The companion catalog is published via **Vercel** (target domain:
+[`moonwater.dev`](https://moonwater.dev)) from `web/`. `web/vercel.json`
+rewrites client routes such as `/tools` to `index.html` (so refreshing a page
+works) and sends the security headers in `deploy-headers.txt` (`Content-Security-Policy`,
+`Referrer-Policy`, `X-Content-Type-Options`). A unit test keeps the two in sync.
+
+### Optional subpath hosting (`MOONWATER_BASE_PATH`)
+
+By default, builds target root `/` (`MOONWATER_BASE_PATH=/`). If hosting under a
+subpath (for example `/Moonwater/`), set `MOONWATER_BASE_PATH` at build time so
+assets, catalog JSON, WASM modules, Web Workers, and client routes resolve under
+that prefix:
+
+```bash
+MOONWATER_BASE_PATH=/Moonwater/ npm run build
+MOONWATER_BASE_PATH=/Moonwater/ npm --prefix web run preview
+```
 
 ## Tested browser
 

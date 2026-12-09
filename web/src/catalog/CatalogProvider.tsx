@@ -1,13 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { CatalogContext, type CatalogState } from './catalog-context.ts';
-import { validateCatalog } from './validate.ts';
+import { catalogUrl, validateCatalog } from './validate.ts';
 
 export function CatalogProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<CatalogState>({ status: 'loading' });
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([fetch('/catalog/snapshot.json'), fetch('/catalog/documents.json')])
+    Promise.all([fetch(catalogUrl('snapshot.json')), fetch(catalogUrl('documents.json'))])
       .then(async ([snapshotResponse, documentsResponse]) => {
         if (!snapshotResponse.ok || !documentsResponse.ok) {
           throw new Error('Catalog failed to load. The snapshot request did not succeed.');

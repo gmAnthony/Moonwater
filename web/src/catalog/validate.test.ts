@@ -3,7 +3,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex } from './hash.ts';
-import { validateCatalog } from './validate.ts';
+import {
+  catalogAssetUrl,
+  catalogUrl,
+  normalizeBasePath,
+  routerBasename,
+  validateCatalog,
+} from './validate.ts';
 
 // The test catalog: real tools plus the labeled development fixtures.
 const fixtureCatalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalog/', import.meta.url));
@@ -153,5 +159,41 @@ describe('test catalog with development fixtures', () => {
     if (!missingResult.ok) {
       expect(missingResult.errors.join('\n')).toContain('result');
     }
+  });
+});
+
+describe('catalog base URL helpers', () => {
+  it('normalizes root and subpath base URLs consistently', () => {
+    expect(normalizeBasePath('/')).toBe('/');
+    expect(normalizeBasePath('')).toBe('/');
+    expect(normalizeBasePath('/Moonwater/')).toBe('/Moonwater/');
+    expect(normalizeBasePath('/Moonwater')).toBe('/Moonwater/');
+    expect(normalizeBasePath('Moonwater')).toBe('/Moonwater/');
+  });
+
+  it('derives React Router basename for root and subpaths', () => {
+    expect(routerBasename('/')).toBeUndefined();
+    expect(routerBasename('')).toBeUndefined();
+    expect(routerBasename('/Moonwater/')).toBe('/Moonwater');
+    expect(routerBasename('/Moonwater')).toBe('/Moonwater');
+  });
+
+  it('builds catalogUrl and catalogAssetUrl under root and subpath bases', () => {
+    expect(catalogUrl('snapshot.json', '/')).toBe('/catalog/snapshot.json');
+    expect(catalogUrl('documents.json', '/')).toBe('/catalog/documents.json');
+    expect(catalogAssetUrl('assets/foo.wasm', '/')).toBe('/catalog/assets/foo.wasm');
+
+    expect(catalogUrl('snapshot.json', '/Moonwater/')).toBe('/Moonwater/catalog/snapshot.json');
+    expect(catalogUrl('documents.json', '/Moonwater/')).toBe('/Moonwater/catalog/documents.json');
+    expect(catalogAssetUrl('assets/foo.wasm', '/Moonwater/')).toBe('/Moonwater/catalog/assets/foo.wasm');
+
+    expect(catalogUrl('snapshot.json', '/Moonwater')).toBe('/Moonwater/catalog/snapshot.json');
+    expect(catalogAssetUrl('assets/foo.wasm', '/Moonwater')).toBe('/Moonwater/catalog/assets/foo.wasm');
+  });
+
+  it('still rejects unsafe catalog paths regardless of base URL', () => {
+    expect(() => catalogUrl('../secret.json', '/Moonwater/')).toThrow(/Unsafe catalog path/);
+    expect(() => catalogAssetUrl('/etc/passwd', '/Moonwater/')).toThrow(/Unsafe catalog path/);
+    expect(() => catalogAssetUrl('https://example.test/a.wasm', '/')).toThrow(/Unsafe catalog path/);
   });
 });
