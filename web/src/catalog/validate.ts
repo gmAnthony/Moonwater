@@ -459,7 +459,17 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
         errors.push(`recipe ${recipe.ref.id} edge ${edge.fromStep}.${edge.fromPort} -> ${edge.toStep}.${edge.toPort} does not match declared ports`);
         continue;
       }
-      const sameContract = refKey(fromPort.type) === refKey(toPort.type) && fromPort.semanticContractRef === toPort.semanticContractRef;
+      const fromConfig = from && fromTool ? { ...fromTool.resolvedDefaults, ...from.config } : {};
+      const sameContract =
+        refKey(fromPort.type) === refKey(toPort.type)
+        && (
+          fromPort.semanticContractRef === toPort.semanticContractRef
+          || (
+            fromPort.semanticContractRef === 'semantic.sequence.plain-text-fasta-or-fastq'
+            && toPort.semanticContractRef === 'semantic.sequence.plain-text-fastq'
+            && fromConfig.format === 'fastq'
+          )
+        );
       if (recipe.composition === 'compatible' && !sameContract) {
         errors.push(`recipe ${recipe.ref.id} says compatible, but ${edge.fromPort} and ${edge.toPort} do not share type and semantic contract`);
       }

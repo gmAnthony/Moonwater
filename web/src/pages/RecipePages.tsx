@@ -74,7 +74,7 @@ export function RecipeCatalogPage() {
     <div className="space-y-8">
       <PageHeader
         title="Recipes"
-        description="Curated compositions of Moonwater tools. Compatible linear recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
+        description="Curated compositions of Moonwater tools. Compatible linear and single-pass fan-out recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
       />
       {recipes.length === 0 ? (
         <Empty>
@@ -159,7 +159,7 @@ function RecipeDetailPage({
   const presets = useMemo(() => (plan.ok ? recipeInputPresets(catalog, plan.steps) : []), [catalog, plan]);
   const gzipArtifact = useMemo(() => findGzipDecompressArtifact(catalog), [catalog]);
   const canOptInGzip = Boolean(plan.ok && gzipArtifact && resolvedSteps[0]?.tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
-  const runner = useRecipeRunner(resolvedSteps);
+  const runner = useRecipeRunner(resolvedSteps, recipe.ref);
 
   const [selectedPresetId, setSelectedPresetId] = useState<string>(() => presets[0]?.exampleId ?? '');
   const [presetReloadSeq, setPresetReloadSeq] = useState(0);
@@ -400,7 +400,7 @@ function RecipeDetailPage({
           <p className="text-sm text-muted-foreground">
             {plan.ok
               ? 'Executes each pinned moonwater-abi-v1 WASM step sequentially in an isolated local Web Worker (no network access during execution). Local demonstration only — does not establish whole-workflow scientific validation.'
-              : 'Live browser execution requires a compatible linear recipe whose steps all ship verified moonwater-abi-v1 browser WASM artifacts.'}
+              : 'Live browser execution requires a compatible linear or single-root fan-out recipe whose steps all ship verified moonwater-abi-v1 browser WASM artifacts.'}
           </p>
         </div>
 
@@ -677,7 +677,15 @@ function RecipeDetailPage({
             <div className="space-y-0.5">
               <SectionHeading>Final output</SectionHeading>
               <p className="text-xs text-muted-foreground">
-                From step <Mono className="text-foreground">{lastStep?.stepId}</Mono> ·{' '}
+                {plan.topology === 'fanout' ? (
+                  <>
+                    Fan-out JSON bundle from <Mono className="text-foreground">{plan.sinkStepIds.join(', ')}</Mono> ·{' '}
+                  </>
+                ) : (
+                  <>
+                    From step <Mono className="text-foreground">{lastStep?.stepId}</Mono> ·{' '}
+                  </>
+                )}
                 <Mono className="text-foreground">{formatByteCount(runner.state.finalOutputBytes.byteLength)}</Mono>{' '}
                 ({runner.state.finalOutputBytes.byteLength} bytes)
                 {runner.state.totalElapsedMs !== undefined
@@ -886,6 +894,13 @@ function RunnableStepItem({
           <ArrowDown className="size-3.5" />
           <span>
             {step.outgoingEdge.fromPort} → {step.outgoingEdge.toPort}
+          </span>
+        </div>
+      ) : !isLast && step.outgoingEdges && step.outgoingEdges.length > 1 ? (
+        <div className="flex items-center gap-2 pl-3 font-mono text-xs text-muted-foreground" aria-hidden="true">
+          <ArrowDown className="size-3.5" />
+          <span>
+            {step.outgoingEdges[0].fromPort} → {step.outgoingEdges.map((edge) => `${edge.toStep}.${edge.toPort}`).join(', ')}
           </span>
         </div>
       ) : null}

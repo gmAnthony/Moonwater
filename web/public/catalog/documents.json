@@ -2799,6 +2799,89 @@
     },
     {
       "ref": {
+        "id": "moonwater.fastq-qc-bundle",
+        "version": "0.1.0"
+      },
+      "name": "Single-pass FASTQ QC bundle (filter → stats + qual + kmer)",
+      "summary": "Single-pass 1-to-3 fan-out QC recipe: filter plain-text FASTQ reads once with moonwater.seq-filter and stream filtered reads concurrently into moonwater.seq-stats, moonwater.seq-qual, and moonwater.seq-kmer to emit a single deterministic canonical JSON bundle.",
+      "maturity": "experimental",
+      "steps": [
+        {
+          "id": "filter",
+          "tool": {
+            "id": "moonwater.seq-filter",
+            "version": "0.1.0"
+          },
+          "config": {
+            "format": "fastq",
+            "lineWidth": 0,
+            "maxLength": 1000000000,
+            "maxNBases": 1000000000,
+            "minLength": 1
+          }
+        },
+        {
+          "id": "stats",
+          "tool": {
+            "id": "moonwater.seq-stats",
+            "version": "0.1.0"
+          },
+          "config": {
+            "format": "fastq"
+          }
+        },
+        {
+          "id": "qual",
+          "tool": {
+            "id": "moonwater.seq-qual",
+            "version": "0.1.0"
+          },
+          "config": {
+            "encoding": "phred33"
+          }
+        },
+        {
+          "id": "kmer",
+          "tool": {
+            "id": "moonwater.seq-kmer",
+            "version": "0.1.0"
+          },
+          "config": {
+            "alphabet": "dna",
+            "ambiguousBasePolicy": "skip",
+            "canonical": true,
+            "format": "fastq",
+            "k": 4,
+            "minCount": 2
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "filter",
+          "fromPort": "filtered",
+          "toStep": "stats",
+          "toPort": "sequences"
+        },
+        {
+          "fromStep": "filter",
+          "fromPort": "filtered",
+          "toStep": "qual",
+          "toPort": "reads"
+        },
+        {
+          "fromStep": "filter",
+          "fromPort": "filtered",
+          "toStep": "kmer",
+          "toPort": "sequences"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "filter.filtered declares type bytes version 1 with semantic contract semantic.sequence.plain-text-fasta-or-fastq pinned to format=fastq, matching stats.sequences and kmer.sequences (plain-text-fasta-or-fastq with format=fastq) and refining to qual.reads (semantic.sequence.plain-text-fastq). All three terminal sinks emit exact canonical JSON for the ADR-0009 multi-sink bundle. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+      "scientificValidation": "not-provided"
+    },
+    {
+      "ref": {
         "id": "moonwater.filter-and-kmer",
         "version": "0.1.0"
       },
@@ -3108,6 +3191,13 @@
     {
       "subject": {
         "id": "moonwater.bed-merge-and-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.fastq-qc-bundle",
         "version": "0.1.0"
       },
       "state": "not-provided"
