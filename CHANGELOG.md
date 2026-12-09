@@ -5,15 +5,17 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] — Unreleased
+## [0.2.0] — 2026-12-09
 
 Expands Project Moonwater from 11 to **14 microtools** and 5 to **6 curated
 recipes**, introduces multi-input `moonwater-abi-v2` contracts (ADR-0007),
 self-certifying SHA-256 provenance receipts across CLI and browser (ADR-0008),
 single-pass 1-to-N fan-out recipes (ADR-0009), expanded Layer-2 deterministic
-`--threads` coverage across 7 microtools (ADR-0006), and Constitution v0.5
-governance & roadmap documentation. All individual sealed microtool contracts
-remain backwards-compatible at `0.1.0`.
+`--threads` coverage across 7 microtools (ADR-0006), a live real-tool
+differential characterization suite against `seqkit`/`bedtools`/`bcftools`,
+unified Apple M1 benchmarks across all 14 tools, and public Constitution v0.5,
+Roadmap, Decisions, and Differential pages on `moonwater.dev`. All individual
+sealed microtool contracts remain backwards-compatible at `0.1.0`.
 
 ### Added
 
@@ -34,10 +36,11 @@ remain backwards-compatible at `0.1.0`.
 #### Expanded Layer-2 Deterministic Multi-Threading (ADR-0006)
 - Expanded explicit `--threads <N>` deterministic intra-tool parallelism from 2 to **7 microtools** (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `vcf-stats`, `vcf-filter`), preserving bit-for-bit identical stdout and error precedence against `--threads 1` using pure Rust `std` under `#![forbid(unsafe_code)]`.
 
-#### Python SDK, Benchmark Harness & Governance Parity
+#### Differential Characterization, Python SDK, Benchmarks & Public Site Docs
+- Real-tool differential characterization (`validation/differential/`, `docs/differential-characterization.md`): 24-case executable suite verified live against `seqkit v2.3.0`, `bedtools v2.31.1`, and `bcftools 1.19` (15 exact agreements, 9 explicitly documented deliberate divergences).
 - Python SDK (`python/moonwater` v0.2.0): full 14-tool and 6-recipe parity including `run_multi`, `bed_intersect`, `vcf_bed_intersect`, `fastq_pair_check` (`FastqPairCheckResult`, `FastqFirstMismatch`), `receipt_path`, and `verify_receipt` (`ReceiptVerificationResult`, `StreamDigest`).
-- Benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/wasm_bench.mjs`): full 14-tool and 6-recipe coverage including `moonwater-abi-v2` multi-input WASM framing (`bed-intersect`, `vcf-bed-intersect`, `fastq-pair-check`), 7-tool ADR-0006 `--threads` scaling sweeps, pure-Python stdlib baselines, and ADR-0009 single-pass 1→3 fan-out vs. 3-pass sequential comparison.
-- Governance & documentation: `CONSTITUTION.md` v0.5, `docs/roadmap.md`, and public website pages documenting Moonwater's verification philosophy and roadmap.
+- Benchmark harness & unified Apple M1 measurements (`benchmarks/run_benchmarks.py`, `crates/*/moonwater-tool.json`): full 14-tool and 6-recipe coverage including `moonwater-abi-v2` multi-input WASM framing, 7-tool ADR-0006 `--threads` scaling sweeps, pure-Python stdlib baselines, ADR-0009 single-pass 1→3 fan-out vs. 3-pass sequential comparison, and 57 unified Apple M1 benchmark entries across all 14 microtools.
+- Governance & public transparency on `moonwater.dev`: `CONSTITUTION.md` v0.5, `docs/roadmap.md`, all 9 Architecture Decision Records (`/about/decisions`), and the Differential Characterization report (`/about/validation/differential`) published directly on the site with zero private-repo dead links.
 
 ### Fixed
 - Stabilized `moonwater-seq-kmer` `wasm32-wasip1` debug tests under Node V8 by using a compact synthetic input and `[1, 4]` thread matrix on `#[cfg(target_arch = "wasm32")]` while retaining full multi-batch stress coverage on native targets.

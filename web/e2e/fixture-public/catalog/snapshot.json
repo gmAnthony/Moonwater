@@ -82,7 +82,12 @@
         "ev-bed-intersect-empty"
       ],
       "benchmarkIds": [
-        "bench-bed-intersect-not-measured"
+        "bench-bed-intersect-native-unsorted-bed3-intersect",
+        "bench-bed-intersect-native-unsorted-bed3-keep-a",
+        "bench-bed-intersect-native-unsorted-bed3-exclude-a",
+        "bench-bed-intersect-wasm-unsorted-bed3-intersect",
+        "bench-bed-intersect-wasm-unsorted-bed3-keep-a",
+        "bench-bed-intersect-wasm-unsorted-bed3-exclude-a"
       ],
       "artifactIds": [
         "art-bed-intersect-wasm"
@@ -320,7 +325,10 @@
         "ev-fastq-pair-check-truncated-report"
       ],
       "benchmarkIds": [
-        "bench-fastq-pair-check-not-measured"
+        "bench-fastq-pair-check-native-paired-fastq-illumina-report",
+        "bench-fastq-pair-check-native-paired-fastq-illumina-reject",
+        "bench-fastq-pair-check-wasm-paired-fastq-illumina-report",
+        "bench-fastq-pair-check-wasm-paired-fastq-illumina-reject"
       ],
       "artifactIds": [
         "art-fastq-pair-check-wasm"
@@ -950,7 +958,10 @@
         "ev-vcf-bed-intersect-empty-bed"
       ],
       "benchmarkIds": [
-        "bench-vcf-bed-intersect-not-measured"
+        "bench-vcf-bed-intersect-native-vcf-4-2-x-bed3-keep",
+        "bench-vcf-bed-intersect-native-vcf-4-2-x-bed3-exclude",
+        "bench-vcf-bed-intersect-wasm-vcf-4-2-x-bed3-keep",
+        "bench-vcf-bed-intersect-wasm-vcf-4-2-x-bed3-exclude"
       ],
       "artifactIds": [
         "art-vcf-bed-intersect-wasm"
