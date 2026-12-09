@@ -82,26 +82,18 @@ step fails when the committed catalogs do not match a fresh seal.
 
 ## Deploying
 
-`web/vercel.json` rewrites client routes such as `/tools` to `index.html` (so
-refreshing a page works) and sends the headers in `deploy-headers.txt`. A unit
-test keeps the two in sync.
+The companion catalog is published via **Vercel** (target domain:
+[`moonwater.dev`](https://moonwater.dev)) from `web/`. `web/vercel.json`
+rewrites client routes such as `/tools` to `index.html` (so refreshing a page
+works) and sends the security headers in `deploy-headers.txt` (`Content-Security-Policy`,
+`Referrer-Policy`, `X-Content-Type-Options`). A unit test keeps the two in sync.
 
-### Deploying to GitHub Pages
+### Optional subpath hosting (`MOONWATER_BASE_PATH`)
 
-`.github/workflows/pages.yml` builds and publishes the shipped `web/public`
-catalog (without development fixtures) on pushes to `main` and manual
-`workflow_dispatch` runs.
-
-- **One-time repository setting:** In GitHub, open
-  **Settings -> Pages -> Source** and select **GitHub Actions**.
-- **Subpath and custom-domain support:** The workflow passes
-  `MOONWATER_BASE_PATH="${{ steps.pages.outputs.base_path }}/"` from
-  `actions/configure-pages`, so the build resolves assets, catalog JSON, WASM
-  modules, Web Workers, and client routes under `/Moonwater/` for project Pages
-  and under `/` if a custom domain is configured.
-- **SPA deep links:** The workflow copies `web/dist/index.html` to
-  `web/dist/404.html` (no inline scripts) and writes `web/dist/.nojekyll`.
-- **Local subpath check:** Test a subpath build locally from the repository root:
+By default, builds target root `/` (`MOONWATER_BASE_PATH=/`). If hosting under a
+subpath (for example `/Moonwater/`), set `MOONWATER_BASE_PATH` at build time so
+assets, catalog JSON, WASM modules, Web Workers, and client routes resolve under
+that prefix:
 
 ```bash
 MOONWATER_BASE_PATH=/Moonwater/ npm run build
