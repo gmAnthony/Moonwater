@@ -14,6 +14,9 @@
 //! codes: 2 = input/receipt error, 3 = config/usage/recipe error, 4 = resource limit, 1 = I/O.
 
 #![forbid(unsafe_code)]
+// `CliError` is a flat diagnostic struct with optional context fields (ADR-0010)
+// returned only at cold CLI orchestration boundaries, never in per-record loops.
+#![allow(clippy::result_large_err)]
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -34,9 +37,15 @@ use moonwater_cli::{
 };
 
 const USAGE: &str = "\
-Usage: moonwater <COMMAND> [OPTIONS]
+Usage: moonwater [--error-format <json|text>] <COMMAND> [OPTIONS]
 
 Agent-friendly, zero-dependency CLI for Moonwater bioinformatics microtools.
+
+Global options:
+  --error-format <json|text>
+      Format errors on stderr as canonical JSON (default: json) or human-readable
+      text (text). Accepted before or after <COMMAND>; never alters exit codes,
+      stdout, provenance receipts, or scientific results (ADR-0010).
 
 Commands:
   list [--json]
@@ -53,7 +62,7 @@ Commands:
         --output <FILE>                Output file path (default: stdout, or `-`)
         --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
-        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp)
+        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp, seq-stats, seq-filter, seq-qual, vcf-filter, vcf-stats)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count
@@ -65,7 +74,7 @@ Commands:
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
-      Validate and execute a linear recipe in-process (no temp files or shell pipes).
+      Validate and execute a linear or single-root fan-out recipe in-process (no temp files or shell pipes).
       Options: --input <FILE>, --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
@@ -86,11 +95,95 @@ Commands:
       Emit a ready-to-compile, zero-dependency vendored layout (single file or Cargo path crates).
 
 Exit codes: 0=ok, 1=io_error, 2=input_or_receipt_error, 3=config_or_recipe_error, 4=limit_exceeded.
-Errors are emitted as structured JSON on stderr for deterministic recovery.
+Errors are emitted as structured JSON on stderr by default (use --error-format text for human-readable diagnostics).
 ";
 
-fn run_main() -> Result<ExitCode, CliError> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ErrorFormat {
+    Json,
+    Text,
+}
+
+fn is_value_taking_option(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--config"
+            | "--config-file"
+            | "--input"
+            | "-i"
+            | "--input-port"
+            | "--output"
+            | "-o"
+            | "--receipt"
+            | "--decompress"
+            | "--max-record-bytes"
+            | "--max-line-bytes"
+            | "--max-records"
+            | "--max-distinct-kmers"
+            | "--max-leading-empty-lines"
+            | "--max-output-bytes"
+            | "--threads"
+            | "--recipe"
+            | "--to"
+            | "--out"
+    )
+}
+
+fn parse_error_format_value(raw: &str) -> Result<ErrorFormat, CliError> {
+    match raw {
+        "json" => Ok(ErrorFormat::Json),
+        "text" => Ok(ErrorFormat::Text),
+        other => Err(CliError::usage(format!(
+            "invalid --error-format `{other}`; expected `json` or `text`"
+        ))),
+    }
+}
+
+/// Extract global `--error-format <json|text>` (or `--error-format=<json|text>`)
+/// from anywhere in `raw_args` without misinterpreting values belonging to other flags.
+fn extract_error_format(raw_args: &[String]) -> (ErrorFormat, Result<Vec<String>, CliError>) {
+    let mut format = ErrorFormat::Json;
+    let mut filtered = Vec::with_capacity(raw_args.len());
+    let mut i = 0;
+    while i < raw_args.len() {
+        let arg = raw_args[i].as_str();
+        if arg == "--error-format" {
+            i += 1;
+            let Some(val) = raw_args.get(i) else {
+                return (
+                    format,
+                    Err(CliError::usage(
+                        "--error-format requires a value (`json` or `text`)",
+                    )),
+                );
+            };
+            match parse_error_format_value(val) {
+                Ok(parsed) => format = parsed,
+                Err(err) => return (format, Err(err)),
+            }
+            i += 1;
+        } else if let Some(val) = arg.strip_prefix("--error-format=") {
+            match parse_error_format_value(val) {
+                Ok(parsed) => format = parsed,
+                Err(err) => return (format, Err(err)),
+            }
+            i += 1;
+        } else if is_value_taking_option(arg) {
+            filtered.push(raw_args[i].clone());
+            i += 1;
+            if i < raw_args.len() {
+                filtered.push(raw_args[i].clone());
+                i += 1;
+            }
+        } else {
+            filtered.push(raw_args[i].clone());
+            i += 1;
+        }
+    }
+    (format, Ok(filtered))
+}
+
+fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
     let Some(cmd) = args.first().map(String::as_str) else {
         print!("{USAGE}");
         return Ok(ExitCode::from(EXIT_OK));
@@ -109,7 +202,7 @@ fn run_main() -> Result<ExitCode, CliError> {
         "verify-receipt" => cmd_verify_receipt(&args[1..]),
         "copy" => cmd_copy(&args[1..]),
         "vendor" => moonwater_cli::vendor::cmd_vendor(&args[1..]),
-        other => Err(CliError::config(format!(
+        other => Err(CliError::usage(format!(
             "unknown command `{other}`; run `moonwater --help` for usage"
         ))),
     }
@@ -121,7 +214,7 @@ fn cmd_list(args: &[String]) -> Result<ExitCode, CliError> {
         match arg.as_str() {
             "--json" => as_json = true,
             other => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `list`"
                 )))
             }
@@ -142,31 +235,33 @@ fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
         match arg.as_str() {
             "--json" => as_json = true,
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `describe`"
                 )));
             }
             spec => {
                 if tool_spec.is_some() {
-                    return Err(CliError::config("`describe` takes exactly one tool id"));
+                    return Err(CliError::usage("`describe` takes exactly one tool id"));
                 }
                 tool_spec = Some(spec);
             }
         }
     }
     let spec =
-        tool_spec.ok_or_else(|| CliError::config("`describe` requires `<tool-id[@version]>`"))?;
+        tool_spec.ok_or_else(|| CliError::usage("`describe` requires `<tool-id[@version]>`"))?;
     let tool = find_tool(spec)?;
     if as_json {
-        let parsed = parse_json(tool.manifest_json)
-            .map_err(|e| CliError::io(format!("invalid embedded manifest: {e}")))?;
+        let parsed = parse_json(tool.manifest_json).map_err(|e| {
+            CliError::io(format!("invalid embedded manifest: {e}")).with_tool(tool.id)
+        })?;
         println!("{}", parsed.to_canonical_string());
     } else {
-        let parsed = parse_json(tool.manifest_json)
-            .map_err(|e| CliError::io(format!("invalid embedded manifest: {e}")))?;
+        let parsed = parse_json(tool.manifest_json).map_err(|e| {
+            CliError::io(format!("invalid embedded manifest: {e}")).with_tool(tool.id)
+        })?;
         let root = parsed
             .as_object()
-            .ok_or_else(|| CliError::io("manifest not object"))?;
+            .ok_or_else(|| CliError::io("manifest not object").with_tool(tool.id))?;
         let t = root.get("tool").and_then(JsonValue::as_object);
         let d = root.get("documentation").and_then(JsonValue::as_object);
         println!("{}@{}", tool.id, tool.version);
@@ -245,7 +340,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 config_inline = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--config requires a JSON string"))?
+                        .ok_or_else(|| CliError::usage("--config requires a JSON string"))?
                         .clone(),
                 );
             }
@@ -253,7 +348,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 config_file = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--config-file requires a path"))?
+                        .ok_or_else(|| CliError::usage("--config-file requires a path"))?
                         .clone(),
                 );
             }
@@ -261,7 +356,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 input_path = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--input requires a path"))?
+                        .ok_or_else(|| CliError::usage("--input requires a path"))?
                         .clone(),
                 );
             }
@@ -269,14 +364,14 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 let spec = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--input-port requires `<port>=<PATH>`"))?;
+                    .ok_or_else(|| CliError::usage("--input-port requires `<port>=<PATH>`"))?;
                 let (port_name, port_path) = spec.split_once('=').ok_or_else(|| {
-                    CliError::config(format!(
+                    CliError::usage(format!(
                         "invalid --input-port `{spec}` (expected `<port>=<PATH>`)"
                     ))
                 })?;
                 if port_name.is_empty() || port_path.is_empty() {
-                    return Err(CliError::config(format!(
+                    return Err(CliError::usage(format!(
                         "invalid --input-port `{spec}` (port name and path must be non-empty)"
                     )));
                 }
@@ -284,16 +379,17 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     .insert(port_name.to_string(), port_path.to_string())
                     .is_some()
                 {
-                    return Err(CliError::config(format!(
-                        "duplicate --input-port `{port_name}`"
-                    )));
+                    return Err(
+                        CliError::usage(format!("duplicate --input-port `{port_name}`"))
+                            .with_port(port_name),
+                    );
                 }
             }
             "--output" | "-o" => {
                 i += 1;
                 output_path = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--output requires a path"))?
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
                         .clone(),
                 );
             }
@@ -301,9 +397,9 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 let path = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--receipt requires a path"))?;
+                    .ok_or_else(|| CliError::usage("--receipt requires a path"))?;
                 if path.is_empty() {
-                    return Err(CliError::config("--receipt path must be non-empty"));
+                    return Err(CliError::usage("--receipt path must be non-empty"));
                 }
                 receipt_path = Some(path.clone());
             }
@@ -381,13 +477,13 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 }
             }
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `run`"
                 )));
             }
             spec => {
                 if tool_spec.is_some() {
-                    return Err(CliError::config("`run` takes exactly one tool id"));
+                    return Err(CliError::usage("`run` takes exactly one tool id"));
                 }
                 tool_spec = Some(spec.to_string());
             }
@@ -395,60 +491,70 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         i += 1;
     }
 
-    let spec = tool_spec.ok_or_else(|| CliError::config("`run` requires `<tool-id[@version]>`"))?;
+    let spec = tool_spec.ok_or_else(|| CliError::usage("`run` requires `<tool-id[@version]>`"))?;
     let tool = find_tool(&spec)?;
 
     let config_bytes: Vec<u8> = match (config_inline, config_file) {
         (Some(raw), None) => raw.into_bytes(),
-        (None, Some(path)) => std::fs::read(&path)
-            .map_err(|e| CliError::io(format!("failed to read config `{path}`: {e}")))?,
+        (None, Some(path)) => std::fs::read(&path).map_err(|e| {
+            CliError::io(format!("failed to read config `{path}`: {e}")).with_tool(tool.id)
+        })?,
         (Some(_), Some(_)) => {
-            return Err(CliError::config(
-                "specify only one of `--config` or `--config-file`",
-            ));
+            return Err(
+                CliError::usage("specify only one of `--config` or `--config-file`")
+                    .with_tool(tool.id),
+            );
         }
         (None, None) => {
-            return Err(CliError::config(
+            return Err(CliError::usage(
                 "missing required `--config <JSON>` or `--config-file <PATH>`",
-            ));
+            )
+            .with_tool(tool.id));
         }
     };
 
     let declared_ports = tool_input_ports(tool)?;
     if declared_ports.len() > 1 {
         if input_path.is_some() {
-            return Err(CliError::config(format!(
+            return Err(CliError::usage(format!(
                 "{} takes multiple named inputs; use `--input-port <name>=<PATH>` instead of `--input`",
                 tool.id
-            )));
+            ))
+            .with_tool(tool.id));
         }
         if decompress.is_some() {
             return Err(CliError::config(format!(
                 "--decompress is not supported for multi-input tool {}",
                 tool.id
-            )));
+            ))
+            .with_tool(tool.id));
         }
         for provided in input_ports.keys() {
             if !declared_ports.iter().any(|(name, _)| name == provided) {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown input port `{provided}` for {}@{}",
                     tool.id, tool.version
-                )));
+                ))
+                .with_tool(tool.id)
+                .with_port(provided));
             }
         }
         for (name, required) in &declared_ports {
             if *required && !input_ports.contains_key(name) {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "missing required `--input-port {name}=<PATH>` for {}@{}",
                     tool.id, tool.version
-                )));
+                ))
+                .with_tool(tool.id)
+                .with_port(name));
             }
         }
         let stdin_count = input_ports.values().filter(|p| p.as_str() == "-").count();
         if stdin_count > 1 {
-            return Err(CliError::config(
-                "at most one `--input-port` may read from stdin (`-`)",
-            ));
+            return Err(
+                CliError::usage("at most one `--input-port` may read from stdin (`-`)")
+                    .with_tool(tool.id),
+            );
         }
 
         validate_tool_config(tool, &config_bytes)?;
@@ -464,6 +570,8 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                         CliError::io(format!(
                             "failed to open input port `{port_name}` (`{path}`): {e}"
                         ))
+                        .with_tool(tool.id)
+                        .with_port(port_name)
                     })?;
                     Box::new(BufReader::new(file))
                 };
@@ -477,6 +585,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 Some(path) => {
                     let file = File::create(path).map_err(|e| {
                         CliError::io(format!("failed to create output `{path}`: {e}"))
+                            .with_tool(tool.id)
                     })?;
                     Box::new(BufWriter::new(file))
                 }
@@ -490,9 +599,9 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 &mut hashing_writer,
                 &limits,
             )?;
-            hashing_writer
-                .flush()
-                .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+            hashing_writer.flush().map_err(|e| {
+                CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+            })?;
 
             let mut input_digests = BTreeMap::new();
             for (port_name, handle) in handles {
@@ -500,7 +609,8 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
             }
             let (out_sha256, out_bytes) = hashing_writer.finish();
-            let config_val = parse_canonical_config(&config_bytes)?;
+            let config_val =
+                parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
             let receipt = Receipt::for_tool(
                 tool.id,
                 tool.version,
@@ -509,7 +619,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 input_digests,
                 StreamDigest::new(out_sha256, out_bytes),
             );
-            write_receipt_file(rpath, &receipt)?;
+            write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
             return Ok(ExitCode::from(EXIT_OK));
         }
 
@@ -522,6 +632,8 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     CliError::io(format!(
                         "failed to open input port `{port_name}` (`{path}`): {e}"
                     ))
+                    .with_tool(tool.id)
+                    .with_port(port_name)
                 })?;
                 Box::new(BufReader::new(file))
             };
@@ -531,8 +643,10 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
             None | Some("-") => Box::new(BufWriter::new(io::stdout())),
             Some(path) => {
-                let file = File::create(path)
-                    .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
                 Box::new(BufWriter::new(file))
             }
         };
@@ -540,24 +654,26 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         run_tool_multi(tool, &config_bytes, &mut readers, writer.as_mut(), &limits)?;
         writer
             .flush()
-            .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
         return Ok(ExitCode::from(EXIT_OK));
     }
 
     // Single-input tool path (100% backward compatible).
     if !input_ports.is_empty() {
         if input_path.is_some() {
-            return Err(CliError::config(
-                "cannot combine `--input` and `--input-port`",
-            ));
+            return Err(
+                CliError::usage("cannot combine `--input` and `--input-port`").with_tool(tool.id),
+            );
         }
         let expected_port = declared_ports.first().map(|(name, _)| name.as_str());
         for (port_name, port_path) in input_ports {
             if Some(port_name.as_str()) != expected_port {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown input port `{port_name}` for {}@{}",
                     tool.id, tool.version
-                )));
+                ))
+                .with_tool(tool.id)
+                .with_port(&port_name));
             }
             input_path = Some(port_path);
         }
@@ -566,7 +682,8 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     if decompress == Some(DecompressCodec::Gzip) && tool.id == "moonwater.gzip-decompress" {
         return Err(CliError::config(
             "cannot combine --decompress gzip with moonwater.gzip-decompress",
-        ));
+        )
+        .with_tool(tool.id));
     }
 
     if decompress.is_some() || receipt_path.is_some() {
@@ -584,10 +701,12 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             decompress,
             &limits,
             |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
-        )?;
+        )
+        .map_err(|e| e.with_tool_if_none(tool.id))?;
         let mut inputs = BTreeMap::new();
         inputs.insert(port_name, input_digest);
-        let config_val = parse_canonical_config(&config_bytes)?;
+        let config_val =
+            parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
         let receipt = Receipt::for_tool(
             tool.id,
             tool.version,
@@ -596,7 +715,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             inputs,
             output_digest,
         );
-        write_receipt_file(rpath, &receipt)?;
+        write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
     } else {
         with_io(
             input_path.as_deref(),
@@ -604,7 +723,8 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             decompress,
             &limits,
             |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
-        )?;
+        )
+        .map_err(|e| e.with_tool_if_none(tool.id))?;
     }
     Ok(ExitCode::from(EXIT_OK))
 }
@@ -616,13 +736,13 @@ fn cmd_check_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         match arg.as_str() {
             "--json" => as_json = true,
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `check-recipe`"
                 )));
             }
             p => {
                 if path.is_some() {
-                    return Err(CliError::config(
+                    return Err(CliError::usage(
                         "`check-recipe` takes exactly one recipe path",
                     ));
                 }
@@ -630,7 +750,7 @@ fn cmd_check_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             }
         }
     }
-    let path = path.ok_or_else(|| CliError::config("`check-recipe` requires `<recipe.json>`"))?;
+    let path = path.ok_or_else(|| CliError::usage("`check-recipe` requires `<recipe.json>`"))?;
     let text = std::fs::read_to_string(path)
         .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
     let validated = check_recipe(&text)?;
@@ -663,7 +783,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 input_path = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--input requires a path"))?
+                        .ok_or_else(|| CliError::usage("--input requires a path"))?
                         .clone(),
                 );
             }
@@ -671,7 +791,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 output_path = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--output requires a path"))?
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
                         .clone(),
                 );
             }
@@ -679,9 +799,9 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 let p = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--receipt requires a path"))?;
+                    .ok_or_else(|| CliError::usage("--receipt requires a path"))?;
                 if p.is_empty() {
-                    return Err(CliError::config("--receipt path must be non-empty"));
+                    return Err(CliError::usage("--receipt path must be non-empty"));
                 }
                 receipt_path = Some(p.clone());
             }
@@ -750,13 +870,13 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 }
             }
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `run-recipe`"
                 )));
             }
             p => {
                 if path.is_some() {
-                    return Err(CliError::config(
+                    return Err(CliError::usage(
                         "`run-recipe` takes exactly one recipe path",
                     ));
                 }
@@ -766,7 +886,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         i += 1;
     }
 
-    let path = path.ok_or_else(|| CliError::config("`run-recipe` requires `<recipe.json>`"))?;
+    let path = path.ok_or_else(|| CliError::usage("`run-recipe` requires `<recipe.json>`"))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
     let validated = check_recipe(&text)?;
@@ -828,7 +948,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 input_path = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--input requires a path"))?
+                        .ok_or_else(|| CliError::usage("--input requires a path"))?
                         .clone(),
                 );
             }
@@ -836,14 +956,14 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 let spec = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--input-port requires `<port>=<PATH>`"))?;
+                    .ok_or_else(|| CliError::usage("--input-port requires `<port>=<PATH>`"))?;
                 let (port_name, port_path) = spec.split_once('=').ok_or_else(|| {
-                    CliError::config(format!(
+                    CliError::usage(format!(
                         "invalid --input-port `{spec}` (expected `<port>=<PATH>`)"
                     ))
                 })?;
                 if port_name.is_empty() || port_path.is_empty() {
-                    return Err(CliError::config(format!(
+                    return Err(CliError::usage(format!(
                         "invalid --input-port `{spec}` (port name and path must be non-empty)"
                     )));
                 }
@@ -851,18 +971,19 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     .insert(port_name.to_string(), port_path.to_string())
                     .is_some()
                 {
-                    return Err(CliError::config(format!(
-                        "duplicate --input-port `{port_name}`"
-                    )));
+                    return Err(
+                        CliError::usage(format!("duplicate --input-port `{port_name}`"))
+                            .with_port(port_name),
+                    );
                 }
             }
             "--output" | "-o" => {
                 i += 1;
                 let p = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--output requires a file path"))?;
+                    .ok_or_else(|| CliError::usage("--output requires a file path"))?;
                 if p == "-" || p.is_empty() {
-                    return Err(CliError::config(
+                    return Err(CliError::usage(
                         "--output in `verify-receipt` requires a file path (cannot be `-`)",
                     ));
                 }
@@ -872,7 +993,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 recipe_path = Some(
                     args.get(i)
-                        .ok_or_else(|| CliError::config("--recipe requires a path"))?
+                        .ok_or_else(|| CliError::usage("--recipe requires a path"))?
                         .clone(),
                 );
             }
@@ -944,13 +1065,13 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 }
             }
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `verify-receipt`"
                 )));
             }
             p => {
                 if receipt_path.is_some() {
-                    return Err(CliError::config(
+                    return Err(CliError::usage(
                         "`verify-receipt` takes exactly one receipt path",
                     ));
                 }
@@ -961,7 +1082,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
     }
 
     let rpath = receipt_path
-        .ok_or_else(|| CliError::config("`verify-receipt` requires `<receipt.json>`"))?;
+        .ok_or_else(|| CliError::usage("`verify-receipt` requires `<receipt.json>`"))?;
     let receipt_text = std::fs::read_to_string(&rpath)
         .map_err(|e| CliError::io(format!("failed to read receipt `{rpath}`: {e}")))?;
     let receipt = parse_receipt(&receipt_text)?;
@@ -978,9 +1099,10 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
             config,
         } => {
             if recipe_path.is_some() {
-                return Err(CliError::config(
+                return Err(CliError::usage(
                     "`--recipe` cannot be used when verifying a `tool` receipt",
-                ));
+                )
+                .with_tool(tool_id));
             }
             let tool = find_tool(&format!("{tool_id}@{tool_version}"))?;
             let config_canonical = config.to_canonical_string();
@@ -989,10 +1111,11 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
 
             if declared_ports.len() > 1 {
                 if input_path.is_some() {
-                    return Err(CliError::config(format!(
+                    return Err(CliError::usage(format!(
                         "{} takes multiple named inputs; use `--input-port <name>=<PATH>` instead of `--input`",
                         tool.id
-                    )));
+                    ))
+                    .with_tool(tool.id));
                 }
                 if decompress.is_some() {
                     return Err(CliError::input(
@@ -1003,29 +1126,35 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         ),
                         None,
                         None,
-                    ));
+                    )
+                    .with_tool(tool.id));
                 }
                 for provided in input_ports.keys() {
                     if !declared_ports.iter().any(|(name, _)| name == provided) {
-                        return Err(CliError::config(format!(
+                        return Err(CliError::usage(format!(
                             "unknown input port `{provided}` for {}@{}",
                             tool.id, tool.version
-                        )));
+                        ))
+                        .with_tool(tool.id)
+                        .with_port(provided));
                     }
                 }
                 for (name, required) in &declared_ports {
                     if *required && !input_ports.contains_key(name) {
-                        return Err(CliError::config(format!(
+                        return Err(CliError::usage(format!(
                             "missing required `--input-port {name}=<PATH>` for {}@{}",
                             tool.id, tool.version
-                        )));
+                        ))
+                        .with_tool(tool.id)
+                        .with_port(name));
                     }
                 }
                 let stdin_count = input_ports.values().filter(|p| p.as_str() == "-").count();
                 if stdin_count > 1 {
-                    return Err(CliError::config(
+                    return Err(CliError::usage(
                         "at most one `--input-port` may read from stdin (`-`)",
-                    ));
+                    )
+                    .with_tool(tool.id));
                 }
                 if receipt.inputs.len() != input_ports.len()
                     || !input_ports
@@ -1040,7 +1169,8 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         ),
                         None,
                         None,
-                    ));
+                    )
+                    .with_tool(tool.id));
                 }
 
                 let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
@@ -1053,6 +1183,8 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                             CliError::io(format!(
                                 "failed to open input port `{port_name}` (`{path}`): {e}"
                             ))
+                            .with_tool(tool.id)
+                            .with_port(port_name)
                         })?;
                         Box::new(BufReader::new(file))
                     };
@@ -1087,7 +1219,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                                 &format!("input port `{port_name}`"),
                                 expected,
                                 &observed,
-                            ));
+                            )
+                            .with_tool(tool.id)
+                            .with_port(port_name));
                         }
                     }
                     return Err(err);
@@ -1102,7 +1236,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                             &format!("input port `{port_name}`"),
                             expected,
                             &observed,
-                        ));
+                        )
+                        .with_tool(tool.id)
+                        .with_port(&port_name));
                     }
                 }
 
@@ -1115,16 +1251,19 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     .unwrap_or("input");
                 if !input_ports.is_empty() {
                     if input_path.is_some() {
-                        return Err(CliError::config(
-                            "cannot combine `--input` and `--input-port`",
-                        ));
+                        return Err(
+                            CliError::usage("cannot combine `--input` and `--input-port`")
+                                .with_tool(tool.id),
+                        );
                     }
                     for (provided_port, port_path) in input_ports {
                         if provided_port != port_name {
-                            return Err(CliError::config(format!(
+                            return Err(CliError::usage(format!(
                                 "unknown input port `{provided_port}` for {}@{}",
                                 tool.id, tool.version
-                            )));
+                            ))
+                            .with_tool(tool.id)
+                            .with_port(&provided_port));
                         }
                         input_path = Some(port_path);
                     }
@@ -1137,7 +1276,8 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         "receipt cannot combine decompress=gzip with moonwater.gzip-decompress",
                         None,
                         None,
-                    ));
+                    )
+                    .with_tool(tool.id));
                 }
                 let expected_input = if receipt.inputs.len() == 1 {
                     receipt.inputs.get(port_name).ok_or_else(|| {
@@ -1150,6 +1290,8 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                             None,
                             None,
                         )
+                        .with_tool(tool.id)
+                        .with_port(port_name)
                     })?
                 } else {
                     return Err(CliError::input(
@@ -1160,7 +1302,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         ),
                         None,
                         None,
-                    ));
+                    )
+                    .with_tool(tool.id)
+                    .with_port(port_name));
                 };
 
                 verify_single_io(
@@ -1172,7 +1316,8 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     |reader, writer| {
                         run_tool(tool, config_canonical.as_bytes(), reader, writer, &limits)
                     },
-                )?
+                )
+                .map_err(|e| e.with_tool_if_none(tool.id))?
             }
         }
         ReceiptKind::Recipe {
@@ -1181,7 +1326,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
             recipe_sha256,
         } => {
             if !input_ports.is_empty() {
-                return Err(CliError::config(
+                return Err(CliError::usage(
                     "`--input-port` is not supported when verifying a `recipe` receipt; use `--input`",
                 ));
             }
@@ -1290,7 +1435,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 let dir = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--to requires a destination directory"))?;
+                    .ok_or_else(|| CliError::usage("--to requires a destination directory"))?;
                 dest_dir = Some(PathBuf::from(dir));
             }
             "--with-seqio" => with_seqio = true,
@@ -1300,13 +1445,13 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
             "--force" => force = true,
             "--json" => as_json = true,
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `copy`"
                 )));
             }
             spec => {
                 if tool_spec.is_some() {
-                    return Err(CliError::config("`copy` takes exactly one tool id"));
+                    return Err(CliError::usage("`copy` takes exactly one tool id"));
                 }
                 tool_spec = Some(spec.to_string());
             }
@@ -1314,9 +1459,8 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
         i += 1;
     }
 
-    let spec =
-        tool_spec.ok_or_else(|| CliError::config("`copy` requires `<tool-id[@version]>`"))?;
-    let dest = dest_dir.ok_or_else(|| CliError::config("`copy` requires `--to <DIR>`"))?;
+    let spec = tool_spec.ok_or_else(|| CliError::usage("`copy` requires `<tool-id[@version]>`"))?;
+    let dest = dest_dir.ok_or_else(|| CliError::usage("`copy` requires `--to <DIR>`"))?;
     let tool = find_tool(&spec)?;
     let written = copy_tool_source(
         tool, &dest, with_seqio, with_bedio, with_vcfio, with_tests, force,
@@ -1715,10 +1859,16 @@ where
 }
 
 fn main() -> ExitCode {
-    match run_main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let (error_format, filtered) = extract_error_format(&raw_args);
+    let result = filtered.and_then(|args| run_main(&args));
+    match result {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("{}", err.to_json());
+            match error_format {
+                ErrorFormat::Json => eprintln!("{}", err.to_json()),
+                ErrorFormat::Text => eprintln!("{}", err.to_text()),
+            }
             ExitCode::from(err.exit_code)
         }
     }
