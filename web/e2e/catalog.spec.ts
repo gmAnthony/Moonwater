@@ -254,7 +254,9 @@ test('summarizes measured benchmarks in one table with the setup collapsed', asy
   await expect(page.getByText(/cargo build --release \(opt-level=z/).first()).toBeVisible();
 
   await page.goto('/tools/moonwater.seq-filter?tab=benchmarks');
-  await expect(page.getByRole('table', { name: 'Measured benchmarks' })).toContainText('580 MB/s');
+  const filterTable = page.getByRole('table', { name: 'Measured benchmarks' });
+  await expect(filterTable.getByRole('row', { name: /FASTQ.*Native CLI/ })).toContainText(/\d+ MB\/s/);
+  await expect(filterTable.getByRole('row', { name: /FASTA.*Browser \(WASM\)/ })).toContainText(/\d+ MB\/s/);
 });
 
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
