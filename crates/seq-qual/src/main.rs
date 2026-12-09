@@ -22,6 +22,7 @@ Scientific configuration:
 
 Execution settings (never change scientific results):
   --max-record-bytes <BYTES>    Maximum bytes per FASTQ record (default: 1073741824)
+  --threads <N>                 Explicit worker threads >= 1 (default: 1)
 
 Display:
   --human                       Print a human-readable table instead of canonical JSON
@@ -68,6 +69,14 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --max-record-bytes `{value}`"))?;
             }
+            "--threads" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                limits.threads = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{value}`"))?;
+            }
             "-" => {
                 if path.is_some() {
                     return Err("at most one input file may be provided".to_string());
@@ -88,6 +97,9 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
 
     let encoding =
         encoding.ok_or_else(|| "missing required `--encoding <phred33|phred64>`".to_string())?;
+    if limits.threads == 0 {
+        return Err("--threads must be >= 1".to_string());
+    }
     Ok(Some(CliArgs {
         config: Config::new(encoding),
         limits,

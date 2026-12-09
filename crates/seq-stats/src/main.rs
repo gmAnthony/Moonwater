@@ -23,6 +23,7 @@ Scientific configuration:
 Execution settings (never change scientific results):
   --max-record-bytes <BYTES>   Maximum bytes per record (default: 1073741824)
   --max-records <COUNT>        Maximum records for N50/L50 (default: 50000000)
+  --threads <N>                Explicit worker threads >= 1 (default: 1)
 
 Display:
   --human                      Print a human-readable table instead of canonical JSON
@@ -77,6 +78,14 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --max-records `{value}`"))?;
             }
+            "--threads" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                limits.threads = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{value}`"))?;
+            }
             "-" => {
                 if path.is_some() {
                     return Err("at most one input file may be provided".to_string());
@@ -96,6 +105,9 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     }
 
     let format = format.ok_or_else(|| "missing required `--format <fasta|fastq>`".to_string())?;
+    if limits.threads == 0 {
+        return Err("--threads must be >= 1".to_string());
+    }
     Ok(Some(CliArgs {
         config: Config::new(format),
         limits,

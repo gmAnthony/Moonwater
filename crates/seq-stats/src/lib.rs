@@ -69,25 +69,36 @@ impl Default for Config {
     }
 }
 
-/// Execution limits (Article 4 & 6). These bound memory and arithmetic; they
-/// never alter the scientific result of an accepted input.
+/// Execution limits (Article 4 & 6). These bound memory, concurrency, and
+/// arithmetic; they never alter the scientific result of an accepted input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Maximum bytes held for a single record by `moonwater-seqio`.
     pub max_record_bytes: usize,
     /// Maximum number of sequence lengths stored for exact N50/L50 computation.
     pub max_records: usize,
+    /// Explicit worker thread count (`>= 1`). Default `1` uses the single-threaded fast path.
+    pub threads: usize,
 }
 
 impl Limits {
     /// Default record cap (50 million records ≈ 400 MiB for `Vec<u64>`).
     pub const DEFAULT_MAX_RECORDS: usize = 50_000_000;
+    /// Default explicit worker thread count (single-threaded fast path).
+    pub const DEFAULT_THREADS: usize = 1;
 
     pub const fn new(max_record_bytes: usize, max_records: usize) -> Self {
         Self {
             max_record_bytes,
             max_records,
+            threads: Self::DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 }
 
@@ -332,6 +343,35 @@ impl Accumulator {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn merge_from(&mut self, other: Accumulator) -> Result<(), Error> {
+        self.record_count = self
+            .record_count
+            .checked_add(other.record_count)
+            .ok_or(Error::LengthOverflow)?;
+        self.empty_record_count = self
+            .empty_record_count
+            .checked_add(other.empty_record_count)
+            .ok_or(Error::LengthOverflow)?;
+        self.total_bases = self
+            .total_bases
+            .checked_add(other.total_bases)
+            .ok_or(Error::LengthOverflow)?;
+        self.min_length = match (self.min_length, other.min_length) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.max_length = match (self.max_length, other.max_length) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        for (dst, &src) in self.hist.iter_mut().zip(other.hist.iter()) {
+            *dst = dst.checked_add(src).ok_or(Error::LengthOverflow)?;
+        }
+        self.lengths.extend_from_slice(&other.lengths);
+        Ok(())
+    }
+
     fn finish(mut self) -> Stats {
         let (n50, l50) = compute_n50_l50(&mut self.lengths, self.total_bases);
         let base_counts = BaseCounts::from_histogram(&self.hist, self.total_bases);
@@ -370,12 +410,311 @@ fn compute_n50_l50(lengths: &mut [u64], total_bases: u64) -> (Option<u64>, Optio
     unreachable!("sum of lengths equals total_bases > 0")
 }
 
+/// Target sequence bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_MAX_RECORDS: usize = 16_384;
+
+#[cfg(not(target_arch = "wasm32"))]
+struct SeqBatch {
+    first_record: u64,
+    data: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SeqBatch {
+    fn with_capacity(bytes: usize) -> Self {
+        Self {
+            first_record: 0,
+            data: Vec::with_capacity(bytes),
+            ends: Vec::with_capacity(2048),
+        }
+    }
+
+    fn reset(&mut self, first_record: u64) {
+        self.first_record = first_record;
+        self.data.clear();
+        self.ends.clear();
+    }
+
+    fn push(&mut self, seq: &[u8]) {
+        self.data.extend_from_slice(seq);
+        self.ends.push(self.data.len());
+    }
+
+    fn is_full(&self) -> bool {
+        self.data.len() >= PARALLEL_BATCH_TARGET_BYTES
+            || self.ends.len() >= PARALLEL_BATCH_MAX_RECORDS
+    }
+}
+
+/// Deterministic parallel sequence-stats reducer (`Limits::threads > 1`, ADR-0006 Pattern 1).
+///
+/// The calling thread parses FASTA/FASTQ records sequentially (no `Send` bound on `R`),
+/// enforces `Limits::max_records` in exact input order, and dispatches flat recycled
+/// batches over a bounded `sync_channel(2 * threads)`. Workers tally local base
+/// histograms and length vectors without contention and merge deterministically at EOF.
+#[cfg(not(target_arch = "wasm32"))]
+fn compute_stats_parallel<R: BufRead>(
+    reader: R,
+    config: &Config,
+    limits: &Limits,
+) -> Result<Stats, Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    let threads = limits.threads;
+    let channel_cap = threads.saturating_mul(2).max(2);
+    let (work_tx, work_rx) = mpsc::sync_channel::<SeqBatch>(channel_cap);
+    let work_rx = Arc::new(Mutex::new(work_rx));
+    let (recycle_tx, recycle_rx) =
+        mpsc::sync_channel::<SeqBatch>(channel_cap.saturating_add(threads));
+    let earliest_error = Arc::new(AtomicU64::new(u64::MAX));
+    let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+
+    let (reader_err, mut worker_results) = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let rec_tx = recycle_tx.clone();
+            let err_fence = Arc::clone(&earliest_error);
+            handles.push(scope.spawn(move || {
+                // `max_records` is enforced strictly in input order by the coordinator.
+                let mut acc = Accumulator::new(usize::MAX);
+                let mut first_err: Option<(u64, Error)> = None;
+
+                loop {
+                    let batch = {
+                        let guard = rx.lock().expect("seq-stats work queue poisoned");
+                        guard.recv()
+                    };
+                    let Ok(batch) = batch else {
+                        break;
+                    };
+
+                    if batch.first_record >= err_fence.load(Ordering::Acquire) {
+                        let _ = rec_tx.try_send(batch);
+                        break;
+                    }
+
+                    let mut start = 0usize;
+                    let mut hit_err = false;
+                    for (offset, &end) in batch.ends.iter().enumerate() {
+                        let record_idx = batch.first_record + offset as u64;
+                        if record_idx >= err_fence.load(Ordering::Acquire) {
+                            hit_err = true;
+                            break;
+                        }
+                        let seq = &batch.data[start..end];
+                        start = end;
+                        if let Err(err) = acc.push(seq) {
+                            err_fence.fetch_min(record_idx, Ordering::AcqRel);
+                            first_err = Some((record_idx, err));
+                            hit_err = true;
+                            break;
+                        }
+                    }
+
+                    let _ = rec_tx.try_send(batch);
+                    if hit_err {
+                        break;
+                    }
+                }
+
+                (acc, first_err)
+            }));
+        }
+
+        // Drop coordinator's worker-side handles immediately so early exit unblocks `send`.
+        drop(work_rx);
+        drop(recycle_tx);
+
+        let take_batch = |first_record: u64| -> SeqBatch {
+            let mut b = recycle_rx
+                .try_recv()
+                .unwrap_or_else(|_| SeqBatch::with_capacity(PARALLEL_BATCH_TARGET_BYTES));
+            b.reset(first_record);
+            b
+        };
+
+        let mut reader_err: Option<(u64, Error)> = None;
+        let mut next_record: u64 = 0;
+        let max_records = limits.max_records as u64;
+        let mut batch = take_batch(0);
+
+        match config.format {
+            Format::Fasta => {
+                let mut r = FastaReader::with_limits(reader, reader_limits);
+                let mut rec = FastaRecord::default();
+                loop {
+                    if next_record >= earliest_error.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match r.read_record(&mut rec) {
+                        Ok(true) => {
+                            if next_record >= max_records {
+                                if !batch.ends.is_empty()
+                                    && batch.first_record < earliest_error.load(Ordering::Acquire)
+                                {
+                                    let _ = work_tx.send(batch);
+                                }
+                                earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                                reader_err = Some((
+                                    next_record,
+                                    Error::TooManyRecords {
+                                        limit: limits.max_records,
+                                    },
+                                ));
+                                break;
+                            }
+                            batch.push(&rec.seq);
+                            next_record += 1;
+                            if batch.is_full() {
+                                let filled = std::mem::replace(&mut batch, take_batch(next_record));
+                                if work_tx.send(filled).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(false) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            break;
+                        }
+                        Err(seq_err) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                            reader_err = Some((next_record, Error::SeqIo(seq_err)));
+                            break;
+                        }
+                    }
+                }
+            }
+            Format::Fastq => {
+                let mut r = FastqReader::with_limits(reader, reader_limits);
+                let mut rec = FastqRecord::default();
+                loop {
+                    if next_record >= earliest_error.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match r.read_record(&mut rec) {
+                        Ok(true) => {
+                            if next_record >= max_records {
+                                if !batch.ends.is_empty()
+                                    && batch.first_record < earliest_error.load(Ordering::Acquire)
+                                {
+                                    let _ = work_tx.send(batch);
+                                }
+                                earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                                reader_err = Some((
+                                    next_record,
+                                    Error::TooManyRecords {
+                                        limit: limits.max_records,
+                                    },
+                                ));
+                                break;
+                            }
+                            batch.push(&rec.seq);
+                            next_record += 1;
+                            if batch.is_full() {
+                                let filled = std::mem::replace(&mut batch, take_batch(next_record));
+                                if work_tx.send(filled).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(false) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            break;
+                        }
+                        Err(seq_err) => {
+                            if !batch.ends.is_empty()
+                                && batch.first_record < earliest_error.load(Ordering::Acquire)
+                            {
+                                let _ = work_tx.send(batch);
+                            }
+                            earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                            reader_err = Some((next_record, Error::SeqIo(seq_err)));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        drop(work_tx);
+
+        let mut results = Vec::with_capacity(handles.len());
+        for handle in handles {
+            results.push(handle.join().expect("seq-stats worker thread panicked"));
+        }
+        (reader_err, results)
+    });
+
+    // Exact single-thread error precedence: globally smallest `record_idx` wins.
+    let mut earliest: Option<(u64, Error)> = reader_err;
+    for (_, worker_err) in &mut worker_results {
+        if let Some((rec_idx, err)) = worker_err.take() {
+            match &earliest {
+                Some((best_rec, _)) if *best_rec <= rec_idx => {}
+                _ => earliest = Some((rec_idx, err)),
+            }
+        }
+    }
+    if let Some((_, err)) = earliest {
+        return Err(err);
+    }
+
+    let largest_idx = worker_results
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, (acc, _))| acc.lengths.len())
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let (mut merged, _) = worker_results.swap_remove(largest_idx);
+    let total_len: usize = merged.lengths.len()
+        + worker_results
+            .iter()
+            .map(|(acc, _)| acc.lengths.len())
+            .sum::<usize>();
+    if total_len > merged.lengths.capacity() {
+        merged.lengths.reserve(total_len - merged.lengths.len());
+    }
+    for (other, _) in worker_results {
+        merged.merge_from(other)?;
+    }
+
+    Ok(merged.finish())
+}
+
 /// Compute exact summary statistics over a buffered plain-text FASTA or FASTQ stream.
 pub fn compute_stats<R: BufRead>(
     reader: R,
     config: &Config,
     limits: &Limits,
 ) -> Result<Stats, Error> {
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        return compute_stats_parallel(reader, config, limits);
+    }
+
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
     let mut acc = Accumulator::new(limits.max_records);
 

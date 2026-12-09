@@ -78,16 +78,30 @@ impl Default for Config {
     }
 }
 
-/// Execution limits (Article 4 & 6). Bound memory without changing scientific results.
+/// Execution limits (Article 4 & 6). Bound memory and concurrency without changing scientific results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Maximum bytes held for a single FASTQ record by `moonwater-seqio`.
     pub max_record_bytes: usize,
+    /// Explicit worker thread count (`>= 1`). Default `1` uses the single-threaded fast path.
+    pub threads: usize,
 }
 
 impl Limits {
+    /// Default explicit worker thread count (single-threaded fast path).
+    pub const DEFAULT_THREADS: usize = 1;
+
     pub const fn new(max_record_bytes: usize) -> Self {
-        Self { max_record_bytes }
+        Self {
+            max_record_bytes,
+            threads: Self::DEFAULT_THREADS,
+        }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 }
 
@@ -251,100 +265,360 @@ impl From<SeqIoError> for Error {
     }
 }
 
+struct QualAccumulator {
+    encoding: Encoding,
+    offset: u8,
+    record_count: u64,
+    empty_record_count: u64,
+    total_bases: u64,
+    /// Exact counts for printable ASCII quality bytes `33..=126` (`94` bins).
+    hist: [u64; 94],
+}
+
+impl QualAccumulator {
+    fn new(encoding: Encoding) -> Self {
+        Self {
+            encoding,
+            offset: encoding.ascii_offset(),
+            record_count: 0,
+            empty_record_count: 0,
+            total_bases: 0,
+            hist: [0u64; 94],
+        }
+    }
+
+    fn push_record_at(&mut self, qual: &[u8], record_idx: u64) -> Result<(), Error> {
+        let len = qual.len() as u64;
+        self.total_bases = self.total_bases.checked_add(len).ok_or(Error::Overflow)?;
+        if len == 0 {
+            self.empty_record_count += 1;
+        } else {
+            // `moonwater-seqio` already guarantees every quality byte is in `0x21..=0x7E` (`33..=126`).
+            // For `phred64` (offset 64), reject any byte `< 64` deterministically at lowest index.
+            if self.offset > 33 {
+                if let Some(position) = qual.iter().position(|&b| b < self.offset) {
+                    return Err(Error::InvalidQualityScore {
+                        encoding: self.encoding,
+                        byte: qual[position],
+                        record: record_idx,
+                        position,
+                    });
+                }
+            }
+            for &byte in qual {
+                self.hist[usize::from(byte - 33)] += 1;
+            }
+        }
+        self.record_count += 1;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn merge_from(&mut self, other: QualAccumulator) -> Result<(), Error> {
+        self.record_count = self
+            .record_count
+            .checked_add(other.record_count)
+            .ok_or(Error::Overflow)?;
+        self.empty_record_count = self
+            .empty_record_count
+            .checked_add(other.empty_record_count)
+            .ok_or(Error::Overflow)?;
+        self.total_bases = self
+            .total_bases
+            .checked_add(other.total_bases)
+            .ok_or(Error::Overflow)?;
+        for (dst, &src) in self.hist.iter_mut().zip(other.hist.iter()) {
+            *dst = dst.checked_add(src).ok_or(Error::Overflow)?;
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<QualSummary, Error> {
+        let mut min_q: Option<u8> = None;
+        let mut max_q: Option<u8> = None;
+        let mut median_q: Option<u8> = None;
+        let mut sum_q: u64 = 0;
+        let mut q20_bases: u64 = 0;
+        let mut q30_bases: u64 = 0;
+        let mut q_histogram = Vec::new();
+
+        let mut cum: u128 = 0;
+        let total_u128 = u128::from(self.total_bases);
+
+        for ascii in self.offset..=126u8 {
+            let count = self.hist[usize::from(ascii - 33)];
+            if count == 0 {
+                continue;
+            }
+            let q = ascii - self.offset;
+            if min_q.is_none() {
+                min_q = Some(q);
+            }
+            max_q = Some(q);
+
+            cum += u128::from(count);
+            if median_q.is_none() && cum * 2 >= total_u128 {
+                median_q = Some(q);
+            }
+
+            let contrib = u64::from(q).checked_mul(count).ok_or(Error::Overflow)?;
+            sum_q = sum_q.checked_add(contrib).ok_or(Error::Overflow)?;
+            if q >= 20 {
+                q20_bases += count;
+            }
+            if q >= 30 {
+                q30_bases += count;
+            }
+            q_histogram.push(QBin { q, count });
+        }
+
+        Ok(QualSummary {
+            encoding: self.encoding,
+            record_count: self.record_count,
+            empty_record_count: self.empty_record_count,
+            total_bases: self.total_bases,
+            min_q,
+            max_q,
+            median_q,
+            sum_q,
+            q20_bases,
+            q30_bases,
+            q_histogram,
+        })
+    }
+}
+
+/// Target quality bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BATCH_MAX_RECORDS: usize = 16_384;
+
+#[cfg(not(target_arch = "wasm32"))]
+struct QualBatch {
+    first_record: u64,
+    data: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl QualBatch {
+    fn with_capacity(bytes: usize) -> Self {
+        Self {
+            first_record: 0,
+            data: Vec::with_capacity(bytes),
+            ends: Vec::with_capacity(2048),
+        }
+    }
+
+    fn reset(&mut self, first_record: u64) {
+        self.first_record = first_record;
+        self.data.clear();
+        self.ends.clear();
+    }
+
+    fn push(&mut self, qual: &[u8]) {
+        self.data.extend_from_slice(qual);
+        self.ends.push(self.data.len());
+    }
+
+    fn is_full(&self) -> bool {
+        self.data.len() >= PARALLEL_BATCH_TARGET_BYTES
+            || self.ends.len() >= PARALLEL_BATCH_MAX_RECORDS
+    }
+}
+
+/// Deterministic parallel Phred quality reducer (`Limits::threads > 1`, ADR-0006 Pattern 1).
+///
+/// The calling thread owns `reader` (no `Send` bound required), parses FASTQ records
+/// sequentially into flat recycled batches, and dispatches them over a bounded
+/// `sync_channel(2 * threads)`. Workers validate Phred bounds with an `AtomicU64`
+/// earliest-error fence, tally local 94-bin Phred histograms without contention, and
+/// merge deterministically at EOF.
+#[cfg(not(target_arch = "wasm32"))]
+fn compute_qual_summary_parallel<R: BufRead>(
+    reader: R,
+    config: &Config,
+    limits: &Limits,
+) -> Result<QualSummary, Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    let threads = limits.threads;
+    let channel_cap = threads.saturating_mul(2).max(2);
+    let (work_tx, work_rx) = mpsc::sync_channel::<QualBatch>(channel_cap);
+    let work_rx = Arc::new(Mutex::new(work_rx));
+    let (recycle_tx, recycle_rx) =
+        mpsc::sync_channel::<QualBatch>(channel_cap.saturating_add(threads));
+    let earliest_error = Arc::new(AtomicU64::new(u64::MAX));
+    let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+
+    let (reader_err, mut worker_results) = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let rec_tx = recycle_tx.clone();
+            let err_fence = Arc::clone(&earliest_error);
+            let encoding = config.encoding;
+            handles.push(scope.spawn(move || {
+                let mut acc = QualAccumulator::new(encoding);
+                let mut first_err: Option<(u64, Error)> = None;
+
+                loop {
+                    let batch = {
+                        let guard = rx.lock().expect("seq-qual work queue poisoned");
+                        guard.recv()
+                    };
+                    let Ok(batch) = batch else {
+                        break;
+                    };
+
+                    if batch.first_record >= err_fence.load(Ordering::Acquire) {
+                        let _ = rec_tx.try_send(batch);
+                        break;
+                    }
+
+                    let mut start = 0usize;
+                    let mut hit_err = false;
+                    for (offset, &end) in batch.ends.iter().enumerate() {
+                        let record_idx = batch.first_record + offset as u64;
+                        if record_idx >= err_fence.load(Ordering::Acquire) {
+                            hit_err = true;
+                            break;
+                        }
+                        let qual = &batch.data[start..end];
+                        start = end;
+                        if let Err(err) = acc.push_record_at(qual, record_idx) {
+                            err_fence.fetch_min(record_idx, Ordering::AcqRel);
+                            first_err = Some((record_idx, err));
+                            hit_err = true;
+                            break;
+                        }
+                    }
+
+                    let _ = rec_tx.try_send(batch);
+                    if hit_err {
+                        break;
+                    }
+                }
+
+                (acc, first_err)
+            }));
+        }
+
+        // Drop coordinator's worker-side handles immediately so early worker exit unblocks `send`.
+        drop(work_rx);
+        drop(recycle_tx);
+
+        let take_batch = |first_record: u64| -> QualBatch {
+            let mut b = recycle_rx
+                .try_recv()
+                .unwrap_or_else(|_| QualBatch::with_capacity(PARALLEL_BATCH_TARGET_BYTES));
+            b.reset(first_record);
+            b
+        };
+
+        let mut reader_err: Option<(u64, Error)> = None;
+        let mut next_record: u64 = 0;
+        let mut batch = take_batch(0);
+        let mut fq = FastqReader::with_limits(reader, reader_limits);
+        let mut rec = FastqRecord::default();
+
+        loop {
+            if next_record >= earliest_error.load(Ordering::Acquire) {
+                break;
+            }
+            match fq.read_record(&mut rec) {
+                Ok(true) => {
+                    batch.push(&rec.qual);
+                    next_record += 1;
+                    if batch.is_full() {
+                        let filled = std::mem::replace(&mut batch, take_batch(next_record));
+                        if work_tx.send(filled).is_err() {
+                            break;
+                        }
+                    }
+                }
+                Ok(false) => {
+                    if !batch.ends.is_empty()
+                        && batch.first_record < earliest_error.load(Ordering::Acquire)
+                    {
+                        let _ = work_tx.send(batch);
+                    }
+                    break;
+                }
+                Err(seq_err) => {
+                    if !batch.ends.is_empty()
+                        && batch.first_record < earliest_error.load(Ordering::Acquire)
+                    {
+                        let _ = work_tx.send(batch);
+                    }
+                    earliest_error.fetch_min(next_record, Ordering::AcqRel);
+                    reader_err = Some((next_record, Error::SeqIo(seq_err)));
+                    break;
+                }
+            }
+        }
+
+        drop(work_tx);
+
+        let mut results = Vec::with_capacity(handles.len());
+        for handle in handles {
+            results.push(handle.join().expect("seq-qual worker thread panicked"));
+        }
+        (reader_err, results)
+    });
+
+    // Exact single-thread error precedence: globally smallest `record_idx` wins.
+    let mut earliest: Option<(u64, Error)> = reader_err;
+    for (_, worker_err) in &mut worker_results {
+        if let Some((rec_idx, err)) = worker_err.take() {
+            match &earliest {
+                Some((best_rec, _)) if *best_rec <= rec_idx => {}
+                _ => earliest = Some((rec_idx, err)),
+            }
+        }
+    }
+    if let Some((_, err)) = earliest {
+        return Err(err);
+    }
+
+    let mut merged = QualAccumulator::new(config.encoding);
+    for (other, _) in worker_results {
+        merged.merge_from(other)?;
+    }
+
+    merged.finish()
+}
+
 /// Stream-compute exact Phred quality summary statistics over plain-text FASTQ
 /// in `O(B)` time and `O(L_max)` space (single reused record buffer + fixed
-/// 256-entry stack histogram).
+/// 94-entry stack histogram).
 pub fn compute_qual_summary<R: BufRead>(
     reader: R,
     config: &Config,
     limits: &Limits,
 ) -> Result<QualSummary, Error> {
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        return compute_qual_summary_parallel(reader, config, limits);
+    }
+
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
     let mut fq = FastqReader::with_limits(reader, reader_limits);
     let mut rec = FastqRecord::default();
-
-    let offset = config.encoding.ascii_offset();
-    let mut record_count: u64 = 0;
-    let mut empty_record_count: u64 = 0;
-    let mut total_bases: u64 = 0;
-    let mut hist = [0u64; 256];
+    let mut acc = QualAccumulator::new(config.encoding);
 
     while fq.read_record(&mut rec)? {
-        let len = rec.qual.len() as u64;
-        total_bases = total_bases.checked_add(len).ok_or(Error::Overflow)?;
-        if len == 0 {
-            empty_record_count += 1;
-        } else {
-            // `moonwater-seqio` already guarantees every quality byte is in `0x21..=0x7E`.
-            // For `phred64` (offset 64), reject any byte `< 64` deterministically at lowest index.
-            if offset > 33 {
-                if let Some(position) = rec.qual.iter().position(|&b| b < offset) {
-                    return Err(Error::InvalidQualityScore {
-                        encoding: config.encoding,
-                        byte: rec.qual[position],
-                        record: record_count,
-                        position,
-                    });
-                }
-            }
-            for &byte in &rec.qual {
-                hist[byte as usize] += 1;
-            }
-        }
-        record_count += 1;
+        let record_idx = acc.record_count;
+        acc.push_record_at(&rec.qual, record_idx)?;
     }
 
-    let mut min_q: Option<u8> = None;
-    let mut max_q: Option<u8> = None;
-    let mut median_q: Option<u8> = None;
-    let mut sum_q: u64 = 0;
-    let mut q20_bases: u64 = 0;
-    let mut q30_bases: u64 = 0;
-    let mut q_histogram = Vec::new();
-
-    let mut cum: u128 = 0;
-    let total_u128 = u128::from(total_bases);
-
-    for ascii in offset..=126u8 {
-        let count = hist[ascii as usize];
-        if count == 0 {
-            continue;
-        }
-        let q = ascii - offset;
-        if min_q.is_none() {
-            min_q = Some(q);
-        }
-        max_q = Some(q);
-
-        cum += u128::from(count);
-        if median_q.is_none() && cum * 2 >= total_u128 {
-            median_q = Some(q);
-        }
-
-        let contrib = u64::from(q).checked_mul(count).ok_or(Error::Overflow)?;
-        sum_q = sum_q.checked_add(contrib).ok_or(Error::Overflow)?;
-        if q >= 20 {
-            q20_bases += count;
-        }
-        if q >= 30 {
-            q30_bases += count;
-        }
-        q_histogram.push(QBin { q, count });
-    }
-
-    Ok(QualSummary {
-        encoding: config.encoding,
-        record_count,
-        empty_record_count,
-        total_bases,
-        min_q,
-        max_q,
-        median_q,
-        sum_q,
-        q20_bases,
-        q30_bases,
-        q_histogram,
-    })
+    acc.finish()
 }
 
 /// Parse scientific configuration JSON for `moonwater.seq-qual`.
