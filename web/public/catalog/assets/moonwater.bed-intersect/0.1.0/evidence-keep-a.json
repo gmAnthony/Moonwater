@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-intersect/verify_reference.py confirming book-ended non-overlap and duplicate A record preservation (mode=keep-a). Component conformance only."}
