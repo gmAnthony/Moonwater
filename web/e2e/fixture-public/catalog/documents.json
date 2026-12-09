@@ -14,6 +14,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.fastq-pair-check",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.gzip-decompress",
       "defaultVersion": "0.1.0"
     },
@@ -183,6 +187,48 @@
         "note": "Reads unsorted plain-text BED3+ input, selects the exact discrete lower median in O(N) time, and sorts per-chromosome intervals in O(N log N) time for exact union coverage; bounded by max_records and max_line_bytes."
       },
       "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+    },
+    {
+      "id": "doc.moonwater.fastq-pair-check.0.1.0",
+      "title": "Paired-end FASTQ pair check 0.1.0",
+      "whenToUse": "Use it as a streaming O(L_max)-RAM pre-flight gate on plain-text paired-end FASTQ Read 1 (r1) and Read 2 (r2) streams before alignment or variant calling to catch desynchronized read pairs, swapped R1/R2 files (/2 in R1 or /1 in R2), or truncated files.",
+      "whenNotToUse": "Do not feed compressed (.fastq.gz, BGZF, .bz2, .xz, .zst) streams directly (decompress at the boundary first), and do not use it on FASTA files, interleaved single-file FASTQ, or to re-sort/repair out-of-order read pairs in memory.",
+      "assumptions": [
+        "Both input ports (r1 and r2) are plain-text four-line unwrapped FASTQ streams conforming to moonwater-seqio; compressed signatures, FASTA headers, truncated records, non-graphic bytes, and sequence/quality length mismatches are rejected.",
+        "Primary read IDs (header bytes before the first ASCII space or tab) must be non-empty valid UTF-8.",
+        "Under idMatching=illumina (default), swapped mate suffixes (/2 in r1 or /1 in r2) and bare /1 or /2 tokens fail as invalid_mate_suffix; optional trailing /1 on r1 and /2 on r2 are stripped before exact base-ID comparison, supporting both modern Casava 1.8+ and legacy SRA/Illumina headers.",
+        "Under mismatchPolicy=report (default), both streams are audited to EOF and exact conservation matchedPairs + mismatchCount == max(r1Records, r2Records) holds; under mismatchPolicy=reject, execution fails fast on the first divergence with exit code 2 (pair_mismatch)."
+      ],
+      "limitations": [
+        "Pure single-pass streaming O(L_max) RAM over two reused FastqRecord buffers (bounded per stream by max_record_bytes and max_records).",
+        "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent pure-Python oracle on synthetic fixtures and randomized trials; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/fastq-pair-check-v1.md",
+          "note": "Approved scientific contract for moonwater.fastq-pair-check 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/fastq-pair-check/verify_reference.py",
+          "note": "Independent pure-Python reference oracle cross-checking fixtures, reject mode, malformed FASTQ rejection, and randomized trials."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass lockstep streaming scan over r1 and r2 with two reused FASTQ record buffers",
+        "time": "O(B_1 + B_2)",
+        "space": "O(L_max)",
+        "variables": [
+          "B_1, B_2 = input bytes on ports r1 and r2",
+          "L_max = maximum single FASTQ record size in bytes across r1 and r2"
+        ],
+        "note": "Reads one FASTQ record at a time from r1 and r2 into two reused buffers (bounded by max_record_bytes) and stores at most one firstMismatch summary; under mismatchPolicy=reject, stops immediately at the first divergence."
+      },
+      "markdown": "Streaming `O(L_max)`-RAM 2-input paired-end FASTQ (`R1`/`R2`) lockstep synchronization pre-flight auditor (`moonwater-fastq-pair-check`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `r1` and `r2`.\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Illumina & exact ID matching**: handles modern Casava 1.8+ (`@INST:... 1:N:0:ATCG`) and legacy `/1` & `/2` headers while actively catching swapped R1/R2 mates (`invalid_mate_suffix`).\n- **Exact conservation law**: `matchedPairs + mismatchCount == max(r1Records, r2Records)` under `mismatchPolicy=report`, or fail-fast exit code `2` (`pair_mismatch`) under `mismatchPolicy=reject`."
     },
     {
       "id": "doc.moonwater.gzip-decompress.0.1.0",
@@ -694,6 +740,30 @@
       "id": "schema.moonwater.bed-stats.v1",
       "version": "1",
       "fields": []
+    },
+    {
+      "id": "schema.moonwater.fastq-pair-check.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "idMatching",
+          "kind": "enum",
+          "values": [
+            "illumina",
+            "exact"
+          ],
+          "default": "illumina"
+        },
+        {
+          "name": "mismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "report",
+            "reject"
+          ],
+          "default": "report"
+        }
+      ]
     },
     {
       "id": "schema.moonwater.gzip-decompress.v1",
@@ -1294,6 +1364,23 @@
       },
       "subject": {
         "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      }
+    },
+    {
+      "id": "bench-fastq-pair-check-not-measured",
+      "workload": "2-input paired-end FASTQ lockstep audit (illumina/exact, report/reject)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Controlled native and WASM benchmarks for moonwater.fastq-pair-check have not been recorded yet.",
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
         "version": "0.1.0"
       }
     },
@@ -2541,6 +2628,12 @@
       "note": "Cross-checked byte-for-byte against validation/bed-stats/verify_reference.py and a brute-force coordinate-set oracle. Component conformance only."
     },
     {
+      "id": "suite.fastq-pair-check-v1",
+      "version": "1",
+      "name": "fastq-pair-check v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/fastq-pair-check/verify_reference.py across synchronized pairs, swapped mates, ID mismatches, truncated streams, reject mode, and randomized trials. Component conformance only."
+    },
+    {
       "id": "suite.gzip-decompress-v1",
       "version": "1",
       "name": "gzip-decompress v1 independent reference suite",
@@ -2627,6 +2720,10 @@
       "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.fastq-pair-check-wasm.0.1.0",
+      "summary": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.gzip-decompress-wasm.0.1.0",
       "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -2709,6 +2806,14 @@
       "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
     },
     {
+      "id": "semantic.sequence.plain-text-fasta-or-fastq",
+      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.exact-pair-audit-v1",
+      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report from moonwater.fastq-pair-check v0.1.0 (exact integer counts, boolean synchronized flag, conservation matchedPairs + mismatchCount == max(r1Records, r2Records), and firstMismatch object or null)."
+    },
+    {
       "id": "semantic.io.gzip-stream",
       "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
     },
@@ -2723,10 +2828,6 @@
     {
       "id": "semantic.sequence.format-detection-v1",
       "summary": "Exact canonical JSON format classification from moonwater.seq-detect v0.1.0 (format, compression, leadingEmptyLines, bytesInspected)."
-    },
-    {
-      "id": "semantic.sequence.plain-text-fasta-or-fastq",
-      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
     },
     {
       "id": "semantic.sequence.exact-kmer-counts-v1",
@@ -2781,6 +2882,12 @@
       "version": "1",
       "name": "moonwater.bed-stats.summary",
       "summary": "Exact canonical JSON interval summary emitted by moonwater.bed-stats v0.1.0."
+    },
+    {
+      "id": "moonwater.fastq-pair-check.report",
+      "version": "1",
+      "name": "moonwater.fastq-pair-check.report",
+      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report emitted by moonwater.fastq-pair-check v0.1.0."
     },
     {
       "id": "moonwater.seq-detect.result",
@@ -2843,6 +2950,10 @@
     {
       "id": "doc.command.bed-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-stats -- < intervals.bed` or `moonwater run moonwater.bed-stats --config '{}' --input intervals.bed`, or verify via `python3 validation/bed-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.fastq-pair-check-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-fastq-pair-check -- -1 r1.fq -2 r2.fq --id-matching illumina --mismatch-policy report` or `moonwater run moonwater.fastq-pair-check --config '{\"idMatching\":\"illumina\",\"mismatchPolicy\":\"report\"}' --input-port r1=r1.fq --input-port r2=r2.fq`, or verify via `python3 validation/fastq-pair-check/verify_reference.py`."
     },
     {
       "id": "doc.command.gzip-decompress-v1",
@@ -3239,6 +3350,13 @@
     {
       "subject": {
         "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.fastq-pair-check",
         "version": "0.1.0"
       },
       "state": "not-provided"
