@@ -44,6 +44,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-intersect"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-intersect-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-intersect",
+ "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-merge"
 version = "0.1.0"
 dependencies = [
@@ -83,6 +99,7 @@ version = "0.1.0"
 name = "moonwater-cli"
 version = "0.1.0"
 dependencies = [
+ "moonwater-bed-intersect",
  "moonwater-bed-merge",
  "moonwater-bed-stats",
  "moonwater-bedio",

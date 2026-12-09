@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 11);
+    assert_eq!(arr.len(), 12);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -1014,6 +1014,209 @@ fn cli_threads_flag_matches_single_thread_and_rejects_zero() {
             .get("kind")
             .and_then(JsonValue::as_str),
         Some("invalid_config")
+    );
+}
+
+#[test]
+fn bed_intersect_multi_input_cli_and_error_cases() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let fx = root.join("crates/bed-intersect/fixtures");
+    let a_path = fx.join("a.bed");
+    let b_path = fx.join("b.bed");
+    let invalid_path = fx.join("invalid-inverted.bed");
+
+    // 1. All 3 modes via repeatable `--input-port a=... --input-port b=...`
+    for (mode, expected_file) in [
+        ("intersect", "expected-intersect.bed"),
+        ("keep-a", "expected-keep-a.bed"),
+        ("exclude-a", "expected-exclude-a.bed"),
+    ] {
+        let expected = std::fs::read(fx.join(expected_file)).unwrap();
+        let out = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.bed-intersect",
+                "--config",
+                &format!(r#"{{"mode":"{mode}"}}"#),
+                "--input-port",
+                &format!("a={}", a_path.display()),
+                "--input-port",
+                &format!("b={}", b_path.display()),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "mode={mode} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, expected, "mismatch for mode={mode}");
+    }
+
+    // 2. Reading one port (`a=-`) from stdin works seamlessly
+    let expected_int = std::fs::read(fx.join("expected-intersect.bed")).unwrap();
+    let mut child = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input-port",
+            "a=-",
+            "--input-port",
+            &format!("b={}", b_path.display()),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(&std::fs::read(&a_path).unwrap())
+        .unwrap();
+    let stdin_out = child.wait_with_output().unwrap();
+    assert!(
+        stdin_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin_out.stderr)
+    );
+    assert_eq!(stdin_out.stdout, expected_int);
+
+    // 3. Config/usage errors return exit code 3:
+    //    --input on multi-input, missing port, unknown port, duplicate port, both stdin, --decompress gzip
+    let a_arg = format!("a={}", a_path.display());
+    let b_arg = format!("b={}", b_path.display());
+    let bad_arg_sets: Vec<Vec<&str>> = vec![
+        vec![
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input",
+            a_path.to_str().unwrap(),
+        ],
+        vec![
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input-port",
+            &a_arg,
+        ],
+        vec![
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input-port",
+            &a_arg,
+            "--input-port",
+            &b_arg,
+            "--input-port",
+            "c=/tmp/nope",
+        ],
+        vec![
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input-port",
+            &a_arg,
+            "--input-port",
+            &a_arg,
+        ],
+        vec![
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input-port",
+            "a=-",
+            "--input-port",
+            "b=-",
+        ],
+        vec![
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--decompress",
+            "gzip",
+            "--input-port",
+            &a_arg,
+            "--input-port",
+            &b_arg,
+        ],
+    ];
+    for args in bad_arg_sets {
+        let out = moonwater_bin().args(&args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "expected exit 3 for {:?}, got {:?}: {}",
+            args,
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 4. Inverted interval on port a -> exit code 2 with empty_or_inverted_interval
+    let inv = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--input-port",
+            &format!("a={}", invalid_path.display()),
+            "--input-port",
+            &b_arg,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(inv.status.code(), Some(2));
+    let inv_err = parse_json(std::str::from_utf8(&inv.stderr).unwrap()).unwrap();
+    assert_eq!(
+        inv_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("empty_or_inverted_interval")
+    );
+
+    // 5. --max-records limit -> exit code 4 with too_many_records
+    let limited = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bed-intersect",
+            "--config",
+            r#"{"mode":"intersect"}"#,
+            "--max-records",
+            "2",
+            "--input-port",
+            &a_arg,
+            "--input-port",
+            &b_arg,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(limited.status.code(), Some(4));
+    let lim_err = parse_json(std::str::from_utf8(&limited.stderr).unwrap()).unwrap();
+    assert_eq!(
+        lim_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("too_many_records")
     );
 }
 

@@ -74,6 +74,64 @@ async function runMoonwaterAbiV1(wasm, input, config) {
   return { status, output };
 }
 
+function encodeMoonwaterAbiV2Inputs(namedInputs) {
+  const entries = Object.entries(namedInputs).map(([name, raw]) => {
+    if (!name) throw new Error('moonwater-abi-v2 port name must not be empty');
+    const nameBytes = Buffer.from(name, 'utf8');
+    const dataBytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    return { name, nameBytes, dataBytes };
+  });
+  entries.sort((left, right) => Buffer.compare(left.nameBytes, right.nameBytes));
+  let totalBytes = 4;
+  for (let i = 0; i < entries.length; i += 1) {
+    if (i > 0 && entries[i - 1].name === entries[i].name) {
+      throw new Error(`duplicate moonwater-abi-v2 port ${entries[i].name}`);
+    }
+    totalBytes += 4 + entries[i].nameBytes.length + 4 + entries[i].dataBytes.length;
+  }
+  const out = Buffer.allocUnsafe(totalBytes);
+  let offset = 0;
+  out.writeUInt32LE(entries.length, offset);
+  offset += 4;
+  for (const entry of entries) {
+    out.writeUInt32LE(entry.nameBytes.length, offset);
+    offset += 4;
+    entry.nameBytes.copy(out, offset);
+    offset += entry.nameBytes.length;
+    out.writeUInt32LE(entry.dataBytes.length, offset);
+    offset += 4;
+    entry.dataBytes.copy(out, offset);
+    offset += entry.dataBytes.length;
+  }
+  return out;
+}
+
+async function runMoonwaterAbiV2(wasm, namedInputs, config) {
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const exports = instance.exports;
+  if (exports.mw_abi_version() !== 2) {
+    throw new Error(`unexpected mw_abi_version ${exports.mw_abi_version()} (expected 2)`);
+  }
+  const inputsEnvelope = encodeMoonwaterAbiV2Inputs(namedInputs);
+  const configBytes = Buffer.from(canonicalJson(config));
+  const inputsPtr = exports.mw_alloc(inputsEnvelope.length);
+  const configPtr = exports.mw_alloc(configBytes.length);
+  if (inputsEnvelope.length > 0) {
+    new Uint8Array(exports.memory.buffer, inputsPtr, inputsEnvelope.length).set(inputsEnvelope);
+  }
+  if (configBytes.length > 0) {
+    new Uint8Array(exports.memory.buffer, configPtr, configBytes.length).set(configBytes);
+  }
+  const status = exports.mw_execute(inputsPtr, inputsEnvelope.length, configPtr, configBytes.length);
+  const outLen = exports.mw_output_len();
+  const output = outLen > 0
+    ? Buffer.from(new Uint8Array(exports.memory.buffer, exports.mw_output_ptr(), outLen))
+    : Buffer.alloc(0);
+  if (configBytes.length > 0) exports.mw_dealloc(configPtr, configBytes.length);
+  if (inputsEnvelope.length > 0) exports.mw_dealloc(inputsPtr, inputsEnvelope.length);
+  return { status, output };
+}
+
 function discoverToolManifests() {
   const cratesDir = join(root, 'crates');
   const entries = readdirSync(cratesDir, { withFileTypes: true })
@@ -219,6 +277,12 @@ const documents = {
       supportedTargets: ['wasm32-browser'],
       summary: 'Reviewed site adapter for zero-import, dynamically allocated Moonwater v1 WASM microtools.',
     },
+    {
+      id: 'moonwater-abi-v2',
+      supportedAbi: 'moonwater-abi-v2',
+      supportedTargets: ['wasm32-browser'],
+      summary: 'Reviewed site adapter for zero-import, multi-input Moonwater v2 WASM microtools.',
+    },
     ...(withDevFixtures ? [{
       id: 'calibration-abi-v1',
       supportedAbi: 'calibration-abi-v1',
@@ -286,14 +350,50 @@ for (const { crateDir, manifest } of discoveredTools) {
   const exampleIds = [];
   const evidenceIds = [];
   for (const ex of manifest.examples ?? []) {
-    const inputBytes = readFileSync(join(crateDir, ex.inputPath));
-    const inputAsset = add(asset(
-      `${assetPrefix}/${ex.assetName}`,
-      inputBytes,
-      ex.inputMediaType ?? 'text/plain',
-      'allowed',
-      'license.fixture-text',
-    ));
+    const isMultiInput = Boolean(ex.inputPaths);
+    let inputBytes = null;
+    let inputAsset = null;
+    let inputBytesByPort = null;
+    let inputAssetsByPort = null;
+    let fixtureSha256 = null;
+
+    if (isMultiInput) {
+      inputBytesByPort = {};
+      inputAssetsByPort = {};
+      const portNames = Object.keys(ex.inputPaths).sort((left, right) =>
+        Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8')),
+      );
+      if (portNames.length === 0) {
+        throw new Error(`${ex.id}: inputPaths must define at least one input port`);
+      }
+      const digestMap = {};
+      for (const portName of portNames) {
+        const bytes = readFileSync(join(crateDir, ex.inputPaths[portName]));
+        const assetName = ex.assetNames?.[portName] ?? `${ex.id}-${portName}`;
+        const mediaType = ex.inputMediaTypes?.[portName] ?? 'text/plain';
+        const record = add(asset(
+          `${assetPrefix}/${assetName}`,
+          bytes,
+          mediaType,
+          'allowed',
+          'license.fixture-text',
+        ));
+        inputBytesByPort[portName] = bytes;
+        inputAssetsByPort[portName] = record;
+        digestMap[portName] = record.sha256;
+      }
+      fixtureSha256 = sha256(Buffer.from(canonicalJson(digestMap)));
+    } else {
+      inputBytes = readFileSync(join(crateDir, ex.inputPath));
+      inputAsset = add(asset(
+        `${assetPrefix}/${ex.assetName}`,
+        inputBytes,
+        ex.inputMediaType ?? 'text/plain',
+        'allowed',
+        'license.fixture-text',
+      ));
+      fixtureSha256 = inputAsset.sha256;
+    }
 
     let expectedAsset = null;
     const rawExpectedBytes = ex.expectedPath ? readFileSync(join(crateDir, ex.expectedPath)) : null;
@@ -311,9 +411,11 @@ for (const { crateDir, manifest } of discoveredTools) {
     }
 
     // Verify the compiled WASM module against independent goldens or expected error status.
-    if (wasmBytes && manifest.wasmArtifact?.interface === 'moonwater-abi-v1') {
+    if (wasmBytes && (manifest.wasmArtifact?.interface === 'moonwater-abi-v1' || manifest.wasmArtifact?.interface === 'moonwater-abi-v2')) {
       const resolvedConfig = { ...manifest.tool.resolvedDefaults, ...ex.config };
-      const run = await runMoonwaterAbiV1(wasmBytes, inputBytes, resolvedConfig);
+      const run = manifest.wasmArtifact.interface === 'moonwater-abi-v2'
+        ? await runMoonwaterAbiV2(wasmBytes, inputBytesByPort, resolvedConfig)
+        : await runMoonwaterAbiV1(wasmBytes, inputBytes, resolvedConfig);
       const wantStatus = ex.expectedStatus ?? 0;
       if (run.status !== wantStatus) {
         throw new Error(`${ex.id}: expected WASM status ${wantStatus}, got ${run.status} (${run.output.toString()})`);
@@ -335,7 +437,13 @@ for (const { crateDir, manifest } of discoveredTools) {
       id: ex.id,
       subject: ref,
       label: ex.label,
-      input: published(inputAsset),
+      ...(isMultiInput
+        ? {
+            inputs: Object.fromEntries(
+              Object.entries(inputAssetsByPort).map(([portName, record]) => [portName, published(record)]),
+            ),
+          }
+        : { input: published(inputAsset) }),
       config: ex.config,
       fixtureProvenanceRef: 'prov.development-fixtures',
       ...(expectedAsset ? { expected: published(expectedAsset) } : {}),
@@ -358,7 +466,7 @@ for (const { crateDir, manifest } of discoveredTools) {
         subject: ref,
         ...(wasmAssetRecord ? { artifactSha256: wasmAssetRecord.sha256 } : {}),
         configSha256: sha256(Buffer.from(canonicalJson(ex.config))),
-        fixtureSha256: inputAsset.sha256,
+        fixtureSha256,
         expectedSha256: expectedAsset.sha256,
         reference: {
           name: ex.evidence.referenceName,

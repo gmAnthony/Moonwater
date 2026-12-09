@@ -52,7 +52,8 @@ export type Example = {
   id: string;
   subject: Ref;
   label: string;
-  input: Asset;
+  input?: Asset;
+  inputs?: Record<string, Asset>;
   config: Record<string, unknown>;
   fixtureProvenanceRef: string;
   expected?: Asset;

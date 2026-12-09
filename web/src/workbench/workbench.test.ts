@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CalibrationAdapter, MoonwaterAbiV1Adapter } from './adapter.ts';
+import {
+  CalibrationAdapter,
+  MoonwaterAbiV1Adapter,
+  MoonwaterAbiV2Adapter,
+  encodeMoonwaterAbiV2Inputs,
+} from './adapter.ts';
 import { compareOutput, previewOutput } from './compare.ts';
 import { WorkbenchError } from './errors.ts';
 import { assertAssetBudget } from './limits.ts';
@@ -73,6 +78,64 @@ describe('moonwater-abi-v1 adapter', () => {
 
     await expect(
       adapter.execute(new TextEncoder().encode('>a\nA\n').buffer, { format: 'bam' }),
+    ).rejects.toMatchObject({ failure: 'config' });
+
+    adapter.dispose();
+  });
+});
+
+describe('moonwater-abi-v2 adapter', () => {
+  it('encodes ports in canonical ascending UTF-8 order and executes moonwater.bed-intersect across all 3 modes', async () => {
+    // Verify canonical encoding sorts unsorted keys ("b" before "a" -> "a" then "b").
+    const env = encodeMoonwaterAbiV2Inputs({
+      b: new TextEncoder().encode('beta'),
+      a: new TextEncoder().encode('al'),
+    });
+    const view = new DataView(env.buffer, env.byteOffset, env.byteLength);
+    expect(view.getUint32(0, true)).toBe(2);
+    expect(view.getUint32(4, true)).toBe(1);
+    expect(new TextDecoder().decode(env.slice(8, 9))).toBe('a');
+    expect(view.getUint32(9, true)).toBe(2);
+
+    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/moonwater_bed_intersect_wasm.wasm'));
+    const aBytes = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/a-intersect.bed'));
+    const bBytes = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/b-intersect.bed'));
+    const expIntersect = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/expected-intersect.bed'));
+    const expKeepA = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/expected-keep-a.bed'));
+    const expExcludeA = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/expected-exclude-a.bed'));
+
+    const adapter = new MoonwaterAbiV2Adapter();
+    await adapter.prepare(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
+
+    const toBuf = (buf: Buffer): ArrayBuffer => {
+      const copy = new Uint8Array(buf.byteLength);
+      copy.set(buf);
+      return copy.buffer;
+    };
+    const rIntersect = await adapter.executeMulti({ b: toBuf(bBytes), a: toBuf(aBytes) }, { mode: 'intersect' });
+    expect(new Uint8Array(rIntersect.outputBytes)).toEqual(new Uint8Array(expIntersect));
+
+    const rKeep = await adapter.executeMulti({ a: toBuf(aBytes), b: toBuf(bBytes) }, { mode: 'keep-a' });
+    expect(new Uint8Array(rKeep.outputBytes)).toEqual(new Uint8Array(expKeepA));
+
+    const rExclude = await adapter.executeMulti({ a: toBuf(aBytes), b: toBuf(bBytes) }, { mode: 'exclude-a' });
+    expect(new Uint8Array(rExclude.outputBytes)).toEqual(new Uint8Array(expExcludeA));
+
+    // Malformed BED interval maps to scientific input error.
+    await expect(
+      adapter.executeMulti(
+        { a: new TextEncoder().encode('chr1\t50\t30\n').buffer, b: toBuf(bBytes) },
+        { mode: 'intersect' },
+      ),
+    ).rejects.toMatchObject({ failure: 'input' });
+
+    // Missing port or invalid mode maps to config error.
+    await expect(
+      adapter.executeMulti({ a: toBuf(aBytes) }, { mode: 'intersect' }),
+    ).rejects.toMatchObject({ failure: 'config' });
+
+    await expect(
+      adapter.executeMulti({ a: toBuf(aBytes), b: toBuf(bBytes) }, { mode: 'bogus' }),
     ).rejects.toMatchObject({ failure: 'config' });
 
     adapter.dispose();

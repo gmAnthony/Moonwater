@@ -58,6 +58,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     );
     let stdout = String::from_utf8(human.stdout).unwrap();
     for tool_id in [
+        "moonwater.bed-intersect",
         "moonwater.bed-merge",
         "moonwater.bed-stats",
         "moonwater.gzip-decompress",
@@ -74,6 +75,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     }
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bed-intersect/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
     assert!(stdout.contains("moonwater-gzip-decompress/Cargo.toml"));
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
@@ -89,7 +91,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 11);
+    assert_eq!(arr.len(), 12);
     let gz_item = arr
         .iter()
         .find(|v| {
@@ -328,6 +330,11 @@ fn vendor_all_remaining_path_crate_tools_compile_standalone_offline() {
     let target_dir = tmp.path().join("target");
 
     for (tool_id, crate_name, crate_dir) in [
+        (
+            "moonwater.bed-intersect",
+            "moonwater-bed-intersect",
+            "bed-intersect",
+        ),
         ("moonwater.bed-merge", "moonwater-bed-merge", "bed-merge"),
         ("moonwater.bed-stats", "moonwater-bed-stats", "bed-stats"),
         ("moonwater.seq-filter", "moonwater-seq-filter", "seq-filter"),

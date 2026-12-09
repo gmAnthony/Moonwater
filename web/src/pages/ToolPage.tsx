@@ -97,6 +97,8 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   const [rawOpen, setRawOpen] = useState(false);
   const [localInput, setLocalInput] = useState<UploadedToolInput | null>(null);
   const [localInputError, setLocalInputError] = useState<string | null>(null);
+  const [localInputs, setLocalInputs] = useState<Record<string, UploadedToolInput>>({});
+  const [localInputErrors, setLocalInputErrors] = useState<Record<string, string>>({});
   const [decompressGzip, setDecompressGzip] = useState(false);
   if ((selected?.id ?? '') !== configExample) {
     setConfigExample(selected?.id ?? '');
@@ -104,6 +106,8 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setFormInvalid(false);
     setLocalInput(null);
     setLocalInputError(null);
+    setLocalInputs({});
+    setLocalInputErrors({});
     setDecompressGzip(false);
   }
   useEffect(() => {
@@ -111,24 +115,32 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   }, [selected?.id, dismiss]);
   if (!catalog) return null;
 
+  const isMultiInput = Boolean(selected?.inputs);
   const artifact = artifactFor(catalog, selected?.executableArtifactId);
   const runnable = Boolean(selected && exampleIsRunnable(selected, artifact));
   const gzipArtifact = findGzipDecompressArtifact(catalog);
-  const canOptInGzip = Boolean(runnable && gzipArtifact && tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
+  const canOptInGzip = Boolean(!isMultiInput && runnable && gzipArtifact && tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
   const downloadable = catalog.snapshot.artifacts.find((item) => tool.artifactIds.includes(item.id) && item.asset.redistribution === 'allowed');
   const errors = schema ? configErrors(schema, config) : ['Configuration schema is missing.'];
+  const uploadedPortNames = Object.keys(localInputs).sort();
+  const hasAnyLocalPortError = Object.keys(localInputErrors).length > 0;
   const expectation = selected
-    ? localInput
+    ? isMultiInput && uploadedPortNames.length > 0
       ? {
           kind: 'not-applicable' as const,
-          summary: `Local file "${localInput.filename}" is loaded; published fixture comparison applies only to the unmodified catalog fixture.`,
+          summary: `Local file(s) loaded for port(s) ${uploadedPortNames.join(', ')}; published fixture comparison applies only to the unmodified catalog fixtures.`,
         }
-      : decompressGzip && canOptInGzip
+      : localInput
         ? {
             kind: 'not-applicable' as const,
-            summary: 'Opt-in gzip decompression is enabled; published fixture comparison applies only to the unmodified catalog fixture.',
+            summary: `Local file "${localInput.filename}" is loaded; published fixture comparison applies only to the unmodified catalog fixture.`,
           }
-        : selectExpectation(examples, tool.resolvedDefaults, selected, config)
+        : decompressGzip && canOptInGzip
+          ? {
+              kind: 'not-applicable' as const,
+              summary: 'Opt-in gzip decompression is enabled; published fixture comparison applies only to the unmodified catalog fixture.',
+            }
+          : selectExpectation(examples, tool.resolvedDefaults, selected, config)
     : undefined;
   const policy = expectation?.kind === 'compare'
     ? catalog.documents.comparisonPolicies.find((item) => item.id === expectation.policyId)
@@ -150,11 +162,9 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setSearch(params);
   }
 
-  async function handleFileUpload(file: File | undefined) {
-    if (!file) return;
+  async function readUploadedFile(file: File): Promise<{ ok: true; uploaded: UploadedToolInput } | { ok: false; error: string }> {
     if (file.size > sitePolicy.maxInputBytes) {
-      setLocalInputError(`File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.`);
-      return;
+      return { ok: false, error: `File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.` };
     }
     try {
       const buffer = await file.arrayBuffer();
@@ -162,18 +172,47 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
       const binary = isBinaryUpload(file.name, bytes);
       const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
       const previewText = binary || tooLarge ? '' : new TextDecoder().decode(bytes).slice(0, 8000);
-      setLocalInput({
-        filename: file.name,
-        bytes,
-        isBinary: binary,
-        previewText,
-        tooLargeForPreview: tooLarge,
-      });
-      setLocalInputError(null);
-      dismiss();
+      return {
+        ok: true,
+        uploaded: {
+          filename: file.name,
+          bytes,
+          isBinary: binary,
+          previewText,
+          tooLargeForPreview: tooLarge,
+        },
+      };
     } catch {
-      setLocalInputError(`Could not read local file "${file.name}".`);
+      return { ok: false, error: `Could not read local file "${file.name}".` };
     }
+  }
+
+  async function handleFileUpload(file: File | undefined) {
+    if (!file) return;
+    const result = await readUploadedFile(file);
+    if (!result.ok) {
+      setLocalInputError(result.error);
+      return;
+    }
+    setLocalInput(result.uploaded);
+    setLocalInputError(null);
+    dismiss();
+  }
+
+  async function handlePortFileUpload(portName: string, file: File | undefined) {
+    if (!file) return;
+    const result = await readUploadedFile(file);
+    if (!result.ok) {
+      setLocalInputErrors((prev) => ({ ...prev, [portName]: result.error }));
+      return;
+    }
+    setLocalInputs((prev) => ({ ...prev, [portName]: result.uploaded }));
+    setLocalInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    dismiss();
   }
 
   function clearLocalInput() {
@@ -182,16 +221,32 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     dismiss();
   }
 
+  function clearLocalPortInput(portName: string) {
+    setLocalInputs((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    setLocalInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    dismiss();
+  }
+
   function resetExample() {
     setConfig({ ...tool.resolvedDefaults, ...selected?.config });
     setLocalInput(null);
     setLocalInputError(null);
+    setLocalInputs({});
+    setLocalInputErrors({});
     setDecompressGzip(false);
     dismiss();
   }
 
   const busy = ['preparing', 'ready', 'running', 'comparing'].includes(workbench.view.phase);
-  const blocked = busy || formInvalid || errors.length > 0 || Boolean(localInputError);
+  const blocked = busy || formInvalid || errors.length > 0 || Boolean(localInputError) || hasAnyLocalPortError;
 
   return (
     <div className="space-y-8">
@@ -260,6 +315,10 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   localInputError={localInputError}
                   onUploadFile={handleFileUpload}
                   onClearLocalInput={clearLocalInput}
+                  localInputs={localInputs}
+                  localInputErrors={localInputErrors}
+                  onUploadPortFile={handlePortFileUpload}
+                  onClearLocalPortInput={clearLocalPortInput}
                   canOptInGzip={canOptInGzip}
                   decompressGzip={decompressGzip}
                   onDecompressGzipChange={setDecompressGzip}
@@ -296,15 +355,25 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                     onClick={() => {
                       if (blocked || !selected || !expectation) return;
                       setTab('examples');
+                      const mappedLocalInputs = isMultiInput && uploadedPortNames.length > 0
+                        ? Object.fromEntries(
+                            Object.entries(localInputs).map(([portName, uploaded]) => [
+                              portName,
+                              { kind: 'local' as const, filename: uploaded.filename, bytes: uploaded.bytes },
+                            ]),
+                          )
+                        : undefined;
                       void workbench.run({
                         snapshotId: catalog.snapshot.snapshotId,
                         tool: tool.ref,
                         exampleId: selected.id,
                         artifact,
                         input: selected.input,
+                        inputs: selected.inputs,
                         localInput: localInput
                           ? { kind: 'local', filename: localInput.filename, bytes: localInput.bytes }
                           : undefined,
+                        localInputs: mappedLocalInputs,
                         moduleAsset: artifact.asset,
                         config,
                         expectation,
@@ -559,6 +628,10 @@ function ExamplesPanel(props: {
   localInputError: string | null;
   onUploadFile: (file: File | undefined) => Promise<void>;
   onClearLocalInput: () => void;
+  localInputs: Record<string, UploadedToolInput>;
+  localInputErrors: Record<string, string>;
+  onUploadPortFile: (portName: string, file: File | undefined) => Promise<void>;
+  onClearLocalPortInput: (portName: string) => void;
   canOptInGzip: boolean;
   decompressGzip: boolean;
   onDecompressGzipChange: (checked: boolean) => void;
@@ -577,6 +650,13 @@ function ExamplesPanel(props: {
     && props.localInput
     && (hasGzipExtension(props.localInput.filename) || hasGzipMagic(props.localInput.bytes)),
   );
+  const multiInputs = props.selected.inputs;
+  const orderedPortNames = multiInputs
+    ? [
+        ...props.tool.inputs.map((port) => port.name).filter((name) => name in multiInputs),
+        ...Object.keys(multiInputs).filter((name) => !props.tool.inputs.some((port) => port.name === name)).sort(),
+      ]
+    : [];
   return (
     <div className="space-y-8">
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
@@ -590,119 +670,147 @@ function ExamplesPanel(props: {
         </Button>
       </div>
 
-      <Section
-        title="Input"
-        description={<>{props.selected.executableArtifactId ? 'Executable fixture.' : 'Recorded example. This site does not execute a tool for it.'} {provenance?.summary}</>}
-      >
-        {props.runnable ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              aria-label="Upload local input file"
-              className="hidden"
-              accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
-              onChange={(event) => {
-                void props.onUploadFile(event.target.files?.[0]);
-                event.target.value = '';
-              }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={props.busy}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload /> Upload file
-            </Button>
-            {props.localInput ? (
+      {multiInputs ? (
+        <Section
+          title="Inputs"
+          description={<>{props.selected.executableArtifactId ? 'Executable multi-input fixture.' : 'Recorded example. This site does not execute a tool for it.'} {provenance?.summary}</>}
+        >
+          <div className="space-y-4">
+            {orderedPortNames.map((portName) => {
+              const portDef = props.tool.inputs.find((port) => port.name === portName);
+              const asset = multiInputs[portName];
+              return (
+                <PortInputCard
+                  key={portName}
+                  portName={portName}
+                  portDef={portDef}
+                  asset={asset}
+                  runnable={props.runnable}
+                  busy={props.busy}
+                  localInput={props.localInputs[portName] ?? null}
+                  localInputError={props.localInputErrors[portName] ?? null}
+                  onUploadFile={(file) => props.onUploadPortFile(portName, file)}
+                  onClearLocalInput={() => props.onClearLocalPortInput(portName)}
+                />
+              );
+            })}
+          </div>
+        </Section>
+      ) : props.selected.input ? (
+        <Section
+          title="Input"
+          description={<>{props.selected.executableArtifactId ? 'Executable fixture.' : 'Recorded example. This site does not execute a tool for it.'} {provenance?.summary}</>}
+        >
+          {props.runnable ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                aria-label="Upload local input file"
+                className="hidden"
+                accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
+                onChange={(event) => {
+                  void props.onUploadFile(event.target.files?.[0]);
+                  event.target.value = '';
+                }}
+              />
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={props.busy}
-                onClick={props.onClearLocalInput}
+                onClick={() => fileInputRef.current?.click()}
               >
-                <RotateCcw /> Use catalog fixture
+                <Upload /> Upload file
               </Button>
-            ) : null}
-            <span className="text-xs text-muted-foreground">Files stay on your machine (5 MiB limit).</span>
-          </div>
-        ) : null}
-
-        {props.localInputError ? (
-          <p className="text-sm text-destructive">{props.localInputError}</p>
-        ) : null}
-
-        <div className="overflow-hidden rounded-lg border">
-          {props.localInput ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-                <span>
-                  Local file: <Mono className="text-foreground">{props.localInput.filename}</Mono> · Size:{' '}
-                  <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono>{' '}
-                  ({props.localInput.bytes.byteLength} bytes)
-                </span>
-              </div>
-              {props.localInput.isBinary ? (
-                <div data-testid="tool-binary-file-indicator" className="p-4 text-sm text-muted-foreground">
-                  <p className="font-medium text-foreground">
-                    Binary file loaded: <Mono>{props.localInput.filename}</Mono> ({formatByteCount(props.localInput.bytes.byteLength)})
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
-                  </p>
-                </div>
-              ) : props.localInput.tooLargeForPreview ? (
-                <p className="p-4 text-sm text-muted-foreground">
-                  Loaded <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono> directly into memory. Preview disabled above 1 MiB.
-                </p>
-              ) : (
-                <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{props.localInput.previewText}</pre>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-                <span>Fixture size: <Mono className="text-foreground">{props.selected.input.bytes} bytes</Mono>. SHA-256 <Hash value={props.selected.input.sha256} /></span>
-                {props.selected.input.redistribution === 'allowed' ? (
-                  <a className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline" href={catalogAssetUrl(props.selected.input.path)} download>
-                    <Download className="size-3.5" /> Download fixture
-                  </a>
-                ) : null}
-              </div>
-              <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{preview}</pre>
-            </>
-          )}
-        </div>
-        {!props.localInput && props.selected.input.redistribution !== 'allowed' ? <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed.</p> : null}
-
-        {props.canOptInGzip ? (
-          <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
-            <Checkbox
-              id="tool-decompress-gzip"
-              checked={props.decompressGzip}
-              disabled={props.busy}
-              onCheckedChange={(checked) => props.onDecompressGzipChange(checked === true)}
-            />
-            <div className="space-y-1 text-sm leading-snug">
-              <label htmlFor="tool-decompress-gzip" className="cursor-pointer font-medium">
-                Input is gzip / BGZF (decompress first with <Mono>moonwater.gzip-decompress</Mono>)
-              </label>
-              <p className="text-xs text-muted-foreground">
-                Explicit opt-in only. Runs the verified <Mono>moonwater.gzip-decompress</Mono> WASM module in the isolated worker before executing <Mono>{props.tool.ref.id}</Mono>.
-              </p>
+              {props.localInput ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={props.busy}
+                  onClick={props.onClearLocalInput}
+                >
+                  <RotateCcw /> Use catalog fixture
+                </Button>
+              ) : null}
+              <span className="text-xs text-muted-foreground">Files stay on your machine (5 MiB limit).</span>
             </div>
-          </div>
-        ) : null}
+          ) : null}
 
-        {showGzipHint && props.localInput ? (
-          <p data-testid="tool-gzip-hint" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            This file appears to be gzip/BGZF-compressed (<Mono>{props.localInput.filename}</Mono>). Moonwater never auto-decompresses silently — check the gzip / BGZF option above to decompress it first.
-          </p>
-        ) : null}
-      </Section>
+          {props.localInputError ? (
+            <p className="text-sm text-destructive">{props.localInputError}</p>
+          ) : null}
+
+          <div className="overflow-hidden rounded-lg border">
+            {props.localInput ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+                  <span>
+                    Local file: <Mono className="text-foreground">{props.localInput.filename}</Mono> · Size:{' '}
+                    <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono>{' '}
+                    ({props.localInput.bytes.byteLength} bytes)
+                  </span>
+                </div>
+                {props.localInput.isBinary ? (
+                  <div data-testid="tool-binary-file-indicator" className="p-4 text-sm text-muted-foreground">
+                    <p className="font-medium text-foreground">
+                      Binary file loaded: <Mono>{props.localInput.filename}</Mono> ({formatByteCount(props.localInput.bytes.byteLength)})
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
+                    </p>
+                  </div>
+                ) : props.localInput.tooLargeForPreview ? (
+                  <p className="p-4 text-sm text-muted-foreground">
+                    Loaded <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono> directly into memory. Preview disabled above 1 MiB.
+                  </p>
+                ) : (
+                  <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{props.localInput.previewText}</pre>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+                  <span>Fixture size: <Mono className="text-foreground">{props.selected.input.bytes} bytes</Mono>. SHA-256 <Hash value={props.selected.input.sha256} /></span>
+                  {props.selected.input.redistribution === 'allowed' ? (
+                    <a className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline" href={catalogAssetUrl(props.selected.input.path)} download>
+                      <Download className="size-3.5" /> Download fixture
+                    </a>
+                  ) : null}
+                </div>
+                <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{preview}</pre>
+              </>
+            )}
+          </div>
+          {!props.localInput && props.selected.input.redistribution !== 'allowed' ? <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed.</p> : null}
+
+          {props.canOptInGzip ? (
+            <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
+              <Checkbox
+                id="tool-decompress-gzip"
+                checked={props.decompressGzip}
+                disabled={props.busy}
+                onCheckedChange={(checked) => props.onDecompressGzipChange(checked === true)}
+              />
+              <div className="space-y-1 text-sm leading-snug">
+                <label htmlFor="tool-decompress-gzip" className="cursor-pointer font-medium">
+                  Input is gzip / BGZF (decompress first with <Mono>moonwater.gzip-decompress</Mono>)
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Explicit opt-in only. Runs the verified <Mono>moonwater.gzip-decompress</Mono> WASM module in the isolated worker before executing <Mono>{props.tool.ref.id}</Mono>.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {showGzipHint && props.localInput ? (
+            <p data-testid="tool-gzip-hint" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              This file appears to be gzip/BGZF-compressed (<Mono>{props.localInput.filename}</Mono>). Moonwater never auto-decompresses silently — check the gzip / BGZF option above to decompress it first.
+            </p>
+          ) : null}
+        </Section>
+      ) : null}
 
       {props.schema ? (
         <Section title="Parameters">
@@ -789,6 +897,107 @@ function ExamplesPanel(props: {
           </Button>
         ) : null}
       </Section>
+    </div>
+  );
+}
+
+function PortInputCard(props: {
+  portName: string;
+  portDef: Port | undefined;
+  asset: Asset;
+  runnable: boolean;
+  busy: boolean;
+  localInput: UploadedToolInput | null;
+  localInputError: string | null;
+  onUploadFile: (file: File | undefined) => Promise<void>;
+  onClearLocalInput: () => void;
+}) {
+  const preview = useAssetText(props.asset);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  return (
+    <div data-testid={`tool-input-port-${props.portName}`} className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="muted" className="font-mono text-xs">port {props.portName}</Badge>
+          {props.portDef ? (
+            <span className="font-mono text-xs text-muted-foreground">
+              {props.portDef.type.id} v{props.portDef.type.version}
+            </span>
+          ) : null}
+        </div>
+        {props.runnable ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              aria-label={`Upload local file for port ${props.portName}`}
+              className="hidden"
+              accept=".bed,.txt,.fa,.fasta,.fq,.fastq,text/plain"
+              onChange={(event) => {
+                void props.onUploadFile(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload /> Upload file ({props.portName})
+            </Button>
+            {props.localInput ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={props.busy}
+                onClick={props.onClearLocalInput}
+              >
+                <RotateCcw /> Use catalog fixture
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {props.localInputError ? (
+        <p className="text-sm text-destructive">{props.localInputError}</p>
+      ) : null}
+
+      <div className="overflow-hidden rounded-lg border">
+        {props.localInput ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+              <span>
+                Local file: <Mono className="text-foreground">{props.localInput.filename}</Mono> · Size:{' '}
+                <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono>{' '}
+                ({props.localInput.bytes.byteLength} bytes)
+              </span>
+            </div>
+            {props.localInput.tooLargeForPreview ? (
+              <p className="p-4 text-sm text-muted-foreground">
+                Loaded <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono> directly into memory. Preview disabled above 1 MiB.
+              </p>
+            ) : (
+              <pre aria-label={`Input preview for port ${props.portName}`} className="max-h-56 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{props.localInput.previewText}</pre>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+              <span>Fixture size: <Mono className="text-foreground">{props.asset.bytes} bytes</Mono>. SHA-256 <Hash value={props.asset.sha256} /></span>
+              {props.asset.redistribution === 'allowed' ? (
+                <a className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline" href={catalogAssetUrl(props.asset.path)} download>
+                  <Download className="size-3.5" /> Download fixture
+                </a>
+              ) : null}
+            </div>
+            <pre aria-label={`Input preview for port ${props.portName}`} className="max-h-56 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{preview}</pre>
+          </>
+        )}
+      </div>
     </div>
   );
 }

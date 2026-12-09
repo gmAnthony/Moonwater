@@ -127,7 +127,7 @@ export async function validateCatalog(
     const path = `snapshot.examples[${index}]`;
     const row = record(example, path, errors);
     if (!row) continue;
-    allow(row, path, ['id', 'subject', 'label', 'input', 'config', 'fixtureProvenanceRef', 'expected', 'comparisonPolicyRef', 'executableArtifactId'], errors);
+    allow(row, path, ['id', 'subject', 'label', 'input', 'inputs', 'config', 'fixtureProvenanceRef', 'expected', 'comparisonPolicyRef', 'executableArtifactId'], errors);
     if (typeof row.id === 'string') claim(row.id, path);
     readRef(row.subject, `${path}.subject`, errors);
     stringField(row, path, 'label', errors);
@@ -135,7 +135,23 @@ export async function validateCatalog(
     if (row.comparisonPolicyRef !== undefined) stringField(row, path, 'comparisonPolicyRef', errors);
     if (row.executableArtifactId !== undefined) stringField(row, path, 'executableArtifactId', errors);
     if (!isRecord(row.config)) errors.push(`${path}.config must be an object`);
-    rememberAsset(row.input, `${path}.input`);
+    const hasSingle = row.input !== undefined;
+    const hasMulti = row.inputs !== undefined;
+    if (hasSingle === hasMulti) {
+      errors.push(`${path} must define exactly one of input or inputs`);
+    } else if (hasSingle) {
+      rememberAsset(row.input, `${path}.input`);
+    } else {
+      const portMap = record(row.inputs, `${path}.inputs`, errors);
+      if (portMap) {
+        const portNames = Object.keys(portMap);
+        if (portNames.length === 0) errors.push(`${path}.inputs must define at least one port`);
+        for (const portName of portNames) {
+          if (portName.length === 0) errors.push(`${path}.inputs port name must be non-empty`);
+          rememberAsset(portMap[portName], `${path}.inputs.${portName}`);
+        }
+      }
+    }
     if (row.expected !== undefined) rememberAsset(row.expected, `${path}.expected`);
   }
 
@@ -323,12 +339,26 @@ function checkReferences(catalog: Catalog, errors: string[]) {
         errors.push(`example ${example.id}: ${message}`);
       }
     }
+    if (tool && example.inputs) {
+      const declaredPorts = new Map(tool.inputs.map((port) => [port.name, port]));
+      for (const portName of Object.keys(example.inputs)) {
+        if (!declaredPorts.has(portName)) {
+          errors.push(`example ${example.id} references undeclared input port ${portName}`);
+        }
+      }
+      for (const port of tool.inputs) {
+        if (port.required && !(port.name in example.inputs)) {
+          errors.push(`example ${example.id} is missing required input port ${port.name}`);
+        }
+      }
+    }
     if (example.executableArtifactId) {
       const artifact = artifacts.get(example.executableArtifactId);
       if (!artifact) errors.push(`example ${example.id} executable artifact is missing`);
       else if (refKey(artifact.subject) !== refKey(example.subject)) errors.push(`example ${example.id} artifact belongs to another version`);
     }
-    for (const asset of [example.input, example.expected].filter((asset) => asset !== undefined)) {
+    const inputAssets = example.inputs ? Object.values(example.inputs) : example.input ? [example.input] : [];
+    for (const asset of [...inputAssets, example.expected].filter((asset) => asset !== undefined)) {
       if (asset.licenseRef && !licenses.has(asset.licenseRef)) errors.push(`example ${example.id} license ${asset.licenseRef} is missing`);
     }
   }
@@ -380,9 +410,22 @@ async function checkEvidenceBindings(catalog: Catalog, errors: string[]) {
   }
 }
 
+async function exampleFixtureSha256(example: Example): Promise<string | null> {
+  if (example.input) return example.input.sha256;
+  if (example.inputs) {
+    const digestMap: Record<string, string> = {};
+    for (const [port, asset] of Object.entries(example.inputs)) {
+      digestMap[port] = asset.sha256;
+    }
+    return sha256Hex(new TextEncoder().encode(canonicalJson(digestMap)));
+  }
+  return null;
+}
+
 async function evidenceMatchesExample(item: Evidence, example: Example): Promise<boolean> {
   if (!example.expected) return false;
-  if (item.fixtureSha256 !== example.input.sha256) return false;
+  const fixtureSha = await exampleFixtureSha256(example);
+  if (!fixtureSha || item.fixtureSha256 !== fixtureSha) return false;
   if (item.expectedSha256 !== example.expected.sha256) return false;
   if (item.comparisonPolicyRef !== example.comparisonPolicyRef) return false;
   try {

@@ -292,8 +292,9 @@ export function recipeInputPresets(
   const firstStepFormat = typeof firstStep.config.format === 'string' ? firstStep.config.format : undefined;
   const presets = catalog.snapshot.examples
     .filter(
-      (example) =>
+      (example): example is typeof example & { input: Asset } =>
         refKey(example.subject) === refKey(firstStep.tool.ref)
+        && example.input !== undefined
         && example.input.redistribution === 'allowed',
     )
     .map((example): RecipeInputPreset => {
