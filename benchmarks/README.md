@@ -108,6 +108,16 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
        reporting wall time, `sum(ru_maxrss)` across concurrent stages as an
        upper bound (`sum-concurrent-stages-maxrss`; shared libc/text pages are
        not deduplicated), and `maxSingleStageMedianPeakRssBytes`.
+- **Deterministic Multi-Threading Scaling (`--thread-counts`, ADR-0006):**
+  - Measures `moonwater-seq-kmer` (`FASTQ`, DNA `k=21` canonical) and
+    `moonwater-seq-revcomp` (`FASTQ`, DNA) across explicit `--threads <N>`
+    counts (default: `1` and `min(4, os.cpu_count())` when `cpu_count >= 2`;
+    override with `--thread-counts 1,2,4,8` or `--thread-counts none` to skip).
+  - Verifies **bit-for-bit identical stdout SHA-256** against `--threads 1`
+    before timing, records entries in the report's `threadingScaling` array
+    (including `speedupVsSingleThread` and `outputSha256`), and prints a
+    Markdown scaling table. Catalog `Benchmark` entries remain single-threaded
+    (`1 (single-threaded)`) for apples-to-apples cross-tool comparison.
 - **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
   - Cold `WebAssembly.compile` time (`compileMs`).
   - Host allocation + buffer copy into WASM linear memory (`copyInMs`).
@@ -117,24 +127,35 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
   - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
     and verification of `0` host imports across all 11 WASM modules.
 
-## Publishing measured results into the catalog
+## Publishing same-machine measured results into the catalog
 
 Per Constitution Article 9, **do not publish timings from noisy shared CI
-runners as official catalog budgets**. From a quiet local machine, publishing
-takes one command:
+runners as official catalog budgets**. To refresh **all 11** tool manifests
+from one quiet local machine (for example an Apple M1 before tagging a release)
+with strict catalog-schema validation and atomic writes, run:
 
 ```bash
-# Run standard benchmarks and write measured entries directly into crates/*/moonwater-tool.json
-npm run bench:publish
-# (equivalent to: python3 benchmarks/run_benchmarks.py --preset standard --apply-to-manifests)
+# Measure all 11 tools and atomically update every crates/*/moonwater-tool.json
+python3 benchmarks/run_benchmarks.py --preset standard --out benchmarks/results/local-standard.json \
+  && python3 scripts/apply-benchmarks.py --require-all benchmarks/results/local-standard.json
 ```
 
-Or apply a previously saved JSON report without re-running:
+Useful `scripts/apply-benchmarks.py` options:
 
 ```bash
-python3 benchmarks/run_benchmarks.py --apply-from benchmarks/results/local.json
+# Validate and preview changes without modifying manifests
+python3 scripts/apply-benchmarks.py --dry-run benchmarks/results/local-standard.json
+
+# Verify manifests already match a saved benchmark report (exits non-zero if out of date)
+python3 scripts/apply-benchmarks.py --check benchmarks/results/local-standard.json
+
+# Apply only a subset of tools (short names or full moonwater.<id>)
+python3 scripts/apply-benchmarks.py --tools seq-kmer,vcf-filter benchmarks/results/local-standard.json
 ```
 
-Then commit the updated `crates/*/moonwater-tool.json` manifests on a branch
-and open a PR—`.github/workflows/seal.yml` will automatically rebuild WASM,
-re-seal the web catalog, and run CI validation.
+(`npm run bench:publish` / `--apply-to-manifests` also remains available as a
+shortcut.) After updating `crates/*/moonwater-tool.json`, seal the catalog
+locally with `node scripts/seal-catalog.mjs` (or `npm run seal`)—or commit the
+updated manifests on a branch and open a PR so `.github/workflows/seal.yml`
+(`Seal catalog`) automatically rebuilds WASM, re-seals the web catalog, and runs
+CI validation.

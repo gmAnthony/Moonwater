@@ -35,6 +35,7 @@ moonwater describe moonwater.seq-kmer --json
 moonwater describe moonwater.seq-qual --json
 moonwater describe moonwater.seq-revcomp --json
 moonwater describe moonwater.seq-stats --json
+moonwater describe moonwater.vcf-filter --json
 moonwater describe moonwater.vcf-stats --json
 ```
 
@@ -60,6 +61,12 @@ moonwater run moonwater.bed-merge \
 moonwater run moonwater.bed-stats \
   --config '{}' \
   --input intervals.bed
+
+# Stream-filter plain-text VCF 4.x records (exact decimal QUAL, strict site variantType)
+moonwater run moonwater.vcf-filter \
+  --config '{"passOnly":true,"biallelicOnly":true,"variantType":"all","minQual":30,"missingQualPolicy":"drop","chrom":""}' \
+  --input variants.vcf \
+  --output filtered.vcf
 
 # Compute exact streaming genome-wide and per-chromosome VCF 4.x variant statistics
 moonwater run moonwater.vcf-stats \
@@ -94,14 +101,49 @@ moonwater run moonwater.seq-kmer \
   --input contigs.fa
 ```
 
-Execution limits (`--max-record-bytes`, `--max-line-bytes`, `--max-records`,
-`--max-distinct-kmers`, `--max-leading-empty-lines`) bound memory and work
-without altering scientific results.
+### Opt-in boundary decompression (`--decompress gzip`)
+
+Plain-text microtools and `run-recipe` never silently auto-guess compressed
+inputs. Pass `--decompress gzip` explicitly to decompress single-member RFC 1952
+gzip, multi-member gzip, or BGZF streams at the CLI I/O boundary (bounded by
+`--max-output-bytes` as a decompression-bomb guard):
+
+```bash
+moonwater run moonwater.vcf-stats \
+  --config '{}' \
+  --decompress gzip \
+  --max-output-bytes 268435456 \
+  --input variants.vcf.gz
+```
+
+Combining `--decompress gzip` with `moonwater.gzip-decompress` or specifying an
+unsupported codec exits with code `3` (`invalid_config`).
+
+### Execution settings & deterministic parallelism (`--threads`)
+
+- **Resource ceilings:** `--max-record-bytes`, `--max-line-bytes`,
+  `--max-records`, `--max-distinct-kmers`, `--max-leading-empty-lines`, and
+  `--max-output-bytes` bound memory and work without altering scientific results.
+- **Deterministic multi-threading (ADR-0006):** `--threads <N>` (`N >= 1`,
+  default `1`; never auto-detects host CPU count) is strictly an execution
+  setting on `moonwater run` and `moonwater run-recipe` (supported by
+  `moonwater.seq-kmer`, `moonwater.seq-revcomp`, and recipes containing them).
+  Outputs and error reports are bit-for-bit identical to `--threads 1`. Passing
+  `--threads 0` exits with code `3` (`invalid_config`).
+
+```bash
+moonwater run moonwater.seq-kmer \
+  --threads 4 \
+  --config '{"format":"fastq","alphabet":"dna","k":21,"canonical":true,"ambiguousBasePolicy":"skip","minCount":2}' \
+  --input reads.fq
+```
 
 ## 3. Validate and run multi-step recipes in-process
 
 Validate pinned versions, step configs, and port type + semantic-contract
-compatibility before running on large inputs:
+compatibility before running on large inputs. `run-recipe` executes stages
+concurrently in-process over bounded edge pipes (ADR-0005, zero temp files) and
+also accepts `--decompress gzip` and `--threads <N>`:
 
 ```bash
 moonwater check-recipe recipes/bed-merge-and-stats.json --json
@@ -115,6 +157,9 @@ moonwater run-recipe recipes/filter-revcomp-stats.json --input contigs.fa
 
 moonwater check-recipe recipes/filter-and-kmer.json --json
 moonwater run-recipe recipes/filter-and-kmer.json --input contigs.fa
+
+moonwater check-recipe recipes/vcf-filter-and-stats.json --json
+moonwater run-recipe recipes/vcf-filter-and-stats.json --input variants.vcf
 ```
 
 Note: structural/contract compatibility (`"composition":"compatible"`) does
@@ -138,7 +183,10 @@ moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 moonwater vendor moonwater.bed-merge --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-bed-merge/Cargo.toml
 
-# vcfio-backed tools (vcf-stats) emit standalone Cargo path crates (0 external crates)
+# vcfio-backed tools (vcf-filter, vcf-stats) emit standalone Cargo path crates (0 external crates)
+moonwater vendor moonwater.vcf-filter --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-filter/Cargo.toml
+
 moonwater vendor moonwater.vcf-stats --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-stats/Cargo.toml
 
@@ -150,7 +198,7 @@ cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
 Existing files are never overwritten unless `--force` is passed (otherwise
 `moonwater vendor` exits with code `2` and `"kind":"file_exists"`). If you only
 want raw source files plus conformance tests without standalone `Cargo.toml`
-manifests, `moonwater copy <tool-id> --to <DIR> [--with-seqio] [--with-bedio] [--with-tests]`
+manifests, `moonwater copy <tool-id> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-tests]`
 remains available.
 
 Preserve the provenance header in vendored/copied files; if you edit the source,
@@ -165,15 +213,17 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `empty_input`, `missing_fileformat`, `missing_header`, `invalid_pos`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and decompress `.gz` input at the caller boundary if `compressed_input` |
-| `3` | Invalid config, unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config or recipe |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` explicitly or report the bound |
+| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `3` | Invalid config, invalid `--decompress` codec or `--threads` (`0`), unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config, flags, or recipe |
+| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules
 
-- Never guess input format (`fasta` vs `fastq`) silently—run `moonwater.seq-detect`
-  when format is unknown, decompress if `compressed`, and pass `format` explicitly.
+- Never guess input format (`fasta` vs `fastq`) or compression silently—run
+  `moonwater.seq-detect` when format is unknown, opt into `--decompress gzip`
+  (or `moonwater.gzip-decompress`) explicitly when compressed, and pass `format`
+  explicitly.
 - Never coerce `null` summary fields (e.g. `n50: null` on empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
   recorded in the tool's evidence.

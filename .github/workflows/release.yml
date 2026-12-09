@@ -92,6 +92,9 @@ jobs:
           cp "target/${TARGET}/release/moonwater" "$stage/moonwater"
           chmod +x "$stage/moonwater"
           cp README.md "$stage/README.md"
+          if [[ -f CHANGELOG.md ]]; then
+            cp CHANGELOG.md "$stage/CHANGELOG.md"
+          fi
           if [[ -f CONSTITUTION.md ]]; then
             cp CONSTITUTION.md "$stage/CONSTITUTION.md"
           fi
@@ -101,9 +104,14 @@ jobs:
             fi
           done
 
-          # Smoke check the packaged binary before archiving.
+          # Smoke check the packaged binary (all 11 tools, vendoring, Layer 1 recipe, Layer 2 --threads) before archiving.
           "$stage/moonwater" list
           "$stage/moonwater" vendor --list
+          "$stage/moonwater" check-recipe recipes/vcf-filter-and-stats.json
+          printf '>s1\nACGTACGT\n' | "$stage/moonwater" run moonwater.seq-kmer \
+            --threads 2 \
+            --config '{"format":"fasta","alphabet":"dna","k":3,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}'
+          printf '>s1\nACGTACGT\n' | "$stage/moonwater" run-recipe recipes/filter-revcomp-stats.json --threads 2
 
           tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg"
           ls -lh "dist/${pkg}.tar.gz"

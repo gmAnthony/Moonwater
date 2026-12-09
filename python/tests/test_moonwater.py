@@ -1187,5 +1187,167 @@ class OptInDecompressBoundaryTests(unittest.TestCase):
         self.assertEqual(ctx_self.exception.kind, "invalid_config")
 
 
+class DeterministicThreadsTests(unittest.TestCase):
+    """ADR-0006 execution-setting parity: --threads N == --threads 1 bit-for-bit."""
+
+    def setUp(self) -> None:
+        self.client = Moonwater()
+
+    def test_seq_kmer_threads_4_matches_threads_1_bit_for_bit(self) -> None:
+        fx = CRATES_DIR / "seq-kmer" / "fixtures"
+        # Build a multi-record FASTA payload large enough to span multiple worker batches.
+        base_dna = (fx / "sample-dna.fa").read_bytes()
+        multi_dna = b"".join(
+            f">rec_{i}\nACGTACGTNNTTGCATGCATGCGTACGTACGTA\n".encode("ascii")
+            for i in range(400)
+        ) + base_dna
+
+        res_1 = self.client.seq_kmer(
+            multi_dna,
+            format="fasta",
+            alphabet="dna",
+            k=5,
+            canonical=True,
+            ambiguous_base_policy="skip",
+            min_count=1,
+            limits=ExecLimits(threads=1),
+        )
+        res_4 = self.client.seq_kmer(
+            multi_dna,
+            format="fasta",
+            alphabet="dna",
+            k=5,
+            canonical=True,
+            ambiguous_base_policy="skip",
+            min_count=1,
+            limits=ExecLimits(threads=4),
+        )
+        self.assertEqual(res_4, res_1)
+        self.assertEqual(res_4.to_dict(), res_1.to_dict())
+
+        # Also check raw canonical JSON stdout bytes via low-level run().
+        cfg = {
+            "format": "fasta",
+            "alphabet": "dna",
+            "k": 5,
+            "canonical": True,
+            "ambiguousBasePolicy": "skip",
+            "minCount": 1,
+        }
+        raw_1 = self.client.run(
+            "moonwater.seq-kmer",
+            cfg,
+            input_bytes=multi_dna,
+            limits=ExecLimits(threads=1),
+        )
+        raw_4 = self.client.run(
+            "moonwater.seq-kmer",
+            cfg,
+            input_bytes=multi_dna,
+            limits=ExecLimits(threads=4),
+        )
+        self.assertEqual(raw_4, raw_1)
+
+    def test_seq_revcomp_threads_4_matches_threads_1_bit_for_bit(self) -> None:
+        fx = CRATES_DIR / "seq-revcomp" / "fixtures"
+        base_fa = (fx / "dna-iupac.fa").read_bytes()
+        multi_fa = base_fa * 100
+        out_fa_1 = self.client.seq_revcomp(
+            multi_fa,
+            format="fasta",
+            alphabet="dna",
+            limits=ExecLimits(threads=1),
+        )
+        out_fa_4 = self.client.seq_revcomp(
+            multi_fa,
+            format="fasta",
+            alphabet="dna",
+            limits=ExecLimits(threads=4),
+        )
+        self.assertEqual(out_fa_4, out_fa_1)
+
+        base_fq = (fx / "reads.fq").read_bytes()
+        multi_fq = base_fq * 100
+        out_fq_1 = self.client.seq_revcomp(
+            multi_fq,
+            format="fastq",
+            alphabet="dna",
+            limits=ExecLimits(threads=1),
+        )
+        out_fq_4 = self.client.seq_revcomp(
+            multi_fq,
+            format="fastq",
+            alphabet="dna",
+            limits=ExecLimits(threads=4),
+        )
+        self.assertEqual(out_fq_4, out_fq_1)
+
+    def test_run_recipe_filter_revcomp_stats_threads_4_matches_threads_1_bit_for_bit(
+        self,
+    ) -> None:
+        contigs = (CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa").read_bytes()
+        multi_contigs = contigs * 100
+        recipe_path = RECIPES_DIR / "filter-revcomp-stats.json"
+
+        out_1 = self.client.run_recipe(
+            recipe_path,
+            input_bytes=multi_contigs,
+            limits=ExecLimits(threads=1),
+        )
+        out_4 = self.client.run_recipe(
+            recipe_path,
+            input_bytes=multi_contigs,
+            limits=ExecLimits(threads=4),
+        )
+        self.assertEqual(out_4, out_1)
+
+        # Also verify filter-and-kmer recipe (Layer 1 + Layer 2 seq-kmer).
+        kmer_recipe = RECIPES_DIR / "filter-and-kmer.json"
+        self.assertEqual(
+            self.client.run_recipe(
+                kmer_recipe,
+                input_bytes=multi_contigs,
+                limits=ExecLimits(threads=4),
+            ),
+            self.client.run_recipe(
+                kmer_recipe,
+                input_bytes=multi_contigs,
+                limits=ExecLimits(threads=1),
+            ),
+        )
+
+    def test_threads_zero_raises_config_error_exit_3_and_rejects_non_int(self) -> None:
+        with self.assertRaises(MoonwaterConfigError) as ctx_kmer:
+            self.client.seq_kmer(
+                b">a\nACGT\n",
+                format="fasta",
+                k=3,
+                limits=ExecLimits(threads=0),
+            )
+        self.assertEqual(ctx_kmer.exception.exit_code, EXIT_CONFIG)
+
+        with self.assertRaises(MoonwaterConfigError) as ctx_revcomp:
+            self.client.seq_revcomp(
+                b">a\nACGT\n",
+                format="fasta",
+                limits=ExecLimits(threads=0),
+            )
+        self.assertEqual(ctx_revcomp.exception.exit_code, EXIT_CONFIG)
+
+        with self.assertRaises(MoonwaterConfigError) as ctx_recipe:
+            self.client.run_recipe(
+                RECIPES_DIR / "filter-revcomp-stats.json",
+                input_bytes=b">a\nACGTACGT\n",
+                limits=ExecLimits(threads=0),
+            )
+        self.assertEqual(ctx_recipe.exception.exit_code, EXIT_CONFIG)
+
+        # Consistent ExecLimits type validation (reject bool and str)
+        with self.assertRaises(TypeError):
+            ExecLimits(threads=True)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            ExecLimits(threads="4")  # type: ignore[arg-type]
+
+
 if __name__ == "__main__":
     unittest.main()

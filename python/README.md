@@ -136,6 +136,22 @@ Plain-text microtools and recipes never auto-guess compressed inputs. To process
 - Rejects unknown codecs (or combining `decompress="gzip"` with `moonwater.gzip-decompress`) with `MoonwaterConfigError` (exit `3`).
 - Rejects plain-text, empty, truncated, or corrupt-CRC payloads when `decompress="gzip"` is requested with `MoonwaterInputError` (exit `2`).
 
+### Execution Settings & Deterministic Parallelism (`ExecLimits`)
+
+Execution settings are passed via `ExecLimits` and are strictly separated from scientific configuration ([Constitution Article 5](../CONSTITUTION.md#article-5-portability-and-scheduling-invariance), [ADR-0006](../docs/decisions/0006-deterministic-intra-tool-parallelism.md)):
+
+- **Resource ceilings:** `max_record_bytes`, `max_line_bytes`, `max_records`, `max_distinct_kmers`, `max_leading_empty_lines`, and `max_output_bytes` bound memory and work without changing valid scientific outputs (exceeding a ceiling raises `MoonwaterLimitError`, exit `4`).
+- **Explicit deterministic multi-threading (`threads`):** `ExecLimits(threads=N)` forwards `--threads N` (`N >= 1`; `None` defers to the CLI default of `1`; host CPU count is never auto-detected silently). Supported by `seq_kmer`, `seq_revcomp`, and recipes containing them (`run_recipe`), with bit-for-bit identical output across all valid thread counts. Passing `threads=0` raises `MoonwaterConfigError` (exit `3`).
+
+```python
+kmers = client.seq_kmer(
+    Path("crates/seq-kmer/fixtures/sample-dna.fa"),
+    format="fasta",
+    k=3,
+    limits=ExecLimits(threads=4, max_distinct_kmers=1_000_000),
+)
+```
+
 ## Structured Error Handling
 
 Every non-zero exit from `moonwater` is decoded from its structured JSON stderr payload into a typed exception carrying `.exit_code`, `.kind`, `.message`, `.line`, and `.record`:
@@ -144,7 +160,7 @@ Every non-zero exit from `moonwater` is decoded from its structured JSON stderr 
 | --- | --- | --- |
 | `MoonwaterIoError` | `1` | File or stream I/O failure |
 | `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/gzip input or rejected alphabet/quality/overwrite |
-| `MoonwaterConfigError` | `3` | Invalid scientific config JSON, CLI usage, unknown tool, invalid `--decompress` codec, or incompatible recipe |
+| `MoonwaterConfigError` | `3` | Invalid scientific config JSON, CLI usage, unknown tool, invalid `--decompress` codec, invalid `--threads` (e.g. `0`), or incompatible recipe |
 | `MoonwaterLimitError` | `4` | Execution or arithmetic limit exceeded (`ExecLimits`) |
 | `MoonwaterBinaryNotFoundError` | `None` | `moonwater` executable could not be found or executed |
 
