@@ -455,16 +455,30 @@ fn make_skewed_multi_batch_input(
         seed
     };
 
-    // ~1.4 MiB across skewed read lengths (30 bp reads mixed with 180 KiB contigs)
+    #[cfg(not(target_arch = "wasm32"))]
+    let (cap_bytes, target_bytes, max_records) = (1_600_000usize, 1_400_000usize, usize::MAX);
+    #[cfg(target_arch = "wasm32")]
+    let (cap_bytes, target_bytes, max_records) = (32_768usize, usize::MAX, 120usize);
+
+    // On native targets: ~1.4 MiB across skewed read lengths (30 bp reads mixed with 180 KiB contigs)
     // to force multiple 256 KiB batches and uneven worker load.
-    let mut out = Vec::with_capacity(1_600_000);
+    // On wasm32 (which runs single-threaded for all threads >= 1): 120 compact reads keep debug
+    // WASI memory usage small and fast under Node V8.
+    let mut out = Vec::with_capacity(cap_bytes);
     let mut rec_idx = 0usize;
-    while out.len() < 1_400_000 {
+    while out.len() < target_bytes && rec_idx < max_records {
+        #[cfg(not(target_arch = "wasm32"))]
         let len = match rec_idx % 200 {
             0 => 180_000,
             1 => 0,
             2 => 3,
             _ => 60 + (next_u64() % 240) as usize,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let len = match rec_idx % 40 {
+            0 => 0,
+            1 => 3,
+            _ => 24 + (next_u64() % 64) as usize,
         };
         let mut seq = Vec::with_capacity(len);
         for _ in 0..len {
@@ -493,6 +507,11 @@ fn make_skewed_multi_batch_input(
 
 #[test]
 fn parallel_threads_match_single_thread_bit_for_bit() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let extra_threads: &[usize] = &[2, 4, 8];
+    #[cfg(target_arch = "wasm32")]
+    let extra_threads: &[usize] = &[4];
+
     // threads = 0 must be rejected with InvalidConfig across all targets.
     let err0 = count_kmers(
         &b">a\nACGT\n"[..],
@@ -502,11 +521,11 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
     .unwrap_err();
     assert!(matches!(err0, Error::InvalidConfig(_)));
 
-    // Empty input across threads = 1, 2, 4, 8.
+    // Empty input across thread counts (1 vs extra_threads).
     let empty_cfg = Config::default();
     let empty_expected =
         count_kmers(&b""[..], &empty_cfg, &Limits::default().with_threads(1)).unwrap();
-    for threads in [2usize, 4, 8] {
+    for &threads in extra_threads {
         let actual = count_kmers(
             &b""[..],
             &empty_cfg,
@@ -573,7 +592,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
         let expected = count_kmers(&input[..], &cfg, &Limits::default().with_threads(1)).unwrap();
         let expected_json = expected.to_canonical_json();
 
-        for threads in [2usize, 4, 8] {
+        for &threads in extra_threads {
             let actual =
                 count_kmers(&input[..], &cfg, &Limits::default().with_threads(threads)).unwrap();
             assert_eq!(
@@ -606,6 +625,16 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
 
 #[test]
 fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let extra_threads: &[usize] = &[2, 4, 8];
+    #[cfg(target_arch = "wasm32")]
+    let extra_threads: &[usize] = &[4];
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let (pad_repeats, homo_len) = (80_000usize, 280_000usize);
+    #[cfg(target_arch = "wasm32")]
+    let (pad_repeats, homo_len) = (64usize, 64usize);
+
     let reject_cfg = Config {
         format: Format::Fasta,
         alphabet: Alphabet::Dna,
@@ -617,7 +646,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
 
     // 1. Multiple InvalidBase errors across distinct 256 KiB batches -> earliest record wins.
     let mut multi_err = Vec::new();
-    let pad = "ACGT".repeat(80_000); // 320 KiB -> forces each record into its own batch
+    let pad = "ACGT".repeat(pad_repeats); // 320 KiB on native -> forces each record into its own batch
     multi_err.extend_from_slice(format!(">r0\n{pad}\n").as_bytes());
     multi_err.extend_from_slice(b">r1_first_bad\nACGTNACGT\n");
     multi_err.extend_from_slice(format!(">r2\n{pad}\n").as_bytes());
@@ -638,7 +667,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
             position: 4,
         }
     ));
-    for threads in [2usize, 4, 8] {
+    for &threads in extra_threads {
         let actual_err = count_kmers(
             &multi_err[..],
             &reject_cfg,
@@ -679,7 +708,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
             ..
         }
     ));
-    for threads in [2usize, 4, 8] {
+    for &threads in extra_threads {
         let act = count_kmers(
             &base_before_io[..],
             &reject_cfg,
@@ -690,7 +719,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
     }
 
     // 3. TooManyDistinctKmers triggered ONLY on the merged union across separate batches:
-    // Each batch contains only 1 distinct 3-mer (homopolymer > 256 KiB), so no single worker
+    // Each batch contains only 1 distinct 3-mer (homopolymer > 256 KiB on native), so no single worker
     // exceeds limit = 3 on its own when 4 distinct homopolymer batches are distributed; the
     // merged union has 4 > 3 distinct 3-mers and must fail with TooManyDistinctKmers { limit: 3 }.
     let union_cfg = Config {
@@ -704,7 +733,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
     let mut union_input = Vec::new();
     for (idx, base) in b"ACGT".iter().enumerate() {
         union_input.extend_from_slice(format!(">homo_{idx}\n").as_bytes());
-        union_input.extend(std::iter::repeat_n(*base, 280_000));
+        union_input.extend(std::iter::repeat_n(*base, homo_len));
         union_input.push(b'\n');
     }
     let lim3 = Limits::new(1024 * 1024, 3);
@@ -712,7 +741,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
         count_kmers(&union_input[..], &union_cfg, &lim3.with_threads(1)).unwrap_err(),
         Error::TooManyDistinctKmers { limit: 3 }
     ));
-    for threads in [2usize, 4, 8] {
+    for &threads in extra_threads {
         let err =
             count_kmers(&union_input[..], &union_cfg, &lim3.with_threads(threads)).unwrap_err();
         assert!(
@@ -724,7 +753,7 @@ fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
     // And at limit = 4 (exact boundary), the merged union succeeds identically across all thread counts.
     let lim4 = Limits::new(1024 * 1024, 4);
     let ok_1 = count_kmers(&union_input[..], &union_cfg, &lim4.with_threads(1)).unwrap();
-    for threads in [2usize, 4, 8] {
+    for &threads in extra_threads {
         let ok_n = count_kmers(&union_input[..], &union_cfg, &lim4.with_threads(threads)).unwrap();
         assert_eq!(ok_n, ok_1);
     }

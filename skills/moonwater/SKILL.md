@@ -23,11 +23,13 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, and examples):
+`complexity`, and examples) across all 14 built-in microtools:
 
 ```bash
+moonwater describe moonwater.bed-intersect --json
 moonwater describe moonwater.bed-merge --json
 moonwater describe moonwater.bed-stats --json
+moonwater describe moonwater.fastq-pair-check --json
 moonwater describe moonwater.gzip-decompress --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
@@ -35,6 +37,7 @@ moonwater describe moonwater.seq-kmer --json
 moonwater describe moonwater.seq-qual --json
 moonwater describe moonwater.seq-revcomp --json
 moonwater describe moonwater.seq-stats --json
+moonwater describe moonwater.vcf-bed-intersect --json
 moonwater describe moonwater.vcf-filter --json
 moonwater describe moonwater.vcf-stats --json
 ```
@@ -101,6 +104,33 @@ moonwater run moonwater.seq-kmer \
   --input contigs.fa
 ```
 
+### Multi-input microtools (`--input-port`, ADR-0007 / `moonwater-abi-v2`)
+
+Three built-in microtools accept two named input ports via repeatable
+`--input-port <name>=<path>` (at most one port may be `-` for stdin):
+
+```bash
+# Audit paired-end R1/R2 FASTQ synchronization in single-pass O(L_max) RAM
+moonwater run moonwater.fastq-pair-check \
+  --config '{"idMatching":"illumina","mismatchPolicy":"report"}' \
+  --input-port r1=reads_R1.fq \
+  --input-port r2=reads_R2.fq
+
+# Intersect or overlap-filter two unsorted BED3+ streams
+moonwater run moonwater.bed-intersect \
+  --config '{"mode":"intersect"}' \
+  --input-port a=peaks.bed \
+  --input-port b=panel.bed \
+  --output overlap.bed
+
+# Filter VCF 4.x variants against BED3+ panel regions (rejects silent chr1 vs 1 mismatch by default)
+moonwater run moonwater.vcf-bed-intersect \
+  --config '{"mode":"keep","chromMismatchPolicy":"reject"}' \
+  --input-port variants=sample.vcf \
+  --input-port regions=panel.bed \
+  --output on_target.vcf
+```
+
 ### Opt-in boundary decompression (`--decompress gzip`)
 
 Plain-text microtools and `run-recipe` never silently auto-guess compressed
@@ -126,8 +156,10 @@ unsupported codec exits with code `3` (`invalid_config`).
   `--max-output-bytes` bound memory and work without altering scientific results.
 - **Deterministic multi-threading (ADR-0006):** `--threads <N>` (`N >= 1`,
   default `1`; never auto-detects host CPU count) is strictly an execution
-  setting on `moonwater run` and `moonwater run-recipe` (supported by
-  `moonwater.seq-kmer`, `moonwater.seq-revcomp`, and recipes containing them).
+  setting on `moonwater run` and `moonwater run-recipe`, supported across all 7
+  Layer-2 microtools (`moonwater.seq-kmer`, `moonwater.seq-revcomp`,
+  `moonwater.seq-stats`, `moonwater.seq-qual`, `moonwater.seq-filter`,
+  `moonwater.vcf-stats`, `moonwater.vcf-filter`) and recipes containing them.
   Outputs and error reports are bit-for-bit identical to `--threads 1`. Passing
   `--threads 0` exits with code `3` (`invalid_config`).
 
@@ -138,12 +170,14 @@ moonwater run moonwater.seq-kmer \
   --input reads.fq
 ```
 
-## 3. Validate and run multi-step recipes in-process
+## 3. Validate and run multi-step & fan-out recipes in-process
 
 Validate pinned versions, step configs, and port type + semantic-contract
-compatibility before running on large inputs. `run-recipe` executes stages
-concurrently in-process over bounded edge pipes (ADR-0005, zero temp files) and
-also accepts `--decompress gzip` and `--threads <N>`:
+compatibility before running on large inputs. `run-recipe` executes linear
+stages (ADR-0005) and 1-to-N single-pass fan-out ("tee") recipes (ADR-0009,
+emitting a single canonical JSON bundle) concurrently in-process over bounded
+edge pipes (zero temp files), and accepts `--decompress gzip`, `--threads <N>`,
+and `--receipt <FILE>`:
 
 ```bash
 moonwater check-recipe recipes/bed-merge-and-stats.json --json
@@ -157,6 +191,9 @@ moonwater run-recipe recipes/filter-revcomp-stats.json --input contigs.fa
 
 moonwater check-recipe recipes/filter-and-kmer.json --json
 moonwater run-recipe recipes/filter-and-kmer.json --input contigs.fa
+
+moonwater check-recipe recipes/fastq-qc-bundle.json --json
+moonwater run-recipe recipes/fastq-qc-bundle.json --input reads.fq
 
 moonwater check-recipe recipes/vcf-filter-and-stats.json --json
 moonwater run-recipe recipes/vcf-filter-and-stats.json --input variants.vcf
@@ -172,7 +209,8 @@ Pass `--receipt <FILE>` to `moonwater run` (single-input or multi-input
 SHA-256 provenance receipt (`schemaVersion: "1"`, ADR-0008) after execution
 succeeds (never written on failure). Receipts exclude execution settings
 (`--threads`, memory limits), timestamps, hostnames, and file paths—so they are
-privacy-safe and verify identically across thread counts and platforms:
+privacy-safe and verify identically across thread counts, platforms, and the
+browser WASM workbench at [moonwater.dev](https://moonwater.dev):
 
 ```bash
 # Generate a receipt for a microtool run (raw bytes hashed before --decompress gzip)
@@ -190,22 +228,23 @@ moonwater verify-receipt stats.receipt.json \
   --threads 4 \
   --json
 
-# Generate and verify a receipt for a multi-step recipe
-moonwater run-recipe recipes/filter-revcomp-stats.json \
-  --input contigs.fa \
-  --output recipe-stats.json \
-  --receipt recipe.receipt.json
+# Generate and verify a receipt for a multi-step or 1->3 fan-out recipe
+moonwater run-recipe recipes/fastq-qc-bundle.json \
+  --input reads.fq \
+  --output qc-bundle.json \
+  --receipt qc-bundle.receipt.json
 
-moonwater verify-receipt recipe.receipt.json \
-  --recipe recipes/filter-revcomp-stats.json \
-  --input contigs.fa \
-  --output recipe-stats.json \
+moonwater verify-receipt qc-bundle.receipt.json \
+  --recipe recipes/fastq-qc-bundle.json \
+  --input reads.fq \
+  --output qc-bundle.json \
   --json
 ```
 
-For multi-input tools (such as `moonwater.bed-intersect`), pass the same
-`--input-port <NAME>=<PATH>` bindings to `verify-receipt`. Any input, recipe,
-output, or receipt tampering exits with code `2` and `"kind":"receipt_mismatch"`.
+For multi-input tools (`moonwater.bed-intersect`, `moonwater.vcf-bed-intersect`,
+`moonwater.fastq-pair-check`), pass the same `--input-port <NAME>=<PATH>`
+bindings to `verify-receipt`. Any input, recipe, output, or receipt tampering
+exits with code `2` and `"kind":"receipt_mismatch"`.
 
 ## 4. Vendor or copy clean source into a user's Rust project (`shadcn/ui` workflow)
 
@@ -215,26 +254,23 @@ offline (embedded in the standalone `moonwater` binary, including prebuilt
 GitHub Releases for `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
 
 ```bash
-# List vendoreable tools and exact emitted files
+# List all 14 vendoreable tools and exact emitted files
 moonwater vendor --list
 
 # seq-detect uses std only: emits seq_detect.rs (verbatim) + README.md
 moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 
-# bedio-backed tools (bed-merge, bed-stats) emit standalone Cargo path crates
-moonwater vendor moonwater.bed-merge --out ./vendor/moonwater
-cargo test --manifest-path ./vendor/moonwater/moonwater-bed-merge/Cargo.toml
+# bedio-backed tools (bed-intersect, bed-merge, bed-stats) emit standalone Cargo path crates
+moonwater vendor moonwater.bed-intersect --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-bed-intersect/Cargo.toml
 
-# vcfio-backed tools (vcf-filter, vcf-stats) emit standalone Cargo path crates (0 external crates)
-moonwater vendor moonwater.vcf-filter --out ./vendor/moonwater
-cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-filter/Cargo.toml
+# vcfio-backed tools (vcf-bed-intersect, vcf-filter, vcf-stats) emit standalone Cargo path crates (0 external crates)
+moonwater vendor moonwater.vcf-bed-intersect --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-bed-intersect/Cargo.toml
 
-moonwater vendor moonwater.vcf-stats --out ./vendor/moonwater
-cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-stats/Cargo.toml
-
-# seqio-backed tools emit standalone Cargo path crates (no workspace inheritance)
-moonwater vendor moonwater.seq-qual --out ./vendor/moonwater
-cargo test --manifest-path ./vendor/moonwater/moonwater-seq-qual/Cargo.toml
+# seqio-backed tools (including fastq-pair-check) emit standalone Cargo path crates (no workspace inheritance)
+moonwater vendor moonwater.fastq-pair-check --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-fastq-pair-check/Cargo.toml
 ```
 
 Existing files are never overwritten unless `--force` is passed (otherwise
@@ -255,17 +291,19 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
 | `3` | Invalid config, invalid `--decompress` codec or `--threads` (`0`), unknown tool/version, missing `--recipe`, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config, flags, or recipe |
 | `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules
 
-- Never guess input format (`fasta` vs `fastq`) or compression silently—run
-  `moonwater.seq-detect` when format is unknown, opt into `--decompress gzip`
-  (or `moonwater.gzip-decompress`) explicitly when compressed, and pass `format`
+- Never guess input format (`fasta` vs `fastq`), compression, or chromosome
+  naming conventions (`chr1` vs `1`) silently—run `moonwater.seq-detect` when
+  format is unknown, opt into `--decompress gzip` (or `moonwater.gzip-decompress`)
+  explicitly when compressed, and pass `format` and `chromMismatchPolicy`
   explicitly.
 - Never coerce `null` summary fields (e.g. `n50: null` on empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
-  recorded in the tool's evidence.
+  recorded in the tool's evidence (see `CONSTITUTION.md` v0.5 and
+  `docs/roadmap.md`).

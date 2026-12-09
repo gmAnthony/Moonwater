@@ -1,7 +1,7 @@
 import { canonicalJson, isDigest } from '../catalog/hash.ts';
 
 export const RECEIPT_SCHEMA_VERSION = '1' as const;
-export const MOONWATER_VERSION = '0.1.0';
+export const MOONWATER_VERSION = '0.2.0';
 
 export type ReceiptDecompressCodec = 'gzip' | null;
 

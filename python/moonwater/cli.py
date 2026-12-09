@@ -37,6 +37,9 @@ from .types import (
     ChromMismatchPolicy,
     DecompressCodec,
     ExecLimits,
+    FastqIdMatching,
+    FastqMismatchPolicy,
+    FastqPairCheckResult,
     MissingQualPolicy,
     PhredEncoding,
     ReceiptVerificationResult,
@@ -372,7 +375,7 @@ class Moonwater:
         decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
-        """Validate and execute a linear recipe in-process via ``moonwater run-recipe``."""
+        """Validate and execute a linear or 1-to-N fan-out recipe in-process via ``moonwater run-recipe``."""
         if input_bytes is not None and input_path is not None:
             raise MoonwaterConfigError(
                 "specify only one of `input_bytes` or `input_path`",
@@ -481,7 +484,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 13 shipped microtools
+    # Typed high-level helpers for all 14 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -787,6 +790,32 @@ class Moonwater:
             receipt_path=receipt_path,
             limits=limits,
         )
+
+    def fastq_pair_check(
+        self,
+        r1: DataInput,
+        r2: DataInput,
+        *,
+        id_matching: FastqIdMatching = "illumina",
+        mismatch_policy: FastqMismatchPolicy = "report",
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> FastqPairCheckResult:
+        """Audit two plain-text paired-end FASTQ streams (``r1`` and ``r2``) in single-pass lockstep."""
+        _split_data_input(r1)
+        _split_data_input(r2)
+        raw = self.run_multi(
+            "moonwater.fastq-pair-check",
+            {
+                "idMatching": id_matching,
+                "mismatchPolicy": mismatch_policy,
+            },
+            input_ports={"r1": r1, "r2": r2},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.fastq-pair-check")
+        return FastqPairCheckResult.from_dict(payload)
 
     def gzip_decompress(
         self,

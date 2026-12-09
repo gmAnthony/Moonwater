@@ -5,6 +5,43 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] — Unreleased
+
+Expands Project Moonwater from 11 to **14 microtools** and 5 to **6 curated
+recipes**, introduces multi-input `moonwater-abi-v2` contracts (ADR-0007),
+self-certifying SHA-256 provenance receipts across CLI and browser (ADR-0008),
+single-pass 1-to-N fan-out recipes (ADR-0009), expanded Layer-2 deterministic
+`--threads` coverage across 7 microtools (ADR-0006), and Constitution v0.5
+governance & roadmap documentation. All individual sealed microtool contracts
+remain backwards-compatible at `0.1.0`.
+
+### Added
+
+#### Multi-Input WebAssembly ABI & 3 New Multi-Input Microtools (ADR-0007)
+- `moonwater-wasm-abi` (`crates/wasm-abi`): added canonical little-endian multi-input `moonwater-abi-v2` framing (`mw_abi_version() == 2`, zero host imports; [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), alongside CLI `--input-port <name>=<path>` and browser `MoonwaterAbiV2Adapter`.
+- `moonwater.bed-intersect` (`crates/bed-intersect`, `crates/bed-intersect-wasm`): deterministic 2-input (`a`, `b`) BED3+ interval intersection and overlap filter (`mode`: `intersect`, `keep-a`, `exclude-a`; `0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.vcf-bed-intersect` (`crates/vcf-bed-intersect`, `crates/vcf-bed-intersect-wasm`): streaming 2-input (`variants`, `regions`) VCF 4.x × BED3+ panel filter (`mode`: `keep`, `exclude`) with an explicit `chromMismatchPolicy` (`reject`/`ignore`) guardrail catching silent `chr1` vs `1` / `chrM` vs `MT` naming mismatches (`0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.fastq-pair-check` (`crates/fastq-pair-check`, `crates/fastq-pair-check-wasm`): streaming $O(L_{\max})$-RAM 2-input (`r1`, `r2`) paired-end FASTQ lockstep synchronization auditor (`idMatching`: `illumina`/`exact`, `mismatchPolicy`: `report`/`reject`) detecting swapped mates, ID mismatches, and truncated files (`0` external crates, `#![forbid(unsafe_code)]`).
+
+#### Single-Pass 1-to-N Fan-Out ("Tee") Recipes (ADR-0009)
+- In-process bounded 1-to-N fan-out tee streaming in `moonwater run-recipe` and browser `recipeRunner` ([ADR-0009](docs/decisions/0009-single-pass-fanout-recipes.md)), emitting a deterministic canonical JSON bundle (`schemaVersion: "1"`) across all terminal sinks with zero intermediate temp files.
+- 6th curated recipe: `recipes/fastq-qc-bundle.json` (`moonwater.fastq-qc-bundle`), streaming `seq-filter` concurrently into `seq-stats`, `seq-qual`, and `seq-kmer` in a single pass.
+
+#### Self-Certifying Execution Provenance Receipts (ADR-0008)
+- CLI `--receipt <FILE>` on `moonwater run` (single-input and multi-input `--input-port`) and `moonwater run-recipe`, plus offline `moonwater verify-receipt` ([ADR-0008](docs/decisions/0008-self-certifying-provenance-receipts.md)): emits privacy-safe canonical `schemaVersion: "1"` SHA-256 receipts with zero timestamps, hostnames, file paths, or execution settings (`--threads`/limits excluded, so receipts verify identically across thread counts).
+- Browser workbench receipt download (`Download receipt (.json)`) and offline in-browser receipt verification panel (`Verify receipt`), byte-for-byte compatible with the `moonwater` CLI.
+
+#### Expanded Layer-2 Deterministic Multi-Threading (ADR-0006)
+- Expanded explicit `--threads <N>` deterministic intra-tool parallelism from 2 to **7 microtools** (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `vcf-stats`, `vcf-filter`), preserving bit-for-bit identical stdout and error precedence against `--threads 1` using pure Rust `std` under `#![forbid(unsafe_code)]`.
+
+#### Python SDK, Benchmark Harness & Governance Parity
+- Python SDK (`python/moonwater` v0.2.0): full 14-tool and 6-recipe parity including `run_multi`, `bed_intersect`, `vcf_bed_intersect`, `fastq_pair_check` (`FastqPairCheckResult`, `FastqFirstMismatch`), `receipt_path`, and `verify_receipt` (`ReceiptVerificationResult`, `StreamDigest`).
+- Benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/wasm_bench.mjs`): full 14-tool and 6-recipe coverage including `moonwater-abi-v2` multi-input WASM framing (`bed-intersect`, `vcf-bed-intersect`, `fastq-pair-check`), 7-tool ADR-0006 `--threads` scaling sweeps, pure-Python stdlib baselines, and ADR-0009 single-pass 1→3 fan-out vs. 3-pass sequential comparison.
+- Governance & documentation: `CONSTITUTION.md` v0.5, `docs/roadmap.md`, and public website pages documenting Moonwater's verification philosophy and roadmap.
+
+### Fixed
+- Stabilized `moonwater-seq-kmer` `wasm32-wasip1` debug tests under Node V8 by using a compact synthetic input and `[1, 4]` thread matrix on `#[cfg(target_arch = "wasm32")]` while retaining full multi-batch stress coverage on native targets.
+
 ## [0.1.0] — 2026-12-09
 
 Initial public experimental release of Project Moonwater: zero-dependency,

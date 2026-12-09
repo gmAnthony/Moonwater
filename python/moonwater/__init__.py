@@ -38,6 +38,11 @@ from .types import (
     DecompressCodec,
     DetectedFormat,
     ExecLimits,
+    FastqFirstMismatch,
+    FastqIdMatching,
+    FastqMismatchKind,
+    FastqMismatchPolicy,
+    FastqPairCheckResult,
     KmerCount,
     MissingQualPolicy,
     PhredEncoding,
@@ -62,7 +67,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -429,6 +434,26 @@ def vcf_bed_intersect(
     )
 
 
+def fastq_pair_check(
+    r1: DataInput,
+    r2: DataInput,
+    *,
+    id_matching: FastqIdMatching = "illumina",
+    mismatch_policy: FastqMismatchPolicy = "report",
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> FastqPairCheckResult:
+    """Audit two plain-text paired-end FASTQ streams (``r1`` and ``r2``) in single-pass lockstep."""
+    return _DEFAULT_CLIENT.fastq_pair_check(
+        r1,
+        r2,
+        id_matching=id_matching,
+        mismatch_policy=mismatch_policy,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def gzip_decompress(
     data: DataInput,
     *,
@@ -462,6 +487,11 @@ __all__ = [
     "EXIT_LIMIT",
     "EXIT_OK",
     "ExecLimits",
+    "FastqFirstMismatch",
+    "FastqIdMatching",
+    "FastqMismatchKind",
+    "FastqMismatchPolicy",
+    "FastqPairCheckResult",
     "KmerCount",
     "MissingQualPolicy",
     "Moonwater",
@@ -498,6 +528,7 @@ __all__ = [
     "bed_stats",
     "check_recipe",
     "describe",
+    "fastq_pair_check",
     "gzip_decompress",
     "list_tools",
     "resolve_binary",
