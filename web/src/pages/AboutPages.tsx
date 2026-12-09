@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import constitutionSource from '../../../CONSTITUTION.md?raw';
+import roadmapSource from '../../../docs/roadmap.md?raw';
 import { InlineCode, PageHeader } from '../components/design.tsx';
+import { Markdown } from '../components/Markdown.tsx';
+import { extractHeadings } from '../components/markdown-helpers.ts';
 import { Button } from '../components/ui/button.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
@@ -10,10 +14,68 @@ function Prose({ children }: { children: ReactNode }) {
   return <div className="max-w-3xl space-y-4 text-[0.9375rem] leading-7 text-foreground/90">{children}</div>;
 }
 
+function DocumentToc({ source }: { source: string }) {
+  const sections = extractHeadings(source).filter((heading) => heading.level === 2);
+  if (sections.length === 0) return null;
+  return (
+    <nav aria-label="On this page" className="max-w-3xl rounded-lg border bg-muted/30 p-4">
+      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">On this page</p>
+      <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
+        {sections.map((section) => (
+          <li key={section.id}>
+            <a
+              href={`#${section.id}`}
+              className="text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+            >
+              {section.text}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+export function RoadmapAboutPage() {
+  return (
+    <article className="space-y-8">
+      <PageHeader
+        title="Roadmap"
+        description="Why Project Moonwater exists, how we decide what belongs here, what is shipped, and what comes next."
+      />
+      <DocumentToc source={roadmapSource} />
+      <Markdown source={roadmapSource} variant="article" docDir="docs" skipFirstH1 />
+    </article>
+  );
+}
+
+export function ConstitutionAboutPage() {
+  return (
+    <article className="space-y-8">
+      <PageHeader
+        title="Constitution"
+        description="Project Moonwater's governing design policy: scientific honesty, portability, privacy, zero-dependency core defaults, and clear boundaries."
+      />
+      <DocumentToc source={constitutionSource} />
+      <Markdown source={constitutionSource} variant="article" docDir="" skipFirstH1 />
+    </article>
+  );
+}
+
 export function ValidationAboutPage() {
   return (
     <article className="space-y-8">
       <PageHeader title="Validation" description="These dimensions stay separate. A green-looking word in one row does not promote the others." />
+      <div className="max-w-3xl rounded-lg border bg-muted/30 p-4 text-sm leading-6 text-foreground/90">
+        <p className="font-medium text-foreground">Benchmarked ≠ Component-Verified ≠ Clinically Validated</p>
+        <p className="mt-1 text-muted-foreground">
+          Benchmarks measure speed and memory on a workload. Component verification checks whether a microtool obeys its
+          written contract across inputs, thread counts, and native/WASM targets. Clinical or scientific validation is
+          fitness for a specific assay or medical decision on real samples—and always belongs to the laboratory or study.
+          Read more in the <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">Roadmap</Link> and{' '}
+          <Link to="/about/constitution" className="text-foreground underline underline-offset-4">Constitution</Link>.
+        </p>
+      </div>
       <div className="max-w-3xl rounded-lg border">
         <Table>
           <caption className="sr-only">Evidence dimensions</caption>
@@ -52,10 +114,10 @@ export function PrivacyAboutPage() {
       <PageHeader title="Privacy" description="Browsing and browser runs stay on this computer." />
       <Prose>
         <p>Browsing loads the catalog snapshot, its documents, and an asset only when you open the example, evidence note, or download that names it. The page does not fetch every WASM module with the catalog.</p>
-        <p>Preparation fetches the module, fixture, and expected file for the selected example, then checks size and SHA-256. Execution happens in a worker. That worker replaces fetch, XMLHttpRequest, and WebSocket with functions that fail. It does not receive researcher files. This build has no upload control.</p>
+        <p>Preparation fetches the module, fixture, and expected file for the selected example, then checks size and SHA-256. Execution happens in a worker. That worker replaces fetch, XMLHttpRequest, and WebSocket with functions that fail. Local files chosen in the browser workbench are read strictly into browser memory and never uploaded over the network.</p>
         <p>Cancel terminates the worker. A timeout also terminates it. The worker is not a general security sandbox; only reviewed module interfaces are wired to an adapter.</p>
         <p>The site does not use accounts, analytics, session recording, remote fonts, or an error service. It does not write run inputs, outputs, or configuration to local storage. URLs may contain the tool id, version, tab, example id, and catalog filters. They do not contain fixture bytes or parameter values.</p>
-        <p>Export browser run report and Download recipe JSON are explicit downloads. They stay on this computer unless you move the file.</p>
+        <p>Export browser run report, Download provenance receipt, and Download recipe JSON are explicit local downloads. Receipts contain zero timestamps, hostnames, or file paths, and stay on this computer unless you move the file.</p>
         <p>The static preview sends a Content-Security-Policy that limits connections and workers to this origin. <InlineCode>script-src</InlineCode> also allows <InlineCode>wasm-unsafe-eval</InlineCode> so reviewed modules can compile. That token does not allow JavaScript eval. <InlineCode>npm run dev</InlineCode> does not send that policy, because the Vite development client needs a websocket. A production host must apply the headers in <InlineCode>web/deploy-headers.txt</InlineCode>. Hashing a file does not prove who wrote it.</p>
       </Prose>
     </article>

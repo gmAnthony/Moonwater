@@ -48,6 +48,11 @@ export default defineConfig({
       configurePreviewServer: setPreviewHeaders,
     },
   ],
+  server: {
+    fs: {
+      allow: ['..'],
+    },
+  },
   preview: {
     host: '127.0.0.1',
     port: 4173,
