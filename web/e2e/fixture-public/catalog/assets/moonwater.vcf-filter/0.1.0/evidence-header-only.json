@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-filter/verify_reference.py confirming header-only VCF emits valid header-only VCF. Component conformance only."}

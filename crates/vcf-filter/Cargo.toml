@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-vcf-filter"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact streaming plain-text VCF 4.x variant record filter microtool."
+
+[lib]
+name = "moonwater_vcf_filter"
+
+[[bin]]
+name = "moonwater-vcf-filter"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-vcfio = { path = "../vcfio" }

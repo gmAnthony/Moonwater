@@ -279,6 +279,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../seq-stats/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.vcf-filter",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-filter",
+        lib_name: "moonwater_vcf_filter",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_dep: SharedDep::VcfIo,
+        cargo_toml: include_str!("../../vcf-filter/Cargo.toml"),
+        lib_rs: include_str!("../../vcf-filter/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.vcf-stats",
         version: "0.1.0",
         crate_name: "moonwater-vcf-stats",
@@ -791,6 +802,8 @@ mod tests {
         assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-seq-qual/Cargo.toml"));
         assert!(human.contains("moonwater-seqio/Cargo.toml"));
+        assert!(human.contains("moonwater.vcf-filter@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-vcf-filter/Cargo.toml"));
         assert!(human.contains("moonwater.vcf-stats@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-vcf-stats/Cargo.toml"));
         assert!(human.contains("moonwater-vcfio/Cargo.toml"));

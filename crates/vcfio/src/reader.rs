@@ -47,6 +47,7 @@ impl<R: BufRead> VcfReader<R> {
                 column_count: 8,
                 sample_count: 0,
                 samples: Vec::new(),
+                header_lines: Vec::new(),
             },
             line_buf: Vec::new(),
             prefix: [0u8; MAGIC_LEN],
@@ -138,6 +139,8 @@ impl<R: BufRead> VcfReader<R> {
             .expect("validated printable ASCII ref is valid UTF-8");
         let alt_raw = std::str::from_utf8(parsed.alt_raw)
             .expect("validated printable ASCII alt is valid UTF-8");
+        let qual = std::str::from_utf8(parsed.qual)
+            .expect("validated printable ASCII qual is valid UTF-8");
         let filter = std::str::from_utf8(parsed.filter)
             .expect("validated printable ASCII filter is valid UTF-8");
 
@@ -148,11 +151,22 @@ impl<R: BufRead> VcfReader<R> {
         record.ref_allele.push_str(ref_allele);
         record.alt_raw.clear();
         record.alt_raw.push_str(alt_raw);
+        record.qual.clear();
+        record.qual.push_str(qual);
         record.filter.clear();
         record.filter.push_str(filter);
 
         self.records_read += 1;
         Ok(true)
+    }
+
+    /// Raw line bytes (with trailing `\r`/`\n` stripped) of the most recently read
+    /// record (or the `#CHROM` header line before any record is read).
+    ///
+    /// Allows streaming filters to emit matching records verbatim without
+    /// re-serializing columns or allocating per-record buffers.
+    pub fn last_line(&self) -> &[u8] {
+        &self.line_buf
     }
 
     /// Number of valid variant records yielded so far.
@@ -250,6 +264,7 @@ impl<R: BufRead> VcfReader<R> {
             break fmt_str.to_string();
         };
 
+        let mut header_lines: Vec<Vec<u8>> = vec![self.line_buf.clone()];
         let mut meta_line_count: u64 = 1;
 
         // 2. Consume `##...` meta-information lines until `#CHROM\t...`.
@@ -288,6 +303,7 @@ impl<R: BufRead> VcfReader<R> {
             }
             if self.line_buf.starts_with(b"##") {
                 meta_line_count += 1;
+                header_lines.push(self.line_buf.clone());
                 continue;
             }
             if self.line_buf.starts_with(b"#") {
@@ -296,12 +312,14 @@ impl<R: BufRead> VcfReader<R> {
                     Error::new(k, Some(self.line_number), None)
                 })?;
                 let sample_count = samples.len();
+                header_lines.push(self.line_buf.clone());
                 return Ok(VcfHeader {
                     file_format,
                     meta_line_count,
                     column_count,
                     sample_count,
                     samples,
+                    header_lines,
                 });
             }
             self.failed = true;
@@ -443,6 +461,7 @@ struct ParsedVcfLine<'a> {
     pos: u64,
     ref_allele: &'a [u8],
     alt_raw: &'a [u8],
+    qual: &'a [u8],
     filter: &'a [u8],
 }
 
@@ -451,6 +470,7 @@ fn parse_vcf_line(line: &[u8], expected_cols: usize) -> Result<ParsedVcfLine<'_>
     let mut pos_raw: &[u8] = &[];
     let mut ref_allele: &[u8] = &[];
     let mut alt_raw: &[u8] = &[];
+    let mut qual: &[u8] = &[];
     let mut filter: &[u8] = &[];
     let mut found: usize = 0;
 
@@ -460,6 +480,7 @@ fn parse_vcf_line(line: &[u8], expected_cols: usize) -> Result<ParsedVcfLine<'_>
             1 => pos_raw = col,
             3 => ref_allele = col,
             4 => alt_raw = col,
+            5 => qual = col,
             6 => filter = col,
             _ => {}
         }
@@ -485,6 +506,9 @@ fn parse_vcf_line(line: &[u8], expected_cols: usize) -> Result<ParsedVcfLine<'_>
     if !is_valid_alt_raw(alt_raw) {
         return Err(ErrorKind::InvalidAlt);
     }
+    if !is_valid_ascii_token(qual) {
+        return Err(ErrorKind::InvalidQual);
+    }
     if !is_valid_ascii_token(filter) {
         return Err(ErrorKind::InvalidFilter);
     }
@@ -494,6 +518,7 @@ fn parse_vcf_line(line: &[u8], expected_cols: usize) -> Result<ParsedVcfLine<'_>
         pos,
         ref_allele,
         alt_raw,
+        qual,
         filter,
     })
 }

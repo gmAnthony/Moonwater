@@ -53,6 +53,7 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
         VcfIoErrorKind::InvalidPos => "invalid_pos",
         VcfIoErrorKind::InvalidRef => "invalid_ref",
         VcfIoErrorKind::InvalidAlt => "invalid_alt",
+        VcfIoErrorKind::InvalidQual => "invalid_qual",
         VcfIoErrorKind::InvalidFilter => "invalid_filter",
         VcfIoErrorKind::LineTooLong { .. } => "line_too_long",
         VcfIoErrorKind::TooManyRecords { .. } => "too_many_records",

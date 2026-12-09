@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-filter/verify_reference.py confirming strict pure-SNP site semantics (keeps A->G,T, drops mixed A->G,AT) and header preservation. Component conformance only."}

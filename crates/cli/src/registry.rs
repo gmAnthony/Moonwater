@@ -299,6 +299,47 @@ const SEQ_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../seq-stats/tests/stats.rs"),
 }];
 
+const VCFIO_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        rel_path: "vcfio/Cargo.toml",
+        contents: include_str!("../../vcfio/Cargo.toml"),
+    },
+    EmbeddedFile {
+        rel_path: "vcfio/README.md",
+        contents: include_str!("../../vcfio/README.md"),
+    },
+    EmbeddedFile {
+        rel_path: "vcfio/src/lib.rs",
+        contents: include_str!("../../vcfio/src/lib.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "vcfio/src/error.rs",
+        contents: include_str!("../../vcfio/src/error.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "vcfio/src/header.rs",
+        contents: include_str!("../../vcfio/src/header.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "vcfio/src/reader.rs",
+        contents: include_str!("../../vcfio/src/reader.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "vcfio/src/record.rs",
+        contents: include_str!("../../vcfio/src/record.rs"),
+    },
+];
+
+const VCF_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_filter.rs",
+    contents: include_str!("../../vcf-filter/src/lib.rs"),
+}];
+
+const VCF_FILTER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/vcf_filter_conformance.rs",
+    contents: include_str!("../../vcf-filter/tests/filter.rs"),
+}];
+
 const VCF_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "vcf_stats.rs",
     contents: include_str!("../../vcf-stats/src/lib.rs"),
@@ -417,6 +458,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
         test_files: SEQ_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.vcf-filter",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-filter",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: true,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-filter/moonwater-tool.json"),
+        source_files: VCF_FILTER_SOURCES,
+        test_files: VCF_FILTER_TESTS,
     },
     ToolEntry {
         id: "moonwater.vcf-stats",
@@ -594,6 +647,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.vcf-filter", "0.1.0") => moonwater_vcf_filter::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-stats", "0.1.0") => moonwater_vcf_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -711,6 +767,15 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.vcf-filter", "0.1.0") => {
+            let config = moonwater_vcf_filter::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let filter_limits =
+                moonwater_vcf_filter::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_vcf_filter::filter_vcf(reader, writer, &config, &filter_limits)
+                .map(|_| ())
+                .map_err(map_vcf_filter_err)
+        }
         ("moonwater.vcf-stats", "0.1.0") => {
             let config = moonwater_vcf_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -728,6 +793,17 @@ pub fn run_tool<R: BufRead, W: Write>(
             "no runner wired for {}@{}",
             tool.id, tool.version
         ))),
+    }
+}
+
+fn map_vcf_filter_err(err: moonwater_vcf_filter::Error) -> CliError {
+    match err {
+        moonwater_vcf_filter::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_vcf_filter::Error::InvalidQual { line, record, .. } => {
+            CliError::input("invalid_qual", err.to_string(), Some(line), Some(record))
+        }
+        moonwater_vcf_filter::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_vcf_filter::Error::VcfIo(vcf_err) => map_vcfio_err(vcf_err),
     }
 }
 
@@ -769,6 +845,7 @@ fn vcfio_kind_name(kind: moonwater_vcfio::ErrorKind) -> &'static str {
         ErrorKind::InvalidPos => "invalid_pos",
         ErrorKind::InvalidRef => "invalid_ref",
         ErrorKind::InvalidAlt => "invalid_alt",
+        ErrorKind::InvalidQual => "invalid_qual",
         ErrorKind::InvalidFilter => "invalid_filter",
         ErrorKind::LineTooLong { .. } => "line_too_long",
         ErrorKind::TooManyRecords { .. } => "too_many_records",
@@ -1495,13 +1572,14 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
 }
 
 /// Copy a microtool's self-contained Rust source (and optional `moonwater-seqio` /
-/// `moonwater-bedio` / conformance tests) into `dest_dir`, refusing to overwrite
-/// existing files unless `force`.
+/// `moonwater-bedio` / `moonwater-vcfio` / conformance tests) into `dest_dir`,
+/// refusing to overwrite existing files unless `force`.
 pub fn copy_tool_source(
     tool: &ToolEntry,
     dest_dir: &Path,
     with_seqio: bool,
     with_bedio: bool,
+    with_vcfio: bool,
     with_tests: bool,
     force: bool,
 ) -> Result<Vec<PathBuf>, CliError> {
@@ -1516,6 +1594,11 @@ pub fn copy_tool_source(
     }
     if with_bedio && tool.uses_bedio {
         for file in BEDIO_FILES {
+            plan.push((file, dest_dir.join(file.rel_path)));
+        }
+    }
+    if with_vcfio && tool.uses_vcfio {
+        for file in VCFIO_FILES {
             plan.push((file, dest_dir.join(file.rel_path)));
         }
     }

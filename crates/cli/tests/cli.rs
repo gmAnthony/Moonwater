@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 10);
+    assert_eq!(arr.len(), 11);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -696,4 +696,152 @@ fn vcf_stats_via_cli_limits_and_structured_errors() {
         .output()
         .unwrap();
     assert_eq!(bad_cfg.status.code(), Some(3));
+}
+
+#[test]
+fn vcf_filter_recipe_copy_and_structured_errors() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let sample_vcf = root.join("crates/vcf-filter/fixtures/sample.vcf");
+    let expected_q30 =
+        std::fs::read(root.join("crates/vcf-filter/fixtures/expected-biallelic-q30.vcf")).unwrap();
+    let invalid_qual_vcf = root.join("crates/vcf-filter/fixtures/invalid-qual.vcf");
+
+    // 1. Standalone moonwater run moonwater.vcf-filter
+    let ok = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-filter",
+            "--config",
+            r#"{"biallelicOnly":true,"chrom":"","minQual":30,"missingQualPolicy":"drop","passOnly":true,"variantType":"all"}"#,
+            "--input",
+            sample_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(ok.stdout, expected_q30);
+
+    // 2. Invalid QUAL -> exit code 2 with kind="invalid_qual" + line/record
+    let bad = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-filter",
+            "--config",
+            r#"{"biallelicOnly":false,"chrom":"","minQual":0,"missingQualPolicy":"keep","passOnly":false,"variantType":"all"}"#,
+            "--input",
+            invalid_qual_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let bad_err = parse_json(std::str::from_utf8(&bad.stderr).unwrap()).unwrap();
+    let bad_obj = bad_err.as_object().unwrap();
+    assert_eq!(
+        bad_obj.get("kind").and_then(JsonValue::as_str),
+        Some("invalid_qual")
+    );
+    assert_eq!(bad_obj.get("line"), Some(&JsonValue::Int(3)));
+    assert_eq!(bad_obj.get("record"), Some(&JsonValue::Int(0)));
+
+    // 3. --max-records limit -> exit code 4 with too_many_records
+    let limited = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-filter",
+            "--config",
+            r#"{"biallelicOnly":false,"chrom":"","minQual":0,"missingQualPolicy":"keep","passOnly":false,"variantType":"all"}"#,
+            "--max-records",
+            "3",
+            "--input",
+            sample_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(limited.status.code(), Some(4));
+    let lim_err = parse_json(std::str::from_utf8(&limited.stderr).unwrap()).unwrap();
+    assert_eq!(
+        lim_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("too_many_records")
+    );
+
+    // 4. check-recipe + run-recipe on recipes/vcf-filter-and-stats.json
+    let recipe_path = root.join("recipes/vcf-filter-and-stats.json");
+    let check_out = moonwater_bin()
+        .args(["check-recipe", recipe_path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        check_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check_out.stderr)
+    );
+    let check_json = parse_json(std::str::from_utf8(&check_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        check_json
+            .as_object()
+            .unwrap()
+            .get("composition")
+            .and_then(JsonValue::as_str),
+        Some("compatible")
+    );
+
+    let run_out = moonwater_bin()
+        .args([
+            "run-recipe",
+            recipe_path.to_str().unwrap(),
+            "--input",
+            sample_vcf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&run_out.stdout).unwrap().trim(),
+        r#"{"chromCount":3,"chromosomes":[{"chrom":"chr1","indelCount":1,"mnpCount":0,"multiallelicCount":0,"otherCount":0,"passCount":3,"recordCount":3,"snpCount":2,"tsCount":2,"tvCount":0},{"chrom":"chr10","indelCount":0,"mnpCount":0,"multiallelicCount":0,"otherCount":1,"passCount":1,"recordCount":1,"snpCount":0,"tsCount":0,"tvCount":0},{"chrom":"chr2","indelCount":0,"mnpCount":1,"multiallelicCount":0,"otherCount":0,"passCount":1,"recordCount":1,"snpCount":0,"tsCount":0,"tvCount":0}],"indelCount":1,"mnpCount":1,"multiallelicCount":0,"otherCount":1,"passCount":5,"recordCount":5,"sampleCount":2,"snpCount":2,"tsCount":2,"tvCount":0}"#
+    );
+
+    // 5. copy moonwater.vcf-filter --with-vcfio --with-tests
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dest = std::env::temp_dir().join(format!("moonwater-copy-vcf-{stamp}"));
+    let copy_out = moonwater_bin()
+        .args([
+            "copy",
+            "moonwater.vcf-filter",
+            "--to",
+            dest.to_str().unwrap(),
+            "--with-vcfio",
+            "--with-tests",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        copy_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&copy_out.stderr)
+    );
+    assert!(dest.join("vcf_filter.rs").exists());
+    assert!(dest.join("vcfio/src/lib.rs").exists());
+    assert!(dest.join("tests/vcf_filter_conformance.rs").exists());
+    assert!(!dest.join("seqio").exists());
+    let _ = std::fs::remove_dir_all(&dest);
 }

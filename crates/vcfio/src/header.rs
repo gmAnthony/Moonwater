@@ -12,4 +12,7 @@ pub struct VcfHeader {
     pub sample_count: usize,
     /// Sample column names in header order (empty when `sample_count == 0`).
     pub samples: Vec<String>,
+    /// Verbatim validated header lines (`##...` meta-information lines followed by
+    /// the `#CHROM\t...` column header), each stripped of trailing `\r`/`\n`.
+    pub header_lines: Vec<Vec<u8>>,
 }

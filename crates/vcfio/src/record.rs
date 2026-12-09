@@ -13,6 +13,9 @@ pub struct VcfRecord {
     /// Raw ALT field (column 5), non-empty printable ASCII without whitespace
     /// (`.` for no alternate allele, or comma-separated non-empty alleles).
     pub alt_raw: String,
+    /// Raw QUAL field (column 6), non-empty printable ASCII without whitespace
+    /// (`.` when missing, or a quality score token).
+    pub qual: String,
     /// FILTER field (column 7), non-empty printable ASCII without whitespace.
     pub filter: String,
 }

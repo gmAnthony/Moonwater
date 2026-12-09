@@ -67,6 +67,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.seq-qual",
         "moonwater.seq-revcomp",
         "moonwater.seq-stats",
+        "moonwater.vcf-filter",
         "moonwater.vcf-stats",
     ] {
         assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
@@ -78,6 +79,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
     assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcfio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-vcf-filter/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-stats/Cargo.toml"));
 
     let json_out = moonwater_bin()
@@ -87,7 +89,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 10);
+    assert_eq!(arr.len(), 11);
     let gz_item = arr
         .iter()
         .find(|v| {
@@ -336,6 +338,7 @@ fn vendor_all_remaining_path_crate_tools_compile_standalone_offline() {
             "seq-revcomp",
         ),
         ("moonwater.seq-stats", "moonwater-seq-stats", "seq-stats"),
+        ("moonwater.vcf-filter", "moonwater-vcf-filter", "vcf-filter"),
         ("moonwater.vcf-stats", "moonwater-vcf-stats", "vcf-stats"),
     ] {
         let out_dir = tmp.path().join(crate_dir);
