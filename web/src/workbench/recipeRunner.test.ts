@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../catalog/hash.ts';
 import type { Catalog, CatalogSnapshot, Documents, Recipe } from '../catalog/types.ts';
 import { WorkbenchError } from './errors.ts';
 import { sitePolicy } from './policy.ts';
@@ -19,6 +20,7 @@ import {
 
 const publicCatalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
 const fixtureCatalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalog/', import.meta.url));
+const fastqQcBundlePath = fileURLToPath(new URL('../../../recipes/fastq-qc-bundle.json', import.meta.url));
 
 function loadCatalog(dir: string): Catalog {
   const snapshot = JSON.parse(readFileSync(join(dir, 'snapshot.json'), 'utf8')) as CatalogSnapshot;
@@ -39,6 +41,13 @@ function findRecipe(catalog: Catalog, id: string): Recipe {
   return recipe;
 }
 
+function loadFastqQcBundleRecipe(catalog: Catalog): Recipe {
+  return (
+    catalog.documents.recipes.find((item) => item.ref.id === 'moonwater.fastq-qc-bundle')
+    ?? (JSON.parse(readFileSync(fastqQcBundlePath, 'utf8')) as Recipe)
+  );
+}
+
 describe('resolveRecipePipeline', () => {
   const publicCatalog = loadCatalog(publicCatalogDir);
   const fixtureCatalog = loadCatalog(fixtureCatalogDir);
@@ -47,6 +56,7 @@ describe('resolveRecipePipeline', () => {
     const filterAndStats = resolveRecipePipeline(publicCatalog, findRecipe(publicCatalog, 'moonwater.filter-and-stats'));
     expect(filterAndStats.ok).toBe(true);
     if (filterAndStats.ok) {
+      expect(filterAndStats.topology).toBe('linear');
       expect(filterAndStats.steps.map((s) => s.stepId)).toEqual(['filter', 'stats']);
       expect(filterAndStats.steps[0].outgoingEdge).toEqual({
         fromPort: 'filtered',
@@ -63,14 +73,41 @@ describe('resolveRecipePipeline', () => {
     const filterAndKmer = resolveRecipePipeline(publicCatalog, findRecipe(publicCatalog, 'moonwater.filter-and-kmer'));
     expect(filterAndKmer.ok).toBe(true);
     if (filterAndKmer.ok) {
+      expect(filterAndKmer.topology).toBe('linear');
       expect(filterAndKmer.steps.map((s) => s.stepId)).toEqual(['filter', 'kmer']);
     }
 
     const threeStep = resolveRecipePipeline(publicCatalog, findRecipe(publicCatalog, 'moonwater.filter-revcomp-stats'));
     expect(threeStep.ok).toBe(true);
     if (threeStep.ok) {
+      expect(threeStep.topology).toBe('linear');
       expect(threeStep.steps.map((s) => s.stepId)).toEqual(['filter', 'revcomp', 'stats']);
     }
+  });
+
+  it('resolves single-pass fan-out tree moonwater.fastq-qc-bundle in deterministic topological order', () => {
+    const bundleRecipe = loadFastqQcBundleRecipe(publicCatalog);
+    const plan = resolveRecipePipeline(publicCatalog, bundleRecipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    expect(plan.topology).toBe('fanout');
+    expect(plan.steps.map((s) => s.stepId)).toEqual(['filter', 'stats', 'qual', 'kmer']);
+    expect(plan.sinkStepIds).toEqual(['stats', 'qual', 'kmer']);
+    expect(plan.steps[0].outgoingEdge).toBeUndefined();
+    expect(plan.steps[0].outgoingEdges).toEqual([
+      { fromPort: 'filtered', toStep: 'stats', toPort: 'sequences' },
+      { fromPort: 'filtered', toStep: 'qual', toPort: 'reads' },
+      { fromPort: 'filtered', toStep: 'kmer', toPort: 'sequences' },
+    ]);
+    expect(plan.steps[0].isSink).toBe(false);
+    expect(plan.steps.slice(1).every((step) => step.isSink && step.incomingEdge?.fromStep === 'filter')).toBe(true);
+
+    // Format-matching FASTQ preset must be prioritized first.
+    const presets = recipeInputPresets(publicCatalog, plan.steps);
+    expect(presets.length).toBeGreaterThanOrEqual(2);
+    expect(presets[0].exampleId).toBe('ex-seq-filter-fastq');
+    expect(presets[0].matchesFirstStepFormat).toBe(true);
   });
 
   it('reorders steps using edges when recipe.steps is not listed in execution order', () => {
@@ -119,20 +156,45 @@ describe('resolveRecipePipeline', () => {
     if (!restrictedPlan.ok) expect(restrictedPlan.reason).toContain('stats');
   });
 
-  it('rejects branching, cycles, disconnected steps, self-loops, and port contract mismatches', () => {
+  it('rejects diamond DAGs, raw-bytes fan-out sinks, cycles, disconnected steps, self-loops, and port mismatches', () => {
     const base = findRecipe(publicCatalog, 'moonwater.filter-revcomp-stats');
 
-    // Branching (fan-out from filter -> revcomp AND filter -> stats)
-    const branching: Recipe = {
+    // Multi-sink fan-out with raw `bytes` terminal sink (revcomp) must be rejected.
+    const bytesFanout: Recipe = {
       ...base,
       edges: [
         { fromStep: 'filter', fromPort: 'filtered', toStep: 'revcomp', toPort: 'sequences' },
         { fromStep: 'filter', fromPort: 'filtered', toStep: 'stats', toPort: 'sequences' },
       ],
     };
-    const branchPlan = resolveRecipePipeline(publicCatalog, branching);
-    expect(branchPlan.ok).toBe(false);
-    if (!branchPlan.ok) expect(branchPlan.reason).toContain('branches');
+    const bytesFanoutPlan = resolveRecipePipeline(publicCatalog, bytesFanout);
+    expect(bytesFanoutPlan.ok).toBe(false);
+    if (!bytesFanoutPlan.ok) expect(bytesFanoutPlan.reason).toContain('raw bytes');
+
+    // Diamond / fan-in DAG (2 incoming edges to stats) must be rejected.
+    const diamond: Recipe = {
+      ...base,
+      edges: [
+        { fromStep: 'filter', fromPort: 'filtered', toStep: 'revcomp', toPort: 'sequences' },
+        { fromStep: 'filter', fromPort: 'filtered', toStep: 'stats', toPort: 'sequences' },
+        { fromStep: 'revcomp', fromPort: 'revcomp', toStep: 'stats', toPort: 'sequences' },
+      ],
+    };
+    const diamondPlan = resolveRecipePipeline(publicCatalog, diamond);
+    expect(diamondPlan.ok).toBe(false);
+    if (!diamondPlan.ok) expect(diamondPlan.reason).toContain('Fan-in / diamond');
+
+    // FASTA seq-filter wired into FASTQ-only seq-qual.reads must be rejected.
+    const bundleRecipe = loadFastqQcBundleRecipe(publicCatalog);
+    const fastaToQual: Recipe = {
+      ...bundleRecipe,
+      steps: bundleRecipe.steps.map((step) =>
+        step.id === 'filter' ? { ...step, config: { ...step.config, format: 'fasta' } } : step,
+      ),
+    };
+    const fastaToQualPlan = resolveRecipePipeline(publicCatalog, fastaToQual);
+    expect(fastaToQualPlan.ok).toBe(false);
+    if (!fastaToQualPlan.ok) expect(fastaToQualPlan.reason).toContain('mismatched port type or semantic contract');
 
     // Cycle (filter -> revcomp -> filter)
     const cyclic: Recipe = {
@@ -445,6 +507,84 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
     expect(result.failure).toBe('input');
     expect(result.steps[0].status).toBe('error');
     expect(result.steps[1].status).toBe('idle');
+  });
+
+  it('executes single-pass fan-out moonwater.fastq-qc-bundle and matches independent branch runs bit-for-bit', async () => {
+    const bundleRecipe = loadFastqQcBundleRecipe(publicCatalog);
+    const plan = resolveRecipePipeline(publicCatalog, bundleRecipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    const loadModule = loadDiskModule(publicCatalogDir);
+    const executeStep = createAdapterStepExecutor();
+    const fastqInput = toUint8(readsFq);
+
+    const bundleResult = await runRecipePipeline(plan.steps, fastqInput, {
+      loadModule,
+      executeStep,
+      recipeRef: plan.recipeRef,
+    });
+
+    expect(bundleResult.phase).toBe('completed');
+    expect(bundleResult.steps.map((s) => s.status)).toEqual(['ok', 'ok', 'ok', 'ok']);
+    const filteredBytesCount = bundleResult.steps[0].outputBytes;
+    expect(filteredBytesCount).toBeGreaterThan(0);
+    // Every fan-out branch must have received filter's exact output bytes.
+    expect(bundleResult.steps[1].inputBytes).toBe(filteredBytesCount);
+    expect(bundleResult.steps[2].inputBytes).toBe(filteredBytesCount);
+    expect(bundleResult.steps[3].inputBytes).toBe(filteredBytesCount);
+
+    // Run each branch independently through the same sealed WASM adapters as an oracle.
+    const filterStep = plan.steps[0];
+    const filterMod = await loadModule(filterStep.artifact);
+    const filtered = await executeStep({
+      step: filterStep,
+      moduleBytes: filterMod,
+      inputBytes: fastqInput,
+      config: filterStep.config,
+      timeoutMs: 30_000,
+    });
+
+    const independentOutputs: Record<string, unknown> = {};
+    for (const sinkStep of plan.steps.slice(1)) {
+      const mod = await loadModule(sinkStep.artifact);
+      const out = await executeStep({
+        step: sinkStep,
+        moduleBytes: mod,
+        inputBytes: filtered.outputBytes,
+        config: sinkStep.config,
+        timeoutMs: 30_000,
+      });
+      independentOutputs[sinkStep.stepId] = JSON.parse(new TextDecoder().decode(out.outputBytes)) as unknown;
+    }
+
+    const expectedCanonicalBundle = `${canonicalJson({
+      outputs: independentOutputs,
+      recipe: { id: 'moonwater.fastq-qc-bundle', version: '0.1.0' },
+      schemaVersion: '1',
+    })}\n`;
+
+    const actualText = new TextDecoder().decode(bundleResult.finalOutputBytes);
+    expect(actualText).toBe(expectedCanonicalBundle);
+    expect(actualText.endsWith('\n')).toBe(true);
+
+    const parsed = JSON.parse(actualText) as {
+      schemaVersion: string;
+      recipe: { id: string; version: string };
+      outputs: {
+        stats: { recordCount: number; totalBases: number };
+        qual: { recordCount: number; encoding: string };
+        kmer: { emittedKmers: number; k: number };
+      };
+    };
+    expect(parsed.schemaVersion).toBe('1');
+    expect(parsed.recipe).toEqual({ id: 'moonwater.fastq-qc-bundle', version: '0.1.0' });
+    expect(Object.keys(parsed.outputs)).toEqual(['kmer', 'qual', 'stats']);
+    expect(parsed.outputs.stats.recordCount).toBe(3);
+    expect(parsed.outputs.qual.encoding).toBe('phred33');
+    expect(parsed.outputs.qual.recordCount).toBe(3);
+    expect(parsed.outputs.kmer.k).toBe(4);
+    expect(parsed.outputs.kmer.emittedKmers).toBe(2);
   });
 });
 

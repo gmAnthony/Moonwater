@@ -19,6 +19,14 @@ export class RecipeTimeoutError extends Error {
   }
 }
 
+export type RecipeTopology = 'linear' | 'fanout';
+
+export type ResolvedRecipeEdge = {
+  fromPort: string;
+  toStep: string;
+  toPort: string;
+};
+
 export type ResolvedRecipeStep = {
   index: number;
   stepId: string;
@@ -26,11 +34,14 @@ export type ResolvedRecipeStep = {
   artifact: Artifact;
   config: Record<string, unknown>;
   incomingEdge?: { fromStep: string; fromPort: string; toPort: string };
-  outgoingEdge?: { fromPort: string; toStep: string; toPort: string };
+  outgoingEdge?: ResolvedRecipeEdge;
+  outgoingEdges?: ResolvedRecipeEdge[];
+  isSink?: boolean;
+  recipeRef?: Ref;
 };
 
 export type RecipePlanResult =
-  | { ok: true; steps: ResolvedRecipeStep[] }
+  | { ok: true; steps: ResolvedRecipeStep[]; topology: RecipeTopology; sinkStepIds: string[]; recipeRef: Ref }
   | { ok: false; reason: string };
 
 export type RecipeInputPreset = {
@@ -109,6 +120,7 @@ export type ModuleBytesLoader = (artifact: Artifact, signal?: AbortSignal) => Pr
 export type RunRecipeOptions = {
   loadModule: ModuleBytesLoader;
   executeStep: RecipeStepExecutor;
+  recipeRef?: Ref;
   gzipDecompressArtifact?: Artifact;
   timeoutMs?: number;
   previewBudgetBytes?: number;
@@ -116,6 +128,21 @@ export type RunRecipeOptions = {
   now?: () => number;
   onUpdate?: (state: RecipeRunState) => void;
 };
+
+function compatibleSemanticContract(
+  fromSemantic: string,
+  fromConfig: Record<string, unknown>,
+  toSemantic: string,
+): boolean {
+  if (fromSemantic === toSemantic) return true;
+  if (
+    fromSemantic === 'semantic.sequence.plain-text-fasta-or-fastq'
+    && toSemantic === 'semantic.sequence.plain-text-fastq'
+  ) {
+    return fromConfig.format === 'fastq';
+  }
+  return false;
+}
 
 export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipePlanResult {
   if (recipe.composition !== 'compatible') {
@@ -129,14 +156,16 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
   }
 
   const stepById = new Map<string, Recipe['steps'][number]>();
-  for (const step of recipe.steps) {
+  const stepDeclOrder = new Map<string, number>();
+  for (const [idx, step] of recipe.steps.entries()) {
     if (stepById.has(step.id)) {
       return { ok: false, reason: `Recipe contains duplicate step id "${step.id}".` };
     }
     stepById.set(step.id, step);
+    stepDeclOrder.set(step.id, idx);
   }
 
-  const outgoing = new Map<string, Recipe['edges'][number]>();
+  const outgoing = new Map<string, Recipe['edges'][number][]>();
   const incoming = new Map<string, Recipe['edges'][number]>();
   for (const edge of recipe.edges) {
     if (!stepById.has(edge.fromStep)) {
@@ -148,19 +177,24 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     if (edge.fromStep === edge.toStep) {
       return { ok: false, reason: `Edge forms a self-loop on step "${edge.fromStep}".` };
     }
-    if (outgoing.has(edge.fromStep)) {
-      return {
-        ok: false,
-        reason: `Step "${edge.fromStep}" branches to multiple downstream steps. The browser runner only supports linear pipelines.`,
-      };
-    }
     if (incoming.has(edge.toStep)) {
       return {
         ok: false,
-        reason: `Step "${edge.toStep}" receives multiple upstream inputs. The browser runner only supports linear pipelines.`,
+        reason: `Step "${edge.toStep}" receives multiple upstream inputs. Fan-in / diamond DAGs are not supported yet (ADR-0009).`,
       };
     }
-    outgoing.set(edge.fromStep, edge);
+    const existingOut = outgoing.get(edge.fromStep);
+    if (existingOut && existingOut.length > 0 && existingOut[0].fromPort !== edge.fromPort) {
+      return {
+        ok: false,
+        reason: `Step "${edge.fromStep}" fans out from multiple distinct output ports ("${existingOut[0].fromPort}" and "${edge.fromPort}"), which is not supported.`,
+      };
+    }
+    if (existingOut) {
+      existingOut.push(edge);
+    } else {
+      outgoing.set(edge.fromStep, [edge]);
+    }
     incoming.set(edge.toStep, edge);
   }
 
@@ -172,29 +206,40 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     const names = entrySteps.map((step) => step.id).join(', ');
     return {
       ok: false,
-      reason: `Recipe has multiple disconnected entry steps (${names}). The browser runner only supports a single linear pipeline.`,
+      reason: `Recipe has multiple disconnected entry steps (${names}). The browser runner requires a single-root pipeline or fan-out tree.`,
     };
   }
 
+  // Deterministic topological order (BFS from root, children ordered by step declaration order).
   const orderedRaw: Recipe['steps'][number][] = [];
   const visited = new Set<string>();
-  let cursor: Recipe['steps'][number] | undefined = entrySteps[0];
-  while (cursor) {
+  const queue: Recipe['steps'][number][] = [entrySteps[0]];
+  while (queue.length > 0) {
+    const cursor = queue.shift()!;
     if (visited.has(cursor.id)) {
       return { ok: false, reason: `Recipe contains a cycle involving step "${cursor.id}".` };
     }
     visited.add(cursor.id);
     orderedRaw.push(cursor);
-    const edge = outgoing.get(cursor.id);
-    cursor = edge ? stepById.get(edge.toStep) : undefined;
+    const outEdges = outgoing.get(cursor.id);
+    if (outEdges) {
+      const sortedEdges = [...outEdges].sort(
+        (left, right) => (stepDeclOrder.get(left.toStep) ?? 0) - (stepDeclOrder.get(right.toStep) ?? 0),
+      );
+      for (const edge of sortedEdges) {
+        const nextStep = stepById.get(edge.toStep);
+        if (nextStep) queue.push(nextStep);
+      }
+    }
   }
 
   if (orderedRaw.length !== recipe.steps.length) {
-    return { ok: false, reason: 'Recipe steps do not form a single connected linear pipeline.' };
+    return { ok: false, reason: 'Recipe steps do not form a single connected pipeline or fan-out tree.' };
   }
 
   const resolvedSteps: ResolvedRecipeStep[] = [];
   const toolByStepId = new Map<string, ToolVersion>();
+  const configByStepId = new Map<string, Record<string, unknown>>();
 
   for (const [index, step] of orderedRaw.entries()) {
     const tool = findTool(catalog, step.tool.id, step.tool.version);
@@ -229,6 +274,7 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     }
 
     const config = { ...tool.resolvedDefaults, ...step.config };
+    configByStepId.set(step.id, config);
     const schema = catalog.documents.configSchemas.find((item) => item.id === tool.configSchemaRef);
     if (schema) {
       const errors = configErrors(schema, config);
@@ -241,7 +287,14 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     }
 
     const inEdge = incoming.get(step.id);
-    const outEdge = outgoing.get(step.id);
+    const outEdgesRaw = outgoing.get(step.id) ?? [];
+    const sortedOutEdges = [...outEdgesRaw]
+      .sort((left, right) => (stepDeclOrder.get(left.toStep) ?? 0) - (stepDeclOrder.get(right.toStep) ?? 0))
+      .map((edge): ResolvedRecipeEdge => ({
+        fromPort: edge.fromPort,
+        toStep: edge.toStep,
+        toPort: edge.toPort,
+      }));
     resolvedSteps.push({
       index,
       stepId: step.id,
@@ -251,15 +304,17 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
       incomingEdge: inEdge
         ? { fromStep: inEdge.fromStep, fromPort: inEdge.fromPort, toPort: inEdge.toPort }
         : undefined,
-      outgoingEdge: outEdge
-        ? { fromPort: outEdge.fromPort, toStep: outEdge.toStep, toPort: outEdge.toPort }
-        : undefined,
+      outgoingEdge: sortedOutEdges.length === 1 ? sortedOutEdges[0] : undefined,
+      outgoingEdges: sortedOutEdges,
+      isSink: sortedOutEdges.length === 0,
+      recipeRef: recipe.ref,
     });
   }
 
   for (const edge of recipe.edges) {
     const fromTool = toolByStepId.get(edge.fromStep);
     const toTool = toolByStepId.get(edge.toStep);
+    const fromConfig = configByStepId.get(edge.fromStep) ?? {};
     const fromPort = fromTool?.outputs.find((port) => port.name === edge.fromPort);
     const toPort = toTool?.inputs.find((port) => port.name === edge.toPort);
     if (!fromPort || !toPort) {
@@ -271,7 +326,7 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     const compatiblePort =
       fromPort.type.id === toPort.type.id
       && fromPort.type.version === toPort.type.version
-      && fromPort.semanticContractRef === toPort.semanticContractRef;
+      && compatibleSemanticContract(fromPort.semanticContractRef, fromConfig, toPort.semanticContractRef);
     if (!compatiblePort) {
       return {
         ok: false,
@@ -280,7 +335,26 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     }
   }
 
-  return { ok: true, steps: resolvedSteps };
+  const sinkSteps = resolvedSteps.filter((step) => step.isSink);
+  if (sinkSteps.length >= 2) {
+    for (const sink of sinkSteps) {
+      const emitsJson = sink.tool.outputs.length === 1 && sink.tool.outputs.every((port) => port.type.id !== 'bytes');
+      if (!emitsJson) {
+        return {
+          ok: false,
+          reason: `Fan-out terminal sink "${sink.stepId}" (${refKey(sink.tool.ref)}) emits raw bytes; multi-sink fan-out recipes require JSON-output terminal sinks (ADR-0009).`,
+        };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    steps: resolvedSteps,
+    topology: sinkSteps.length >= 2 ? 'fanout' : 'linear',
+    sinkStepIds: sinkSteps.map((step) => step.stepId),
+    recipeRef: recipe.ref,
+  };
 }
 
 export function recipeInputPresets(
@@ -497,6 +571,16 @@ export async function runRecipePipeline(
       decompressing = false;
     }
 
+    const rootInputBytes = currentBytes;
+    const childCounts = new Map<string, number>();
+    for (const step of steps) {
+      if (step.incomingEdge) {
+        childCounts.set(step.incomingEdge.fromStep, (childCounts.get(step.incomingEdge.fromStep) ?? 0) + 1);
+      }
+    }
+    const sinkSteps = steps.filter((step) => (step.isSink ?? !childCounts.has(step.stepId)));
+    const outputsByStepId = new Map<string, Uint8Array>();
+
     for (const [index, step] of steps.entries()) {
       throwIfAborted(options.signal);
       const remainingMs = deadline - now();
@@ -513,11 +597,22 @@ export async function runRecipePipeline(
         throw new WorkbenchError('preparation', `WASM artifact "${step.artifact.id}" was not loaded.`);
       }
 
+      const parentStepId = step.incomingEdge?.fromStep;
+      const stepInputBytes = parentStepId !== undefined ? outputsByStepId.get(parentStepId) : rootInputBytes;
+      if (!stepInputBytes) {
+        activeStepIndex = index;
+        activeStepStart = undefined;
+        throw new WorkbenchError(
+          'preparation',
+          `Missing upstream output bytes from step "${parentStepId ?? 'input'}" for step "${step.stepId}".`,
+        );
+      }
+
       const configBytes = new TextEncoder().encode(canonicalJson(step.config));
       activeStepIndex = index;
       activeStepStart = undefined;
       assertAssetBudget({
-        inputBytes: currentBytes.byteLength,
+        inputBytes: stepInputBytes.byteLength,
         moduleBytes: actualModuleBytes,
         expectedBytes: 0,
         configBytes: configBytes.byteLength,
@@ -527,7 +622,7 @@ export async function runRecipePipeline(
       traces[index] = {
         ...traces[index],
         status: 'running',
-        inputBytes: currentBytes.byteLength,
+        inputBytes: stepInputBytes.byteLength,
       };
       emit({
         phase: 'running',
@@ -544,7 +639,7 @@ export async function runRecipePipeline(
       const result = await options.executeStep({
         step,
         moduleBytes,
-        inputBytes: currentBytes,
+        inputBytes: stepInputBytes,
         config: step.config,
         timeoutMs: remainingMs,
         signal: options.signal,
@@ -560,7 +655,7 @@ export async function runRecipePipeline(
         ...traces[index],
         status: 'ok',
         elapsedMs: stepElapsedMs,
-        inputBytes: currentBytes.byteLength,
+        inputBytes: stepInputBytes.byteLength,
         outputBytes: result.outputBytes.byteLength,
         outputSha256,
         preview: preview.text,
@@ -568,7 +663,15 @@ export async function runRecipePipeline(
         warnings: [...result.warnings],
       };
 
-      currentBytes = result.outputBytes;
+      outputsByStepId.set(step.stepId, result.outputBytes);
+      if (parentStepId !== undefined) {
+        const remaining = (childCounts.get(parentStepId) ?? 1) - 1;
+        if (remaining <= 0) {
+          outputsByStepId.delete(parentStepId);
+        } else {
+          childCounts.set(parentStepId, remaining);
+        }
+      }
       emit({
         phase: 'running',
         summary: `Completed step ${index + 1} of ${steps.length}: ${step.stepId}.`,
@@ -581,19 +684,71 @@ export async function runRecipePipeline(
     }
 
     const totalElapsedMs = Math.max(0, now() - runStart);
-    const lastTrace = traces[traces.length - 1];
+    if (sinkSteps.length <= 1) {
+      const finalStep = sinkSteps[0] ?? steps[steps.length - 1];
+      const finalTrace = traces[finalStep.index] ?? traces[traces.length - 1];
+      const finalOutputBytes = outputsByStepId.get(finalStep.stepId);
+      return emit({
+        phase: 'completed',
+        summary: `Completed ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} in ${formatDurationMs(totalElapsedMs)}.`,
+        steps: traces,
+        decompression,
+        totalElapsedMs,
+        inputBytes: initialInput.byteLength,
+        inputSha256,
+        finalOutputBytes,
+        finalOutputSha256: finalTrace?.outputSha256,
+        finalPreview: finalTrace?.preview ?? '',
+        finalPreviewTruncated: finalTrace?.previewTruncated ?? false,
+      });
+    }
+
+    // Multi-sink fan-out tree (ADR-0009): assemble deterministic canonical JSON
+    // bundle (`{"outputs":{...},"recipe":{"id":...,"version":...},"schemaVersion":"1"}\n`).
+    const recipeRef = options.recipeRef ?? steps[0]?.recipeRef;
+    if (!recipeRef) {
+      throw new WorkbenchError(
+        'preparation',
+        'Multi-sink fan-out recipe requires recipe metadata to assemble the canonical JSON bundle.',
+      );
+    }
+    const sortedSinks = [...sinkSteps].sort((left, right) =>
+      left.stepId < right.stepId ? -1 : left.stepId > right.stepId ? 1 : 0,
+    );
+    const outputs: Record<string, unknown> = {};
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    for (const sink of sortedSinks) {
+      const sinkBytes = outputsByStepId.get(sink.stepId);
+      if (!sinkBytes) {
+        throw new WorkbenchError('preparation', `Missing output bytes for fan-out sink "${sink.stepId}".`);
+      }
+      try {
+        outputs[sink.stepId] = JSON.parse(decoder.decode(sinkBytes)) as unknown;
+      } catch (parseErr) {
+        const msg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+        throw new WorkbenchError('trap', `Fan-out sink "${sink.stepId}" did not emit valid UTF-8 JSON: ${msg}`);
+      }
+    }
+    const bundleText = `${canonicalJson({
+      outputs,
+      recipe: { id: recipeRef.id, version: recipeRef.version },
+      schemaVersion: '1',
+    })}\n`;
+    const finalOutputBytes = new TextEncoder().encode(bundleText);
+    const finalOutputSha256 = await sha256Hex(finalOutputBytes);
+    const finalPreview = previewOutput(finalOutputBytes, previewBudget);
     return emit({
       phase: 'completed',
-      summary: `Completed ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} in ${formatDurationMs(totalElapsedMs)}.`,
+      summary: `Completed ${steps.length} steps (${sinkSteps.length} fan-out sinks) in ${formatDurationMs(totalElapsedMs)}.`,
       steps: traces,
       decompression,
       totalElapsedMs,
       inputBytes: initialInput.byteLength,
       inputSha256,
-      finalOutputBytes: currentBytes,
-      finalOutputSha256: lastTrace?.outputSha256,
-      finalPreview: lastTrace?.preview ?? '',
-      finalPreviewTruncated: lastTrace?.previewTruncated ?? false,
+      finalOutputBytes,
+      finalOutputSha256,
+      finalPreview: finalPreview.text,
+      finalPreviewTruncated: finalPreview.truncated,
     });
   } catch (error) {
     const totalElapsedMs = Math.max(0, now() - runStart);

@@ -42,6 +42,29 @@ test('runs moonwater.filter-and-kmer live in Chrome and fails fast on invalid FA
   await expect(page.getByLabel('Recipe final output')).toHaveCount(0);
 });
 
+test('runs single-pass fan-out moonwater.fastq-qc-bundle live in Chrome and renders canonical multi-sink JSON bundle', async ({ page }) => {
+  await page.goto('/recipes/moonwater.fastq-qc-bundle/versions/0.1.0');
+  await expect(page.getByRole('heading', { name: 'Single-pass FASTQ QC bundle (filter → stats + qual + kmer)' })).toBeVisible();
+  await expect(page.getByLabel('Recipe input')).toContainText('@read1');
+
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Completed 4 steps \(3 fan-out sinks\)/);
+
+  const inspectButtons = page.getByRole('button', { name: /Inspect step output/ });
+  await expect(inspectButtons).toHaveCount(4);
+
+  const finalOutput = page.getByLabel('Recipe final output');
+  await expect(finalOutput).toContainText('"schemaVersion":"1"');
+  await expect(finalOutput).toContainText('"recipe":{"id":"moonwater.fastq-qc-bundle","version":"0.1.0"}');
+  await expect(finalOutput).toContainText('"outputs":{"kmer":');
+  await expect(finalOutput).toContainText('"emittedKmers":2');
+  await expect(finalOutput).toContainText('"encoding":"phred33"');
+  await expect(finalOutput).toContainText('"recordCount":3');
+
+  await page.getByRole('button', { name: 'Pretty-print JSON' }).click();
+  await expect(finalOutput).toContainText('"schemaVersion": "1"');
+});
+
 test('refuses browser execution honestly for recipes without moonwater-abi-v1 WASM artifacts', async ({ page }) => {
   await page.goto('/recipes/fixture.linear-notes/versions/0.1.0');
   await expect(page.getByText(/Browser execution is unavailable for this recipe\./)).toBeVisible();

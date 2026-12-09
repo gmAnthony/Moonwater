@@ -1260,7 +1260,27 @@ pub struct ValidatedRecipe {
     pub id: String,
     pub version: String,
     pub ordered_steps: Vec<ValidatedStep>,
+    /// Directed parent -> child adjacency list indexed by `ordered_steps` index.
+    /// Invariant: step `0` is the unique root (`in_degree == 0`), every step has
+    /// `in_degree <= 1`, and every child index is strictly greater than its parent.
+    pub children: Vec<Vec<usize>>,
     pub scientific_validation: String,
+}
+
+impl ValidatedRecipe {
+    /// Returns `true` when every step has out-degree <= 1 (a linear chain).
+    pub fn is_linear(&self) -> bool {
+        self.children.iter().all(|kids| kids.len() <= 1)
+    }
+
+    /// Indices (into `ordered_steps`) of all terminal sink steps (out-degree == 0).
+    pub fn sink_indices(&self) -> Vec<usize> {
+        self.children
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, kids)| kids.is_empty().then_some(idx))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1268,6 +1288,32 @@ struct PortContract {
     type_id: String,
     type_version: String,
     semantic: String,
+}
+
+fn port_contracts_compatible(
+    src: &PortContract,
+    src_config: &JsonValue,
+    dst: &PortContract,
+) -> bool {
+    if src.type_id != dst.type_id || src.type_version != dst.type_version {
+        return false;
+    }
+    if src.semantic == dst.semantic {
+        return true;
+    }
+    // Config-refined specialization (ADR-0009): a tool emitting
+    // `plain-text-fasta-or-fastq` whose validated config pins `format == "fastq"`
+    // satisfies a downstream port requiring `plain-text-fastq` (e.g. seq-filter -> seq-qual).
+    if src.semantic == "semantic.sequence.plain-text-fasta-or-fastq"
+        && dst.semantic == "semantic.sequence.plain-text-fastq"
+    {
+        return src_config
+            .as_object()
+            .and_then(|o| o.get("format"))
+            .and_then(JsonValue::as_str)
+            == Some("fastq");
+    }
+    false
 }
 
 fn tool_ports(
@@ -1322,7 +1368,8 @@ fn tool_ports(
 }
 
 /// Validate a recipe JSON document (pinned tool versions, step configs, port type +
-/// semantic-contract compatibility, and linear chain topology).
+/// semantic-contract compatibility, and cycle-free single-root linear or fan-out
+/// tree topology; ADR-0005, ADR-0009).
 pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let parsed = parse_json(recipe_text)
         .map_err(|e| CliError::config(format!("invalid recipe JSON: {e}")))?;
@@ -1359,6 +1406,8 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     }
 
     let mut steps_by_id: HashMap<String, ValidatedStep> = HashMap::new();
+    let mut step_configs_by_id: HashMap<String, JsonValue> = HashMap::new();
+    let mut step_decl_order: HashMap<String, usize> = HashMap::new();
     let mut step_order_ids: Vec<String> = Vec::with_capacity(steps_arr.len());
 
     for (idx, step_val) in steps_arr.iter().enumerate() {
@@ -1406,6 +1455,8 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 config_canonical,
             },
         );
+        step_configs_by_id.insert(step_id.clone(), config_val.clone());
+        step_decl_order.insert(step_id.clone(), idx);
         step_order_ids.push(step_id);
     }
 
@@ -1414,7 +1465,8 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         .and_then(JsonValue::as_array)
         .ok_or_else(|| CliError::config("recipe missing `edges` array"))?;
 
-    let mut outgoing: HashMap<String, String> = HashMap::new();
+    let mut outgoing: HashMap<String, Vec<String>> = HashMap::new();
+    let mut outgoing_port: HashMap<String, String> = HashMap::new();
     let mut incoming: HashMap<String, String> = HashMap::new();
 
     for (idx, edge_val) in edges_arr.iter().enumerate() {
@@ -1465,7 +1517,8 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
             ))
         })?;
 
-        if src_contract != dst_contract {
+        let src_config = &step_configs_by_id[from_step];
+        if !port_contracts_compatible(src_contract, src_config, dst_contract) {
             return Err(CliError::config(format!(
                 "incompatible edge {from_step}.{from_port} ({} v{}, {}) -> {to_step}.{to_port} ({} v{}, {})",
                 src_contract.type_id,
@@ -1477,44 +1530,63 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
             )));
         }
 
-        if outgoing
-            .insert(from_step.to_string(), to_step.to_string())
-            .is_some()
-        {
-            return Err(CliError::config(format!(
-                "branching from step `{from_step}` is not supported by linear recipe runner"
-            )));
+        if let Some(prev_port) = outgoing_port.get(from_step) {
+            if prev_port != from_port {
+                return Err(CliError::config(format!(
+                    "fan-out from multiple distinct output ports (`{prev_port}` and `{from_port}`) on step `{from_step}` is not supported"
+                )));
+            }
+        } else {
+            outgoing_port.insert(from_step.to_string(), from_port.to_string());
         }
+
         if incoming
             .insert(to_step.to_string(), from_step.to_string())
             .is_some()
         {
             return Err(CliError::config(format!(
-                "fan-in to step `{to_step}` is not supported by linear recipe runner"
+                "recipe step `{to_step}` has multiple incoming edges; fan-in / diamond DAGs are not supported yet (ADR-0009)"
             )));
         }
+        outgoing
+            .entry(from_step.to_string())
+            .or_default()
+            .push(to_step.to_string());
     }
 
-    // Verify linear chain topology covering every step without cycles.
+    // Verify cycle-free single-root tree topology covering every step.
     let roots: Vec<&String> = step_order_ids
         .iter()
         .filter(|id| !incoming.contains_key(*id))
         .collect();
-    if roots.len() != 1 {
+    if roots.is_empty() {
+        return Err(CliError::config("recipe contains a cycle"));
+    }
+    if roots.len() > 1 {
         return Err(CliError::config(format!(
-            "linear recipe must have exactly 1 start step, found {}",
+            "recipe must have exactly 1 root step, found {}",
             roots.len()
         )));
     }
+
     let mut ordered_steps = Vec::with_capacity(steps_by_id.len());
-    let mut current = Some(roots[0].clone());
-    while let Some(step_id) = current {
+    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(steps_by_id.len());
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(roots[0].clone());
+    while let Some(step_id) = queue.pop_front() {
         let step = steps_by_id
             .remove(&step_id)
             .ok_or_else(|| CliError::config("recipe contains a cycle"))?;
-        let next = outgoing.get(&step_id).cloned();
+        let idx = ordered_steps.len();
+        index_by_id.insert(step_id.clone(), idx);
         ordered_steps.push(step);
-        current = next;
+        if let Some(kids) = outgoing.get(&step_id) {
+            let mut sorted_kids = kids.clone();
+            sorted_kids.sort_by_key(|kid| step_decl_order[kid]);
+            for kid in sorted_kids {
+                queue.push_back(kid);
+            }
+        }
     }
     if !steps_by_id.is_empty() {
         return Err(CliError::config(
@@ -1522,10 +1594,42 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         ));
     }
 
+    let mut children = vec![Vec::new(); ordered_steps.len()];
+    for (idx, step) in ordered_steps.iter().enumerate() {
+        if let Some(kids) = outgoing.get(&step.id) {
+            let mut kid_indices: Vec<usize> = kids.iter().map(|kid| index_by_id[kid]).collect();
+            kid_indices.sort_unstable();
+            children[idx] = kid_indices;
+        }
+    }
+
+    // Multi-sink fan-out trees must emit structured JSON on every terminal sink
+    // so the deterministic ADR-0009 JSON bundle is guaranteed well-typed.
+    let sinks: Vec<usize> = children
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, kids)| kids.is_empty().then_some(idx))
+        .collect();
+    if sinks.len() >= 2 {
+        for &sink_idx in &sinks {
+            let step = &ordered_steps[sink_idx];
+            let out_ports = tool_ports(step.tool, "outputs")?;
+            let is_json_sink =
+                out_ports.len() == 1 && out_ports.values().all(|port| port.type_id != "bytes");
+            if !is_json_sink {
+                return Err(CliError::config(format!(
+                    "fan-out terminal sink `{}` ({}) emits raw `bytes`; multi-sink fan-out recipes require JSON-output terminal sinks (ADR-0009)",
+                    step.id, step.tool.id
+                )));
+            }
+        }
+    }
+
     Ok(ValidatedRecipe {
         id: recipe_id,
         version: recipe_version,
         ordered_steps,
+        children,
         scientific_validation,
     })
 }
@@ -1563,16 +1667,186 @@ pub fn validated_recipe_json(recipe: &ValidatedRecipe) -> String {
         })
         .collect();
     map.insert("steps".to_string(), JsonValue::Array(steps));
+    map.insert(
+        "topology".to_string(),
+        JsonValue::String(
+            if recipe.is_linear() {
+                "linear"
+            } else {
+                "fanout"
+            }
+            .to_string(),
+        ),
+    );
     JsonValue::Object(map).to_canonical_string()
 }
 
-/// Execute a validated linear recipe in-process from `reader` to `writer`.
+/// Assemble and write the deterministic ADR-0009 multi-sink canonical JSON bundle
+/// (`{"outputs":{...},"recipe":{"id":...,"version":...},"schemaVersion":"1"}\n`).
+fn write_fanout_bundle<W: Write>(
+    recipe: &ValidatedRecipe,
+    sink_outputs: Vec<(usize, Vec<u8>)>,
+    mut writer: W,
+) -> Result<(), CliError> {
+    let mut outputs_map = BTreeMap::new();
+    for (idx, bytes) in sink_outputs {
+        let step = &recipe.ordered_steps[idx];
+        let text = std::str::from_utf8(&bytes).map_err(|e| {
+            CliError::io(format!(
+                "fan-out sink `{}` emitted non-UTF-8 output: {e}",
+                step.id
+            ))
+        })?;
+        let parsed = parse_json(text).map_err(|e| {
+            CliError::io(format!(
+                "fan-out sink `{}` emitted non-JSON output: {e}",
+                step.id
+            ))
+        })?;
+        outputs_map.insert(step.id.clone(), parsed);
+    }
+
+    let mut recipe_map = BTreeMap::new();
+    recipe_map.insert("id".to_string(), JsonValue::String(recipe.id.clone()));
+    recipe_map.insert(
+        "version".to_string(),
+        JsonValue::String(recipe.version.clone()),
+    );
+
+    let mut root = BTreeMap::new();
+    root.insert("outputs".to_string(), JsonValue::Object(outputs_map));
+    root.insert("recipe".to_string(), JsonValue::Object(recipe_map));
+    root.insert(
+        "schemaVersion".to_string(),
+        JsonValue::String("1".to_string()),
+    );
+
+    let mut encoded = JsonValue::Object(root).to_canonical_string();
+    encoded.push('\n');
+    writer
+        .write_all(encoded.as_bytes())
+        .map_err(|e| CliError::io(format!("failed to write fan-out bundle: {e}")))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum StageReader {
+    Pipe(crate::pipe::PipeReader),
+    Fanout(crate::pipe::FanoutReader),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StageReader {
+    fn saw_aborted_eof(&self) -> bool {
+        match self {
+            StageReader::Pipe(pr) => pr.saw_aborted_eof(),
+            StageReader::Fanout(fr) => fr.saw_aborted_eof(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::io::Read for StageReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            StageReader::Pipe(pr) => pr.read(buf),
+            StageReader::Fanout(fr) => fr.read(buf),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BufRead for StageReader {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        match self {
+            StageReader::Pipe(pr) => pr.fill_buf(),
+            StageReader::Fanout(fr) => fr.fill_buf(),
+        }
+    }
+
+    fn consume(&mut self, amt: usize) {
+        match self {
+            StageReader::Pipe(pr) => pr.consume(amt),
+            StageReader::Fanout(fr) => fr.consume(amt),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum StageWriter {
+    Pipe(crate::pipe::PipeWriter),
+    Fanout(crate::pipe::FanoutWriter),
+    Sink(Vec<u8>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StageWriter {
+    fn finish(&mut self, ok: bool) -> Result<(), CliError> {
+        match self {
+            StageWriter::Pipe(pw) => {
+                if ok {
+                    pw.flush()
+                        .map_err(|e| CliError::io(format!("failed to flush edge pipe: {e}")))
+                } else {
+                    pw.abort();
+                    Ok(())
+                }
+            }
+            StageWriter::Fanout(fw) => {
+                if ok {
+                    fw.flush()
+                        .map_err(|e| CliError::io(format!("failed to flush fan-out pipe: {e}")))
+                } else {
+                    fw.abort();
+                    Ok(())
+                }
+            }
+            StageWriter::Sink(_) => Ok(()),
+        }
+    }
+
+    fn into_sink_bytes(self) -> Option<Vec<u8>> {
+        match self {
+            StageWriter::Sink(bytes) => Some(bytes),
+            StageWriter::Pipe(_) | StageWriter::Fanout(_) => None,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Write for StageWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            StageWriter::Pipe(pw) => pw.write(buf),
+            StageWriter::Fanout(fw) => fw.write(buf),
+            StageWriter::Sink(out) => out.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            StageWriter::Pipe(pw) => pw.flush(),
+            StageWriter::Fanout(fw) => fw.flush(),
+            StageWriter::Sink(out) => out.flush(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct StageOutcome {
+    result: Result<(), CliError>,
+    saw_aborted_eof: bool,
+    sink_bytes: Option<Vec<u8>>,
+}
+
+/// Execute a validated linear or single-root fan-out recipe in-process from
+/// `reader` to `writer`.
 ///
 /// On native targets, multi-step recipes run stages concurrently across bounded
-/// edge pipes (`DEFAULT_PIPE_CHUNK_BYTES` × `DEFAULT_PIPE_CAPACITY_CHUNKS` = 1 MiB
-/// max in-flight per edge; ADR-0005) for `O(1)` edge memory and automatic
-/// blocking backpressure. On single-threaded `wasm32` targets, falls back to
-/// [`run_recipe_buffered`] with bit-for-bit identical scientific output.
+/// edge pipes (`bounded_pipe`) and zero-copy 1-to-N fan-out edges
+/// (`bounded_fanout`) sized to `DEFAULT_PIPE_CHUNK_BYTES` ×
+/// `DEFAULT_PIPE_CAPACITY_CHUNKS` (ADR-0005, ADR-0009). On single-threaded
+/// `wasm32` targets, falls back to [`run_recipe_buffered`] with bit-for-bit
+/// identical scientific output.
 pub fn run_recipe<R: BufRead + Send, W: Write>(
     recipe: &ValidatedRecipe,
     reader: R,
@@ -1589,8 +1863,8 @@ pub fn run_recipe<R: BufRead + Send, W: Write>(
     )
 }
 
-/// Execute a validated linear recipe using explicit bounded edge-pipe sizing
-/// (`chunk_bytes` × `max_chunks` max in-flight bytes per edge on native;
+/// Execute a validated linear or fan-out recipe using explicit bounded edge-pipe
+/// sizing (`chunk_bytes` × `max_chunks` max in-flight bytes per edge on native;
 /// sequential buffered execution on `wasm32`).
 pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
     recipe: &ValidatedRecipe,
@@ -1617,62 +1891,38 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
             );
         }
 
-        let n = recipe.ordered_steps.len();
-        let mut pipe_writers = Vec::with_capacity(n - 1);
-        let mut pipe_readers = Vec::with_capacity(n - 1);
-        let mut close_flags = Vec::with_capacity(n - 1);
-        for _ in 0..(n - 1) {
-            let (pw, pr, flag) = crate::pipe::bounded_pipe(chunk_bytes, max_chunks);
-            pipe_writers.push(pw);
-            pipe_readers.push(pr);
-            close_flags.push(flag);
-        }
+        if recipe.is_linear() {
+            let n = recipe.ordered_steps.len();
+            let mut pipe_writers = Vec::with_capacity(n - 1);
+            let mut pipe_readers = Vec::with_capacity(n - 1);
+            let mut close_flags = Vec::with_capacity(n - 1);
+            for _ in 0..(n - 1) {
+                let (pw, pr, flag) = crate::pipe::bounded_pipe(chunk_bytes, max_chunks);
+                pipe_writers.push(pw);
+                pipe_readers.push(pr);
+                close_flags.push(flag);
+            }
 
-        let mut pw_iter = pipe_writers.into_iter();
-        let mut pr_iter = pipe_readers.into_iter();
+            let mut pw_iter = pipe_writers.into_iter();
+            let mut pr_iter = pipe_readers.into_iter();
 
-        let results: Vec<Result<(), CliError>> = std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(n - 1);
+            let results: Vec<Result<(), CliError>> = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(n - 1);
 
-            // Stage 0: reads from caller's `reader`, writes into edge 0.
-            let first = &recipe.ordered_steps[0];
-            let first_writer = pw_iter.next().expect("edge 0 writer");
-            handles.push(scope.spawn(move || {
-                let mut pw = first_writer;
-                let res = run_tool(
-                    first.tool,
-                    first.config_canonical.as_bytes(),
-                    reader,
-                    &mut pw,
-                    limits,
-                );
-                // Flush on success so trailing partial chunk is delivered; abort on
-                // error so unsent bytes are discarded without flipping closed_by_downstream.
-                let flush_res = if res.is_ok() {
-                    pw.flush()
-                        .map_err(|e| CliError::io(format!("failed to flush edge pipe: {e}")))
-                } else {
-                    pw.abort();
-                    Ok(())
-                };
-                drop(pw);
-                res.and(flush_res)
-            }));
-
-            // Middle stages 1..n-1: each reads from edge i-1, writes into edge i.
-            for step in &recipe.ordered_steps[1..(n - 1)] {
-                let stage_reader = pr_iter.next().expect("middle stage reader");
-                let stage_writer = pw_iter.next().expect("middle stage writer");
+                // Stage 0: reads from caller's `reader`, writes into edge 0.
+                let first = &recipe.ordered_steps[0];
+                let first_writer = pw_iter.next().expect("edge 0 writer");
                 handles.push(scope.spawn(move || {
-                    let mut pr = stage_reader;
-                    let mut pw = stage_writer;
+                    let mut pw = first_writer;
                     let res = run_tool(
-                        step.tool,
-                        step.config_canonical.as_bytes(),
-                        &mut pr,
+                        first.tool,
+                        first.config_canonical.as_bytes(),
+                        reader,
                         &mut pw,
                         limits,
                     );
+                    // Flush on success so trailing partial chunk is delivered; abort on
+                    // error so unsent bytes are discarded without flipping closed_by_downstream.
                     let flush_res = if res.is_ok() {
                         pw.flush()
                             .map_err(|e| CliError::io(format!("failed to flush edge pipe: {e}")))
@@ -1681,38 +1931,163 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                         Ok(())
                     };
                     drop(pw);
-                    drop(pr);
                     res.and(flush_res)
+                }));
+
+                // Middle stages 1..n-1: each reads from edge i-1, writes into edge i.
+                for step in &recipe.ordered_steps[1..(n - 1)] {
+                    let stage_reader = pr_iter.next().expect("middle stage reader");
+                    let stage_writer = pw_iter.next().expect("middle stage writer");
+                    handles.push(scope.spawn(move || {
+                        let mut pr = stage_reader;
+                        let mut pw = stage_writer;
+                        let res = run_tool(
+                            step.tool,
+                            step.config_canonical.as_bytes(),
+                            &mut pr,
+                            &mut pw,
+                            limits,
+                        );
+                        let flush_res = if res.is_ok() {
+                            pw.flush().map_err(|e| {
+                                CliError::io(format!("failed to flush edge pipe: {e}"))
+                            })
+                        } else {
+                            pw.abort();
+                            Ok(())
+                        };
+                        drop(pw);
+                        drop(pr);
+                        res.and(flush_res)
+                    }));
+                }
+
+                // Final stage n-1 runs on the calling thread, writing directly to `writer`.
+                let last = &recipe.ordered_steps[n - 1];
+                let mut last_reader = pr_iter.next().expect("final stage reader");
+                let last_res = run_tool(
+                    last.tool,
+                    last.config_canonical.as_bytes(),
+                    &mut last_reader,
+                    writer,
+                    limits,
+                );
+                // Drop last_reader immediately so any blocked upstream stage unblocks on BrokenPipe.
+                drop(last_reader);
+
+                let mut all = Vec::with_capacity(n);
+                for handle in handles {
+                    match handle.join() {
+                        Ok(res) => all.push(res),
+                        Err(_) => all.push(Err(CliError::io(
+                            "internal recipe stage thread panicked unexpectedly",
+                        ))),
+                    }
+                }
+                all.push(last_res);
+                all
+            });
+
+            return select_pipeline_result(results, &close_flags);
+        }
+
+        // Single-root fan-out tree (ADR-0009): concurrent bounded streaming with
+        // zero-copy Arc<Vec<u8>> fan-out edges and deterministic JSON bundle output.
+        let n = recipe.ordered_steps.len();
+        let mut stage_readers: Vec<Option<StageReader>> = (0..n).map(|_| None).collect();
+        let mut stage_writers: Vec<Option<StageWriter>> = (0..n).map(|_| None).collect();
+        let mut outgoing_flags: Vec<Vec<crate::pipe::PipeCloseFlag>> = vec![Vec::new(); n];
+
+        for (idx, kids) in recipe.children.iter().enumerate() {
+            match kids.len() {
+                0 => {
+                    stage_writers[idx] = Some(StageWriter::Sink(Vec::new()));
+                }
+                1 => {
+                    let (pw, pr, flag) = crate::pipe::bounded_pipe(chunk_bytes, max_chunks);
+                    stage_writers[idx] = Some(StageWriter::Pipe(pw));
+                    stage_readers[kids[0]] = Some(StageReader::Pipe(pr));
+                    outgoing_flags[idx] = vec![flag];
+                }
+                k => {
+                    let (fw, readers, flags) =
+                        crate::pipe::bounded_fanout(k, chunk_bytes, max_chunks);
+                    stage_writers[idx] = Some(StageWriter::Fanout(fw));
+                    for (&kid_idx, fr) in kids.iter().zip(readers) {
+                        stage_readers[kid_idx] = Some(StageReader::Fanout(fr));
+                    }
+                    outgoing_flags[idx] = flags;
+                }
+            }
+        }
+
+        let outcomes: Vec<StageOutcome> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(n - 1);
+
+            for idx in 1..n {
+                let step = &recipe.ordered_steps[idx];
+                let stage_reader = stage_readers[idx].take().expect("non-root stage reader");
+                let stage_writer = stage_writers[idx].take().expect("stage writer");
+                handles.push(scope.spawn(move || {
+                    let mut sr = stage_reader;
+                    let mut sw = stage_writer;
+                    let res = run_tool(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        &mut sr,
+                        &mut sw,
+                        limits,
+                    );
+                    let flush_res = sw.finish(res.is_ok());
+                    let sink_bytes = sw.into_sink_bytes();
+                    let saw_aborted_eof = sr.saw_aborted_eof();
+                    // Drop reader immediately so upstream wakes on BrokenPipe if we failed early.
+                    drop(sr);
+                    StageOutcome {
+                        result: res.and(flush_res),
+                        saw_aborted_eof,
+                        sink_bytes,
+                    }
                 }));
             }
 
-            // Final stage n-1 runs on the calling thread, writing directly to `writer`.
-            let last = &recipe.ordered_steps[n - 1];
-            let mut last_reader = pr_iter.next().expect("final stage reader");
-            let last_res = run_tool(
-                last.tool,
-                last.config_canonical.as_bytes(),
-                &mut last_reader,
-                writer,
+            // Stage 0 (unique root) runs on the calling thread, reading from `reader`.
+            let root_step = &recipe.ordered_steps[0];
+            let mut root_writer = stage_writers[0].take().expect("root writer");
+            let root_res = run_tool(
+                root_step.tool,
+                root_step.config_canonical.as_bytes(),
+                reader,
+                &mut root_writer,
                 limits,
             );
-            // Drop last_reader immediately so any blocked upstream stage unblocks on BrokenPipe.
-            drop(last_reader);
+            let root_flush = root_writer.finish(root_res.is_ok());
+            let root_sink = root_writer.into_sink_bytes();
+            let root_outcome = StageOutcome {
+                result: root_res.and(root_flush),
+                saw_aborted_eof: false,
+                sink_bytes: root_sink,
+            };
 
             let mut all = Vec::with_capacity(n);
+            all.push(root_outcome);
             for handle in handles {
                 match handle.join() {
-                    Ok(res) => all.push(res),
-                    Err(_) => all.push(Err(CliError::io(
-                        "internal recipe stage thread panicked unexpectedly",
-                    ))),
+                    Ok(outcome) => all.push(outcome),
+                    Err(_) => all.push(StageOutcome {
+                        result: Err(CliError::io(
+                            "internal recipe stage thread panicked unexpectedly",
+                        )),
+                        saw_aborted_eof: false,
+                        sink_bytes: None,
+                    }),
                 }
             }
-            all.push(last_res);
             all
         });
 
-        select_pipeline_result(results, &close_flags)
+        let sink_outputs = select_tree_outputs(outcomes, &outgoing_flags)?;
+        write_fanout_bundle(recipe, sink_outputs, writer)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -1751,6 +2126,45 @@ fn select_pipeline_result(
     }
 }
 
+/// Deterministic error precedence across concurrent fan-out tree stages (ADR-0009):
+/// - Earliest stage in topological order whose error was neither an upstream
+///   `BrokenPipe` cancellation (`closed_by_downstream`) nor a truncated EOF
+///   caused by an upstream/sibling abort (`saw_aborted_eof`) wins.
+#[cfg(not(target_arch = "wasm32"))]
+fn select_tree_outputs(
+    outcomes: Vec<StageOutcome>,
+    outgoing_flags: &[Vec<crate::pipe::PipeCloseFlag>],
+) -> Result<Vec<(usize, Vec<u8>)>, CliError> {
+    let mut first_secondary: Option<CliError> = None;
+    let mut sink_outputs = Vec::new();
+    for (idx, outcome) in outcomes.into_iter().enumerate() {
+        match outcome.result {
+            Ok(()) => {
+                if let Some(bytes) = outcome.sink_bytes {
+                    sink_outputs.push((idx, bytes));
+                }
+            }
+            Err(err) => {
+                let closed_downstream = outgoing_flags
+                    .get(idx)
+                    .is_some_and(|flags| flags.iter().any(|flag| flag.closed_by_downstream()));
+                let is_downstream_cancel = err.exit_code == EXIT_IO && closed_downstream;
+                let is_truncated_by_abort = outcome.saw_aborted_eof;
+                if !is_downstream_cancel && !is_truncated_by_abort {
+                    return Err(err);
+                }
+                if first_secondary.is_none() {
+                    first_secondary = Some(err);
+                }
+            }
+        }
+    }
+    if let Some(err) = first_secondary {
+        return Err(err);
+    }
+    Ok(sink_outputs)
+}
+
 /// Sequential buffered recipe execution (used on single-threaded `wasm32`
 /// targets and as the reference oracle for streaming equivalence tests).
 pub fn run_recipe_buffered<R: BufRead, W: Write>(
@@ -1773,36 +2187,88 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
         );
     }
 
-    let mut buffer = Vec::new();
-    let first = &recipe.ordered_steps[0];
-    run_tool(
-        first.tool,
-        first.config_canonical.as_bytes(),
-        &mut reader,
-        &mut buffer,
-        limits,
-    )?;
-
-    for step in &recipe.ordered_steps[1..recipe.ordered_steps.len() - 1] {
-        let mut next_buf = Vec::new();
+    if recipe.is_linear() {
+        let mut buffer = Vec::new();
+        let first = &recipe.ordered_steps[0];
         run_tool(
-            step.tool,
-            step.config_canonical.as_bytes(),
-            Cursor::new(&buffer),
-            &mut next_buf,
+            first.tool,
+            first.config_canonical.as_bytes(),
+            &mut reader,
+            &mut buffer,
             limits,
         )?;
-        buffer = next_buf;
+
+        for step in &recipe.ordered_steps[1..recipe.ordered_steps.len() - 1] {
+            let mut next_buf = Vec::new();
+            run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                Cursor::new(&buffer),
+                &mut next_buf,
+                limits,
+            )?;
+            buffer = next_buf;
+        }
+
+        let last = recipe.ordered_steps.last().expect("non-empty steps");
+        return run_tool(
+            last.tool,
+            last.config_canonical.as_bytes(),
+            Cursor::new(&buffer),
+            &mut writer,
+            limits,
+        );
     }
 
-    let last = recipe.ordered_steps.last().expect("non-empty steps");
-    run_tool(
-        last.tool,
-        last.config_canonical.as_bytes(),
-        Cursor::new(&buffer),
-        &mut writer,
-        limits,
-    )
+    // Sequential in-memory tree evaluation in deterministic topological order.
+    let n = recipe.ordered_steps.len();
+    let mut parent_of: Vec<Option<usize>> = vec![None; n];
+    let mut remaining_children: Vec<usize> = vec![0; n];
+    for (parent_idx, kids) in recipe.children.iter().enumerate() {
+        remaining_children[parent_idx] = kids.len();
+        for &kid_idx in kids {
+            parent_of[kid_idx] = Some(parent_idx);
+        }
+    }
+
+    let mut buffers: Vec<Option<Vec<u8>>> = (0..n).map(|_| None).collect();
+    let mut sink_outputs = Vec::new();
+
+    for (idx, step) in recipe.ordered_steps.iter().enumerate() {
+        let mut out_buf = Vec::new();
+        if let Some(parent_idx) = parent_of[idx] {
+            let parent_bytes = buffers[parent_idx]
+                .as_deref()
+                .expect("parent buffer populated in topological order");
+            run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                Cursor::new(parent_bytes),
+                &mut out_buf,
+                limits,
+            )?;
+            remaining_children[parent_idx] -= 1;
+            if remaining_children[parent_idx] == 0 {
+                buffers[parent_idx] = None;
+            }
+        } else {
+            run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut reader,
+                &mut out_buf,
+                limits,
+            )?;
+        }
+
+        if recipe.children[idx].is_empty() {
+            sink_outputs.push((idx, out_buf));
+        } else {
+            buffers[idx] = Some(out_buf);
+        }
+    }
+
+    write_fanout_bundle(recipe, sink_outputs, writer)
 }
 
 /// Copy a microtool's self-contained Rust source (and optional `moonwater-seqio` /
@@ -1866,4 +2332,38 @@ pub fn copy_tool_source(
         written.push(path);
     }
     Ok(written)
+}
+
+#[cfg(test)]
+mod fanout_portable_tests {
+    use super::*;
+
+    #[test]
+    fn fastq_qc_bundle_runs_identically_on_native_and_wasm32() {
+        let recipe = check_recipe(include_str!("../../../recipes/fastq-qc-bundle.json")).unwrap();
+        assert!(!recipe.is_linear());
+        assert_eq!(recipe.sink_indices(), vec![1, 2, 3]);
+
+        let input = include_bytes!("../../seq-filter/fixtures/reads.fq");
+        let limits = ExecLimits::default();
+
+        let mut out_run = Vec::new();
+        run_recipe(&recipe, &input[..], &mut out_run, &limits).unwrap();
+
+        let mut out_buf = Vec::new();
+        run_recipe_buffered(&recipe, &input[..], &mut out_buf, &limits).unwrap();
+
+        assert_eq!(out_run, out_buf);
+        assert!(out_run.ends_with(b"\n"));
+
+        let parsed = parse_json(std::str::from_utf8(&out_run).unwrap()).unwrap();
+        let root = parsed.as_object().unwrap();
+        assert_eq!(
+            root.get("schemaVersion").and_then(JsonValue::as_str),
+            Some("1")
+        );
+        let outputs = root.get("outputs").and_then(JsonValue::as_object).unwrap();
+        let keys: Vec<&str> = outputs.keys().map(String::as_str).collect();
+        assert_eq!(keys, vec!["kmer", "qual", "stats"]);
+    }
 }

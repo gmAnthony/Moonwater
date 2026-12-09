@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
-import type { Artifact } from '../catalog/types.ts';
+import type { Artifact, Ref } from '../catalog/types.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
 import {
   RECIPE_RUNNER_ABI,
@@ -18,7 +18,7 @@ type WorkerResponse =
   | { type: 'result'; runId: number; outputBytes: ArrayBuffer; preview: unknown; warnings: string[] }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
 
-export function useRecipeRunner(steps: readonly ResolvedRecipeStep[]) {
+export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?: Ref) {
   const [state, setState] = useState<RecipeRunState>(() => createIdleRecipeState(steps));
   const runSeq = useRef(0);
   const msgSeq = useRef(0);
@@ -133,6 +133,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[]) {
         await runRecipePipeline(steps, inputBytes, {
           loadModule: (artifact, signal) => fetchCatalogAsset(artifact.asset, signal),
           executeStep: executeInWorker,
+          recipeRef,
           gzipDecompressArtifact: options?.gzipDecompressArtifact,
           timeoutMs: options?.timeoutMs,
           signal: abort.signal,
@@ -146,7 +147,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[]) {
         if (abortRef.current === abort) abortRef.current = null;
       }
     },
-    [steps, stopWorker],
+    [recipeRef, steps, stopWorker],
   );
 
   return { state, run, cancel, reset };
