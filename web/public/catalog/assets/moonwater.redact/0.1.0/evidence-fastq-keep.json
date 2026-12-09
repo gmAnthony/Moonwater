@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified byte-for-byte against validation/redact/verify_reference.py confirming SplitMix64 scrambling, N/case/IUPAC preservation, mate suffix preservation, and zero PHI sentinel leakage. Component conformance only."}

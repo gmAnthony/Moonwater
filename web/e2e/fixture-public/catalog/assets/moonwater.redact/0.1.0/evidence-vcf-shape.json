@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified byte-for-byte against validation/redact/verify_reference.py confirming INFO key/arity preservation with typed placeholders (1, 1.0, redacted) and zero raw clinical string leakage. Component conformance only."}

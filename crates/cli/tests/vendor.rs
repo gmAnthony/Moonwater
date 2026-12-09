@@ -99,7 +99,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 15);
+    assert_eq!(arr.len(), 16);
     let gz_item = arr
         .iter()
         .find(|v| {

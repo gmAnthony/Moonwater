@@ -134,7 +134,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0, msg=stderr)
             self.assertIn("Dry run complete; no files were modified.", stdout)
-            self.assertIn("Validated 30 measured benchmark entries across 15 tool(s).", stdout)
+            self.assertIn("Validated 32 measured benchmark entries across 16 tool(s).", stdout)
 
             after = {
                 p.relative_to(tmp_crates): p.read_text(encoding="utf-8")
@@ -142,7 +142,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
             }
             self.assertEqual(before, after)
 
-    def test_apply_updates_all_15_manifests_atomically_and_check_passes(self) -> None:
+    def test_apply_updates_all_16_manifests_atomically_and_check_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             tmp_crates = tmp_dir / "crates"
@@ -163,7 +163,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
             self.assertEqual(rc_before, 1)
             self.assertIn("Out of date", err_before)
 
-            # Apply all 15 manifests atomically.
+            # Apply all 16 manifests atomically.
             rc_apply, out_apply, err_apply = _run_cli(
                 "--require-all",
                 "--crates-dir",
@@ -175,7 +175,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
 
             # Verify every manifest was updated with indent=2 + trailing newline and no stray .tmp files.
             manifests = sorted(tmp_crates.glob("*/moonwater-tool.json"))
-            self.assertEqual(len(manifests), 15)
+            self.assertEqual(len(manifests), 16)
             for manifest_path in manifests:
                 raw_text = manifest_path.read_text(encoding="utf-8")
                 self.assertTrue(raw_text.endswith("\n"))
@@ -194,7 +194,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
                 str(report_path),
             )
             self.assertEqual(rc_after, 0, msg=err_after)
-            self.assertIn("OK: all 15 matching manifest(s) already match the report.", out_after)
+            self.assertIn("OK: all 16 matching manifest(s) already match the report.", out_after)
 
     def test_tools_filter_updates_only_selected_manifests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
