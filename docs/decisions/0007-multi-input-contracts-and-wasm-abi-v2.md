@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/wasm-abi`, `crates/bed-intersect`, `crates/bed-intersect-wasm`, `crates/cli`, `scripts/seal-catalog.mjs`, and `web/` catalog & browser workbench
 
 ## Context

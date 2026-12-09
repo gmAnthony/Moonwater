@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-08
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/gzip-decompress`, `crates/gzip-decompress-wasm`, `crates/cli`, and `scripts/ci/check-deps.py`
 - **Constitutional basis:** `CONSTITUTION.md` Article 10 (External Dependencies — Optional Adapter Classification)
 

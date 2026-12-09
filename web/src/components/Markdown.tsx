@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CodeBlock, InlineCode } from './design.tsx';
-import { resolveMarkdownHref, slugifyHeading } from './markdown-helpers.ts';
+import { type MarkdownDocDir, resolveMarkdownHref, slugifyHeading } from './markdown-helpers.ts';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table.tsx';
 
 export function Markdown({
@@ -12,7 +12,7 @@ export function Markdown({
 }: {
   source: string;
   variant?: 'compact' | 'article';
-  docDir?: '' | 'docs';
+  docDir?: MarkdownDocDir;
   skipFirstH1?: boolean;
 }) {
   const className = variant === 'article'
@@ -24,7 +24,7 @@ export function Markdown({
 function parseMarkdown(
   source: string,
   variant: 'compact' | 'article',
-  docDir: '' | 'docs',
+  docDir: MarkdownDocDir,
   skipFirstH1: boolean,
 ): ReactNode[] {
   const lines = source.replaceAll('\r\n', '\n').split('\n');
@@ -279,7 +279,7 @@ function isBlockStart(lines: string[], index: number): boolean {
   );
 }
 
-function renderInline(text: string, docDir: '' | 'docs'): ReactNode[] {
+function renderInline(text: string, docDir: MarkdownDocDir): ReactNode[] {
   // Split inline code spans first so link/bold/italic syntax inside `code` stays literal.
   const segments = text.split('`');
   const out: ReactNode[] = [];
@@ -294,7 +294,7 @@ function renderInline(text: string, docDir: '' | 'docs'): ReactNode[] {
   return out;
 }
 
-function renderLinksAndEmphasis(text: string, docDir: '' | 'docs', keyPrefix: string): ReactNode[] {
+function renderLinksAndEmphasis(text: string, docDir: MarkdownDocDir, keyPrefix: string): ReactNode[] {
   const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g;
   const out: ReactNode[] = [];
   let lastIndex = 0;

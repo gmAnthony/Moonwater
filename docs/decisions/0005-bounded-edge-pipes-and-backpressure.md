@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-08
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/cli` (`crates/cli/src/pipe.rs`, `crates/cli/src/registry.rs`, `crates/cli/src/main.rs`)
 - **Constitutional basis:** `CONSTITUTION.md` Article 5 (Portability and Scheduling Invariance) and Article 6 (Composable Contracts and Bounded Execution)
 

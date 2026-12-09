@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/wasm-abi`, `crates/seq-stats`, `crates/seq-stats-wasm`, and `web/` workbench `moonwater-abi-v1` adapter
 
 ## Decisions

@@ -159,8 +159,8 @@ Client-side WebAssembly execution inside an isolated worker under strict CSP (`w
 | Clinical/Panel `vcf-bed-intersect` + Contig Guardrail | [vcf-bed-intersect-v1](specs/tools/vcf-bed-intersect-v1.md) | **Shipped** | `v0.2.0` |
 | Paired-End `fastq-pair-check` Pre-Flight Auditor | [fastq-pair-check-v1](specs/tools/fastq-pair-check-v1.md) | **Shipped** | `v0.2.0` |
 | Single-Pass Fan-Out ("Tee") Recipes (`fastq-qc-bundle`) | [ADR-0009](decisions/0009-single-pass-fanout-recipes.md) | **Shipped** | `v0.2.0` |
-| Public Constitution & Roadmap on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md) | **Shipping now** | `v0.2.0` |
-| Real-Data Differential Characterization Suite | Spec pending | **Planned** | `v0.2.x` / `v0.3.0` |
+| Public Constitution, Roadmap & Decisions on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) | **Shipped** | `v0.2.0` |
+| Real-Tool Differential Characterization Suite (`seqkit`/`bedtools`/`bcftools`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` |
 | PHI-Safe Grammar-Preserving Anonymizer (`moonwater.redact`) | Spec pending | **Planned** | `v0.3.0` |
 
 ---

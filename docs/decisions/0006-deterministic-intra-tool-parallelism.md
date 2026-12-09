@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** `crates/seq-kmer`, `crates/seq-revcomp`, `crates/seq-stats`, `crates/seq-qual`, `crates/seq-filter`, `crates/vcf-stats`, `crates/vcf-filter`, `crates/cli`
 - **Constitutional basis:** `CONSTITUTION.md` Article 4 (Explicit Inputs and Provenance), Article 5 (Portability and Scheduling Invariance), Article 6 (Composable Contracts and Bounded Execution), Article 9 (Measured Efficiency), and Article 10 (Zero-Dependency Shipped Core)
 

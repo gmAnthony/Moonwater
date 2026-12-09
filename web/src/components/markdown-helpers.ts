@@ -1,4 +1,4 @@
-const GITHUB_BLOB_BASE = 'https://github.com/gmAnthony/Moonwater/blob/main/';
+export type MarkdownDocDir = '' | 'docs' | 'docs/decisions';
 
 export type MarkdownHeading = {
   level: 2 | 3;
@@ -38,7 +38,7 @@ export function extractHeadings(source: string): MarkdownHeading[] {
 
 export function resolveMarkdownHref(
   rawHref: string,
-  docDir: '' | 'docs' = '',
+  docDir: MarkdownDocDir = '',
 ): { kind: 'route'; to: string } | { kind: 'anchor'; href: string } | { kind: 'external'; href: string } | null {
   const href = rawHref.trim();
   if (!href) return null;
@@ -62,10 +62,25 @@ export function resolveMarkdownHref(
   if (normalized === 'docs/roadmap.md') {
     return { kind: 'route', to: `/about/roadmap${hashSuffix}` };
   }
-  return { kind: 'external', href: `${GITHUB_BLOB_BASE}${normalized}${hashSuffix}` };
+  if (normalized === 'docs/decisions') {
+    return { kind: 'route', to: `/about/decisions${hashSuffix}` };
+  }
+  const decisionMatch = /^docs\/decisions\/([a-z0-9-]+)\.md$/i.exec(normalized);
+  if (decisionMatch) {
+    return { kind: 'route', to: `/about/decisions/${decisionMatch[1]}${hashSuffix}` };
+  }
+  if (normalized === 'docs/differential-characterization.md') {
+    return { kind: 'route', to: `/about/validation/differential${hashSuffix}` };
+  }
+  const toolSpecMatch = /^(?:docs\/)?specs\/tools\/([a-z0-9-]+)-v\d+\.md$/i.exec(normalized);
+  if (toolSpecMatch) {
+    return { kind: 'route', to: `/tools/moonwater.${toolSpecMatch[1]}?tab=contract` };
+  }
+  // Unhosted repository-internal paths render as plain text rather than dead links.
+  return null;
 }
 
-function normalizeRepoPath(relativePath: string, docDir: '' | 'docs'): string {
+function normalizeRepoPath(relativePath: string, docDir: MarkdownDocDir): string {
   const parts = (docDir ? `${docDir}/${relativePath}` : relativePath).split('/');
   const resolved: string[] = [];
   for (const seg of parts) {

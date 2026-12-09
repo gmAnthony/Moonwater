@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-07
 - **Status:** Accepted
-- **Decision owner:** Anthony Miller
+- **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
 - **Scope:** Moonwater core microtools, companion catalog specification, and Phase 1 milestone
 
 ## Decisions
@@ -29,8 +29,8 @@
    `seq-stats`—a streaming FASTA/FASTQ summary statistics microtool built on
    `moonwater-seqio`—to exercise the real tool ABI, native + WASM portability,
    differential validation against pinned reference tools, automated catalog
-   sealing, and the catalog `Source` tab before expanding into domain-specific
-   slices (such as methylation / ALMA).
+   sealing, and the catalog `Source` tab before expanding into additional
+   bioinformatics domains.
 
 ## Rationale
 

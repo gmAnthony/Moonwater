@@ -24,18 +24,39 @@ describe('Markdown helpers', () => {
     ]);
   });
 
-  it('resolves internal routes, repo links, anchors, and rejects unsafe schemes', () => {
+  it('resolves internal routes, decisions, tool specs, anchors, and rejects dead repo/unsafe links', () => {
     expect(resolveMarkdownHref('../CONSTITUTION.md', 'docs')).toEqual({
       kind: 'route',
       to: '/about/constitution',
+    });
+    expect(resolveMarkdownHref('../../CONSTITUTION.md#article-10', 'docs/decisions')).toEqual({
+      kind: 'route',
+      to: '/about/constitution#article-10',
     });
     expect(resolveMarkdownHref('docs/roadmap.md', '')).toEqual({
       kind: 'route',
       to: '/about/roadmap',
     });
+    expect(resolveMarkdownHref('decisions/', 'docs')).toEqual({
+      kind: 'route',
+      to: '/about/decisions',
+    });
     expect(resolveMarkdownHref('decisions/0008-self-certifying-provenance-receipts.md', 'docs')).toEqual({
+      kind: 'route',
+      to: '/about/decisions/0008-self-certifying-provenance-receipts',
+    });
+    expect(resolveMarkdownHref('differential-characterization.md', 'docs')).toEqual({
+      kind: 'route',
+      to: '/about/validation/differential',
+    });
+    expect(resolveMarkdownHref('specs/tools/vcf-bed-intersect-v1.md', 'docs')).toEqual({
+      kind: 'route',
+      to: '/tools/moonwater.vcf-bed-intersect?tab=contract',
+    });
+    expect(resolveMarkdownHref('docs/agentic-development.md', '')).toBeNull();
+    expect(resolveMarkdownHref('https://github.com/gmAnthony', '')).toEqual({
       kind: 'external',
-      href: 'https://github.com/gmAnthony/Moonwater/blob/main/docs/decisions/0008-self-certifying-provenance-receipts.md',
+      href: 'https://github.com/gmAnthony',
     });
     expect(resolveMarkdownHref('https://moonwater.dev', 'docs')).toEqual({
       kind: 'route',
