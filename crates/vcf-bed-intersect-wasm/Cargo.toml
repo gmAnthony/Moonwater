@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-vcf-bed-intersect-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v2 cdylib wrapper for moonwater-vcf-bed-intersect."
+
+[lib]
+name = "moonwater_vcf_bed_intersect_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }
+moonwater-vcf-bed-intersect = { path = "../vcf-bed-intersect" }
+moonwater-vcfio = { path = "../vcfio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

@@ -1,0 +1,11 @@
+##fileformat=VCFv4.2
+##source=moonwater-synthetic-fixture
+##INFO=<ID=TYPE,Number=1,Type=String,Description="Synthetic variant class">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
+chr1	10	rs_del3	ATG	A	90	PASS	TYPE=DEL	GT:DP	0/1:45
+chr1	12	rs_first_base	G	A	75	PASS	TYPE=SNP	GT:DP	1/1:52
+chr1	60	rs_join_span	AC	A	55	LowQual	TYPE=DEL	GT:DP	0/1:18
+chr2	150	rs_last_base	A	G	100	PASS	TYPE=SNP	GT:DP	0/1:60
+chrM	105	rs_mito	T	C	85	PASS	TYPE=SNP	GT:DP	1/1:120

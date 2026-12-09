@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-bed-intersect/verify_reference.py confirming empty BED emits valid header-only VCF without false mismatch error. Component conformance only."}

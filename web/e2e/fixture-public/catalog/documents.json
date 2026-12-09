@@ -42,6 +42,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.vcf-bed-intersect",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.vcf-filter",
       "defaultVersion": "0.1.0"
     },
@@ -449,6 +453,51 @@
       "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
     },
     {
+      "id": "doc.moonwater.vcf-bed-intersect.0.1.0",
+      "title": "VCF × BED interval intersect 0.1.0",
+      "whenToUse": "Use it to restrict plain-text VCF 4.x variants to a clinical gene panel or capture BED3+ target set (mode=keep) or remove variants overlapping a blacklist BED3+ mask (mode=exclude), while automatically rejecting silent chromosome-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT/M) before they silently produce empty or unfiltered output.",
+      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bed.gz, .bz2, .xz, .zst) or binary BCF streams directly (decompress at the pipeline boundary first). Do not use it when you require INFO/END structural-variant span parsing or automatic contig renaming.",
+      "assumptions": [
+        "Port `regions` is a plain-text BED3+ stream in arbitrary unsorted order conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC/comment headers skipped, compressed input rejected).",
+        "Port `variants` is a plain-text VCF 4.x stream conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, compressed/empty input rejected).",
+        "Each VCF record spans exact 0-based half-open coordinates [POS - 1, POS - 1 + REF.len()); overlap with canonical disjoint union(regions) holds iff max(v_start, b_start) < min(v_end, b_end).",
+        "Under chromMismatchPolicy=reject (default), if VCF and BED are both non-empty and share 0 exact chromosomes while at least one pair matches after canonical contig normalization (case-insensitive leading 'chr' strip + 'mt'->'m'), execution fails with exit code 2 (chrom_naming_mismatch) and 0 bytes written.",
+        "Matching output preserves the verbatim VCF 4.x header and verbatim matching data lines in original VCF input order (normalized to LF)."
+      ],
+      "limitations": [
+        "Materializes merged BED intervals from `regions` in O(N_r) memory; in mode=exclude with chromMismatchPolicy=reject, buffers excluded VCF records prior to the first exact chromosome match (bounded by max_records) to guarantee 0 output bytes on mismatch rejection.",
+        "Shipped core has 0 external dependencies (internal moonwater-vcfio and moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent pure-Python oracle on synthetic fixtures and randomized trials; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/vcf-bed-intersect-v1.md",
+          "note": "Approved scientific contract for moonwater.vcf-bed-intersect 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/vcf-bed-intersect/verify_reference.py",
+          "note": "Independent pure-Python reference oracle cross-checking fixtures, indel REF-span boundaries, mismatch rejection, and randomized trials."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes merged BED unions per chromosome and binary-searches each streamed VCF REF span",
+        "time": "O(B_v + B_r + N_r log N_r + N_v log N_r)",
+        "space": "O(H + L_max + N_r)",
+        "variables": [
+          "B_v, B_r = input bytes on ports variants and regions",
+          "N_r = BED interval count on port regions",
+          "N_v = VCF data record count on port variants",
+          "H = VCF header bytes; L_max = maximum single line length"
+        ],
+        "note": "Sorts and merges BED intervals per chromosome into disjoint unions, then streams VCF records checking exact REF-span [POS - 1, POS - 1 + REF.len()) overlap via O(log N_r) binary search. In exclude mode with chromMismatchPolicy=reject, unmatched leading records are buffered until the first exact chromosome match to guarantee 0 bytes leaked on mismatch."
+      },
+      "markdown": "Exact 2-input VCF 4.x × BED3+ interval filter (`moonwater-vcf-bed-intersect`) with silent chromosome-mismatch protection.\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `regions` (BED3+) and `variants` (VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` + `moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact VCF 4.x `REF`-span overlap**: maps `POS` and `REF.len()` to 0-based half-open `[POS - 1, POS - 1 + REF.len())`, accurately catching multi-base deletions spanning into an exon boundary while keeping book-ended intervals disjoint.\n- **Silent-mismatch guardrail (`chromMismatchPolicy`)**: rejects `chr1` vs `1`, `chrX` vs `X`, and `chrM` vs `MT`/`M` mismatches with exit code `2` and 0 output bytes by default, or bypasses explicitly with `ignore`."
+    },
+    {
       "id": "doc.moonwater.vcf-filter.0.1.0",
       "title": "VCF variant filter 0.1.0",
       "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, and exact chromosome name before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
@@ -818,6 +867,30 @@
             "fastq"
           ],
           "default": "fasta"
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.vcf-bed-intersect.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "values": [
+            "keep",
+            "exclude"
+          ],
+          "default": "keep"
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -2177,6 +2250,23 @@
       }
     },
     {
+      "id": "bench-vcf-bed-intersect-not-measured",
+      "workload": "2-input VCF 4.x × BED3+ intersection (keep, exclude)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Controlled native and WASM benchmarks for moonwater.vcf-bed-intersect have not been recorded yet.",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      }
+    },
+    {
       "id": "bench-vcf-filter-native-vcf-4-2-pass-biallelic-q-30",
       "workload": "vcf-filter VCF 4.2 (PASS biallelic Q>=30) (preset=standard)",
       "inputSize": "13.23 MB (250,000 records, 287,412 ALT alleles)",
@@ -2493,6 +2583,12 @@
       "note": "Cross-checked byte-for-byte against validation/seq-stats/verify_reference.py and hand-derived exact fixtures. Component conformance only."
     },
     {
+      "id": "suite.vcf-bed-intersect-v1",
+      "version": "1",
+      "name": "vcf-bed-intersect v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/vcf-bed-intersect/verify_reference.py across keep/exclude modes, indel REF-span boundaries, silent chromosome-mismatch rejection, and randomized trials. Component conformance only."
+    },
+    {
       "id": "suite.vcf-filter-v1",
       "version": "1",
       "name": "vcf-filter v1 independent reference suite",
@@ -2557,6 +2653,10 @@
     {
       "id": "manifest.seq-stats-wasm.0.1.0",
       "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.vcf-bed-intersect-wasm.0.1.0",
+      "summary": "Release build of moonwater-vcf-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-filter-wasm.0.1.0",
@@ -2771,6 +2871,10 @@
     {
       "id": "doc.command.seq-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-seq-stats -- --format fasta < input.fa` or verify against the independent Python oracle via `python3 validation/seq-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.vcf-bed-intersect-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-vcf-bed-intersect -- -v variants.vcf -r panel.bed --mode keep` or `moonwater run moonwater.vcf-bed-intersect --config '{\"chromMismatchPolicy\":\"reject\",\"mode\":\"keep\"}' --input-port regions=panel.bed --input-port variants=variants.vcf`, or verify via `python3 validation/vcf-bed-intersect/verify_reference.py`."
     },
     {
       "id": "doc.command.vcf-filter-v1",
@@ -3184,6 +3288,13 @@
     {
       "subject": {
         "id": "moonwater.seq-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
         "version": "0.1.0"
       },
       "state": "not-provided"

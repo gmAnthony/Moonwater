@@ -18,7 +18,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert!(list_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&list_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 12);
+    assert_eq!(arr.len(), 13);
 
     let desc_out = moonwater_bin()
         .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
@@ -1453,5 +1453,136 @@ fn cli_threads_flag_wave2_variants_and_qc_tools_and_recipes() {
             &["run-recipe", seq_recipe.to_str().unwrap(), "--threads", "1"],
             &fasta
         )
+    );
+}
+
+#[test]
+fn vcf_bed_intersect_multi_input_cli_and_mismatch_guardrail() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let fx = root.join("crates/vcf-bed-intersect/fixtures");
+    let panel_path = fx.join("panel.bed");
+    let variants_path = fx.join("variants.vcf");
+    let mismatch_path = fx.join("mismatch-no-chr.bed");
+    let invalid_pos_path = fx.join("invalid-pos.vcf");
+
+    // 1. keep & exclude modes match goldens via `--input-port variants=... --input-port regions=...`
+    for (mode, expected_file) in [
+        ("keep", "expected-keep.vcf"),
+        ("exclude", "expected-exclude.vcf"),
+    ] {
+        let expected = std::fs::read(fx.join(expected_file)).unwrap();
+        let out = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.vcf-bed-intersect",
+                "--config",
+                &format!(r#"{{"chromMismatchPolicy":"reject","mode":"{mode}"}}"#),
+                "--input-port",
+                &format!("variants={}", variants_path.display()),
+                "--input-port",
+                &format!("regions={}", panel_path.display()),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "mode={mode} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, expected, "mismatch for mode={mode}");
+    }
+
+    // 2. Silent chromosome mismatch rejected with exit code 2, kind `chrom_naming_mismatch`, and 0 stdout bytes
+    for mode in ["keep", "exclude"] {
+        let bad = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.vcf-bed-intersect",
+                "--config",
+                &format!(r#"{{"chromMismatchPolicy":"reject","mode":"{mode}"}}"#),
+                "--input-port",
+                &format!("variants={}", variants_path.display()),
+                "--input-port",
+                &format!("regions={}", mismatch_path.display()),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(bad.status.code(), Some(2));
+        assert!(
+            bad.stdout.is_empty(),
+            "expected 0 stdout bytes on mismatch in mode={mode}"
+        );
+        let err = parse_json(std::str::from_utf8(&bad.stderr).unwrap()).unwrap();
+        assert_eq!(
+            err.as_object()
+                .unwrap()
+                .get("kind")
+                .and_then(JsonValue::as_str),
+            Some("chrom_naming_mismatch")
+        );
+    }
+
+    // 3. Explicit chromMismatchPolicy=ignore emits header-only in keep and full VCF in exclude
+    let expected_hdr = std::fs::read(fx.join("expected-empty-keep.vcf")).unwrap();
+    let ign_keep = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-bed-intersect",
+            "--config",
+            r#"{"chromMismatchPolicy":"ignore","mode":"keep"}"#,
+            "--input-port",
+            &format!("variants={}", variants_path.display()),
+            "--input-port",
+            &format!("regions={}", mismatch_path.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(ign_keep.status.success());
+    assert_eq!(ign_keep.stdout, expected_hdr);
+
+    let full_vcf = std::fs::read(&variants_path).unwrap();
+    let ign_excl = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-bed-intersect",
+            "--config",
+            r#"{"chromMismatchPolicy":"ignore","mode":"exclude"}"#,
+            "--input-port",
+            &format!("variants={}", variants_path.display()),
+            "--input-port",
+            &format!("regions={}", mismatch_path.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(ign_excl.status.success());
+    assert_eq!(ign_excl.stdout, full_vcf);
+
+    // 4. Malformed VCF POS=0 -> exit code 2 with invalid_pos
+    let inv = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-bed-intersect",
+            "--config",
+            r#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
+            "--input-port",
+            &format!("variants={}", invalid_pos_path.display()),
+            "--input-port",
+            &format!("regions={}", panel_path.display()),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(inv.status.code(), Some(2));
+    let inv_err = parse_json(std::str::from_utf8(&inv.stderr).unwrap()).unwrap();
+    assert_eq!(
+        inv_err
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("invalid_pos")
     );
 }

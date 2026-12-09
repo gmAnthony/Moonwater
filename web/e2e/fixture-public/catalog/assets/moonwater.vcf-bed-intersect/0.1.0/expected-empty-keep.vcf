@@ -1,0 +1,6 @@
+##fileformat=VCFv4.2
+##source=moonwater-synthetic-fixture
+##INFO=<ID=TYPE,Number=1,Type=String,Description="Synthetic variant class">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
