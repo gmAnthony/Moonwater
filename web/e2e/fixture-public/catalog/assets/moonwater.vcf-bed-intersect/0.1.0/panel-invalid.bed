@@ -1,0 +1,8 @@
+# Synthetic clinical target panel (unsorted BED3+ with overlaps and book-ended exons)
+track name=clinical_panel description="Synthetic target regions"
+chr2	100	150	EXON_2A
+chr1	15	25	EXON_1A_RIGHT
+chr1	11	20	EXON_1A_LEFT
+chr1	60	70	EXON_1C_BOOKEND
+chr1	50	60	EXON_1B_BOOKEND
+chrM	100	120	MT_TARGET

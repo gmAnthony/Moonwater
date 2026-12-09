@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-bed-intersect/verify_reference.py confirming 3-bp REF deletion span overlap [9, 12) vs [11, 25), book-ended non-overlap, and verbatim VCF 4.2 output (mode=keep). Component conformance only."}

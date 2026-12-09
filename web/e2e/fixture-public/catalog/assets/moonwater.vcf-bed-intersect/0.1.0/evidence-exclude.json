@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-bed-intersect/verify_reference.py confirming exact conservation with keep mode (mode=exclude). Component conformance only."}

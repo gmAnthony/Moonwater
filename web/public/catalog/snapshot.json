@@ -784,6 +784,93 @@
     },
     {
       "ref": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "name": "VCF × BED interval intersect",
+      "summary": "Exact 2-input VCF 4.x REF-span overlap filter against unsorted BED3+ panels/blacklists (keep/exclude) with silent chromosome-mismatch guardrail.",
+      "domain": "variants",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "variants",
+        "vcf",
+        "bed",
+        "bed3",
+        "panel",
+        "intersect",
+        "multi-input",
+        "guardrail",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "regions",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        },
+        {
+          "name": "variants",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.plain-text-vcf4"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "filtered",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.plain-text-vcf4"
+        }
+      ],
+      "documentationRef": "doc.moonwater.vcf-bed-intersect.0.1.0",
+      "configSchemaRef": "schema.moonwater.vcf-bed-intersect.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/lib.rs",
+          "sha256": "0268c9a7002d610317a68dd6be598e03fae23daec4d12df3867209d1fea77be5",
+          "bytes": 22660,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-vcf-bed-intersect-keep",
+        "ex-vcf-bed-intersect-exclude",
+        "ex-vcf-bed-intersect-empty-bed",
+        "ex-vcf-bed-intersect-chrom-mismatch",
+        "ex-vcf-bed-intersect-invalid-pos"
+      ],
+      "evidenceIds": [
+        "ev-vcf-bed-intersect-keep",
+        "ev-vcf-bed-intersect-exclude",
+        "ev-vcf-bed-intersect-empty-bed"
+      ],
+      "benchmarkIds": [
+        "bench-vcf-bed-intersect-not-measured"
+      ],
+      "artifactIds": [
+        "art-vcf-bed-intersect-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.vcf-filter",
         "version": "0.1.0"
       },
@@ -1130,6 +1217,25 @@
       },
       "buildManifestRef": "manifest.seq-stats-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-vcf-bed-intersect-wasm",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/moonwater_vcf_bed_intersect_wasm.wasm",
+        "sha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+        "bytes": 124240,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.vcf-bed-intersect-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
     },
     {
       "id": "art-vcf-filter-wasm",
@@ -2315,6 +2421,193 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-seq-stats-wasm"
+    },
+    {
+      "id": "ex-vcf-bed-intersect-keep",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "label": "Keep variants overlapping clinical panel BED (mode=keep)",
+      "inputs": {
+        "regions": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/panel-keep.bed",
+          "sha256": "5a28a4019e724799244564eaaedceac4d7fcb5506392c191fb8f7dba1e42e821",
+          "bytes": 298,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/variants-keep.vcf",
+          "sha256": "e02e2d191013499a6b7905d5506017d67a3123d2cdc6727041adb852ed5fcbc3",
+          "bytes": 819,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/expected-keep.vcf",
+        "sha256": "4d3de7933e27a322906cd54e061f53948bb605ef150e2088cb8bd91fd4324c8a",
+        "bytes": 584,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-vcf-bed-intersect-wasm"
+    },
+    {
+      "id": "ex-vcf-bed-intersect-exclude",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "label": "Exclude variants overlapping BED mask (mode=exclude)",
+      "inputs": {
+        "regions": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/panel-exclude.bed",
+          "sha256": "5a28a4019e724799244564eaaedceac4d7fcb5506392c191fb8f7dba1e42e821",
+          "bytes": 298,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/variants-exclude.vcf",
+          "sha256": "e02e2d191013499a6b7905d5506017d67a3123d2cdc6727041adb852ed5fcbc3",
+          "bytes": 819,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "exclude"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/expected-exclude.vcf",
+        "sha256": "0ed6db85adc2f234a84790e2b69134aa6d19da22bb18f51caa009f2273948cc8",
+        "bytes": 543,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-vcf-bed-intersect-wasm"
+    },
+    {
+      "id": "ex-vcf-bed-intersect-empty-bed",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "label": "Empty header-only BED emits valid header-only VCF (mode=keep)",
+      "inputs": {
+        "regions": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/empty.bed",
+          "sha256": "f92db5bff5e6fb00183452e2b0e136a16ec16feecde5271dad739bba66bc7930",
+          "bytes": 82,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/variants-empty-bed.vcf",
+          "sha256": "e02e2d191013499a6b7905d5506017d67a3123d2cdc6727041adb852ed5fcbc3",
+          "bytes": 819,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/expected-empty-keep.vcf",
+        "sha256": "92462389ed683d26faba2c9b506530e7b47486613c34cd686969de76b901cabb",
+        "bytes": 308,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-vcf-bed-intersect-wasm"
+    },
+    {
+      "id": "ex-vcf-bed-intersect-chrom-mismatch",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "label": "Silent chromosome mismatch chr1 vs 1 / chrM vs MT (rejected)",
+      "inputs": {
+        "regions": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/mismatch-no-chr.bed",
+          "sha256": "9801441cd42a1469424bfcb4985284ece12266c2e4062f88af44f5f773a69175",
+          "bytes": 122,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/variants-mismatch.vcf",
+          "sha256": "e02e2d191013499a6b7905d5506017d67a3123d2cdc6727041adb852ed5fcbc3",
+          "bytes": 819,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-bed-intersect-wasm"
+    },
+    {
+      "id": "ex-vcf-bed-intersect-invalid-pos",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "label": "Malformed VCF with POS=0 on port variants (rejected)",
+      "inputs": {
+        "regions": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/panel-invalid.bed",
+          "sha256": "5a28a4019e724799244564eaaedceac4d7fcb5506392c191fb8f7dba1e42e821",
+          "bytes": 298,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-bed-intersect/0.1.0/invalid-pos.vcf",
+          "sha256": "803152c6e05462e58206266af0deb93e0719bc808561766917f84d508a63abb9",
+          "bytes": 101,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-bed-intersect-wasm"
     },
     {
       "id": "ex-vcf-filter-pass-snps",
@@ -3521,6 +3814,105 @@
         "path": "assets/moonwater.seq-stats/0.1.0/evidence-empty.json",
         "sha256": "6eb13dd9e41043cde81f5e0395856a491cd2a76151ce1da4049cbac68ecf7289",
         "bytes": 188,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-bed-intersect-keep",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+      "configSha256": "419593f51a943ad6a6de45a4ab4bded9956d2d860ea31f811319896d348f5949",
+      "fixtureSha256": "17ab9cb6609a62381778266a40b603a42de412f6b3ccbffb6612455ef394fc2a",
+      "expectedSha256": "4d3de7933e27a322906cd54e061f53948bb605ef150e2088cb8bd91fd4324c8a",
+      "reference": {
+        "name": "moonwater-vcf-bed-intersect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-bed-intersect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-bed-intersect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/evidence-keep.json",
+        "sha256": "8fc4d0c7da13409a958a959afa33f631dd06141a086edfc04ea35fb7663e8ff7",
+        "bytes": 263,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-bed-intersect-exclude",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+      "configSha256": "130ff3bb474aa147ff84ace9b20b75a082bc31c7705dcee92965c2c37b9d32c9",
+      "fixtureSha256": "17ab9cb6609a62381778266a40b603a42de412f6b3ccbffb6612455ef394fc2a",
+      "expectedSha256": "0ed6db85adc2f234a84790e2b69134aa6d19da22bb18f51caa009f2273948cc8",
+      "reference": {
+        "name": "moonwater-vcf-bed-intersect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-bed-intersect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-bed-intersect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/evidence-exclude.json",
+        "sha256": "c07ad31c6e56a6216286135d73499bae2d34e4042a777372fe5ecfba2689ffb9",
+        "bytes": 196,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-bed-intersect-empty-bed",
+      "subject": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+      "configSha256": "419593f51a943ad6a6de45a4ab4bded9956d2d860ea31f811319896d348f5949",
+      "fixtureSha256": "91f240e5a0541c8b6cec9a1d9c98db1c0dccac8d95866adf7ac33f37811e8a17",
+      "expectedSha256": "92462389ed683d26faba2c9b506530e7b47486613c34cd686969de76b901cabb",
+      "reference": {
+        "name": "moonwater-vcf-bed-intersect-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-bed-intersect-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-bed-intersect-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-bed-intersect/0.1.0/evidence-empty-bed.json",
+        "sha256": "7033799eeaf62b651e46e5607677073a35ad66bb011c781df9ee8e18c6e1e6c2",
+        "bytes": 214,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
