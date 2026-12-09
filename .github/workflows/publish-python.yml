@@ -1,0 +1,114 @@
+name: Publish Python SDK
+
+# Builds the zero-dependency pure-Python `moonwater` sdist and wheel from
+# `python/`, verifies zero runtime dependencies and package metadata, and
+# publishes to PyPI via OIDC Trusted Publishing when a GitHub Release is
+# published. Supports `workflow_dispatch` dry-runs without PyPI credentials.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-python-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & Validate Python Package (sdist + wheel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install PyPA build tools (build-time only)
+        run: python -m pip install --upgrade build
+
+      - name: Build sdist and pure-Python wheel
+        run: python -m build --outdir python/dist python
+
+      - name: Verify zero runtime dependencies and wheel contents
+        run: |
+          python3 - <<'PY'
+          import email.parser
+          import pathlib
+          import sys
+          import tarfile
+          import zipfile
+
+          dist = pathlib.Path("python/dist")
+          wheels = sorted(dist.glob("*.whl"))
+          sdists = sorted(dist.glob("*.tar.gz"))
+          assert len(wheels) == 1, f"expected 1 wheel, found {wheels}"
+          assert len(sdists) == 1, f"expected 1 sdist, found {sdists}"
+
+          wheel = wheels[0]
+          assert wheel.name.endswith("-py3-none-any.whl"), (
+              f"expected pure-Python py3-none-any wheel, got {wheel.name}"
+          )
+
+          with zipfile.ZipFile(wheel) as zf:
+              names = zf.namelist()
+              assert "moonwater/py.typed" in names, "missing PEP 561 py.typed marker"
+              meta_names = [n for n in names if n.endswith(".dist-info/METADATA")]
+              assert len(meta_names) == 1, f"expected 1 METADATA entry, found {meta_names}"
+              meta = email.parser.Parser().parsestr(zf.read(meta_names[0]).decode("utf-8"))
+              requires_dist = meta.get_all("Requires-Dist") or []
+              assert not requires_dist, (
+                  f"moonwater Python SDK must have 0 runtime deps, found Requires-Dist: {requires_dist}"
+              )
+              assert meta.get("Name") == "moonwater", f"unexpected package Name: {meta.get('Name')}"
+              print(f"PASS wheel check: {wheel.name} (version {meta.get('Version')}, 0 runtime deps)")
+
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              members = tf.getnames()
+              assert any(m.endswith("/pyproject.toml") for m in members), "sdist missing pyproject.toml"
+              assert any(m.endswith("/moonwater/py.typed") for m in members), "sdist missing py.typed"
+              print(f"PASS sdist check: {sdists[0].name} ({len(members)} entries)")
+          PY
+
+      - name: Upload built Python distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: python/dist/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Dry-run summary (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "Dry-run completed: built and validated sdist + wheel without publishing to PyPI."
+
+  publish:
+    name: Publish to PyPI (Trusted Publishing)
+    needs: build
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/moonwater
+    permissions:
+      id-token: write
+    steps:
+      - name: Download built Python distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Publish to PyPI via OIDC Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

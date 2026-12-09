@@ -8,6 +8,7 @@ version = "0.2.0"
 description = "Zero-dependency typed Python interface to the Moonwater bioinformatics CLI"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
+authors = [{ name = "Anthony Miller" }]
 requires-python = ">=3.10"
 dependencies = []
 keywords = [
@@ -16,12 +17,18 @@ keywords = [
     "fasta",
     "fastq",
     "bed",
+    "vcf",
     "kmer",
+    "provenance",
+    "offline",
     "moonwater",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -32,8 +39,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/gmAnthony/Moonwater"
+Homepage = "https://moonwater.dev"
+Documentation = "https://moonwater.dev"
 Repository = "https://github.com/gmAnthony/Moonwater"
+Changelog = "https://github.com/gmAnthony/Moonwater/blob/main/CHANGELOG.md"
 Issues = "https://github.com/gmAnthony/Moonwater/issues"
 
 [tool.setuptools.packages.find]

@@ -151,13 +151,20 @@ jobs:
           rustc --version
           cargo --version
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
       - name: Build moonwater CLI
         run: cargo build --locked -p moonwater-cli --bin moonwater
 
-      - name: Compile-check Python package
-        run: python3 -m py_compile python/moonwater/*.py python/tests/test_moonwater.py
+      - name: Compile-check Python and packaging scripts
+        run: |
+          python3 -m py_compile python/moonwater/*.py python/tests/*.py scripts/packaging/*.py
+          bash -n scripts/packaging/verify-offline.sh
+          node --check scripts/build-offline-bundle.mjs
 
-      - name: Test Python interface
+      - name: Test Python interface and packaging
         env:
           PYTHONPATH: python
           MOONWATER_BIN: ${{ github.workspace }}/target/debug/moonwater
