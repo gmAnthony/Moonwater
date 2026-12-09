@@ -432,6 +432,16 @@ const GZIP_DECOMPRESS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../gzip-decompress/tests/gzip.rs"),
 }];
 
+const REDACT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "redact.rs",
+    contents: include_str!("../../redact/src/lib.rs"),
+}];
+
+const REDACT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/redact_conformance.rs",
+    contents: include_str!("../../redact/tests/redact.rs"),
+}];
+
 const SEQ_DETECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "seq_detect.rs",
     contents: include_str!("../../seq-detect/src/lib.rs"),
@@ -613,6 +623,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../gzip-decompress/moonwater-tool.json"),
         source_files: GZIP_DECOMPRESS_SOURCES,
         test_files: GZIP_DECOMPRESS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.redact",
+        version: "0.1.0",
+        crate_name: "moonwater-redact",
+        uses_seqio: true,
+        uses_bedio: true,
+        uses_vcfio: true,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../redact/moonwater-tool.json"),
+        source_files: REDACT_SOURCES,
+        test_files: REDACT_TESTS,
     },
     ToolEntry {
         id: "moonwater.seq-detect",
@@ -910,6 +932,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.redact", "0.1.0") => moonwater_redact::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.seq-detect", "0.1.0") => moonwater_seq_detect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1007,6 +1032,18 @@ fn run_tool_inner<R: BufRead, W: Write>(
             writer
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.redact", "0.1.0") => {
+            let config = moonwater_redact::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let redact_limits = moonwater_redact::Limits::new(
+                limits.max_record_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+            );
+            moonwater_redact::redact(reader, writer, &config, &redact_limits)
+                .map(|_| ())
+                .map_err(map_redact_err)
         }
         ("moonwater.seq-detect", "0.1.0") => {
             let config = moonwater_seq_detect::parse_config(config_json)
@@ -1370,6 +1407,25 @@ fn map_gzip_decompress_err(err: moonwater_gzip_decompress::Error) -> CliError {
             CliError::limit("output_too_large", err.to_string())
         }
         moonwater_gzip_decompress::Error::Io(e) => CliError::io(e.to_string()),
+    }
+}
+
+fn map_redact_err(err: moonwater_redact::Error) -> CliError {
+    match err {
+        moonwater_redact::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_redact::Error::TooManyRecords { .. } => {
+            CliError::limit("too_many_records", err.to_string())
+        }
+        moonwater_redact::Error::CoordinateOverflow { line, record } => {
+            let mut cli_err = CliError::limit("coordinate_overflow", err.to_string());
+            cli_err.line = line;
+            cli_err.record = record;
+            cli_err
+        }
+        moonwater_redact::Error::Io(e) => CliError::io(e.to_string()),
+        moonwater_redact::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
+        moonwater_redact::Error::BedIo(bed_err) => map_bedio_err(bed_err),
+        moonwater_redact::Error::VcfIo(vcf_err) => map_vcfio_err(vcf_err),
     }
 }
 

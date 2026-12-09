@@ -1,0 +1,406 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.redact",
+      "version": "0.1.0"
+    },
+    "name": "PHI-safe format redactor",
+    "summary": "Deterministic, grammar-preserving non-cryptographic anonymizer for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (explicit format and seed).",
+    "domain": "privacy",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "privacy",
+      "redact",
+      "anonymize",
+      "phi",
+      "fasta",
+      "fastq",
+      "bed",
+      "vcf",
+      "reproducer",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "input",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.privacy.plain-text-genomics-record"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "redacted",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.privacy.plain-text-genomics-record"
+      }
+    ],
+    "documentationRef": "doc.moonwater.redact.0.1.0",
+    "configSchemaRef": "schema.moonwater.redact.v1",
+    "resolvedDefaults": {
+      "chromPolicy": "keep",
+      "coordinateShift": "random_offset",
+      "format": "fastq",
+      "infoPolicy": "clear",
+      "preserveMateSuffix": true,
+      "qualities": "keep",
+      "seed": 42
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.redact.0.1.0",
+    "title": "PHI-safe format redactor 0.1.0",
+    "whenToUse": "Use it locally via CLI or offline in Chrome WASM to strip identifying headers, descriptions, sample names, variant IDs, INFO values, biological bases, and clinical coordinates from plain-text FASTA, FASTQ, BED3+, or VCF 4.x files while preserving exact grammar, lengths, mate suffixes, interval widths/overlaps, variant classes, QUAL/FILTER values, and genotype ploidy/phasing so structural bug reproducers can be shared safely. You can also copy crates/redact/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do NOT treat moonwater.redact as a cryptographic encryption tool, statistical de-identification guarantee, or legal HIPAA Safe Harbor / GDPR anonymization certification. Do not feed compressed (.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it when BED columns 4-12 must be retained verbatim.",
+    "assumptions": [
+      "Input is plain-text FASTA, FASTQ, BED3+, or VCF 4.x matching the explicitly declared format parameter (never auto-detected; compressed signatures rejected at byte offset 0 with exit code 2).",
+      "All pseudorandomness is strictly driven by the explicit unsigned 64-bit seed via bit-for-bit SplitMix64 (zero ambient entropy, clocks, or environment variables).",
+      "FASTA/FASTQ headers are replaced with sequential seq_000001 / read_000001 IDs (optionally preserving /1 or /2 mate suffixes from legacy or Casava 1.8+ headers so R1/R2 stay synchronized under moonwater.fastq-pair-check); DNA/RNA/IUPAC bases are scrambled preserving case, N-positions, and lengths.",
+      "BED and VCF coordinates under coordinateShift=\"random_offset\" add a deterministic per-contig offset in [1_000, 1_000_000] derived from (seed, original_chrom), so BED and VCF files redacted with the same seed preserve exact interval overlaps and sort order.",
+      "VCF meta-information lines are stripped down to minimal sanitized VCFv4.2 headers, samples are renamed to SAMPLE_001..N, variant IDs become var_000001, SNPs/MNPs/indels/symbolic/breakend classes are preserved, INFO is cleared or shape-redacted without raw string values, and FORMAT/samples emit GT with scrambled alleles preserving ploidy, phasing, and missingness."
+    ],
+    "limitations": [
+      "Non-cryptographic structural scrambler only—NOT encryption and NOT a legal HIPAA Safe Harbor or GDPR certification. Always review redacted output before external sharing.",
+      "O(1) record streaming memory for FASTA/FASTQ/BED/VCF plus O(C) distinct contig names for BED/VCF chromPolicy=\"pseudonymize\" and O(H) for VCF headers.",
+      "Shipped core has 0 external dependencies (internal moonwater-seqio, moonwater-bedio, moonwater-vcfio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified byte-for-byte against an independent pure-Python SplitMix64 reference oracle on synthetic PHI-sentinel fixtures and randomized stress inputs; scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/redact-v1.md",
+        "note": "Approved scientific contract for moonwater.redact 0.1.0 (Exact numerical profile, bit-for-bit SplitMix64 specification, and honest privacy disclaimer)."
+      },
+      {
+        "label": "validation/redact/verify_reference.py",
+        "note": "Independent pure-Python reference oracle and downstream composability verifier (fastq-pair-check, bed-stats, vcf-stats, vcf-bed-intersect, zero-PHI sentinel checks)."
+      }
+    ],
+    "complexity": {
+      "summary": "Single streaming pass; memory bounded by longest record/line plus distinct contigs",
+      "time": "O(B)",
+      "space": "O(L_max + H + C)",
+      "variables": [
+        "B = total input bytes",
+        "L_max = maximum single record or line length in bytes",
+        "H = VCF header bytes (0 for FASTA/FASTQ/BED)",
+        "C = distinct contig names tracked under chromPolicy=\"pseudonymize\" (0 for FASTA/FASTQ)"
+      ],
+      "note": "Streams FASTA, FASTQ, BED3+, and VCF 4.x records in one linear pass using a single reused record buffer bounded by max_record_bytes / max_line_bytes and max_records."
+    },
+    "markdown": "Deterministic, grammar-preserving non-cryptographic anonymizer (**\"keep the grammar, remove the biology\"**) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (`moonwater-redact`).\n\n> **Privacy notice:** `moonwater.redact` is a non-cryptographic structural scrambler for sharing bug reproducers—it is **not** an encryption tool or a legal HIPAA Safe Harbor certification (`scientificValidation: \"not-provided\"`).\n\n- **Zero external dependencies** (`moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **100% offline & deterministic**: explicit `format` and `seed` (`SplitMix64`), zero network uploads in Chrome WASM, bit-for-bit cross-checked against Python.\n- **Composable outputs**: redacted paired FASTQ passes `moonwater.fastq-pair-check`; redacted BED/VCF preserve interval stats, variant classes, and cross-file overlaps."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.redact.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": [
+          "fasta",
+          "fastq",
+          "bed",
+          "vcf"
+        ],
+        "default": "fastq"
+      },
+      {
+        "name": "seed",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 42
+      },
+      {
+        "name": "qualities",
+        "kind": "enum",
+        "values": [
+          "keep",
+          "scramble"
+        ],
+        "default": "keep"
+      },
+      {
+        "name": "preserveMateSuffix",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "chromPolicy",
+        "kind": "enum",
+        "values": [
+          "keep",
+          "pseudonymize"
+        ],
+        "default": "keep"
+      },
+      {
+        "name": "coordinateShift",
+        "kind": "enum",
+        "values": [
+          "random_offset",
+          "none"
+        ],
+        "default": "random_offset"
+      },
+      {
+        "name": "infoPolicy",
+        "kind": "enum",
+        "values": [
+          "clear",
+          "preserve_shape"
+        ],
+        "default": "clear"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.privacy.plain-text-genomics-record",
+      "summary": "Plain-text FASTA, FASTQ, BED3+, or VCF 4.x record stream conforming to moonwater-seqio, moonwater-bedio, or moonwater-vcfio according to the explicit format parameter; compressed container signatures rejected."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.redact-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-redact -- --format vcf --seed 42 --chrom-policy pseudonymize < clinical.vcf` or `moonwater run moonwater.redact --config '{\"chromPolicy\":\"pseudonymize\",\"coordinateShift\":\"random_offset\",\"format\":\"vcf\",\"infoPolicy\":\"clear\",\"preserveMateSuffix\":true,\"qualities\":\"keep\",\"seed\":42}' --input clinical.vcf`, or verify via `python3 validation/redact/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.redact-v1",
+    "version": "1",
+    "name": "redact v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/redact/verify_reference.py (independent pure-Python SplitMix64 oracle, downstream composability checks, and zero-PHI sentinel assertions). Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/redact/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-redact-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_redact_wasm.wasm",
+    "assetName": "moonwater_redact_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.redact-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-redact-fastq-keep",
+      "label": "Redact synthetic clinical FASTQ (keep qualities, preserve mate suffixes)",
+      "inputPath": "fixtures/sample.fq",
+      "assetName": "sample.fq",
+      "config": {
+        "chromPolicy": "keep",
+        "coordinateShift": "random_offset",
+        "format": "fastq",
+        "infoPolicy": "clear",
+        "preserveMateSuffix": true,
+        "qualities": "keep",
+        "seed": 42
+      },
+      "expectedPath": "fixtures/expected-fastq-keep.fq",
+      "expectedAssetName": "expected-fastq-keep.fq",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-redact-fastq-keep",
+        "detailsAssetName": "evidence-fastq-keep.json",
+        "referenceName": "moonwater-redact-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/redact/verify_reference.py confirming SplitMix64 scrambling, N/case/IUPAC preservation, mate suffix preservation, and zero PHI sentinel leakage. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-redact-fastq-scramble",
+      "label": "Redact synthetic clinical FASTQ (scramble Phred+33 qualities)",
+      "inputPath": "fixtures/sample.fq",
+      "assetName": "sample-scramble.fq",
+      "config": {
+        "chromPolicy": "keep",
+        "coordinateShift": "random_offset",
+        "format": "fastq",
+        "infoPolicy": "clear",
+        "preserveMateSuffix": true,
+        "qualities": "scramble",
+        "seed": 42
+      },
+      "expectedPath": "fixtures/expected-fastq-scramble.fq",
+      "expectedAssetName": "expected-fastq-scramble.fq",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-redact-fastq-scramble",
+        "detailsAssetName": "evidence-fastq-scramble.json",
+        "referenceName": "moonwater-redact-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/redact/verify_reference.py confirming deterministic Phred+33 quality scrambling in ASCII 33..=73. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-redact-fasta",
+      "label": "Redact synthetic FASTA (DNA, RNA, N, IUPAC, gap, mate suffix)",
+      "inputPath": "fixtures/sample.fa",
+      "assetName": "sample.fa",
+      "config": {
+        "chromPolicy": "keep",
+        "coordinateShift": "random_offset",
+        "format": "fasta",
+        "infoPolicy": "clear",
+        "preserveMateSuffix": true,
+        "qualities": "keep",
+        "seed": 42
+      },
+      "expectedPath": "fixtures/expected-fasta.fa",
+      "expectedAssetName": "expected-fasta.fa",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-redact-fasta",
+        "detailsAssetName": "evidence-fasta.json",
+        "referenceName": "moonwater-redact-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/redact/verify_reference.py confirming multiline FASTA unwrapping, DNA/RNA/IUPAC scrambling, and zero header leakage. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-redact-bed-pseudonymize",
+      "label": "Redact synthetic clinical BED (pseudonymize contigs, shift coordinates)",
+      "inputPath": "fixtures/sample.bed",
+      "assetName": "sample.bed",
+      "config": {
+        "chromPolicy": "pseudonymize",
+        "coordinateShift": "random_offset",
+        "format": "bed",
+        "infoPolicy": "clear",
+        "preserveMateSuffix": true,
+        "qualities": "keep",
+        "seed": 42
+      },
+      "expectedPath": "fixtures/expected-bed-pseudonymize.bed",
+      "expectedAssetName": "expected-bed-pseudonymize.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-redact-bed-pseudonymize",
+        "detailsAssetName": "evidence-bed-pseudonymize.json",
+        "referenceName": "moonwater-redact-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/redact/verify_reference.py confirming UCSC header/comment stripping, contig pseudonymization, and book-ended length-preserving coordinate shift. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-redact-vcf-clear",
+      "label": "Redact synthetic clinical VCF 4.2 (pseudonymize contigs, clear INFO)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample.vcf",
+      "config": {
+        "chromPolicy": "pseudonymize",
+        "coordinateShift": "random_offset",
+        "format": "vcf",
+        "infoPolicy": "clear",
+        "preserveMateSuffix": true,
+        "qualities": "keep",
+        "seed": 42
+      },
+      "expectedPath": "fixtures/expected-vcf-clear.vcf",
+      "expectedAssetName": "expected-vcf-clear.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-redact-vcf-clear",
+        "detailsAssetName": "evidence-vcf-clear.json",
+        "referenceName": "moonwater-redact-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/redact/verify_reference.py confirming header sanitization, contig/breakend sync, SNP/MNP/indel/symbolic class preservation, GT scrambling, and zero PHI sentinel leakage. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-redact-vcf-shape",
+      "label": "Redact synthetic clinical VCF 4.2 (keep contigs, preserve INFO shape)",
+      "inputPath": "fixtures/sample.vcf",
+      "assetName": "sample-shape.vcf",
+      "config": {
+        "chromPolicy": "keep",
+        "coordinateShift": "random_offset",
+        "format": "vcf",
+        "infoPolicy": "preserve_shape",
+        "preserveMateSuffix": true,
+        "qualities": "keep",
+        "seed": 42
+      },
+      "expectedPath": "fixtures/expected-vcf-shape.vcf",
+      "expectedAssetName": "expected-vcf-shape.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-redact-vcf-shape",
+        "detailsAssetName": "evidence-vcf-shape.json",
+        "referenceName": "moonwater-redact-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/redact/verify_reference.py confirming INFO key/arity preservation with typed placeholders (1, 1.0, redacted) and zero raw clinical string leakage. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-redact-invalid-truncated",
+      "label": "Truncated FASTQ record rejected (rejected)",
+      "inputPath": "fixtures/invalid-truncated.fq",
+      "assetName": "invalid-truncated.fq",
+      "config": {
+        "chromPolicy": "keep",
+        "coordinateShift": "random_offset",
+        "format": "fastq",
+        "infoPolicy": "clear",
+        "preserveMateSuffix": true,
+        "qualities": "keep",
+        "seed": 42
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

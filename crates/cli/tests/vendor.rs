@@ -63,6 +63,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bed-stats",
         "moonwater.fastq-pair-check",
         "moonwater.gzip-decompress",
+        "moonwater.redact",
         "moonwater.seq-detect",
         "moonwater.seq-filter",
         "moonwater.seq-kmer",
@@ -81,6 +82,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
     assert!(stdout.contains("moonwater-fastq-pair-check/Cargo.toml"));
     assert!(stdout.contains("moonwater-gzip-decompress/Cargo.toml"));
+    assert!(stdout.contains("moonwater-redact/Cargo.toml"));
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
     assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcfio/Cargo.toml"));
@@ -95,7 +97,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 14);
+    assert_eq!(arr.len(), 15);
     let gz_item = arr
         .iter()
         .find(|v| {
