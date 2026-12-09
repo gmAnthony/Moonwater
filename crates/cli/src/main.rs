@@ -3,9 +3,9 @@
 //! Subcommands:
 //!   moonwater list [--json]
 //!   moonwater describe <tool-id[@version]> [--json]
-//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--decompress gzip] [--input FILE] [--output FILE]
+//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--decompress gzip] [--threads N] [--input FILE] [--output FILE]
 //!   moonwater check-recipe <recipe.json> [--json]
-//!   moonwater run-recipe <recipe.json> [--decompress gzip] [--input FILE] [--output FILE]
+//!   moonwater run-recipe <recipe.json> [--decompress gzip] [--threads N] [--input FILE] [--output FILE]
 //!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-tests] [--force] [--json]
 //!   moonwater vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
 //!
@@ -44,6 +44,7 @@ Commands:
         --input <FILE>                 Input file path (default: stdin, or `-`)
         --output <FILE>                Output file path (default: stdout, or `-`)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip)
+        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count
@@ -56,7 +57,7 @@ Commands:
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear recipe in-process (no temp files or shell pipes).
-      Options: --input <FILE>, --output <FILE>, --decompress <CODEC>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
+      Options: --input <FILE>, --output <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -297,6 +298,18 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
             }
+            "--threads" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--threads requires a positive integer >= 1")
+                })?;
+                limits.threads = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
+                if limits.threads == 0 {
+                    return Err(CliError::config("--threads must be >= 1"));
+                }
+            }
             other if other.starts_with('-') => {
                 return Err(CliError::config(format!(
                     "unknown option `{other}` for `run`"
@@ -467,6 +480,18 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_output_bytes = raw
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
+            }
+            "--threads" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--threads requires a positive integer >= 1")
+                })?;
+                limits.threads = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
+                if limits.threads == 0 {
+                    return Err(CliError::config("--threads must be >= 1"));
+                }
             }
             other if other.starts_with('-') => {
                 return Err(CliError::config(format!(

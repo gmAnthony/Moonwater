@@ -310,3 +310,91 @@ fn three_stage_downstream_limit_error_propagates_cancellation_through_middle_sta
     .expect_err("streaming should report stage 2 max_records limit");
     assert_eq!(actual_err, expected_err);
 }
+
+#[test]
+fn layer1_bounded_pipes_compose_with_layer2_intra_tool_threads() {
+    let fasta = make_synthetic_fasta(1_500, 500); // ~765 KiB across multiple 256 KiB batches
+    let limits_t1 = ExecLimits::default();
+    let limits_t4 = ExecLimits {
+        threads: 4,
+        ..ExecLimits::default()
+    };
+
+    for path in [
+        "recipes/filter-revcomp-stats.json",
+        "recipes/filter-and-kmer.json",
+    ] {
+        let recipe = load_recipe(path);
+
+        let mut buffered_t1 = Vec::new();
+        run_recipe_buffered(&recipe, Cursor::new(&fasta), &mut buffered_t1, &limits_t1)
+            .unwrap_or_else(|e| panic!("buffered t1 {path} failed: {e:?}"));
+
+        let mut streamed_t4 = Vec::new();
+        run_recipe(&recipe, Cursor::new(&fasta), &mut streamed_t4, &limits_t4)
+            .unwrap_or_else(|e| panic!("streamed t4 {path} failed: {e:?}"));
+        assert_eq!(
+            streamed_t4, buffered_t1,
+            "Layer 1 + Layer 2 threads=4 diverged from buffered t1 for {path}"
+        );
+
+        let mut tight_t4 = Vec::new();
+        run_recipe_with_pipe(
+            &recipe,
+            Cursor::new(&fasta),
+            &mut tight_t4,
+            &limits_t4,
+            64,
+            2,
+        )
+        .unwrap_or_else(|e| panic!("tight-pipe t4 {path} failed: {e:?}"));
+        assert_eq!(
+            tight_t4, buffered_t1,
+            "tight-pipe Layer 1 + Layer 2 threads=4 diverged from buffered t1 for {path}"
+        );
+    }
+
+    // Downstream limit cancellation under Layer 1 + Layer 2 threads=4 must unblock without deadlock.
+    let rc_recipe = load_recipe("recipes/filter-revcomp-stats.json");
+    let lim_cancel = ExecLimits {
+        max_records: 5,
+        threads: 4,
+        ..ExecLimits::default()
+    };
+    let mut exp_buf = Vec::new();
+    let exp_err = run_recipe_buffered(
+        &rc_recipe,
+        Cursor::new(&fasta),
+        &mut exp_buf,
+        &ExecLimits {
+            max_records: 5,
+            ..ExecLimits::default()
+        },
+    )
+    .expect_err("buffered should hit max_records=5");
+    let mut act_buf = Vec::new();
+    let act_err = run_recipe_with_pipe(
+        &rc_recipe,
+        Cursor::new(&fasta),
+        &mut act_buf,
+        &lim_cancel,
+        64,
+        2,
+    )
+    .expect_err("streaming t4 should report max_records=5 without deadlock");
+    assert_eq!(act_err, exp_err);
+
+    // ExecLimits.threads == 0 must be rejected cleanly with EXIT_CONFIG.
+    let bad_limits = ExecLimits {
+        threads: 0,
+        ..ExecLimits::default()
+    };
+    let err0 = run_recipe(
+        &rc_recipe,
+        Cursor::new(&fasta),
+        &mut Vec::new(),
+        &bad_limits,
+    )
+    .expect_err("threads=0 must be rejected");
+    assert_eq!(err0.exit_code, moonwater_cli::EXIT_CONFIG);
+}
