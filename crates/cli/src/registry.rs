@@ -102,6 +102,8 @@ pub struct ExecLimits {
     pub max_distinct_kmers: usize,
     pub max_leading_empty_lines: u64,
     pub max_output_bytes: usize,
+    /// Explicit intra-tool worker thread count (`>= 1`, default `1`; ADR-0006).
+    pub threads: usize,
 }
 
 impl Default for ExecLimits {
@@ -113,6 +115,7 @@ impl Default for ExecLimits {
             max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
             max_output_bytes: moonwater_gzip_decompress::DEFAULT_MAX_OUTPUT_BYTES,
+            threads: moonwater_seq_kmer::Limits::DEFAULT_THREADS,
         }
     }
 }
@@ -668,6 +671,9 @@ pub fn run_tool<R: BufRead, W: Write>(
     mut writer: W,
     limits: &ExecLimits,
 ) -> Result<(), CliError> {
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1"));
+    }
     match (tool.id, tool.version) {
         ("moonwater.bed-merge", "0.1.0") => {
             let config = moonwater_bed_merge::parse_config(config_json)
@@ -725,7 +731,8 @@ pub fn run_tool<R: BufRead, W: Write>(
             let config = moonwater_seq_kmer::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let kmer_limits =
-                moonwater_seq_kmer::Limits::new(limits.max_record_bytes, limits.max_distinct_kmers);
+                moonwater_seq_kmer::Limits::new(limits.max_record_bytes, limits.max_distinct_kmers)
+                    .with_threads(limits.threads);
             let counts = moonwater_seq_kmer::count_kmers(reader, &config, &kmer_limits)
                 .map_err(map_seq_kmer_err)?;
             writer
@@ -749,7 +756,8 @@ pub fn run_tool<R: BufRead, W: Write>(
         ("moonwater.seq-revcomp", "0.1.0") => {
             let config = moonwater_seq_revcomp::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            let revcomp_limits = moonwater_seq_revcomp::Limits::new(limits.max_record_bytes);
+            let revcomp_limits = moonwater_seq_revcomp::Limits::new(limits.max_record_bytes)
+                .with_threads(limits.threads);
             moonwater_seq_revcomp::revcomp_sequences(reader, writer, &config, &revcomp_limits)
                 .map(|_| ())
                 .map_err(map_seq_revcomp_err)
@@ -1373,6 +1381,10 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
     chunk_bytes: usize,
     max_chunks: usize,
 ) -> Result<(), CliError> {
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1"));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     {
         if recipe.ordered_steps.len() == 1 {
@@ -1528,6 +1540,9 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
     mut writer: W,
     limits: &ExecLimits,
 ) -> Result<(), CliError> {
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1"));
+    }
     if recipe.ordered_steps.len() == 1 {
         let step = &recipe.ordered_steps[0];
         return run_tool(

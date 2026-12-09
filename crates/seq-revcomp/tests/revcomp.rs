@@ -257,3 +257,316 @@ fn rejects_invalid_config_and_compressed_input() {
         revcomp_sequences(gz, &mut Vec::new(), &Config::default(), &Limits::default()).is_err()
     );
 }
+
+fn make_multi_batch_revcomp_input(
+    format: Format,
+    alphabet: Alphabet,
+    with_unknown: bool,
+    crlf: bool,
+) -> Vec<u8> {
+    let alpha: &[u8] = match (alphabet, with_unknown) {
+        (Alphabet::Dna, false) => b"ACGTRYSWKMBDHVNacgtryswkmbdhvn",
+        (Alphabet::Dna, true) => b"ACGTRYSWKMBDHVNacgtryswkmbdhvn-.*",
+        (Alphabet::Rna, false) => b"ACGURYSWKMBDHVNacguryswkmbdhvn",
+        (Alphabet::Rna, true) => b"ACGURYSWKMBDHVNacguryswkmbdhvn-.*",
+    };
+    let nl: &[u8] = if crlf { b"\r\n" } else { b"\n" };
+    let mut seed: u64 = 0x1319_8a2e_0370_7344;
+    let mut next_u64 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    // >2.1 MiB across skewed record lengths to exercise many 256 KiB batches & reordering.
+    let mut out = Vec::with_capacity(2_300_000);
+    let mut rec_idx = 0usize;
+    while out.len() < 2_150_000 {
+        let len = match rec_idx % 250 {
+            0 => 180_000,
+            1 => 0,
+            2 => 1,
+            _ => 80 + (next_u64() % 300) as usize,
+        };
+        let mut seq = Vec::with_capacity(len);
+        let mut qual = Vec::with_capacity(len);
+        for _ in 0..len {
+            seq.push(alpha[(next_u64() as usize) % alpha.len()]);
+            if format == Format::Fastq {
+                qual.push(0x21 + ((next_u64() % 93) as u8));
+            }
+        }
+        match format {
+            Format::Fasta => {
+                out.extend_from_slice(format!(">contig_{rec_idx} len={len}").as_bytes());
+                out.extend_from_slice(nl);
+                if !seq.is_empty() {
+                    out.extend_from_slice(&seq);
+                    out.extend_from_slice(nl);
+                }
+            }
+            Format::Fastq => {
+                out.extend_from_slice(format!("@read_{rec_idx} len={len}").as_bytes());
+                out.extend_from_slice(nl);
+                out.extend_from_slice(&seq);
+                out.extend_from_slice(nl);
+                out.push(b'+');
+                out.extend_from_slice(nl);
+                out.extend_from_slice(&qual);
+                out.extend_from_slice(nl);
+            }
+        }
+        rec_idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = revcomp_sequences(
+        &b">a\nACGT\n"[..],
+        &mut Vec::new(),
+        &Config::default(),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Empty input across threads = 1, 2, 4, 8.
+    let empty_cfg = Config::default();
+    let mut empty_expected = Vec::new();
+    let empty_rep = revcomp_sequences(
+        &b""[..],
+        &mut empty_expected,
+        &empty_cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    for threads in [2usize, 4, 8] {
+        let mut out = Vec::new();
+        let rep = revcomp_sequences(
+            &b""[..],
+            &mut out,
+            &empty_cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap();
+        assert_eq!(out, empty_expected);
+        assert_eq!(rep, empty_rep);
+    }
+
+    // Matrix: FASTA unwrapped & wrapped (60), FASTQ (verifying quality reversal), DNA & RNA, Reject & Keep, CRLF.
+    let cases = [
+        (
+            Format::Fasta,
+            Alphabet::Dna,
+            UnknownBytePolicy::Reject,
+            0usize,
+            false,
+        ),
+        (
+            Format::Fasta,
+            Alphabet::Dna,
+            UnknownBytePolicy::Keep,
+            60,
+            true,
+        ),
+        (
+            Format::Fastq,
+            Alphabet::Dna,
+            UnknownBytePolicy::Reject,
+            0,
+            false,
+        ),
+        (
+            Format::Fastq,
+            Alphabet::Rna,
+            UnknownBytePolicy::Keep,
+            0,
+            true,
+        ),
+    ];
+
+    for (format, alphabet, policy, line_width, crlf) in cases {
+        let input = make_multi_batch_revcomp_input(
+            format,
+            alphabet,
+            policy == UnknownBytePolicy::Keep,
+            crlf,
+        );
+        let cfg = Config {
+            format,
+            alphabet,
+            unknown_byte_policy: policy,
+            line_width,
+        };
+        let mut expected_out = Vec::new();
+        let expected_rep = revcomp_sequences(
+            &input[..],
+            &mut expected_out,
+            &cfg,
+            &Limits::default().with_threads(1),
+        )
+        .unwrap();
+
+        for threads in [2usize, 4, 8] {
+            let mut out = Vec::new();
+            let rep = revcomp_sequences(
+                &input[..],
+                &mut out,
+                &cfg,
+                &Limits::default().with_threads(threads),
+            )
+            .unwrap();
+            assert_eq!(
+                rep, expected_rep,
+                "report mismatch for threads={threads} cfg={cfg:?}"
+            );
+            assert_eq!(
+                out, expected_out,
+                "bytes mismatch for threads={threads} cfg={cfg:?}"
+            );
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4 (FASTQ with quality reversal).
+    let fq = b"@r1\r\nAACGtRY\r\n+\r\n!#$%&'(\r\n@r2\nGGCCAT\n+\n@BCDEF\n";
+    let fq_cfg = Config {
+        format: Format::Fastq,
+        alphabet: Alphabet::Dna,
+        unknown_byte_policy: UnknownBytePolicy::Reject,
+        line_width: 0,
+    };
+    let mut exp_fq = Vec::new();
+    let exp_rep = revcomp_sequences(
+        &fq[..],
+        &mut exp_fq,
+        &fq_cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    let mut act_fq = Vec::new();
+    let act_rep = revcomp_sequences(
+        BufReader::with_capacity(1, &fq[..]),
+        &mut act_fq,
+        &fq_cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(act_rep, exp_rep);
+    assert_eq!(act_fq, exp_fq);
+}
+
+#[test]
+fn parallel_error_precedence_matches_single_thread_across_batches() {
+    let cfg = Config {
+        format: Format::Fasta,
+        alphabet: Alphabet::Dna,
+        unknown_byte_policy: UnknownBytePolicy::Reject,
+        line_width: 0,
+    };
+    let pad = "ACGT".repeat(80_000); // 320 KiB -> distinct 256 KiB batches
+
+    // 1. Multiple InvalidAlphabetByte errors across distinct batches -> earliest record wins.
+    let mut multi_err = Vec::new();
+    multi_err.extend_from_slice(format!(">r0\n{pad}\n").as_bytes());
+    multi_err.extend_from_slice(b">r1_first_bad\nACGUACGT\n");
+    multi_err.extend_from_slice(format!(">r2\n{pad}\n").as_bytes());
+    multi_err.extend_from_slice(b">r3_later_bad\nZACGT\n");
+
+    let expected_err = revcomp_sequences(
+        &multi_err[..],
+        &mut Vec::new(),
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        expected_err,
+        Error::InvalidAlphabetByte {
+            alphabet: Alphabet::Dna,
+            byte: b'U',
+            record: 1,
+            position: 3,
+        }
+    ));
+
+    for threads in [2usize, 4, 8] {
+        let actual_err = revcomp_sequences(
+            &multi_err[..],
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(actual_err.to_string(), expected_err.to_string());
+        assert!(matches!(
+            actual_err,
+            Error::InvalidAlphabetByte {
+                alphabet: Alphabet::Dna,
+                byte: b'U',
+                record: 1,
+                position: 3,
+            }
+        ));
+    }
+
+    // 2. InvalidAlphabetByte in earlier batch + SeqIo syntax error in later batch -> InvalidAlphabetByte wins.
+    let mut alpha_before_io = Vec::new();
+    alpha_before_io.extend_from_slice(format!(">r0\n{pad}\n").as_bytes());
+    alpha_before_io.extend_from_slice(b">r1_bad_alpha\nACXGT\n");
+    alpha_before_io.extend_from_slice(format!(">r2\n{pad}\n").as_bytes());
+    alpha_before_io.extend_from_slice(b";illegal_comment_after_bad_alpha\nACGT\n");
+
+    let exp_alpha = revcomp_sequences(
+        &alpha_before_io[..],
+        &mut Vec::new(),
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        exp_alpha,
+        Error::InvalidAlphabetByte {
+            byte: b'X',
+            record: 1,
+            position: 2,
+            ..
+        }
+    ));
+    for threads in [2usize, 4, 8] {
+        let act = revcomp_sequences(
+            &alpha_before_io[..],
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_alpha.to_string());
+    }
+
+    // 3. SeqIo syntax error in earlier batch + InvalidAlphabetByte later -> SeqIo error wins.
+    let mut io_before_alpha = Vec::new();
+    io_before_alpha.extend_from_slice(format!(">r0\n{pad}\n").as_bytes());
+    io_before_alpha.extend_from_slice(b";illegal_comment_first\n>r1_bad_alpha\nACXGT\n");
+    let exp_io = revcomp_sequences(
+        &io_before_alpha[..],
+        &mut Vec::new(),
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(exp_io, Error::SeqIo(_)));
+    for threads in [2usize, 4, 8] {
+        let act = revcomp_sequences(
+            &io_before_alpha[..],
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_io.to_string());
+    }
+}

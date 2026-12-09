@@ -435,3 +435,297 @@ fn exact_limit_boundary_and_multi_digit_json_serialization() {
     let err1 = count_kmers(&fasta2[..], &cfg, &Limits::new(1024, 1)).unwrap_err();
     assert!(matches!(err1, Error::TooManyDistinctKmers { limit: 1 }));
 }
+
+fn make_skewed_multi_batch_input(
+    format: Format,
+    alphabet: Alphabet,
+    with_ambiguous: bool,
+) -> Vec<u8> {
+    let bases: &[u8] = match (alphabet, with_ambiguous) {
+        (Alphabet::Dna, false) => b"ACGTacgt",
+        (Alphabet::Dna, true) => b"ACGTacgtN",
+        (Alphabet::Rna, false) => b"ACGUacgu",
+        (Alphabet::Rna, true) => b"ACGUacguN",
+    };
+    let mut seed: u64 = 0x243f_6a88_85a3_08d3;
+    let mut next_u64 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    // ~1.4 MiB across skewed read lengths (30 bp reads mixed with 180 KiB contigs)
+    // to force multiple 256 KiB batches and uneven worker load.
+    let mut out = Vec::with_capacity(1_600_000);
+    let mut rec_idx = 0usize;
+    while out.len() < 1_400_000 {
+        let len = match rec_idx % 200 {
+            0 => 180_000,
+            1 => 0,
+            2 => 3,
+            _ => 60 + (next_u64() % 240) as usize,
+        };
+        let mut seq = Vec::with_capacity(len);
+        for _ in 0..len {
+            seq.push(bases[(next_u64() as usize) % bases.len()]);
+        }
+        match format {
+            Format::Fasta => {
+                out.extend_from_slice(format!(">contig_{rec_idx}\n").as_bytes());
+                if !seq.is_empty() {
+                    out.extend_from_slice(&seq);
+                    out.push(b'\n');
+                }
+            }
+            Format::Fastq => {
+                out.extend_from_slice(format!("@read_{rec_idx}\n").as_bytes());
+                out.extend_from_slice(&seq);
+                out.extend_from_slice(b"\n+\n");
+                out.extend(std::iter::repeat_n(b'I', seq.len()));
+                out.push(b'\n');
+            }
+        }
+        rec_idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = count_kmers(
+        &b">a\nACGT\n"[..],
+        &Config::default(),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Empty input across threads = 1, 2, 4, 8.
+    let empty_cfg = Config::default();
+    let empty_expected =
+        count_kmers(&b""[..], &empty_cfg, &Limits::default().with_threads(1)).unwrap();
+    for threads in [2usize, 4, 8] {
+        let actual = count_kmers(
+            &b""[..],
+            &empty_cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap();
+        assert_eq!(actual, empty_expected);
+        assert_eq!(
+            actual.to_canonical_json(),
+            empty_expected.to_canonical_json()
+        );
+    }
+
+    // Matrix covering FASTA + FASTQ, DNA + RNA, canonical true/false, Skip/Reject, min_count 1/2/5.
+    let cases = [
+        (
+            Format::Fasta,
+            Alphabet::Dna,
+            7usize,
+            true,
+            AmbiguousBasePolicy::Skip,
+            1u64,
+            true,
+        ),
+        (
+            Format::Fastq,
+            Alphabet::Dna,
+            9,
+            false,
+            AmbiguousBasePolicy::Reject,
+            2,
+            false,
+        ),
+        (
+            Format::Fasta,
+            Alphabet::Rna,
+            5,
+            true,
+            AmbiguousBasePolicy::Skip,
+            5,
+            true,
+        ),
+        (
+            Format::Fastq,
+            Alphabet::Rna,
+            11,
+            false,
+            AmbiguousBasePolicy::Reject,
+            1,
+            false,
+        ),
+    ];
+
+    for (format, alphabet, k, canonical, policy, min_count, with_ambig) in cases {
+        let input = make_skewed_multi_batch_input(format, alphabet, with_ambig);
+        let cfg = Config {
+            format,
+            alphabet,
+            k,
+            canonical,
+            ambiguous_base_policy: policy,
+            min_count,
+        };
+        let expected = count_kmers(&input[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+        let expected_json = expected.to_canonical_json();
+
+        for threads in [2usize, 4, 8] {
+            let actual =
+                count_kmers(&input[..], &cfg, &Limits::default().with_threads(threads)).unwrap();
+            assert_eq!(
+                actual, expected,
+                "mismatch for threads={threads} cfg={cfg:?}"
+            );
+            assert_eq!(actual.to_canonical_json(), expected_json);
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4.
+    let small_fq = b"@r1\nACGTACGTnACGT\n+\nIIIIIIIIIIIII\n@r2\nTTTTGGGGCCCC\n+\nIIIIIIIIIIII\n";
+    let cfg = Config {
+        format: Format::Fastq,
+        alphabet: Alphabet::Dna,
+        k: 4,
+        canonical: true,
+        ambiguous_base_policy: AmbiguousBasePolicy::Skip,
+        min_count: 1,
+    };
+    let expected = count_kmers(&small_fq[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+    let chunked = count_kmers(
+        BufReader::with_capacity(1, &small_fq[..]),
+        &cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(chunked, expected);
+}
+
+#[test]
+fn parallel_error_precedence_and_merged_union_limit_match_single_thread() {
+    let reject_cfg = Config {
+        format: Format::Fasta,
+        alphabet: Alphabet::Dna,
+        k: 5,
+        canonical: true,
+        ambiguous_base_policy: AmbiguousBasePolicy::Reject,
+        min_count: 1,
+    };
+
+    // 1. Multiple InvalidBase errors across distinct 256 KiB batches -> earliest record wins.
+    let mut multi_err = Vec::new();
+    let pad = "ACGT".repeat(80_000); // 320 KiB -> forces each record into its own batch
+    multi_err.extend_from_slice(format!(">r0\n{pad}\n").as_bytes());
+    multi_err.extend_from_slice(b">r1_first_bad\nACGTNACGT\n");
+    multi_err.extend_from_slice(format!(">r2\n{pad}\n").as_bytes());
+    multi_err.extend_from_slice(b">r3_later_bad\nZACGT\n");
+
+    let expected_err = count_kmers(
+        &multi_err[..],
+        &reject_cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        expected_err,
+        Error::InvalidBase {
+            alphabet: Alphabet::Dna,
+            byte: b'N',
+            record: 1,
+            position: 4,
+        }
+    ));
+    for threads in [2usize, 4, 8] {
+        let actual_err = count_kmers(
+            &multi_err[..],
+            &reject_cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(actual_err.to_string(), expected_err.to_string());
+        assert!(matches!(
+            actual_err,
+            Error::InvalidBase {
+                alphabet: Alphabet::Dna,
+                byte: b'N',
+                record: 1,
+                position: 4,
+            }
+        ));
+    }
+
+    // 2. InvalidBase in an earlier batch + SeqIo syntax error in a later batch -> InvalidBase wins.
+    let mut base_before_io = Vec::new();
+    base_before_io.extend_from_slice(format!(">r0\n{pad}\n").as_bytes());
+    base_before_io.extend_from_slice(b">r1_bad_base\nACXGT\n");
+    base_before_io.extend_from_slice(format!(">r2\n{pad}\n").as_bytes());
+    base_before_io.extend_from_slice(b";illegal_fasta_comment_after_bad_base\nACGT\n");
+
+    let exp_base = count_kmers(
+        &base_before_io[..],
+        &reject_cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        exp_base,
+        Error::InvalidBase {
+            byte: b'X',
+            record: 1,
+            position: 2,
+            ..
+        }
+    ));
+    for threads in [2usize, 4, 8] {
+        let act = count_kmers(
+            &base_before_io[..],
+            &reject_cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_base.to_string());
+    }
+
+    // 3. TooManyDistinctKmers triggered ONLY on the merged union across separate batches:
+    // Each batch contains only 1 distinct 3-mer (homopolymer > 256 KiB), so no single worker
+    // exceeds limit = 3 on its own when 4 distinct homopolymer batches are distributed; the
+    // merged union has 4 > 3 distinct 3-mers and must fail with TooManyDistinctKmers { limit: 3 }.
+    let union_cfg = Config {
+        format: Format::Fasta,
+        alphabet: Alphabet::Dna,
+        k: 3,
+        canonical: false,
+        ambiguous_base_policy: AmbiguousBasePolicy::Reject,
+        min_count: 1,
+    };
+    let mut union_input = Vec::new();
+    for (idx, base) in b"ACGT".iter().enumerate() {
+        union_input.extend_from_slice(format!(">homo_{idx}\n").as_bytes());
+        union_input.extend(std::iter::repeat_n(*base, 280_000));
+        union_input.push(b'\n');
+    }
+    let lim3 = Limits::new(1024 * 1024, 3);
+    assert!(matches!(
+        count_kmers(&union_input[..], &union_cfg, &lim3.with_threads(1)).unwrap_err(),
+        Error::TooManyDistinctKmers { limit: 3 }
+    ));
+    for threads in [2usize, 4, 8] {
+        let err =
+            count_kmers(&union_input[..], &union_cfg, &lim3.with_threads(threads)).unwrap_err();
+        assert!(
+            matches!(err, Error::TooManyDistinctKmers { limit: 3 }),
+            "expected TooManyDistinctKmers(3) on merged union for threads={threads}, got {err:?}"
+        );
+    }
+
+    // And at limit = 4 (exact boundary), the merged union succeeds identically across all thread counts.
+    let lim4 = Limits::new(1024 * 1024, 4);
+    let ok_1 = count_kmers(&union_input[..], &union_cfg, &lim4.with_threads(1)).unwrap();
+    for threads in [2usize, 4, 8] {
+        let ok_n = count_kmers(&union_input[..], &union_cfg, &lim4.with_threads(threads)).unwrap();
+        assert_eq!(ok_n, ok_1);
+    }
+}

@@ -845,3 +845,174 @@ fn vcf_filter_recipe_copy_and_structured_errors() {
     assert!(!dest.join("seqio").exists());
     let _ = std::fs::remove_dir_all(&dest);
 }
+
+#[test]
+fn cli_threads_flag_matches_single_thread_and_rejects_zero() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    // Build a multi-batch (>600 KiB) synthetic FASTQ & FASTA so worker pools actually execute multiple batches.
+    let mut fasta = Vec::with_capacity(700_000);
+    let mut fastq = Vec::with_capacity(1_400_000);
+    let seq = b"ACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGT";
+    let qual = b"!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~!\"#$%&";
+    for i in 0..6_000usize {
+        fasta.extend_from_slice(format!(">c_{i}\n").as_bytes());
+        fasta.extend_from_slice(seq);
+        fasta.push(b'\n');
+
+        fastq.extend_from_slice(format!("@r_{i}\n").as_bytes());
+        fastq.extend_from_slice(seq);
+        fastq.extend_from_slice(b"\n+\n");
+        fastq.extend_from_slice(qual);
+        fastq.push(b'\n');
+    }
+
+    // 1. moonwater run moonwater.seq-kmer --threads 4 == --threads 1
+    let kmer_cfg = r#"{"format":"fasta","alphabet":"dna","k":9,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}"#;
+    let run_kmer = |threads: &str| {
+        let mut child = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.seq-kmer",
+                "--config",
+                kmer_cfg,
+                "--threads",
+                threads,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.as_mut().unwrap().write_all(&fasta).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "seq-kmer --threads {threads} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let kmer_t1 = run_kmer("1");
+    let kmer_t4 = run_kmer("4");
+    assert_eq!(kmer_t4, kmer_t1);
+
+    // 2. moonwater run moonwater.seq-revcomp --threads 4 == --threads 1
+    let rc_cfg =
+        r#"{"format":"fastq","alphabet":"dna","unknownBytePolicy":"reject","lineWidth":0}"#;
+    let run_rc = |threads: &str| {
+        let mut child = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.seq-revcomp",
+                "--config",
+                rc_cfg,
+                "--threads",
+                threads,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let fq_clone = fastq.clone();
+        let mut stdin = child.stdin.take().unwrap();
+        let writer_thread = std::thread::spawn(move || {
+            stdin.write_all(&fq_clone).unwrap();
+        });
+        let out = child.wait_with_output().unwrap();
+        writer_thread.join().unwrap();
+        assert!(
+            out.status.success(),
+            "seq-revcomp --threads {threads} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let rc_t1 = run_rc("1");
+    let rc_t4 = run_rc("4");
+    assert_eq!(rc_t4, rc_t1);
+
+    // 3. moonwater run-recipe --threads 4 == --threads 1 for filter-revcomp-stats & filter-and-kmer
+    for recipe_file in [
+        "recipes/filter-revcomp-stats.json",
+        "recipes/filter-and-kmer.json",
+    ] {
+        let recipe_path = root.join(recipe_file);
+        let run_rec = |threads: &str| {
+            let mut child = moonwater_bin()
+                .args([
+                    "run-recipe",
+                    recipe_path.to_str().unwrap(),
+                    "--threads",
+                    threads,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let fa_clone = fasta.clone();
+            let mut stdin = child.stdin.take().unwrap();
+            let writer_thread = std::thread::spawn(move || {
+                stdin.write_all(&fa_clone).unwrap();
+            });
+            let out = child.wait_with_output().unwrap();
+            writer_thread.join().unwrap();
+            assert!(
+                out.status.success(),
+                "run-recipe {recipe_file} --threads {threads} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out.stdout
+        };
+        assert_eq!(run_rec("4"), run_rec("1"));
+    }
+
+    // 4. --threads 0 rejected with exit code 3 (`invalid_config`) on both run and run-recipe
+    let bad_run = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.seq-kmer",
+            "--config",
+            kmer_cfg,
+            "--threads",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_run.status.code(), Some(3));
+    let bad_run_json = parse_json(std::str::from_utf8(&bad_run.stderr).unwrap()).unwrap();
+    assert_eq!(
+        bad_run_json
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("invalid_config")
+    );
+
+    let bad_recipe = moonwater_bin()
+        .args([
+            "run-recipe",
+            root.join("recipes/filter-and-kmer.json").to_str().unwrap(),
+            "--threads",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_recipe.status.code(), Some(3));
+    let bad_rec_json = parse_json(std::str::from_utf8(&bad_recipe.stderr).unwrap()).unwrap();
+    assert_eq!(
+        bad_rec_json
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .and_then(JsonValue::as_str),
+        Some("invalid_config")
+    );
+}
