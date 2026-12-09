@@ -20,6 +20,8 @@ Alphabet = Literal["dna", "rna"]
 PhredEncoding = Literal["phred33", "phred64"]
 UnknownBytePolicy = Literal["reject", "keep"]
 AmbiguousBasePolicy = Literal["skip", "reject"]
+VcfVariantType = Literal["all", "snp", "indel", "mnp", "other"]
+MissingQualPolicy = Literal["keep", "drop"]
 DetectedFormat = Literal["fasta", "fastq", "compressed", "empty", "unknown"]
 CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
 DecompressCodec = Literal["gzip"]
@@ -646,6 +648,7 @@ __all__ = [
     "DetectedFormat",
     "ExecLimits",
     "KmerCount",
+    "MissingQualPolicy",
     "PhredEncoding",
     "QualHistogramBin",
     "RecipeCheckResult",
@@ -658,6 +661,7 @@ __all__ = [
     "ToolRefDict",
     "UnknownBytePolicy",
     "VcfStatsResult",
+    "VcfVariantType",
     "VendorLayout",
     "VendorListEntry",
     "VendorResult",

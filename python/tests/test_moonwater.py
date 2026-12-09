@@ -1,7 +1,7 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 9 shipped microtools against the canonical repository fixtures
-and goldens, all 4 pinned recipes, discovery/vendoring commands, binary
+Exercises all 11 shipped microtools against the canonical repository fixtures
+and goldens, all 5 pinned recipes, discovery/vendoring commands, binary
 resolution precedence, explicit ``None`` preservation on empty inputs, and
 all structured error classes.
 """
@@ -450,9 +450,12 @@ class MicrotoolFixtureConformanceTests(unittest.TestCase):
 
 
 class RecipeTests(unittest.TestCase):
-    def test_all_four_recipes_check_and_run(self) -> None:
+    def test_all_five_recipes_check_and_run(self) -> None:
+        import gzip
+
         contigs_path = CRATES_DIR / "seq-filter" / "fixtures" / "contigs.fa"
         bed_path = CRATES_DIR / "bed-merge" / "fixtures" / "unsorted.bed"
+        vcf_path = CRATES_DIR / "vcf-filter" / "fixtures" / "sample.vcf"
 
         cases = [
             (
@@ -503,6 +506,20 @@ class RecipeTests(unittest.TestCase):
                     '"mergedIntervalCount":5,"minLength":10,"totalBases":80}'
                 ),
             ),
+            (
+                "vcf-filter-and-stats.json",
+                "moonwater.vcf-filter-and-stats",
+                2,
+                vcf_path,
+                json.loads(
+                    '{"chromCount":3,"chromosomes":['
+                    '{"chrom":"chr1","indelCount":1,"mnpCount":0,"multiallelicCount":0,"otherCount":0,"passCount":3,"recordCount":3,"snpCount":2,"tsCount":2,"tvCount":0},'
+                    '{"chrom":"chr10","indelCount":0,"mnpCount":0,"multiallelicCount":0,"otherCount":1,"passCount":1,"recordCount":1,"snpCount":0,"tsCount":0,"tvCount":0},'
+                    '{"chrom":"chr2","indelCount":0,"mnpCount":1,"multiallelicCount":0,"otherCount":0,"passCount":1,"recordCount":1,"snpCount":0,"tsCount":0,"tvCount":0}],'
+                    '"indelCount":1,"mnpCount":1,"multiallelicCount":0,"otherCount":1,'
+                    '"passCount":5,"recordCount":5,"sampleCount":2,"snpCount":2,"tsCount":2,"tvCount":0}'
+                ),
+            ),
         ]
 
         for filename, expected_id, expected_steps, fixture, expected_obj in cases:
@@ -520,6 +537,27 @@ class RecipeTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(out_from_path.decode("utf-8")), expected_obj)
             self.assertEqual(out_from_path, out_from_bytes)
+
+        # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
+        vcf_raw = vcf_path.read_bytes()
+        vcf_recipe = RECIPES_DIR / "vcf-filter-and-stats.json"
+        expected_vcf_recipe_out = moonwater.run_recipe(vcf_recipe, input_bytes=vcf_raw)
+        self.assertEqual(
+            moonwater.run_recipe(
+                vcf_recipe,
+                input_bytes=gzip.compress(vcf_raw, mtime=0),
+                decompress="gzip",
+            ),
+            expected_vcf_recipe_out,
+        )
+        self.assertEqual(
+            moonwater.run_recipe(
+                vcf_recipe,
+                input_bytes=_encode_bgzf_stream(vcf_raw, block_size=128),
+                decompress="gzip",
+            ),
+            expected_vcf_recipe_out,
+        )
 
         # Output file path support on run_recipe
         with tempfile.TemporaryDirectory() as tmp:
@@ -689,6 +727,176 @@ def _encode_bgzf_stream(raw_bytes: bytes, block_size: int = 128) -> bytes:
     ]
     parts.append(_block(b""))
     return b"".join(parts)
+
+
+class VcfFilterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "vcf-filter" / "fixtures"
+
+    def test_vcf_filter_fixtures_path_and_bytes(self) -> None:
+        sample_path = self.fx / "sample.vcf"
+        sample_bytes = sample_path.read_bytes()
+
+        # PASS pure SNPs (keeps missing QUAL by default)
+        expected_snps = (self.fx / "expected-pass-snps.vcf").read_bytes()
+        snps_path = moonwater.vcf_filter(sample_path, pass_only=True, variant_type="snp")
+        snps_bytes = self.client.vcf_filter(sample_bytes, pass_only=True, variant_type="snp")
+        self.assertEqual(snps_path, expected_snps)
+        self.assertEqual(snps_bytes, expected_snps)
+
+        # PASS biallelic with exact QUAL >= 30 and dropping missing QUAL
+        expected_q30 = (self.fx / "expected-biallelic-q30.vcf").read_bytes()
+        q30_path = moonwater.vcf_filter(
+            sample_path,
+            pass_only=True,
+            biallelic_only=True,
+            min_qual=30,
+            missing_qual_policy="drop",
+        )
+        q30_bytes = self.client.vcf_filter(
+            sample_bytes,
+            pass_only=True,
+            biallelic_only=True,
+            min_qual=30,
+            missing_qual_policy="drop",
+        )
+        self.assertEqual(q30_path, expected_q30)
+        self.assertEqual(q30_bytes, expected_q30)
+
+        # Without pass_only, FILTER='.' with QUAL=30.000 is also retained
+        q30_all_filter = moonwater.vcf_filter(
+            sample_path,
+            biallelic_only=True,
+            min_qual=30,
+            missing_qual_policy="drop",
+        )
+        self.assertEqual(
+            q30_all_filter,
+            expected_q30 + b"chr10\t80\trs10\tA\tC\t30.000\t.\tDP=15\tGT\t0/1\t0/0\n",
+        )
+
+        # Header-only input preserves validated header verbatim
+        expected_hdr = (self.fx / "expected-header-only.vcf").read_bytes()
+        self.assertEqual(
+            moonwater.vcf_filter(
+                self.fx / "header-only.vcf",
+                pass_only=True,
+                biallelic_only=True,
+                variant_type="snp",
+                min_qual=30,
+                missing_qual_policy="drop",
+            ),
+            expected_hdr,
+        )
+
+    def test_vcf_filter_chrom_exact_and_zero_match(self) -> None:
+        sample_path = self.fx / "sample.vcf"
+        lines = sample_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        header_bytes = "".join(line for line in lines if line.startswith("#")).encode("utf-8")
+        chr2_bytes = "".join(
+            line for line in lines if line.startswith("#") or line.startswith("chr2\t")
+        ).encode("utf-8")
+
+        self.assertEqual(moonwater.vcf_filter(sample_path, chrom="chr2"), chr2_bytes)
+        # Zero matching records still emits valid VCF header verbatim
+        self.assertEqual(moonwater.vcf_filter(sample_path, chrom="chrUn"), header_bytes)
+
+    def test_vcf_filter_rejects_malformed_and_enforces_limits(self) -> None:
+        import gzip
+
+        with self.assertRaises(MoonwaterInputError) as ctx_qual:
+            moonwater.vcf_filter(self.fx / "invalid-qual.vcf")
+        self.assertEqual(ctx_qual.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_qual.exception.kind, "invalid_qual")
+
+        with self.assertRaises(MoonwaterInputError) as ctx_hdr:
+            moonwater.vcf_filter(self.fx / "invalid-missing-header.vcf")
+        self.assertEqual(ctx_hdr.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_hdr.exception.kind, "missing_header")
+
+        # Never auto-guesses compressed VCF without explicit decompress="gzip"
+        gz_vcf = gzip.compress((self.fx / "sample.vcf").read_bytes(), mtime=0)
+        with self.assertRaises(MoonwaterInputError) as ctx_gz:
+            moonwater.vcf_filter(gz_vcf)
+        self.assertEqual(ctx_gz.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ctx_gz.exception.kind, "compressed_input")
+
+        # Enforces ExecLimits(max_records=...)
+        with self.assertRaises(MoonwaterLimitError) as ctx_lim:
+            moonwater.vcf_filter(
+                self.fx / "sample.vcf",
+                limits=ExecLimits(max_records=2),
+            )
+        self.assertEqual(ctx_lim.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(ctx_lim.exception.kind, "too_many_records")
+
+    def test_vcf_filter_rejects_invalid_config(self) -> None:
+        sample_path = self.fx / "sample.vcf"
+
+        with self.assertRaises(MoonwaterConfigError) as ctx_neg:
+            moonwater.vcf_filter(sample_path, min_qual=-1)
+        self.assertEqual(ctx_neg.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx_neg.exception.kind, "invalid_config")
+
+        with self.assertRaises(MoonwaterConfigError) as ctx_vt:
+            moonwater.vcf_filter(
+                sample_path,
+                variant_type="bogus",  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx_vt.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx_vt.exception.kind, "invalid_config")
+
+        with self.assertRaises(MoonwaterConfigError) as ctx_chrom:
+            moonwater.vcf_filter(sample_path, chrom="chr 1")
+        self.assertEqual(ctx_chrom.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(ctx_chrom.exception.kind, "invalid_config")
+
+    def test_vcf_filter_decompress_gzip_and_bgzf(self) -> None:
+        import gzip
+
+        plain_vcf = (self.fx / "sample.vcf").read_bytes()
+        expected = (self.fx / "expected-biallelic-q30.vcf").read_bytes()
+        gz_vcf = gzip.compress(plain_vcf, mtime=0)
+        bgzf_vcf = _encode_bgzf_stream(plain_vcf, block_size=128)
+
+        self.assertEqual(
+            moonwater.vcf_filter(
+                gz_vcf,
+                pass_only=True,
+                biallelic_only=True,
+                min_qual=30,
+                missing_qual_policy="drop",
+                decompress="gzip",
+            ),
+            expected,
+        )
+        self.assertEqual(
+            self.client.vcf_filter(
+                bgzf_vcf,
+                pass_only=True,
+                biallelic_only=True,
+                min_qual=30,
+                missing_qual_policy="drop",
+                decompress="gzip",
+            ),
+            expected,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gz_path = Path(tmp) / "sample.vcf.gz"
+            gz_path.write_bytes(gz_vcf)
+            self.assertEqual(
+                moonwater.vcf_filter(
+                    gz_path,
+                    pass_only=True,
+                    biallelic_only=True,
+                    min_qual=30,
+                    missing_qual_policy="drop",
+                    decompress="gzip",
+                ),
+                expected,
+            )
 
 
 class VcfStatsTests(unittest.TestCase):

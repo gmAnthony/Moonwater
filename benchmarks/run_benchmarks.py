@@ -5,7 +5,8 @@ Measures representative synthetic FASTA/FASTQ, BED3+, VCF 4.2, and gzip/BGZF wor
   - Native release binaries (`moonwater-bed-merge`, `moonwater-bed-stats`,
     `moonwater-gzip-decompress`, `moonwater-seq-detect`, `moonwater-seq-filter`,
     `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, `moonwater-vcf-stats`, and `moonwater run-recipe`)
+    `moonwater-seq-stats`, `moonwater-vcf-filter`, `moonwater-vcf-stats`,
+    and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
   - WebAssembly `moonwater-abi-v1` modules via Node.js (`benchmarks/wasm_bench.mjs`),
@@ -1463,6 +1464,38 @@ def bench_python_references(
             "            else: oth += 1; c[8] += 1\n"
             "print(len(chroms), rec, pss, snp, ts, tv, ind, mnp, multi, oth)\n"
         )
+        py_vcf_filter_code = (
+            "import re, sys\n"
+            "from decimal import Decimal\n"
+            "QUAL_RE = re.compile(r'^(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$')\n"
+            "min_q = Decimal(30)\n"
+            "out = sys.stdout.buffer\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if line[0] == '#':\n"
+            "            out.write(line.encode('ascii'))\n"
+            "            continue\n"
+            "        cols = line.rstrip('\\r\\n').split('\\t', 7)\n"
+            "        alt = cols[4]; qual = cols[5]; flt = cols[6]\n"
+            "        if qual == '.': continue\n"
+            "        if not QUAL_RE.match(qual): raise ValueError(qual)\n"
+            "        if Decimal(qual) < min_q: continue\n"
+            "        if flt != 'PASS': continue\n"
+            "        if alt == '.' or ',' in alt: continue\n"
+            "        out.write(line.encode('ascii'))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib vcf-filter (VCF 4.2 Decimal baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_vcf_filter_code, str(vcf_path)],
+                input_meta=vcf_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
         results.append(
             bench_native(
                 label="python3-stdlib vcf-stats (VCF 4.2 baseline)",
@@ -1628,7 +1661,7 @@ def build_catalog_snippets(
 
     for rec in native_results:
         tid = rec["toolId"]
-        if not tid.startswith(CATALOG_TOOL_PREFIXES):
+        if not tid.startswith(CATALOG_TOOL_PREFIXES) or rec["label"].startswith("recipe "):
             continue
         short = tid.removeprefix("moonwater.")
         slug = _slugify(rec["label"].removeprefix(short).strip())
@@ -1904,7 +1937,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bed-merge,bed-stats,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-filter,vcf-stats,recipes.",
     )
     p.add_argument("--out", type=Path, default=None, help="Write full JSON report to this path.")
     p.add_argument(
@@ -1958,6 +1991,7 @@ def main() -> int:
             "seq-qual",
             "seq-revcomp",
             "seq-stats",
+            "vcf-filter",
             "vcf-stats",
             "recipes",
         }
@@ -2009,7 +2043,7 @@ def main() -> int:
         vcf_path = tmp_dir / "variants.vcf"
         vcf_meta = (
             generate_vcf(vcf_path, cfg["vcf_records"], args.seed + 5)
-            if ("vcf-stats" in selected or args.compare_references)
+            if (selected & {"vcf-filter", "vcf-stats", "recipes"} or args.compare_references)
             else {}
         )
 
@@ -2066,7 +2100,7 @@ def main() -> int:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = {}, {}
             wasm_vcf_meta = (
                 generate_vcf(wasm_vcf_path, cfg["wasm_vcf_records"], args.seed + 14)
-                if "vcf-stats" in selected
+                if (selected & {"vcf-filter", "vcf-stats"})
                 else {}
             )
             if "gzip-decompress" in selected:
@@ -2744,6 +2778,97 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.vcf-filter ---
+        if "vcf-filter" in selected:
+            bin_vcf_filter = native_dir / "moonwater-vcf-filter"
+            native_results.append(
+                bench_native(
+                    "vcf-filter VCF 4.2 (PASS biallelic Q>=30)",
+                    "moonwater.vcf-filter",
+                    [
+                        str(bin_vcf_filter),
+                        "--pass-only",
+                        "--biallelic-only",
+                        "--variant-type",
+                        "all",
+                        "--min-qual",
+                        "30",
+                        "--missing-qual",
+                        "drop",
+                        str(vcf_path),
+                    ],
+                    vcf_meta,
+                    bin_vcf_filter,
+                    warmup,
+                    reps,
+                    note="24-chrom, 4-sample VCF 4.2 (~75% kept: PASS, biallelic, exact decimal QUAL>=30, missing QUAL dropped).",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "vcf-filter VCF 4.2 (PASS pure SNPs Q>=30)",
+                    "moonwater.vcf-filter",
+                    [
+                        str(bin_vcf_filter),
+                        "--pass-only",
+                        "--variant-type",
+                        "snp",
+                        "--min-qual",
+                        "30",
+                        "--missing-qual",
+                        "drop",
+                        str(vcf_path),
+                    ],
+                    vcf_meta,
+                    bin_vcf_filter,
+                    warmup,
+                    reps,
+                    note="24-chrom, 4-sample VCF 4.2 (strict pure-SNP site filter, exact decimal QUAL>=30, missing QUAL dropped).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_vcf_filter = wasm_dir / "moonwater_vcf_filter_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-filter VCF 4.2 (PASS biallelic Q>=30)",
+                        "moonwater.vcf-filter",
+                        wasm_vcf_filter,
+                        wasm_vcf_path,
+                        wasm_vcf_meta,
+                        {
+                            "biallelicOnly": True,
+                            "chrom": "",
+                            "minQual": 30,
+                            "missingQualPolicy": "drop",
+                            "passOnly": True,
+                            "variantType": "all",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note="24-chrom, 4-sample VCF 4.2 (~75% kept: PASS, biallelic, exact decimal QUAL>=30, missing QUAL dropped).",
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-filter VCF 4.2 (PASS pure SNPs Q>=30)",
+                        "moonwater.vcf-filter",
+                        wasm_vcf_filter,
+                        wasm_vcf_path,
+                        wasm_vcf_meta,
+                        {
+                            "biallelicOnly": False,
+                            "chrom": "",
+                            "minQual": 30,
+                            "missingQualPolicy": "drop",
+                            "passOnly": True,
+                            "variantType": "snp",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note="24-chrom, 4-sample VCF 4.2 (strict pure-SNP site filter, exact decimal QUAL>=30, missing QUAL dropped).",
+                    )
+                )
+
         # --- moonwater.vcf-stats ---
         if "vcf-stats" in selected:
             bin_vcf = native_dir / "moonwater-vcf-stats"
@@ -2856,6 +2981,25 @@ def main() -> int:
                     note="In-process ADR-0005 bounded edge pipe connecting bed-merge -> bed-stats.",
                 )
             )
+            native_results.append(
+                bench_native(
+                    "recipe vcf-filter-and-stats (2-step VCF 4.2)",
+                    "moonwater.vcf-filter-and-stats",
+                    [
+                        str(bin_cli),
+                        "run-recipe",
+                        str(REPO_ROOT / "recipes" / "vcf-filter-and-stats.json"),
+                        "--input",
+                        str(vcf_path),
+                    ],
+                    vcf_meta,
+                    bin_cli,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note="In-process ADR-0005 bounded edge pipe connecting vcf-filter (PASS, biallelic, QUAL>=30) -> vcf-stats.",
+                )
+            )
 
             print("[bench] Running ADR-0005 recipe execution comparisons...", file=sys.stderr)
             recipe_comparison.extend(
@@ -2918,6 +3062,34 @@ def main() -> int:
                     ],
                     input_path=bed_unsorted_path,
                     input_meta=bed_unsorted_meta,
+                    tmp_dir=tmp_dir,
+                    warmup=warmup,
+                    reps=reps,
+                )
+            )
+            recipe_comparison.extend(
+                bench_recipe_comparison(
+                    workload="vcf-filter-and-stats (2-step VCF 4.2)",
+                    recipe_path=REPO_ROOT / "recipes" / "vcf-filter-and-stats.json",
+                    bin_cli=bin_cli,
+                    stage_cmds=[
+                        [
+                            str(native_dir / "moonwater-vcf-filter"),
+                            "--pass-only",
+                            "--biallelic-only",
+                            "--variant-type",
+                            "all",
+                            "--min-qual",
+                            "30",
+                            "--missing-qual",
+                            "drop",
+                        ],
+                        [
+                            str(native_dir / "moonwater-vcf-stats"),
+                        ],
+                    ],
+                    input_path=vcf_path,
+                    input_meta=vcf_meta,
                     tmp_dir=tmp_dir,
                     warmup=warmup,
                     reps=reps,

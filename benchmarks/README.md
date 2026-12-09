@@ -22,11 +22,11 @@ python3 benchmarks/run_benchmarks.py \
 # Compare workspace default opt-level="z" against native opt-level=3
 python3 benchmarks/run_benchmarks.py --preset standard --native-opt-level 3 --skip-wasm
 
-# Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, VCF 4.2 stats; plus single-threaded `seqkit -j 1` if installed)
+# Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, VCF 4.2 Decimal filter, VCF 4.2 stats; plus single-threaded `seqkit -j 1` if installed)
 python3 benchmarks/run_benchmarks.py --preset standard --compare-references
 
 # Run a targeted subset of suites (`--suites` and `--only` are aliases)
-python3 benchmarks/run_benchmarks.py --preset quick --suites vcf-stats,recipes
+python3 benchmarks/run_benchmarks.py --preset quick --suites vcf-filter,vcf-stats,recipes
 ```
 
 ## Presets
@@ -78,20 +78,24 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     Rust child uses less memory, and RSS above that floor reflects actual child
     growth.*
   - Release executable size on disk.
-  - Covers all 10 shipped microtools—`moonwater-bed-merge`, `moonwater-bed-stats`,
+  - Covers all 11 shipped microtools—`moonwater-bed-merge`, `moonwater-bed-stats`,
     `moonwater-gzip-decompress` (single-member gzip FASTQ + multi-member BGZF
     BED3), `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
     scaling), `moonwater-seq-filter`, `moonwater-seq-kmer` (uniform template pool
     + skewed ~1% error spectrum), `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, and `moonwater-vcf-stats` (24-chrom, 4-sample VCF 4.2)—plus
+    `moonwater-seq-stats`, `moonwater-vcf-filter` (24-chrom, 4-sample VCF 4.2
+    with PASS biallelic `QUAL>=30` and pure-SNP filters), and
+    `moonwater-vcf-stats` (24-chrom, 4-sample VCF 4.2)—plus all 5 curated
     in-process recipes (`recipes/bed-merge-and-stats.json`,
-    `recipes/filter-and-stats.json`, `recipes/filter-and-kmer.json`, and
-    `recipes/filter-revcomp-stats.json`).
+    `recipes/filter-and-stats.json`, `recipes/filter-and-kmer.json`,
+    `recipes/filter-revcomp-stats.json`, and `recipes/vcf-filter-and-stats.json`).
 - **ADR-0005 Recipe Execution Comparison (`recipes` suite):**
-  - Compares three execution strategies on both the 3-step `filter-revcomp-stats`
-    FASTA pipeline (streaming ~75% of contigs across both edges) and the 2-step
-    `bed-merge-and-stats` BED3 pipeline, verifying byte-for-byte identical
-    canonical JSON stdout across all three modes before timing:
+  - Compares three execution strategies on the 3-step `filter-revcomp-stats`
+    FASTA pipeline (streaming ~75% of contigs across both edges), the 2-step
+    `bed-merge-and-stats` BED3 pipeline, and the 2-step `vcf-filter-and-stats`
+    VCF 4.2 pipeline (streaming ~75% of records across the edge), verifying
+    byte-for-byte identical canonical JSON stdout across all three modes before
+    timing:
     1. **`moonwater run-recipe` (ADR-0005 bounded edge pipes):** single process
        running concurrent stages connected by 1 MiB bounded recycled-chunk pipes
        (`16 × 64 KiB`), 0 intermediate temp-file bytes, `single-process-maxrss`.
@@ -111,7 +115,7 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     3 V8 tier-up warmup runs (Liftoff → TurboFan steady state).
   - Output extraction + `mw_dealloc` (`copyOutMs`, plus end-to-end `MB/s`).
   - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
-    and verification of `0` host imports across all 10 WASM modules.
+    and verification of `0` host imports across all 11 WASM modules.
 
 ## Publishing measured results into the catalog
 
