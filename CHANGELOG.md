@@ -5,7 +5,7 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] — Unreleased
+## [0.1.0] — 2026-12-09
 
 Initial public experimental release of Project Moonwater: zero-dependency,
 `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust
@@ -66,6 +66,6 @@ catalog with a local browser WebAssembly workbench.
 - Searchable static Vite + React + TypeScript catalog of all 11 versioned tool contracts and 5 curated recipes with an inspectable **Source** tab, isolated Web Worker WASM workbench, live browser recipe runner, and automated catalog sealing (`scripts/seal-catalog.mjs`).
 
 #### Benchmarks, Verification & Supply-Chain Protections
-- Reproducible zero-dependency benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/wasm_bench.mjs`) measuring native CLIs, ADR-0005 recipe execution strategies, ADR-0006 `--threads` scaling with SHA-256 verification, and WASM compile/copy/execute breakdowns.
+- Reproducible zero-dependency benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/wasm_bench.mjs`) measuring native CLIs, ADR-0005 recipe execution strategies, ADR-0006 `--threads` scaling with SHA-256 verification, and WASM compile/copy/execute breakdowns—with unified Apple M1 (`rustc 1.97.0`) `standard` benchmarks sealed across all 11 tool manifests.
 - Zero-dependency atomic manifest updater (`scripts/apply-benchmarks.py`) with strict catalog-schema validation (`--dry-run`, `--check`, `--tools`, `--require-all`).
 - Constitution Article 10 dependency boundary guard (`scripts/ci/check-deps.py`), Node `wasm32-wasip1` test runner (`scripts/wasi-runner.mjs`), independent Python reference verifiers (`validation/`), SHA-pinned GitHub Actions workflows, and automated native CLI release tarballs + `SHA256SUMS.txt` (`.github/workflows/release.yml`).
