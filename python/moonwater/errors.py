@@ -32,6 +32,10 @@ class MoonwaterError(Exception):
         kind: str = "moonwater_error",
         line: int | None = None,
         record: int | None = None,
+        tool: str | None = None,
+        step: str | None = None,
+        port: str | None = None,
+        hint: str | None = None,
         stderr: str | None = None,
     ) -> None:
         self.exit_code: int | None = exit_code
@@ -39,6 +43,10 @@ class MoonwaterError(Exception):
         self.message: str = message
         self.line: int | None = line
         self.record: int | None = record
+        self.tool: str | None = tool
+        self.step: str | None = step
+        self.port: str | None = port
+        self.hint: str | None = hint
         self.stderr: str | None = stderr
         super().__init__(self._format_message())
 
@@ -46,6 +54,12 @@ class MoonwaterError(Exception):
         parts: list[str] = [f"[{self.kind}"]
         if self.exit_code is not None:
             parts.append(f" exit={self.exit_code}")
+        if self.tool is not None:
+            parts.append(f" tool={self.tool}")
+        if self.step is not None:
+            parts.append(f" step={self.step}")
+        if self.port is not None:
+            parts.append(f" port={self.port}")
         if self.line is not None:
             parts.append(f" line={self.line}")
         if self.record is not None:
@@ -65,6 +79,10 @@ class MoonwaterIoError(MoonwaterError):
         kind: str = "io_error",
         line: int | None = None,
         record: int | None = None,
+        tool: str | None = None,
+        step: str | None = None,
+        port: str | None = None,
+        hint: str | None = None,
         stderr: str | None = None,
     ) -> None:
         super().__init__(
@@ -73,6 +91,10 @@ class MoonwaterIoError(MoonwaterError):
             kind=kind,
             line=line,
             record=record,
+            tool=tool,
+            step=step,
+            port=port,
+            hint=hint,
             stderr=stderr,
         )
 
@@ -88,6 +110,10 @@ class MoonwaterInputError(MoonwaterError):
         kind: str = "input_error",
         line: int | None = None,
         record: int | None = None,
+        tool: str | None = None,
+        step: str | None = None,
+        port: str | None = None,
+        hint: str | None = None,
         stderr: str | None = None,
     ) -> None:
         super().__init__(
@@ -96,6 +122,10 @@ class MoonwaterInputError(MoonwaterError):
             kind=kind,
             line=line,
             record=record,
+            tool=tool,
+            step=step,
+            port=port,
+            hint=hint,
             stderr=stderr,
         )
 
@@ -111,6 +141,10 @@ class MoonwaterConfigError(MoonwaterError):
         kind: str = "invalid_config",
         line: int | None = None,
         record: int | None = None,
+        tool: str | None = None,
+        step: str | None = None,
+        port: str | None = None,
+        hint: str | None = None,
         stderr: str | None = None,
     ) -> None:
         super().__init__(
@@ -119,6 +153,10 @@ class MoonwaterConfigError(MoonwaterError):
             kind=kind,
             line=line,
             record=record,
+            tool=tool,
+            step=step,
+            port=port,
+            hint=hint,
             stderr=stderr,
         )
 
@@ -134,6 +172,10 @@ class MoonwaterLimitError(MoonwaterError):
         kind: str = "limit_exceeded",
         line: int | None = None,
         record: int | None = None,
+        tool: str | None = None,
+        step: str | None = None,
+        port: str | None = None,
+        hint: str | None = None,
         stderr: str | None = None,
     ) -> None:
         super().__init__(
@@ -142,6 +184,10 @@ class MoonwaterLimitError(MoonwaterError):
             kind=kind,
             line=line,
             record=record,
+            tool=tool,
+            step=step,
+            port=port,
+            hint=hint,
             stderr=stderr,
         )
 
@@ -156,12 +202,22 @@ class MoonwaterBinaryNotFoundError(MoonwaterError):
             kind="binary_not_found",
             line=None,
             record=None,
+            tool=None,
+            step=None,
+            port=None,
+            hint=None,
             stderr=None,
         )
 
 
 def _optional_int(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _optional_str(value: object) -> str | None:
+    if isinstance(value, str) and value:
         return value
     return None
 
@@ -206,6 +262,10 @@ def error_from_process(
         )
         line = _optional_int(payload.get("line"))
         record = _optional_int(payload.get("record"))
+        tool = _optional_str(payload.get("tool"))
+        step = _optional_str(payload.get("step"))
+        port = _optional_str(payload.get("port"))
+        hint = _optional_str(payload.get("hint"))
     else:
         exit_code = returncode
         kind = {
@@ -222,6 +282,10 @@ def error_from_process(
             message = f"moonwater exited with code {returncode}"
         line = None
         record = None
+        tool = None
+        step = None
+        port = None
+        hint = None
 
     cls_by_code: dict[int, type[MoonwaterError]] = {
         EXIT_IO: MoonwaterIoError,
@@ -236,6 +300,10 @@ def error_from_process(
         kind=kind,
         line=line,
         record=record,
+        tool=tool,
+        step=step,
+        port=port,
+        hint=hint,
         stderr=stderr_text or None,
     )
 

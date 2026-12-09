@@ -199,7 +199,7 @@ impl Receipt {
 /// identity while any change to pinned tool versions, configs, edges, or fields does.
 pub fn canonical_recipe_sha256(recipe_text: &str) -> Result<String, CliError> {
     let parsed = parse_json(recipe_text)
-        .map_err(|e| CliError::config(format!("invalid recipe JSON: {e}")))?;
+        .map_err(|e| CliError::incompatible_recipe(format!("invalid recipe JSON: {e}")))?;
     Ok(sha256_hex(parsed.to_canonical_string().as_bytes()))
 }
 

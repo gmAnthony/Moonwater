@@ -283,16 +283,39 @@ Preserve the provenance header in vendored/copied files; if you edit the source,
 update its provenance notice because upstream Moonwater conformance evidence
 applies only to the unmodified version.
 
-## 5. Deterministic error handling
+## 5. Deterministic error handling (Error Contract v2, ADR-0010)
 
-All failures emit compact JSON on stderr (`{"exitCode":N,"kind":"...","message":"..."}`)
-with stable exit codes:
+All failures emit compact canonical JSON on stderr by default (lexicographically
+sorted keys; optional context keys omitted when absent):
+
+```json
+{"exitCode":N,"hint":"...","kind":"...","line":L,"message":"...","port":"...","record":R,"step":"...","tool":"..."}
+```
+
+Pass the global `--error-format <json|text>` option anywhere in argv (before or
+after the subcommand; default `json`) to switch stderr diagnostics to concise
+human-readable text without ever altering exit codes, stdout, receipts, or
+scientific results:
+
+```bash
+moonwater --error-format text run moonwater.vcf-bed-intersect \
+  --config '{"mode":"keep","chromMismatchPolicy":"reject"}' \
+  --input-port variants=sample.vcf \
+  --input-port regions=panel.bed
+```
+
+Structured context fields (`tool`, `step`, `port`, `line`, `record`, `hint`)
+localize multi-input port failures (`a`/`b`, `regions`/`variants`, `r1`/`r2`)
+and linear/fan-out recipe step failures programmatically. Diagnostics are
+**PHI-safe** (Constitution Article 3): error messages and hints report only
+structural coordinates and token classes—never raw biological sequences, Phred
+quality strings, patient/sample/genotype payloads, or unbounded input lines.
 
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
-| `3` | Invalid config, invalid `--decompress` codec or `--threads` (`0`), unknown tool/version, missing `--recipe`, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config, flags, or recipe |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `3` | Refined config/usage/recipe error (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) | Check `kind`, `tool`, `step`, `port`, and `hint`: run `moonwater list --json` on `unknown_tool`, `moonwater describe <tool> --json` on `invalid_config`, or fix port wiring / single-root tree topology on `incompatible_recipe` / `unsupported_topology` |
 | `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 

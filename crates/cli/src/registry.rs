@@ -16,7 +16,8 @@ pub const EXIT_INPUT: u8 = 2;
 pub const EXIT_CONFIG: u8 = 3;
 pub const EXIT_LIMIT: u8 = 4;
 
-/// Structured CLI error serialized to JSON on stderr for deterministic agent recovery.
+/// Structured CLI error serialized to canonical JSON (or `--error-format text`)
+/// on stderr for deterministic agent recovery and human diagnostics (ADR-0010).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliError {
     pub exit_code: u8,
@@ -24,6 +25,44 @@ pub struct CliError {
     pub message: String,
     pub line: Option<u64>,
     pub record: Option<u64>,
+    pub tool: Option<String>,
+    pub step: Option<String>,
+    pub port: Option<String>,
+    pub hint: Option<String>,
+}
+
+fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
+    match kind {
+        "compressed_input" => {
+            Some("Re-run with --decompress gzip if this input is RFC 1952 gzip/BGZF.".to_string())
+        }
+        "chrom_naming_mismatch" => Some(
+            "Harmonize contig names (for example, chr1 vs 1) or set chromMismatchPolicy to \"ignore\"."
+                .to_string(),
+        ),
+        "unknown_tool" => {
+            Some("Run `moonwater list --json` to see available microtools.".to_string())
+        }
+        "unsupported_topology" => Some(
+            "Recipes must form a single-root directed tree (in-degree <= 1 per step).".to_string(),
+        ),
+        "limit_exceeded"
+        | "output_too_large"
+        | "record_too_large"
+        | "line_too_long"
+        | "line_too_large"
+        | "too_many_records"
+        | "too_many_distinct_kmers"
+        | "too_many_leading_empty_lines"
+            if exit_code == EXIT_LIMIT =>
+        {
+            Some(
+                "Increase the relevant --max-* execution limit if this input size is expected."
+                    .to_string(),
+            )
+        }
+        _ => None,
+    }
 }
 
 impl CliError {
@@ -39,17 +78,45 @@ impl CliError {
             message: message.into(),
             line,
             record,
+            tool: None,
+            step: None,
+            port: None,
+            hint: default_hint_for(EXIT_INPUT, kind),
+        }
+    }
+
+    pub fn config_kind(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            exit_code: EXIT_CONFIG,
+            kind,
+            message: message.into(),
+            line: None,
+            record: None,
+            tool: None,
+            step: None,
+            port: None,
+            hint: default_hint_for(EXIT_CONFIG, kind),
         }
     }
 
     pub fn config(message: impl Into<String>) -> Self {
-        Self {
-            exit_code: EXIT_CONFIG,
-            kind: "invalid_config",
-            message: message.into(),
-            line: None,
-            record: None,
-        }
+        Self::config_kind("invalid_config", message)
+    }
+
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self::config_kind("invalid_usage", message)
+    }
+
+    pub fn unknown_tool(message: impl Into<String>) -> Self {
+        Self::config_kind("unknown_tool", message)
+    }
+
+    pub fn incompatible_recipe(message: impl Into<String>) -> Self {
+        Self::config_kind("incompatible_recipe", message)
+    }
+
+    pub fn unsupported_topology(message: impl Into<String>) -> Self {
+        Self::config_kind("unsupported_topology", message)
     }
 
     pub fn limit(kind: &'static str, message: impl Into<String>) -> Self {
@@ -59,6 +126,10 @@ impl CliError {
             message: message.into(),
             line: None,
             record: None,
+            tool: None,
+            step: None,
+            port: None,
+            hint: default_hint_for(EXIT_LIMIT, kind),
         }
     }
 
@@ -69,15 +140,72 @@ impl CliError {
             message: message.into(),
             line: None,
             record: None,
+            tool: None,
+            step: None,
+            port: None,
+            hint: None,
         }
     }
 
+    #[must_use]
+    pub fn with_tool(mut self, tool: impl Into<String>) -> Self {
+        self.tool = Some(tool.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_tool_if_none(mut self, tool: impl Into<String>) -> Self {
+        if self.tool.is_none() {
+            self.tool = Some(tool.into());
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn with_step(mut self, step: impl Into<String>) -> Self {
+        self.step = Some(step.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_step_if_none(mut self, step: impl Into<String>) -> Self {
+        if self.step.is_none() {
+            self.step = Some(step.into());
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn with_port(mut self, port: impl Into<String>) -> Self {
+        self.port = Some(port.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_port_if_none(mut self, port: impl Into<String>) -> Self {
+        if self.port.is_none() {
+            self.port = Some(port.into());
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Serialize as compact canonical JSON (keys sorted lexicographically;
+    /// optional fields omitted when `None`).
     pub fn to_json(&self) -> String {
         let mut map = BTreeMap::new();
         map.insert(
             "exitCode".to_string(),
             JsonValue::Int(i64::from(self.exit_code)),
         );
+        if let Some(ref hint) = self.hint {
+            map.insert("hint".to_string(), JsonValue::String(hint.clone()));
+        }
         map.insert("kind".to_string(), JsonValue::String(self.kind.to_string()));
         if let Some(line) = self.line {
             map.insert("line".to_string(), JsonValue::Int(line as i64));
@@ -86,10 +214,52 @@ impl CliError {
             "message".to_string(),
             JsonValue::String(self.message.clone()),
         );
+        if let Some(ref port) = self.port {
+            map.insert("port".to_string(), JsonValue::String(port.clone()));
+        }
         if let Some(record) = self.record {
             map.insert("record".to_string(), JsonValue::Int(record as i64));
         }
+        if let Some(ref step) = self.step {
+            map.insert("step".to_string(), JsonValue::String(step.clone()));
+        }
+        if let Some(ref tool) = self.tool {
+            map.insert("tool".to_string(), JsonValue::String(tool.clone()));
+        }
         JsonValue::Object(map).to_canonical_string()
+    }
+
+    /// Format as concise human-readable text for `--error-format text` (ADR-0010).
+    pub fn to_text(&self) -> String {
+        let mut out = format!(
+            "error[{}] (exit {}): {}",
+            self.kind, self.exit_code, self.message
+        );
+        let mut meta = Vec::new();
+        if let Some(ref tool) = self.tool {
+            meta.push(format!("tool: {tool}"));
+        }
+        if let Some(ref step) = self.step {
+            meta.push(format!("step: {step}"));
+        }
+        if let Some(ref port) = self.port {
+            meta.push(format!("port: {port}"));
+        }
+        if let Some(line) = self.line {
+            meta.push(format!("line: {line}"));
+        }
+        if let Some(record) = self.record {
+            meta.push(format!("record: {record}"));
+        }
+        if !meta.is_empty() {
+            out.push_str("\n  ");
+            out.push_str(&meta.join("  "));
+        }
+        if let Some(ref hint) = self.hint {
+            out.push_str("\n  hint: ");
+            out.push_str(hint);
+        }
+        out
     }
 }
 
@@ -561,15 +731,17 @@ pub fn find_tool(spec: &str) -> Result<&'static ToolEntry, CliError> {
             .iter()
             .find(|t| t.id == id && t.version == version)
             .ok_or_else(|| {
-                CliError::config(format!(
+                CliError::unknown_tool(format!(
                     "unknown tool `{id}@{version}`; run `moonwater list --json` for available tools"
                 ))
+                .with_tool(spec)
             })
     } else {
         TOOLS.iter().find(|t| t.id == spec).ok_or_else(|| {
-            CliError::config(format!(
+            CliError::unknown_tool(format!(
                 "unknown tool `{spec}`; run `moonwater list --json` for available tools"
             ))
+            .with_tool(spec)
         })
     }
 }
@@ -718,7 +890,7 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
-    match (tool.id, tool.version) {
+    let res = match (tool.id, tool.version) {
         ("moonwater.bed-intersect", "0.1.0") => moonwater_bed_intersect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -771,11 +943,23 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
             "no validator wired for {}@{}",
             tool.id, tool.version
         ))),
-    }
+    };
+    res.map_err(|e| e.with_tool_if_none(tool.id))
 }
 
 /// Execute one tool against a buffered reader and writer using exact JSON configuration.
 pub fn run_tool<R: BufRead, W: Write>(
+    tool: &ToolEntry,
+    config_json: &[u8],
+    reader: R,
+    writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    run_tool_inner(tool, config_json, reader, writer, limits)
+        .map_err(|e| e.with_tool_if_none(tool.id))
+}
+
+fn run_tool_inner<R: BufRead, W: Write>(
     tool: &ToolEntry,
     config_json: &[u8],
     reader: R,
@@ -786,7 +970,7 @@ pub fn run_tool<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
-        ("moonwater.bed-intersect", "0.1.0") => Err(CliError::config(
+        ("moonwater.bed-intersect", "0.1.0") => Err(CliError::usage(
             "moonwater.bed-intersect requires multiple named input ports (`a`, `b`); pass `--input-port a=<PATH> --input-port b=<PATH>`",
         )),
         ("moonwater.bed-merge", "0.1.0") => {
@@ -811,7 +995,7 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::config(
+        ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::usage(
             "moonwater.fastq-pair-check requires multiple named input ports (`r1`, `r2`); pass `--input-port r1=<R1.fq> --input-port r2=<R2.fq>`",
         )),
         ("moonwater.gzip-decompress", "0.1.0") => {
@@ -895,7 +1079,7 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.vcf-bed-intersect", "0.1.0") => Err(CliError::config(
+        ("moonwater.vcf-bed-intersect", "0.1.0") => Err(CliError::usage(
             "moonwater.vcf-bed-intersect requires multiple named input ports (`regions`, `variants`); pass `--input-port regions=<BED> --input-port variants=<VCF>`",
         )),
         ("moonwater.vcf-filter", "0.1.0") => {
@@ -934,6 +1118,17 @@ pub fn run_tool_multi<W: Write>(
     tool: &ToolEntry,
     config_json: &[u8],
     inputs: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+    writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    run_tool_multi_inner(tool, config_json, inputs, writer, limits)
+        .map_err(|e| e.with_tool_if_none(tool.id))
+}
+
+fn run_tool_multi_inner<W: Write>(
+    tool: &ToolEntry,
+    config_json: &[u8],
+    inputs: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
     mut writer: W,
     limits: &ExecLimits,
 ) -> Result<(), CliError> {
@@ -944,18 +1139,20 @@ pub fn run_tool_multi<W: Write>(
     let declared = tool_input_ports(tool)?;
     for provided in inputs.keys() {
         if !declared.iter().any(|(name, _)| name == provided) {
-            return Err(CliError::config(format!(
+            return Err(CliError::usage(format!(
                 "unknown input port `{provided}` for {}@{}",
                 tool.id, tool.version
-            )));
+            ))
+            .with_port(provided));
         }
     }
     for (name, required) in &declared {
         if *required && !inputs.contains_key(name) {
-            return Err(CliError::config(format!(
+            return Err(CliError::usage(format!(
                 "missing required input port `{name}` for {}@{}",
                 tool.id, tool.version
-            )));
+            ))
+            .with_port(name));
         }
     }
 
@@ -967,10 +1164,10 @@ pub fn run_tool_multi<W: Write>(
                 moonwater_bed_intersect::Limits::new(limits.max_line_bytes, limits.max_records);
             let reader_a = inputs
                 .remove("a")
-                .ok_or_else(|| CliError::config("missing required input port `a`"))?;
+                .ok_or_else(|| CliError::usage("missing required input port `a`").with_port("a"))?;
             let reader_b = inputs
                 .remove("b")
-                .ok_or_else(|| CliError::config("missing required input port `b`"))?;
+                .ok_or_else(|| CliError::usage("missing required input port `b`").with_port("b"))?;
             moonwater_bed_intersect::intersect_intervals(
                 reader_a,
                 reader_b,
@@ -988,12 +1185,12 @@ pub fn run_tool_multi<W: Write>(
                 limits.max_record_bytes,
                 limits.max_records,
             );
-            let r1_reader = inputs
-                .remove("r1")
-                .ok_or_else(|| CliError::config("missing required input port `r1`"))?;
-            let r2_reader = inputs
-                .remove("r2")
-                .ok_or_else(|| CliError::config("missing required input port `r2`"))?;
+            let r1_reader = inputs.remove("r1").ok_or_else(|| {
+                CliError::usage("missing required input port `r1`").with_port("r1")
+            })?;
+            let r2_reader = inputs.remove("r2").ok_or_else(|| {
+                CliError::usage("missing required input port `r2`").with_port("r2")
+            })?;
             let report = moonwater_fastq_pair_check::check_fastq_pairs(
                 r1_reader,
                 r2_reader,
@@ -1012,12 +1209,12 @@ pub fn run_tool_multi<W: Write>(
                 .map_err(|e| CliError::config(e.to_string()))?;
             let intersect_limits =
                 moonwater_vcf_bed_intersect::Limits::new(limits.max_line_bytes, limits.max_records);
-            let regions_reader = inputs
-                .remove("regions")
-                .ok_or_else(|| CliError::config("missing required input port `regions`"))?;
-            let variants_reader = inputs
-                .remove("variants")
-                .ok_or_else(|| CliError::config("missing required input port `variants`"))?;
+            let regions_reader = inputs.remove("regions").ok_or_else(|| {
+                CliError::usage("missing required input port `regions`").with_port("regions")
+            })?;
+            let variants_reader = inputs.remove("variants").ok_or_else(|| {
+                CliError::usage("missing required input port `variants`").with_port("variants")
+            })?;
             moonwater_vcf_bed_intersect::intersect_vcf_bed(
                 variants_reader,
                 regions_reader,
@@ -1047,22 +1244,27 @@ fn map_fastq_pair_check_err(err: moonwater_fastq_pair_check::Error) -> CliError 
     match err {
         moonwater_fastq_pair_check::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_fastq_pair_check::Error::Overflow => CliError::limit("overflow", err.to_string()),
-        moonwater_fastq_pair_check::Error::TooManyRecords { .. } => {
-            CliError::limit("too_many_records", err.to_string())
+        moonwater_fastq_pair_check::Error::TooManyRecords { port, .. } => {
+            CliError::limit("too_many_records", err.to_string()).with_port(port.to_string())
         }
+        // PHI-safe diagnostic (ADR-0010): omit raw read ID strings from stderr.
         moonwater_fastq_pair_check::Error::PairMismatch(mismatch) => CliError::input(
             "pair_mismatch",
-            mismatch.to_string(),
+            format!(
+                "pair mismatch ({}) at record {}",
+                mismatch.kind, mismatch.record
+            ),
             None,
             Some(mismatch.record),
         ),
-        moonwater_fastq_pair_check::Error::InvalidReadId { record, .. } => {
+        moonwater_fastq_pair_check::Error::InvalidReadId { port, record, .. } => {
             CliError::input("invalid_read_id", err.to_string(), None, Some(record))
+                .with_port(port.to_string())
         }
         moonwater_fastq_pair_check::Error::SeqIo { port, source } => {
             let mut mapped = map_seqio_err(source);
             mapped.message = format!("port `{port}`: {}", mapped.message);
-            mapped
+            mapped.with_port(port.to_string())
         }
     }
 }
@@ -1080,12 +1282,12 @@ fn map_vcf_bed_intersect_err(err: moonwater_vcf_bed_intersect::Error) -> CliErro
         moonwater_vcf_bed_intersect::Error::BedIo(bed_err) => {
             let mut mapped = map_bedio_err(bed_err);
             mapped.message = format!("port `regions`: {}", mapped.message);
-            mapped
+            mapped.with_port("regions")
         }
         moonwater_vcf_bed_intersect::Error::VcfIo(vcf_err) => {
             let mut mapped = map_vcfio_err(vcf_err);
             mapped.message = format!("port `variants`: {}", mapped.message);
-            mapped
+            mapped.with_port("variants")
         }
     }
 }
@@ -1093,9 +1295,15 @@ fn map_vcf_bed_intersect_err(err: moonwater_vcf_bed_intersect::Error) -> CliErro
 fn map_vcf_filter_err(err: moonwater_vcf_filter::Error) -> CliError {
     match err {
         moonwater_vcf_filter::Error::InvalidConfig(msg) => CliError::config(msg),
-        moonwater_vcf_filter::Error::InvalidQual { line, record, .. } => {
-            CliError::input("invalid_qual", err.to_string(), Some(line), Some(record))
-        }
+        // PHI-safe diagnostic (ADR-0010): never echo unvalidated raw QUAL tokens.
+        moonwater_vcf_filter::Error::InvalidQual { line, record, .. } => CliError::input(
+            "invalid_qual",
+            format!(
+                "invalid VCF QUAL value; expected `.` or a non-negative finite decimal number (line {line}) (record {record})"
+            ),
+            Some(line),
+            Some(record),
+        ),
         moonwater_vcf_filter::Error::Io(io_err) => CliError::io(io_err.to_string()),
         moonwater_vcf_filter::Error::VcfIo(vcf_err) => map_vcfio_err(vcf_err),
     }
@@ -1173,7 +1381,7 @@ fn map_bed_intersect_err(err: moonwater_bed_intersect::Error) -> CliError {
         moonwater_bed_intersect::Error::BedIo { port, source } => {
             let mut mapped = map_bedio_err(source);
             mapped.message = format!("port `{port}`: {}", mapped.message);
-            mapped
+            mapped.with_port(port.to_string())
         }
     }
 }
@@ -1449,27 +1657,27 @@ fn tool_ports(
 
 /// Validate a recipe JSON document (pinned tool versions, step configs, port type +
 /// semantic-contract compatibility, and cycle-free single-root linear or fan-out
-/// tree topology; ADR-0005, ADR-0009).
+/// tree topology; ADR-0005, ADR-0009, ADR-0010).
 pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let parsed = parse_json(recipe_text)
-        .map_err(|e| CliError::config(format!("invalid recipe JSON: {e}")))?;
+        .map_err(|e| CliError::incompatible_recipe(format!("invalid recipe JSON: {e}")))?;
     let root = parsed
         .as_object()
-        .ok_or_else(|| CliError::config("recipe root must be a JSON object"))?;
+        .ok_or_else(|| CliError::incompatible_recipe("recipe root must be a JSON object"))?;
 
     let ref_obj = root
         .get("ref")
         .and_then(JsonValue::as_object)
-        .ok_or_else(|| CliError::config("recipe missing `ref` object"))?;
+        .ok_or_else(|| CliError::incompatible_recipe("recipe missing `ref` object"))?;
     let recipe_id = ref_obj
         .get("id")
         .and_then(JsonValue::as_str)
-        .ok_or_else(|| CliError::config("recipe.ref missing `id`"))?
+        .ok_or_else(|| CliError::incompatible_recipe("recipe.ref missing `id`"))?
         .to_string();
     let recipe_version = ref_obj
         .get("version")
         .and_then(JsonValue::as_str)
-        .ok_or_else(|| CliError::config("recipe.ref missing `version`"))?
+        .ok_or_else(|| CliError::incompatible_recipe("recipe.ref missing `version`"))?
         .to_string();
     let scientific_validation = root
         .get("scientificValidation")
@@ -1480,9 +1688,11 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let steps_arr = root
         .get("steps")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| CliError::config("recipe missing `steps` array"))?;
+        .ok_or_else(|| CliError::incompatible_recipe("recipe missing `steps` array"))?;
     if steps_arr.is_empty() {
-        return Err(CliError::config("recipe must declare at least one step"));
+        return Err(CliError::incompatible_recipe(
+            "recipe must declare at least one step",
+        ));
     }
 
     let mut steps_by_id: HashMap<String, ValidatedStep> = HashMap::new();
@@ -1491,40 +1701,57 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let mut step_order_ids: Vec<String> = Vec::with_capacity(steps_arr.len());
 
     for (idx, step_val) in steps_arr.iter().enumerate() {
-        let obj = step_val
-            .as_object()
-            .ok_or_else(|| CliError::config(format!("steps[{idx}] must be an object")))?;
+        let obj = step_val.as_object().ok_or_else(|| {
+            CliError::incompatible_recipe(format!("steps[{idx}] must be an object"))
+        })?;
         let step_id = obj
             .get("id")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("steps[{idx}] missing `id`")))?
+            .ok_or_else(|| CliError::incompatible_recipe(format!("steps[{idx}] missing `id`")))?
             .to_string();
         if steps_by_id.contains_key(&step_id) {
-            return Err(CliError::config(format!("duplicate step id `{step_id}`")));
+            return Err(
+                CliError::incompatible_recipe(format!("duplicate step id `{step_id}`"))
+                    .with_step(&step_id),
+            );
         }
         let tool_ref = obj
             .get("tool")
             .and_then(JsonValue::as_object)
-            .ok_or_else(|| CliError::config(format!("step `{step_id}` missing `tool` ref")))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("step `{step_id}` missing `tool` ref"))
+                    .with_step(&step_id)
+            })?;
         let tool_id = tool_ref
             .get("id")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("step `{step_id}` tool missing `id`")))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("step `{step_id}` tool missing `id`"))
+                    .with_step(&step_id)
+            })?;
         let tool_ver = tool_ref
             .get("version")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("step `{step_id}` tool missing `version`")))?;
-        let tool = find_tool(&format!("{tool_id}@{tool_ver}"))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("step `{step_id}` tool missing `version`"))
+                    .with_step(&step_id)
+            })?;
+        let tool = find_tool(&format!("{tool_id}@{tool_ver}"))
+            .map_err(|e| e.with_step_if_none(&step_id))?;
 
-        let config_val = obj
-            .get("config")
-            .ok_or_else(|| CliError::config(format!("step `{step_id}` missing `config`")))?;
+        let config_val = obj.get("config").ok_or_else(|| {
+            CliError::incompatible_recipe(format!("step `{step_id}` missing `config`"))
+                .with_step(&step_id)
+                .with_tool(tool.id)
+        })?;
         let config_canonical = config_val.to_canonical_string();
         validate_tool_config(tool, config_canonical.as_bytes()).map_err(|e| {
             CliError::config(format!(
                 "step `{step_id}` ({tool_id}@{tool_ver}): {}",
                 e.message
             ))
+            .with_step(&step_id)
+            .with_tool(tool.id)
         })?;
 
         steps_by_id.insert(
@@ -1543,63 +1770,80 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let edges_arr = root
         .get("edges")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| CliError::config("recipe missing `edges` array"))?;
+        .ok_or_else(|| CliError::incompatible_recipe("recipe missing `edges` array"))?;
 
     let mut outgoing: HashMap<String, Vec<String>> = HashMap::new();
     let mut outgoing_port: HashMap<String, String> = HashMap::new();
     let mut incoming: HashMap<String, String> = HashMap::new();
 
     for (idx, edge_val) in edges_arr.iter().enumerate() {
-        let obj = edge_val
-            .as_object()
-            .ok_or_else(|| CliError::config(format!("edges[{idx}] must be an object")))?;
+        let obj = edge_val.as_object().ok_or_else(|| {
+            CliError::incompatible_recipe(format!("edges[{idx}] must be an object"))
+        })?;
         let from_step = obj
             .get("fromStep")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `fromStep`")))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("edges[{idx}] missing `fromStep`"))
+            })?;
         let from_port = obj
             .get("fromPort")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `fromPort`")))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("edges[{idx}] missing `fromPort`"))
+            })?;
         let to_step = obj
             .get("toStep")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `toStep`")))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("edges[{idx}] missing `toStep`"))
+            })?;
         let to_port = obj
             .get("toPort")
             .and_then(JsonValue::as_str)
-            .ok_or_else(|| CliError::config(format!("edges[{idx}] missing `toPort`")))?;
+            .ok_or_else(|| {
+                CliError::incompatible_recipe(format!("edges[{idx}] missing `toPort`"))
+            })?;
 
         if from_step == to_step {
-            return Err(CliError::config(format!(
+            return Err(CliError::unsupported_topology(format!(
                 "self-loop edge on step `{from_step}` is not supported"
-            )));
+            ))
+            .with_step(from_step));
         }
         let src = steps_by_id.get(from_step).ok_or_else(|| {
-            CliError::config(format!("edge references unknown fromStep `{from_step}`"))
+            CliError::incompatible_recipe(format!("edge references unknown fromStep `{from_step}`"))
+                .with_step(from_step)
         })?;
         let dst = steps_by_id.get(to_step).ok_or_else(|| {
-            CliError::config(format!("edge references unknown toStep `{to_step}`"))
+            CliError::incompatible_recipe(format!("edge references unknown toStep `{to_step}`"))
+                .with_step(to_step)
         })?;
 
         let src_ports = tool_ports(src.tool, "outputs")?;
         let dst_ports = tool_ports(dst.tool, "inputs")?;
         let src_contract = src_ports.get(from_port).ok_or_else(|| {
-            CliError::config(format!(
+            CliError::incompatible_recipe(format!(
                 "step `{from_step}` ({}) has no output port `{from_port}`",
                 src.tool.id
             ))
+            .with_step(from_step)
+            .with_tool(src.tool.id)
+            .with_port(from_port)
         })?;
         let dst_contract = dst_ports.get(to_port).ok_or_else(|| {
-            CliError::config(format!(
+            CliError::incompatible_recipe(format!(
                 "step `{to_step}` ({}) has no input port `{to_port}`",
                 dst.tool.id
             ))
+            .with_step(to_step)
+            .with_tool(dst.tool.id)
+            .with_port(to_port)
         })?;
 
         let src_config = &step_configs_by_id[from_step];
         if !port_contracts_compatible(src_contract, src_config, dst_contract) {
-            return Err(CliError::config(format!(
+            return Err(CliError::incompatible_recipe(format!(
                 "incompatible edge {from_step}.{from_port} ({} v{}, {}) -> {to_step}.{to_port} ({} v{}, {})",
                 src_contract.type_id,
                 src_contract.type_version,
@@ -1607,14 +1851,20 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 dst_contract.type_id,
                 dst_contract.type_version,
                 dst_contract.semantic
-            )));
+            ))
+            .with_step(to_step)
+            .with_tool(dst.tool.id)
+            .with_port(to_port));
         }
 
         if let Some(prev_port) = outgoing_port.get(from_step) {
             if prev_port != from_port {
-                return Err(CliError::config(format!(
+                return Err(CliError::unsupported_topology(format!(
                     "fan-out from multiple distinct output ports (`{prev_port}` and `{from_port}`) on step `{from_step}` is not supported"
-                )));
+                ))
+                .with_step(from_step)
+                .with_tool(src.tool.id)
+                .with_port(from_port));
             }
         } else {
             outgoing_port.insert(from_step.to_string(), from_port.to_string());
@@ -1624,9 +1874,11 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
             .insert(to_step.to_string(), from_step.to_string())
             .is_some()
         {
-            return Err(CliError::config(format!(
+            return Err(CliError::unsupported_topology(format!(
                 "recipe step `{to_step}` has multiple incoming edges; fan-in / diamond DAGs are not supported yet (ADR-0009)"
-            )));
+            ))
+            .with_step(to_step)
+            .with_tool(dst.tool.id));
         }
         outgoing
             .entry(from_step.to_string())
@@ -1640,10 +1892,10 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         .filter(|id| !incoming.contains_key(*id))
         .collect();
     if roots.is_empty() {
-        return Err(CliError::config("recipe contains a cycle"));
+        return Err(CliError::unsupported_topology("recipe contains a cycle"));
     }
     if roots.len() > 1 {
-        return Err(CliError::config(format!(
+        return Err(CliError::unsupported_topology(format!(
             "recipe must have exactly 1 root step, found {}",
             roots.len()
         )));
@@ -1654,9 +1906,9 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let mut queue = std::collections::VecDeque::new();
     queue.push_back(roots[0].clone());
     while let Some(step_id) = queue.pop_front() {
-        let step = steps_by_id
-            .remove(&step_id)
-            .ok_or_else(|| CliError::config("recipe contains a cycle"))?;
+        let step = steps_by_id.remove(&step_id).ok_or_else(|| {
+            CliError::unsupported_topology("recipe contains a cycle").with_step(&step_id)
+        })?;
         let idx = ordered_steps.len();
         index_by_id.insert(step_id.clone(), idx);
         ordered_steps.push(step);
@@ -1669,7 +1921,7 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         }
     }
     if !steps_by_id.is_empty() {
-        return Err(CliError::config(
+        return Err(CliError::unsupported_topology(
             "recipe contains disconnected steps or a cycle",
         ));
     }
@@ -1697,10 +1949,12 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
             let is_json_sink =
                 out_ports.len() == 1 && out_ports.values().all(|port| port.type_id != "bytes");
             if !is_json_sink {
-                return Err(CliError::config(format!(
+                return Err(CliError::incompatible_recipe(format!(
                     "fan-out terminal sink `{}` ({}) emits raw `bytes`; multi-sink fan-out recipes require JSON-output terminal sinks (ADR-0009)",
                     step.id, step.tool.id
-                )));
+                ))
+                .with_step(&step.id)
+                .with_tool(step.tool.id));
             }
         }
     }
@@ -1776,12 +2030,16 @@ fn write_fanout_bundle<W: Write>(
                 "fan-out sink `{}` emitted non-UTF-8 output: {e}",
                 step.id
             ))
+            .with_step(&step.id)
+            .with_tool(step.tool.id)
         })?;
         let parsed = parse_json(text).map_err(|e| {
             CliError::io(format!(
                 "fan-out sink `{}` emitted non-JSON output: {e}",
                 step.id
             ))
+            .with_step(&step.id)
+            .with_tool(step.tool.id)
         })?;
         outputs_map.insert(step.id.clone(), parsed);
     }
@@ -1968,7 +2226,11 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                 reader,
                 writer,
                 limits,
-            );
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            });
         }
 
         if recipe.is_linear() {
@@ -2000,12 +2262,19 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                         reader,
                         &mut pw,
                         limits,
-                    );
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&first.id)
+                            .with_tool_if_none(first.tool.id)
+                    });
                     // Flush on success so trailing partial chunk is delivered; abort on
                     // error so unsent bytes are discarded without flipping closed_by_downstream.
                     let flush_res = if res.is_ok() {
-                        pw.flush()
-                            .map_err(|e| CliError::io(format!("failed to flush edge pipe: {e}")))
+                        pw.flush().map_err(|e| {
+                            CliError::io(format!("failed to flush edge pipe: {e}"))
+                                .with_step(&first.id)
+                                .with_tool(first.tool.id)
+                        })
                     } else {
                         pw.abort();
                         Ok(())
@@ -2027,10 +2296,16 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                             &mut pr,
                             &mut pw,
                             limits,
-                        );
+                        )
+                        .map_err(|e| {
+                            e.with_step_if_none(&step.id)
+                                .with_tool_if_none(step.tool.id)
+                        });
                         let flush_res = if res.is_ok() {
                             pw.flush().map_err(|e| {
                                 CliError::io(format!("failed to flush edge pipe: {e}"))
+                                    .with_step(&step.id)
+                                    .with_tool(step.tool.id)
                             })
                         } else {
                             pw.abort();
@@ -2051,7 +2326,11 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                     &mut last_reader,
                     writer,
                     limits,
-                );
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&last.id)
+                        .with_tool_if_none(last.tool.id)
+                });
                 // Drop last_reader immediately so any blocked upstream stage unblocks on BrokenPipe.
                 drop(last_reader);
 
@@ -2117,8 +2396,15 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                         &mut sr,
                         &mut sw,
                         limits,
-                    );
-                    let flush_res = sw.finish(res.is_ok());
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                    });
+                    let flush_res = sw.finish(res.is_ok()).map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                    });
                     let sink_bytes = sw.into_sink_bytes();
                     let saw_aborted_eof = sr.saw_aborted_eof();
                     // Drop reader immediately so upstream wakes on BrokenPipe if we failed early.
@@ -2140,8 +2426,15 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                 reader,
                 &mut root_writer,
                 limits,
-            );
-            let root_flush = root_writer.finish(root_res.is_ok());
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&root_step.id)
+                    .with_tool_if_none(root_step.tool.id)
+            });
+            let root_flush = root_writer.finish(root_res.is_ok()).map_err(|e| {
+                e.with_step_if_none(&root_step.id)
+                    .with_tool_if_none(root_step.tool.id)
+            });
             let root_sink = root_writer.into_sink_bytes();
             let root_outcome = StageOutcome {
                 result: root_res.and(root_flush),
@@ -2264,7 +2557,11 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
             reader,
             writer,
             limits,
-        );
+        )
+        .map_err(|e| {
+            e.with_step_if_none(&step.id)
+                .with_tool_if_none(step.tool.id)
+        });
     }
 
     if recipe.is_linear() {
@@ -2276,7 +2573,11 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
             &mut reader,
             &mut buffer,
             limits,
-        )?;
+        )
+        .map_err(|e| {
+            e.with_step_if_none(&first.id)
+                .with_tool_if_none(first.tool.id)
+        })?;
 
         for step in &recipe.ordered_steps[1..recipe.ordered_steps.len() - 1] {
             let mut next_buf = Vec::new();
@@ -2286,7 +2587,11 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
                 Cursor::new(&buffer),
                 &mut next_buf,
                 limits,
-            )?;
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            })?;
             buffer = next_buf;
         }
 
@@ -2297,7 +2602,11 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
             Cursor::new(&buffer),
             &mut writer,
             limits,
-        );
+        )
+        .map_err(|e| {
+            e.with_step_if_none(&last.id)
+                .with_tool_if_none(last.tool.id)
+        });
     }
 
     // Sequential in-memory tree evaluation in deterministic topological order.
@@ -2326,7 +2635,11 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
                 Cursor::new(parent_bytes),
                 &mut out_buf,
                 limits,
-            )?;
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            })?;
             remaining_children[parent_idx] -= 1;
             if remaining_children[parent_idx] == 0 {
                 buffers[parent_idx] = None;
@@ -2338,7 +2651,11 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
                 &mut reader,
                 &mut out_buf,
                 limits,
-            )?;
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            })?;
         }
 
         if recipe.children[idx].is_empty() {
@@ -2395,7 +2712,8 @@ pub fn copy_tool_source(
                 return Err(CliError::config(format!(
                     "destination `{}` already exists; pass --force to overwrite",
                     path.display()
-                )));
+                ))
+                .with_tool(tool.id));
             }
         }
     }
@@ -2405,10 +2723,12 @@ pub fn copy_tool_source(
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 CliError::io(format!("failed to create `{}`: {e}", parent.display()))
+                    .with_tool(tool.id)
             })?;
         }
-        std::fs::write(&path, file.contents)
-            .map_err(|e| CliError::io(format!("failed to write `{}`: {e}", path.display())))?;
+        std::fs::write(&path, file.contents).map_err(|e| {
+            CliError::io(format!("failed to write `{}`: {e}", path.display())).with_tool(tool.id)
+        })?;
         written.push(path);
     }
     Ok(written)

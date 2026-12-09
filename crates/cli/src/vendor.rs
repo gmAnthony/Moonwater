@@ -342,15 +342,17 @@ pub fn find_vendor_tool(spec: &str) -> Result<&'static VendorTool, CliError> {
             .iter()
             .find(|t| t.id == id && t.version == version)
             .ok_or_else(|| {
-                CliError::config(format!(
+                CliError::unknown_tool(format!(
                     "unknown tool `{id}@{version}`; run `moonwater vendor --list` for vendoreable tools"
                 ))
+                .with_tool(spec)
             })
     } else {
         VENDOR_TOOLS.iter().find(|t| t.id == spec).ok_or_else(|| {
-            CliError::config(format!(
+            CliError::unknown_tool(format!(
                 "unknown tool `{spec}`; run `moonwater vendor --list` for vendoreable tools"
             ))
+            .with_tool(spec)
         })
     }
 }
@@ -587,7 +589,8 @@ pub fn vendor_tool(
                     ),
                     None,
                     None,
-                ));
+                )
+                .with_tool(tool.id));
             }
         }
     }
@@ -597,10 +600,12 @@ pub fn vendor_tool(
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 CliError::io(format!("failed to create `{}`: {e}", parent.display()))
+                    .with_tool(tool.id)
             })?;
         }
-        std::fs::write(&path, contents)
-            .map_err(|e| CliError::io(format!("failed to write `{}`: {e}", path.display())))?;
+        std::fs::write(&path, contents).map_err(|e| {
+            CliError::io(format!("failed to write `{}`: {e}", path.display())).with_tool(tool.id)
+        })?;
         written.push(path);
     }
     Ok(written)
@@ -626,19 +631,19 @@ pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
                 i += 1;
                 let dir = args
                     .get(i)
-                    .ok_or_else(|| CliError::config("--out requires a destination directory"))?;
+                    .ok_or_else(|| CliError::usage("--out requires a destination directory"))?;
                 out_dir = Some(PathBuf::from(dir));
             }
             "--force" => force = true,
             "--json" => as_json = true,
             other if other.starts_with('-') => {
-                return Err(CliError::config(format!(
+                return Err(CliError::usage(format!(
                     "unknown option `{other}` for `vendor`"
                 )));
             }
             spec => {
                 if tool_spec.is_some() {
-                    return Err(CliError::config("`vendor` takes at most one tool id"));
+                    return Err(CliError::usage("`vendor` takes at most one tool id"));
                 }
                 tool_spec = Some(spec.to_string());
             }
@@ -648,7 +653,7 @@ pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
 
     if list_only {
         if tool_spec.is_some() || out_dir.is_some() || force {
-            return Err(CliError::config(
+            return Err(CliError::usage(
                 "`--list` cannot be combined with `<tool-id>`, `--out`, or `--force`",
             ));
         }
@@ -661,8 +666,8 @@ pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
     }
 
     let spec = tool_spec
-        .ok_or_else(|| CliError::config("`vendor` requires `<tool-id[@version]>` or `--list`"))?;
-    let dest = out_dir.ok_or_else(|| CliError::config("`vendor` requires `--out <DIR>`"))?;
+        .ok_or_else(|| CliError::usage("`vendor` requires `<tool-id[@version]>` or `--list`"))?;
+    let dest = out_dir.ok_or_else(|| CliError::usage("`vendor` requires `--out <DIR>`"))?;
     let tool = find_vendor_tool(&spec)?;
     let written = vendor_tool(tool, &dest, force)?;
 

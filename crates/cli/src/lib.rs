@@ -4,6 +4,9 @@
 //! across native targets and WebAssembly.
 
 #![forbid(unsafe_code)]
+// `CliError` is a flat diagnostic struct with optional context fields (ADR-0010)
+// returned only at cold CLI orchestration boundaries, never in per-record loops.
+#![allow(clippy::result_large_err)]
 
 pub mod json;
 pub mod pipe;

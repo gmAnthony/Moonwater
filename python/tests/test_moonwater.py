@@ -1893,5 +1893,235 @@ class FastqPairCheckTests(unittest.TestCase):
             self.assertEqual(verified_bytes, verified_paths)
 
 
+class ErrorContractV2Tests(unittest.TestCase):
+    def test_error_from_process_parses_v2_context_and_preserves_legacy_formatting(self) -> None:
+        from moonwater.errors import error_from_process
+
+        # Legacy v1 payload without tool/step/port/hint keeps exact legacy format string.
+        legacy = error_from_process(
+            EXIT_INPUT,
+            b'{"exitCode":2,"kind":"length_mismatch","line":4,"message":"bad len","record":0}\n',
+        )
+        self.assertIsInstance(legacy, MoonwaterInputError)
+        self.assertEqual(str(legacy), "[length_mismatch exit=2 line=4 record=0] bad len")
+        self.assertIsNone(legacy.tool)
+        self.assertIsNone(legacy.step)
+        self.assertIsNone(legacy.port)
+        self.assertIsNone(legacy.hint)
+
+        # Full Error Contract v2 payload populates tool, step, port, line, record, hint.
+        v2 = error_from_process(
+            EXIT_LIMIT,
+            json.dumps(
+                {
+                    "exitCode": 4,
+                    "hint": "Increase the relevant --max-* execution limit if this input size is expected.",
+                    "kind": "too_many_distinct_kmers",
+                    "line": 12,
+                    "message": "limit hit",
+                    "port": "sequences",
+                    "record": 3,
+                    "step": "kmer",
+                    "tool": "moonwater.seq-kmer",
+                }
+            ).encode("utf-8"),
+        )
+        self.assertIsInstance(v2, MoonwaterLimitError)
+        self.assertEqual(v2.tool, "moonwater.seq-kmer")
+        self.assertEqual(v2.step, "kmer")
+        self.assertEqual(v2.port, "sequences")
+        self.assertEqual(v2.line, 12)
+        self.assertEqual(v2.record, 3)
+        self.assertEqual(
+            v2.hint,
+            "Increase the relevant --max-* execution limit if this input size is expected.",
+        )
+        self.assertIn("tool=moonwater.seq-kmer", str(v2))
+        self.assertIn("step=kmer", str(v2))
+        self.assertIn("port=sequences", str(v2))
+
+    def test_live_cli_populates_tool_port_step_hint_and_refined_config_kinds(self) -> None:
+        # 1. Multi-input BED port error reports tool, port, line, record.
+        with self.assertRaises(MoonwaterInputError) as bed_ctx:
+            moonwater.bed_intersect(
+                b"chr1\t10\t20\n",
+                b"chr1\t0\t5\nchr1\t20\t10\n",
+            )
+        self.assertEqual(bed_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(bed_ctx.exception.kind, "empty_or_inverted_interval")
+        self.assertEqual(bed_ctx.exception.tool, "moonwater.bed-intersect")
+        self.assertEqual(bed_ctx.exception.port, "b")
+        self.assertEqual(bed_ctx.exception.line, 2)
+        self.assertEqual(bed_ctx.exception.record, 1)
+
+        # 2. vcf-bed-intersect chrom_naming_mismatch includes tool + actionable hint.
+        vcf_fx = CRATES_DIR / "vcf-bed-intersect" / "fixtures"
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.vcf_bed_intersect(
+                vcf_fx / "variants.vcf",
+                vcf_fx / "mismatch-no-chr.bed",
+            )
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.vcf-bed-intersect")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+        assert mm_ctx.exception.hint is not None
+        self.assertIn("chromMismatchPolicy", mm_ctx.exception.hint)
+
+        # 3. Fan-out recipe sink limit error reports step, tool, and limit hint.
+        with self.assertRaises(MoonwaterLimitError) as fan_ctx:
+            moonwater.run_recipe(
+                RECIPES_DIR / "fastq-qc-bundle.json",
+                input_bytes=b"@r1\nACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIII\n",
+                limits=ExecLimits(max_distinct_kmers=1),
+            )
+        self.assertEqual(fan_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(fan_ctx.exception.kind, "too_many_distinct_kmers")
+        self.assertEqual(fan_ctx.exception.step, "kmer")
+        self.assertEqual(fan_ctx.exception.tool, "moonwater.seq-kmer")
+        self.assertEqual(
+            fan_ctx.exception.hint,
+            "Increase the relevant --max-* execution limit if this input size is expected.",
+        )
+
+        # 4. Refined EXIT_CONFIG kinds: unknown_tool, incompatible_recipe, unsupported_topology.
+        with self.assertRaises(MoonwaterConfigError) as unk_ctx:
+            moonwater.describe("moonwater.nonexistent")
+        self.assertEqual(unk_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(unk_ctx.exception.kind, "unknown_tool")
+        self.assertEqual(unk_ctx.exception.tool, "moonwater.nonexistent")
+        self.assertEqual(
+            unk_ctx.exception.hint,
+            "Run `moonwater list --json` to see available microtools.",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_ports = Path(tmp) / "bad-ports.json"
+            bad_ports.write_text(
+                json.dumps(
+                    {
+                        "ref": {"id": "bad.ports", "version": "0.1.0"},
+                        "steps": [
+                            {
+                                "id": "stats",
+                                "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"},
+                                "config": {"format": "fasta"},
+                            },
+                            {
+                                "id": "filter",
+                                "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"},
+                                "config": {
+                                    "format": "fasta",
+                                    "lineWidth": 0,
+                                    "maxLength": 100,
+                                    "maxNBases": 0,
+                                    "minLength": 0,
+                                },
+                            },
+                        ],
+                        "edges": [
+                            {
+                                "fromStep": "stats",
+                                "fromPort": "stats",
+                                "toStep": "filter",
+                                "toPort": "sequences",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(MoonwaterConfigError) as inc_ctx:
+                moonwater.check_recipe(bad_ports)
+            self.assertEqual(inc_ctx.exception.exit_code, EXIT_CONFIG)
+            self.assertEqual(inc_ctx.exception.kind, "incompatible_recipe")
+            self.assertEqual(inc_ctx.exception.step, "filter")
+            self.assertEqual(inc_ctx.exception.tool, "moonwater.seq-filter")
+            self.assertEqual(inc_ctx.exception.port, "sequences")
+
+            diamond = Path(tmp) / "diamond.json"
+            diamond.write_text(
+                json.dumps(
+                    {
+                        "ref": {"id": "bad.diamond", "version": "0.1.0"},
+                        "steps": [
+                            {
+                                "id": "filter",
+                                "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"},
+                                "config": {
+                                    "format": "fasta",
+                                    "lineWidth": 0,
+                                    "maxLength": 1000,
+                                    "maxNBases": 10,
+                                    "minLength": 1,
+                                },
+                            },
+                            {
+                                "id": "left",
+                                "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"},
+                                "config": {
+                                    "alphabet": "dna",
+                                    "format": "fasta",
+                                    "lineWidth": 0,
+                                    "unknownBytePolicy": "reject",
+                                },
+                            },
+                            {
+                                "id": "right",
+                                "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"},
+                                "config": {
+                                    "alphabet": "dna",
+                                    "format": "fasta",
+                                    "lineWidth": 0,
+                                    "unknownBytePolicy": "reject",
+                                },
+                            },
+                            {
+                                "id": "join",
+                                "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"},
+                                "config": {"format": "fasta"},
+                            },
+                        ],
+                        "edges": [
+                            {
+                                "fromStep": "filter",
+                                "fromPort": "filtered",
+                                "toStep": "left",
+                                "toPort": "sequences",
+                            },
+                            {
+                                "fromStep": "filter",
+                                "fromPort": "filtered",
+                                "toStep": "right",
+                                "toPort": "sequences",
+                            },
+                            {
+                                "fromStep": "left",
+                                "fromPort": "revcomp",
+                                "toStep": "join",
+                                "toPort": "sequences",
+                            },
+                            {
+                                "fromStep": "right",
+                                "fromPort": "revcomp",
+                                "toStep": "join",
+                                "toPort": "sequences",
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(MoonwaterConfigError) as topo_ctx:
+                moonwater.check_recipe(diamond)
+            self.assertEqual(topo_ctx.exception.exit_code, EXIT_CONFIG)
+            self.assertEqual(topo_ctx.exception.kind, "unsupported_topology")
+            self.assertEqual(topo_ctx.exception.step, "join")
+            self.assertEqual(topo_ctx.exception.tool, "moonwater.seq-stats")
+            self.assertEqual(
+                topo_ctx.exception.hint,
+                "Recipes must form a single-root directed tree (in-degree <= 1 per step).",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
