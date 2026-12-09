@@ -1,0 +1,1 @@
+{"firstMismatch":{"kind":"r1_extra_records","r1Id":"SRR001.2/1","r2Id":null,"record":1},"idMatching":"illumina","matchedPairs":1,"mismatchCount":2,"mismatchPolicy":"report","r1Bases":15,"r1Records":3,"r2Bases":5,"r2Records":1,"synchronized":false}

@@ -1,0 +1,326 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.fastq-pair-check",
+      "version": "0.1.0"
+    },
+    "name": "Paired-end FASTQ pair check",
+    "summary": "Streaming O(L_max)-RAM 2-input paired-end FASTQ (R1/R2) lockstep synchronization auditor catching swapped mates, ID mismatches, and truncated read files.",
+    "domain": "sequence",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "sequence",
+      "fastq",
+      "paired-end",
+      "qc",
+      "pre-flight",
+      "illumina",
+      "multi-input",
+      "guardrail",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "r1",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      },
+      {
+        "name": "r2",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "report",
+        "type": {
+          "id": "moonwater.fastq-pair-check.report",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.exact-pair-audit-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.fastq-pair-check.0.1.0",
+    "configSchemaRef": "schema.moonwater.fastq-pair-check.v1",
+    "resolvedDefaults": {
+      "idMatching": "illumina",
+      "mismatchPolicy": "report"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.fastq-pair-check.0.1.0",
+    "title": "Paired-end FASTQ pair check 0.1.0",
+    "whenToUse": "Use it as a streaming O(L_max)-RAM pre-flight gate on plain-text paired-end FASTQ Read 1 (r1) and Read 2 (r2) streams before alignment or variant calling to catch desynchronized read pairs, swapped R1/R2 files (/2 in R1 or /1 in R2), or truncated files.",
+    "whenNotToUse": "Do not feed compressed (.fastq.gz, BGZF, .bz2, .xz, .zst) streams directly (decompress at the boundary first), and do not use it on FASTA files, interleaved single-file FASTQ, or to re-sort/repair out-of-order read pairs in memory.",
+    "assumptions": [
+      "Both input ports (r1 and r2) are plain-text four-line unwrapped FASTQ streams conforming to moonwater-seqio; compressed signatures, FASTA headers, truncated records, non-graphic bytes, and sequence/quality length mismatches are rejected.",
+      "Primary read IDs (header bytes before the first ASCII space or tab) must be non-empty valid UTF-8.",
+      "Under idMatching=illumina (default), swapped mate suffixes (/2 in r1 or /1 in r2) and bare /1 or /2 tokens fail as invalid_mate_suffix; optional trailing /1 on r1 and /2 on r2 are stripped before exact base-ID comparison, supporting both modern Casava 1.8+ and legacy SRA/Illumina headers.",
+      "Under mismatchPolicy=report (default), both streams are audited to EOF and exact conservation matchedPairs + mismatchCount == max(r1Records, r2Records) holds; under mismatchPolicy=reject, execution fails fast on the first divergence with exit code 2 (pair_mismatch)."
+    ],
+    "limitations": [
+      "Pure single-pass streaming O(L_max) RAM over two reused FastqRecord buffers (bounded per stream by max_record_bytes and max_records).",
+      "Shipped core has 0 external dependencies (internal moonwater-seqio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent pure-Python oracle on synthetic fixtures and randomized trials; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/fastq-pair-check-v1.md",
+        "note": "Approved scientific contract for moonwater.fastq-pair-check 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "specs/types/moonwater-abi-v2.md",
+        "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+      },
+      {
+        "label": "validation/fastq-pair-check/verify_reference.py",
+        "note": "Independent pure-Python reference oracle cross-checking fixtures, reject mode, malformed FASTQ rejection, and randomized trials."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass lockstep streaming scan over r1 and r2 with two reused FASTQ record buffers",
+      "time": "O(B_1 + B_2)",
+      "space": "O(L_max)",
+      "variables": [
+        "B_1, B_2 = input bytes on ports r1 and r2",
+        "L_max = maximum single FASTQ record size in bytes across r1 and r2"
+      ],
+      "note": "Reads one FASTQ record at a time from r1 and r2 into two reused buffers (bounded by max_record_bytes) and stores at most one firstMismatch summary; under mismatchPolicy=reject, stops immediately at the first divergence."
+    },
+    "markdown": "Streaming `O(L_max)`-RAM 2-input paired-end FASTQ (`R1`/`R2`) lockstep synchronization pre-flight auditor (`moonwater-fastq-pair-check`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `r1` and `r2`.\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Illumina & exact ID matching**: handles modern Casava 1.8+ (`@INST:... 1:N:0:ATCG`) and legacy `/1` & `/2` headers while actively catching swapped R1/R2 mates (`invalid_mate_suffix`).\n- **Exact conservation law**: `matchedPairs + mismatchCount == max(r1Records, r2Records)` under `mismatchPolicy=report`, or fail-fast exit code `2` (`pair_mismatch`) under `mismatchPolicy=reject`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.fastq-pair-check.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "idMatching",
+        "kind": "enum",
+        "values": [
+          "illumina",
+          "exact"
+        ],
+        "default": "illumina"
+      },
+      {
+        "name": "mismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "report",
+          "reject"
+        ],
+        "default": "report"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.sequence.plain-text-fasta-or-fastq",
+      "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.exact-pair-audit-v1",
+      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report from moonwater.fastq-pair-check v0.1.0 (exact integer counts, boolean synchronized flag, conservation matchedPairs + mismatchCount == max(r1Records, r2Records), and firstMismatch object or null)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.fastq-pair-check.report",
+      "version": "1",
+      "name": "moonwater.fastq-pair-check.report",
+      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report emitted by moonwater.fastq-pair-check v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.fastq-pair-check-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-fastq-pair-check -- -1 r1.fq -2 r2.fq --id-matching illumina --mismatch-policy report` or `moonwater run moonwater.fastq-pair-check --config '{\"idMatching\":\"illumina\",\"mismatchPolicy\":\"report\"}' --input-port r1=r1.fq --input-port r2=r2.fq`, or verify via `python3 validation/fastq-pair-check/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.fastq-pair-check-v1",
+    "version": "1",
+    "name": "fastq-pair-check v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/fastq-pair-check/verify_reference.py across synchronized pairs, swapped mates, ID mismatches, truncated streams, reject mode, and randomized trials. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/fastq-pair-check/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-fastq-pair-check-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_fastq_pair_check_wasm.wasm",
+    "assetName": "moonwater_fastq_pair_check_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.fastq-pair-check-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-fastq-pair-check-sync",
+      "label": "Synchronized R1/R2 pairs (Casava 1.8+ and legacy /1 /2)",
+      "inputPaths": {
+        "r1": "fixtures/sync-r1.fq",
+        "r2": "fixtures/sync-r2.fq"
+      },
+      "assetNames": {
+        "r1": "sync-r1.fq",
+        "r2": "sync-r2.fq"
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "expectedPath": "fixtures/expected-sync.json",
+      "expectedAssetName": "expected-sync.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-fastq-pair-check-sync",
+        "detailsAssetName": "evidence-sync.json",
+        "referenceName": "moonwater-fastq-pair-check-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/fastq-pair-check/verify_reference.py confirming synchronized modern Casava 1.8+ and legacy /1 & /2 pairs. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-fastq-pair-check-mismatch-report",
+      "label": "Desynchronized R1/R2 with ID mismatch & swapped mate (mismatchPolicy=report)",
+      "inputPaths": {
+        "r1": "fixtures/mismatch-r1.fq",
+        "r2": "fixtures/mismatch-r2.fq"
+      },
+      "assetNames": {
+        "r1": "mismatch-r1-report.fq",
+        "r2": "mismatch-r2-report.fq"
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "expectedPath": "fixtures/expected-mismatch-report.json",
+      "expectedAssetName": "expected-mismatch-report.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-fastq-pair-check-mismatch-report",
+        "detailsAssetName": "evidence-mismatch-report.json",
+        "referenceName": "moonwater-fastq-pair-check-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/fastq-pair-check/verify_reference.py confirming firstMismatch capture and exact conservation matchedPairs + mismatchCount == max(r1Records, r2Records). Component conformance only."
+      }
+    },
+    {
+      "id": "ex-fastq-pair-check-truncated-report",
+      "label": "Truncated R2 file with extra R1 records (mismatchPolicy=report)",
+      "inputPaths": {
+        "r1": "fixtures/sync-r1.fq",
+        "r2": "fixtures/truncated-r2.fq"
+      },
+      "assetNames": {
+        "r1": "sync-r1-truncated.fq",
+        "r2": "truncated-r2.fq"
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "expectedPath": "fixtures/expected-truncated-report.json",
+      "expectedAssetName": "expected-truncated-report.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-fastq-pair-check-truncated-report",
+        "detailsAssetName": "evidence-truncated-report.json",
+        "referenceName": "moonwater-fastq-pair-check-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/fastq-pair-check/verify_reference.py confirming r1_extra_records detection and full R1 base/record counting. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-fastq-pair-check-mismatch-reject",
+      "label": "Desynchronized R1/R2 rejected fail-fast (mismatchPolicy=reject)",
+      "inputPaths": {
+        "r1": "fixtures/mismatch-r1.fq",
+        "r2": "fixtures/mismatch-r2.fq"
+      },
+      "assetNames": {
+        "r1": "mismatch-r1-reject.fq",
+        "r2": "mismatch-r2-reject.fq"
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "reject"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-fastq-pair-check-invalid-fastq",
+      "label": "Malformed FASTQ with sequence/quality length mismatch on r1 (rejected)",
+      "inputPaths": {
+        "r1": "fixtures/invalid-r1.fq",
+        "r2": "fixtures/sync-r2.fq"
+      },
+      "assetNames": {
+        "r1": "invalid-r1.fq",
+        "r2": "sync-r2-invalid.fq"
+      },
+      "config": {
+        "idMatching": "illumina",
+        "mismatchPolicy": "report"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "bench-fastq-pair-check-not-measured",
+      "workload": "2-input paired-end FASTQ lockstep audit (illumina/exact, report/reject)",
+      "inputSize": "Not measured",
+      "machine": "Not measured",
+      "threads": "Not measured",
+      "buildSettings": "Not measured",
+      "method": "Not measured",
+      "repetitions": "Not measured",
+      "variability": "Not measured",
+      "status": "not-measured",
+      "note": "Controlled native and WASM benchmarks for moonwater.fastq-pair-check have not been recorded yet."
+    }
+  ],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

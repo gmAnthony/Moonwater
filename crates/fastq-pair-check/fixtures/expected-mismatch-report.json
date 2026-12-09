@@ -1,0 +1,1 @@
+{"firstMismatch":{"kind":"id_mismatch","r1Id":"read_2/1","r2Id":"read_3/2","record":1},"idMatching":"illumina","matchedPairs":1,"mismatchCount":2,"mismatchPolicy":"report","r1Bases":13,"r1Records":3,"r2Bases":13,"r2Records":3,"synchronized":false}
