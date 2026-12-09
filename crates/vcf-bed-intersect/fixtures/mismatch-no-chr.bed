@@ -1,0 +1,4 @@
+# Ensembl-style contig names (no 'chr' prefix, MT instead of chrM)
+1	11	25	EXON_1A
+2	100	150	EXON_2A
+MT	100	120	MT_TARGET

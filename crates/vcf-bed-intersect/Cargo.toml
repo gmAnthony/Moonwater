@@ -1,0 +1,19 @@
+[package]
+name = "moonwater-vcf-bed-intersect"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact 2-input VCF 4.x x BED3+ REF-span intersection and overlap filter with silent chromosome-mismatch guardrail."
+
+[lib]
+name = "moonwater_vcf_bed_intersect"
+
+[[bin]]
+name = "moonwater-vcf-bed-intersect"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }
+moonwater-vcfio = { path = "../vcfio" }

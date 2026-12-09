@@ -343,6 +343,16 @@ const VCFIO_FILES: &[EmbeddedFile] = &[
     },
 ];
 
+const VCF_BED_INTERSECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_bed_intersect.rs",
+    contents: include_str!("../../vcf-bed-intersect/src/lib.rs"),
+}];
+
+const VCF_BED_INTERSECT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/vcf_bed_intersect_conformance.rs",
+    contents: include_str!("../../vcf-bed-intersect/tests/intersect.rs"),
+}];
+
 const VCF_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "vcf_filter.rs",
     contents: include_str!("../../vcf-filter/src/lib.rs"),
@@ -483,6 +493,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
         test_files: SEQ_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.vcf-bed-intersect",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-bed-intersect",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: true,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-bed-intersect/moonwater-tool.json"),
+        source_files: VCF_BED_INTERSECT_SOURCES,
+        test_files: VCF_BED_INTERSECT_TESTS,
     },
     ToolEntry {
         id: "moonwater.vcf-filter",
@@ -707,6 +729,11 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.vcf-bed-intersect", "0.1.0") => {
+            moonwater_vcf_bed_intersect::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.vcf-filter", "0.1.0") => moonwater_vcf_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -838,6 +865,9 @@ pub fn run_tool<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.vcf-bed-intersect", "0.1.0") => Err(CliError::config(
+            "moonwater.vcf-bed-intersect requires multiple named input ports (`regions`, `variants`); pass `--input-port regions=<BED> --input-port variants=<VCF>`",
+        )),
         ("moonwater.vcf-filter", "0.1.0") => {
             let config = moonwater_vcf_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -921,6 +951,27 @@ pub fn run_tool_multi<W: Write>(
             .map(|_| ())
             .map_err(map_bed_intersect_err)
         }
+        ("moonwater.vcf-bed-intersect", "0.1.0") => {
+            let config = moonwater_vcf_bed_intersect::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let intersect_limits =
+                moonwater_vcf_bed_intersect::Limits::new(limits.max_line_bytes, limits.max_records);
+            let regions_reader = inputs
+                .remove("regions")
+                .ok_or_else(|| CliError::config("missing required input port `regions`"))?;
+            let variants_reader = inputs
+                .remove("variants")
+                .ok_or_else(|| CliError::config("missing required input port `variants`"))?;
+            moonwater_vcf_bed_intersect::intersect_vcf_bed(
+                variants_reader,
+                regions_reader,
+                writer,
+                &config,
+                &intersect_limits,
+            )
+            .map(|_| ())
+            .map_err(map_vcf_bed_intersect_err)
+        }
         _ => {
             if declared.len() == 1 {
                 let port_name = &declared[0].0;
@@ -932,6 +983,29 @@ pub fn run_tool_multi<W: Write>(
                 "no multi-input runner wired for {}@{}",
                 tool.id, tool.version
             )))
+        }
+    }
+}
+
+fn map_vcf_bed_intersect_err(err: moonwater_vcf_bed_intersect::Error) -> CliError {
+    match err {
+        moonwater_vcf_bed_intersect::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_vcf_bed_intersect::Error::Overflow => {
+            CliError::limit("overflow", err.to_string())
+        }
+        moonwater_vcf_bed_intersect::Error::ChromNamingMismatch { .. } => {
+            CliError::input("chrom_naming_mismatch", err.to_string(), None, None)
+        }
+        moonwater_vcf_bed_intersect::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_vcf_bed_intersect::Error::BedIo(bed_err) => {
+            let mut mapped = map_bedio_err(bed_err);
+            mapped.message = format!("port `regions`: {}", mapped.message);
+            mapped
+        }
+        moonwater_vcf_bed_intersect::Error::VcfIo(vcf_err) => {
+            let mut mapped = map_vcfio_err(vcf_err);
+            mapped.message = format!("port `variants`: {}", mapped.message);
+            mapped
         }
     }
 }

@@ -57,10 +57,10 @@ impl VendorLayout {
     }
 }
 
-/// Internal shared parser crate required by a `PathCrates` tool, if any.
+/// Internal shared parser crate required by a `PathCrates` tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 enum SharedDep {
-    None,
     SeqIo,
     BedIo,
     VcfIo,
@@ -82,7 +82,7 @@ pub struct VendorTool {
     pub lib_name: &'static str,
     pub layout: VendorLayout,
     pub external_dependencies: i64,
-    shared_dep: SharedDep,
+    shared_deps: &'static [SharedDep],
     cargo_toml: &'static str,
     lib_rs: &'static str,
 }
@@ -186,7 +186,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_bed_intersect",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::BedIo,
+        shared_deps: &[SharedDep::BedIo],
         cargo_toml: include_str!("../../bed-intersect/Cargo.toml"),
         lib_rs: include_str!("../../bed-intersect/src/lib.rs"),
     },
@@ -197,7 +197,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_bed_merge",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::BedIo,
+        shared_deps: &[SharedDep::BedIo],
         cargo_toml: include_str!("../../bed-merge/Cargo.toml"),
         lib_rs: include_str!("../../bed-merge/src/lib.rs"),
     },
@@ -208,7 +208,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_bed_stats",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::BedIo,
+        shared_deps: &[SharedDep::BedIo],
         cargo_toml: include_str!("../../bed-stats/Cargo.toml"),
         lib_rs: include_str!("../../bed-stats/src/lib.rs"),
     },
@@ -219,7 +219,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_gzip_decompress",
         layout: VendorLayout::PathCrates,
         external_dependencies: 1,
-        shared_dep: SharedDep::None,
+        shared_deps: &[],
         cargo_toml: include_str!("../../gzip-decompress/Cargo.toml"),
         lib_rs: include_str!("../../gzip-decompress/src/lib.rs"),
     },
@@ -230,7 +230,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_seq_detect",
         layout: VendorLayout::SingleFile,
         external_dependencies: 0,
-        shared_dep: SharedDep::None,
+        shared_deps: &[],
         cargo_toml: include_str!("../../seq-detect/Cargo.toml"),
         lib_rs: include_str!("../../seq-detect/src/lib.rs"),
     },
@@ -241,7 +241,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_seq_filter",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::SeqIo,
+        shared_deps: &[SharedDep::SeqIo],
         cargo_toml: include_str!("../../seq-filter/Cargo.toml"),
         lib_rs: include_str!("../../seq-filter/src/lib.rs"),
     },
@@ -252,7 +252,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_seq_kmer",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::SeqIo,
+        shared_deps: &[SharedDep::SeqIo],
         cargo_toml: include_str!("../../seq-kmer/Cargo.toml"),
         lib_rs: include_str!("../../seq-kmer/src/lib.rs"),
     },
@@ -263,7 +263,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_seq_qual",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::SeqIo,
+        shared_deps: &[SharedDep::SeqIo],
         cargo_toml: include_str!("../../seq-qual/Cargo.toml"),
         lib_rs: include_str!("../../seq-qual/src/lib.rs"),
     },
@@ -274,7 +274,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_seq_revcomp",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::SeqIo,
+        shared_deps: &[SharedDep::SeqIo],
         cargo_toml: include_str!("../../seq-revcomp/Cargo.toml"),
         lib_rs: include_str!("../../seq-revcomp/src/lib.rs"),
     },
@@ -285,9 +285,20 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_seq_stats",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::SeqIo,
+        shared_deps: &[SharedDep::SeqIo],
         cargo_toml: include_str!("../../seq-stats/Cargo.toml"),
         lib_rs: include_str!("../../seq-stats/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.vcf-bed-intersect",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-bed-intersect",
+        lib_name: "moonwater_vcf_bed_intersect",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo, SharedDep::VcfIo],
+        cargo_toml: include_str!("../../vcf-bed-intersect/Cargo.toml"),
+        lib_rs: include_str!("../../vcf-bed-intersect/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.vcf-filter",
@@ -296,7 +307,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_vcf_filter",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::VcfIo,
+        shared_deps: &[SharedDep::VcfIo],
         cargo_toml: include_str!("../../vcf-filter/Cargo.toml"),
         lib_rs: include_str!("../../vcf-filter/src/lib.rs"),
     },
@@ -307,7 +318,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_vcf_stats",
         layout: VendorLayout::PathCrates,
         external_dependencies: 0,
-        shared_dep: SharedDep::VcfIo,
+        shared_deps: &[SharedDep::VcfIo],
         cargo_toml: include_str!("../../vcf-stats/Cargo.toml"),
         lib_rs: include_str!("../../vcf-stats/src/lib.rs"),
     },
@@ -443,15 +454,13 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
             },
         ],
         VendorLayout::PathCrates => {
-            let shared = match tool.shared_dep {
-                SharedDep::SeqIo => Some(("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES)),
-                SharedDep::BedIo => Some(("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES)),
-                SharedDep::VcfIo => Some(("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES)),
-                SharedDep::None => None,
-            };
-            let extra = shared.map_or(0, |(_, _, srcs)| srcs.len() + 1);
-            let mut files = Vec::with_capacity(extra + 2);
-            if let Some((dep_dir, dep_toml, dep_sources)) = shared {
+            let mut files = Vec::new();
+            for &dep in tool.shared_deps {
+                let (dep_dir, dep_toml, dep_sources) = match dep {
+                    SharedDep::SeqIo => ("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES),
+                    SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
+                    SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
+                };
                 files.push(VendorFile {
                     rel_path: format!("{dep_dir}/Cargo.toml"),
                     contents: standalone_cargo_toml(dep_toml),
@@ -778,17 +787,18 @@ mod tests {
                     assert!(tool_toml
                         .contents
                         .contains("license = \"MIT OR Apache-2.0\""));
-                    match tool.shared_dep {
-                        SharedDep::SeqIo => assert!(tool_toml
-                            .contents
-                            .contains("moonwater-seqio = { path = \"../moonwater-seqio\" }")),
-                        SharedDep::BedIo => assert!(tool_toml
-                            .contents
-                            .contains("moonwater-bedio = { path = \"../moonwater-bedio\" }")),
-                        SharedDep::VcfIo => assert!(tool_toml
-                            .contents
-                            .contains("moonwater-vcfio = { path = \"../moonwater-vcfio\" }")),
-                        SharedDep::None => {}
+                    for &dep in tool.shared_deps {
+                        match dep {
+                            SharedDep::SeqIo => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-seqio = { path = \"../moonwater-seqio\" }")),
+                            SharedDep::BedIo => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-bedio = { path = \"../moonwater-bedio\" }")),
+                            SharedDep::VcfIo => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-vcfio = { path = \"../moonwater-vcfio\" }")),
+                        }
                     }
 
                     let tool_lib = files
@@ -813,6 +823,8 @@ mod tests {
         assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-seq-qual/Cargo.toml"));
         assert!(human.contains("moonwater-seqio/Cargo.toml"));
+        assert!(human.contains("moonwater.vcf-bed-intersect@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-vcf-bed-intersect/Cargo.toml"));
         assert!(human.contains("moonwater.vcf-filter@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-vcf-filter/Cargo.toml"));
         assert!(human.contains("moonwater.vcf-stats@0.1.0 [path-crates]"));

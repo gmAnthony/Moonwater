@@ -329,6 +329,41 @@ test('runs multi-input moonwater.bed-intersect (moonwater-abi-v2) live in Chrome
   await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
 });
 
+test('runs multi-input moonwater.vcf-bed-intersect (moonwater-abi-v2) live in Chrome with keep, exclude, and chrom mismatch guardrail', async ({ page }) => {
+  await page.goto('/tools/moonwater.vcf-bed-intersect/versions/0.1.0?tab=contract');
+  await expect(page.getByRole('heading', { name: 'VCF × BED interval intersect' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'regions', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'variants', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(B_v + B_r + N_r log N_r + N_v log N_r)' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'source' }).click();
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('#![forbid(unsafe_code)]');
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('pub fn intersect_vcf_bed');
+
+  await page.getByRole('tab', { name: 'examples' }).click();
+  await expect(page.getByTestId('tool-input-port-regions')).toBeVisible();
+  await expect(page.getByTestId('tool-input-port-variants')).toBeVisible();
+
+  // 1. Default mode=keep (catches 3-bp deletion rs_del3 overlapping BED [11, 25))
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('rs_del3');
+  await expect(page.getByLabel('Observed output')).toContainText('rs_mito');
+
+  // 2. Switch mode parameter to exclude -> automatically matches published exclude golden
+  await page.getByRole('combobox', { name: 'mode' }).selectOption('exclude');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('rs_bookend_left');
+  await expect(page.getByLabel('Observed output')).toContainText('rs_unlisted_chrom');
+
+  // 3. Select mismatched chromosome example (chr1 vs 1 / chrM vs MT) -> Scientific input error (chrom_naming_mismatch)
+  await page.locator('#example-select').selectOption({ label: 'Silent chromosome mismatch chr1 vs 1 / chrM vs MT (rejected)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
+  await expect(page.getByText('chrom_naming_mismatch', { exact: false })).toBeVisible();
+});
+
 async function openCensus(page: Page) {
   await page.goto(census);
   await expect(page.getByRole('heading', { name: 'Byte census calibration' })).toBeVisible();

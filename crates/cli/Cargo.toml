@@ -28,6 +28,7 @@ moonwater-seq-qual = { path = "../seq-qual" }
 moonwater-seq-revcomp = { path = "../seq-revcomp" }
 moonwater-seq-stats = { path = "../seq-stats" }
 moonwater-seqio = { path = "../seqio" }
+moonwater-vcf-bed-intersect = { path = "../vcf-bed-intersect" }
 moonwater-vcf-filter = { path = "../vcf-filter" }
 moonwater-vcf-stats = { path = "../vcf-stats" }
 moonwater-vcfio = { path = "../vcfio" }
