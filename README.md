@@ -3,7 +3,7 @@
 Clean, zero-dependency, portable bioinformatics microtools in Rust—with explicit
 scientific contracts, verifiable conformance evidence, and a companion static
 catalog with a local WebAssembly workbench at
-[gmanthony.github.io/Moonwater](https://gmanthony.github.io/Moonwater/).
+[moonwater.dev](https://moonwater.dev).
 
 Moonwater follows a `shadcn/ui`-inspired model for scientific code: core
 microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
@@ -57,8 +57,7 @@ fixtures; whole-workflow scientific validation is not claimed):
   `decompress="gzip"`, `ExecLimits` (including `threads`), `vendor`, and
   structured contract exceptions without duplicating scientific code in Python.
 - **Companion catalog & local WASM workbench**: [`web/`](web/README.md)
-  (published live at
-  [gmanthony.github.io/Moonwater](https://gmanthony.github.io/Moonwater/)) is a
+  (published via Vercel at [moonwater.dev](https://moonwater.dev)) is a
   searchable static catalog of all 11 versioned tool contracts and 5 curated
   recipes with an inspectable **Source** tab, an isolated worker-based WASM
   workbench, and a live browser recipe runner. `scripts/seal-catalog.mjs`
