@@ -492,6 +492,16 @@ const SEQ_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../seq-stats/tests/stats.rs"),
 }];
 
+const SEQ_TRIM_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "seq_trim.rs",
+    contents: include_str!("../../seq-trim/src/lib.rs"),
+}];
+
+const SEQ_TRIM_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/seq_trim_conformance.rs",
+    contents: include_str!("../../seq-trim/tests/trim.rs"),
+}];
+
 const VCFIO_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
         rel_path: "vcfio/Cargo.toml",
@@ -685,6 +695,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
         test_files: SEQ_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.seq-trim",
+        version: "0.1.0",
+        crate_name: "moonwater-seq-trim",
+        uses_seqio: true,
+        uses_bedio: false,
+        uses_vcfio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../seq-trim/moonwater-tool.json"),
+        source_files: SEQ_TRIM_SOURCES,
+        test_files: SEQ_TRIM_TESTS,
     },
     ToolEntry {
         id: "moonwater.vcf-bed-intersect",
@@ -928,6 +950,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.seq-trim", "0.1.0") => moonwater_seq_trim::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-bed-intersect", "0.1.0") => {
             moonwater_vcf_bed_intersect::parse_config(config_json)
                 .map(|_| ())
@@ -1078,6 +1103,16 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.seq-trim", "0.1.0") => {
+            let config = moonwater_seq_trim::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let trim_limits =
+                moonwater_seq_trim::Limits::new(limits.max_record_bytes, limits.max_records)
+                    .with_threads(limits.threads);
+            moonwater_seq_trim::trim_reads(reader, writer, &config, &trim_limits)
+                .map(|_| ())
+                .map_err(map_seq_trim_err)
         }
         ("moonwater.vcf-bed-intersect", "0.1.0") => Err(CliError::usage(
             "moonwater.vcf-bed-intersect requires multiple named input ports (`regions`, `variants`); pass `--input-port regions=<BED> --input-port variants=<VCF>`",
@@ -1499,6 +1534,19 @@ fn map_seq_revcomp_err(err: moonwater_seq_revcomp::Error) -> CliError {
             CliError::input("invalid_alphabet_byte", err.to_string(), None, Some(record))
         }
         moonwater_seq_revcomp::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
+    }
+}
+
+fn map_seq_trim_err(err: moonwater_seq_trim::Error) -> CliError {
+    match err {
+        moonwater_seq_trim::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_seq_trim::Error::InvalidQualityScore { record, .. } => {
+            CliError::input("invalid_quality_score", err.to_string(), None, Some(record))
+        }
+        moonwater_seq_trim::Error::TooManyRecords { .. } => {
+            CliError::limit("too_many_records", err.to_string())
+        }
+        moonwater_seq_trim::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
     }
 }
 

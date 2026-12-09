@@ -93,7 +93,7 @@ export type SchemaField =
   | { name: string; kind: 'boolean'; default: boolean }
   | { name: string; kind: 'integer'; minimum: number; maximum: number; default: number }
   | { name: string; kind: 'number'; minimum: number; maximum: number; default: number }
-  | { name: string; kind: 'string'; minLength: number; maxLength: number; default: string }
+  | { name: string; kind: 'string'; minLength: number; maxLength: number; default: string | null; nullable?: boolean }
   | { name: string; kind: 'unsupported'; construct: string; note: string; default: unknown };
 
 export type ConfigSchema = { id: string; version: string; fields: SchemaField[] };

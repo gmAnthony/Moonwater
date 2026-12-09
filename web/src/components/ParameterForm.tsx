@@ -70,7 +70,8 @@ export function ParameterForm({
           );
         }
         const draft = drafts[field.name];
-        const shown = draft ?? (config[field.name] === undefined ? '' : String(config[field.name]));
+        const rawValue = config[field.name];
+        const shown = draft ?? (rawValue === undefined || rawValue === null ? '' : String(rawValue));
         return (
           <label key={field.name} className="grid content-start gap-1.5 font-mono text-[0.8125rem]" htmlFor={id}>
             {field.name}
@@ -79,11 +80,12 @@ export function ParameterForm({
               className="font-mono"
               inputMode={field.kind === 'string' ? 'text' : 'numeric'}
               maxLength={field.kind === 'string' ? field.maxLength : undefined}
+              placeholder={field.kind === 'string' && field.nullable ? 'none (null)' : undefined}
               value={shown}
               onChange={(event) => {
                 const raw = event.target.value;
                 if (field.kind === 'string') {
-                  onChange({ ...config, [field.name]: raw });
+                  onChange({ ...config, [field.name]: field.nullable && raw === '' ? null : raw });
                   return;
                 }
                 if (!/^\d+$/.test(raw)) {

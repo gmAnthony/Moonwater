@@ -62,7 +62,7 @@ Commands:
         --output <FILE>                Output file path (default: stdout, or `-`)
         --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
-        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp, seq-stats, seq-filter, seq-qual, vcf-filter, vcf-stats)
+        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp, seq-stats, seq-filter, seq-qual, seq-trim, vcf-filter, vcf-stats)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count

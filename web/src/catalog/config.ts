@@ -41,9 +41,10 @@ function fieldErrors(field: SchemaField, value: unknown): string[] {
         ? []
         : [`${field.name} must be a number from ${field.minimum} through ${field.maximum}.`];
     case 'string':
+      if (field.nullable && value === null) return [];
       return typeof value === 'string' && value.length >= field.minLength && value.length <= field.maxLength
         ? []
-        : [`${field.name} must be a string of ${field.minLength} to ${field.maxLength} characters.`];
+        : [`${field.name} must be ${field.nullable ? 'null or ' : ''}a string of ${field.minLength} to ${field.maxLength} characters.`];
     case 'unsupported':
       return value === undefined ? [`${field.name} is missing.`] : [];
   }

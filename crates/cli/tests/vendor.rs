@@ -69,6 +69,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.seq-qual",
         "moonwater.seq-revcomp",
         "moonwater.seq-stats",
+        "moonwater.seq-trim",
         "moonwater.vcf-bed-intersect",
         "moonwater.vcf-filter",
         "moonwater.vcf-stats",
@@ -83,6 +84,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-gzip-decompress/Cargo.toml"));
     assert!(stdout.contains("moonwater-seqio/Cargo.toml"));
     assert!(stdout.contains("moonwater-seq-qual/Cargo.toml"));
+    assert!(stdout.contains("moonwater-seq-trim/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcfio/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-bed-intersect/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-filter/Cargo.toml"));
@@ -95,7 +97,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 14);
+    assert_eq!(arr.len(), 15);
     let gz_item = arr
         .iter()
         .find(|v| {
