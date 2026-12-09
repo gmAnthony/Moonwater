@@ -10,11 +10,21 @@
     "domain": "io",
     "kind": "transform",
     "maturity": "experimental",
-    "tags": ["io", "gzip", "bgzf", "decompress", "adapter", "wasm"],
+    "tags": [
+      "io",
+      "gzip",
+      "bgzf",
+      "decompress",
+      "adapter",
+      "wasm"
+    ],
     "inputs": [
       {
         "name": "compressed",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.io.gzip-stream"
       }
@@ -22,7 +32,10 @@
     "outputs": [
       {
         "name": "decompressed",
-        "type": { "id": "bytes", "version": "1" },
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
         "required": true,
         "semanticContractRef": "semantic.io.raw-bytes"
       }
@@ -191,16 +204,120 @@
   ],
   "benchmarks": [
     {
-      "id": "bench-gzip-decompress-unmeasured",
-      "workload": "Representative gzip/BGZF decompression throughput and peak memory benchmark (pending)",
-      "inputSize": "Not measured",
-      "machine": "Not measured",
-      "threads": "Not measured",
-      "buildSettings": "Not measured",
-      "method": "Not measured",
-      "repetitions": "Not measured",
-      "variability": "Not measured",
-      "status": "not-measured"
+      "id": "bench-gzip-decompress-native-fastq-single-member-gzip",
+      "workload": "gzip-decompress FASTQ (single-member gzip) (preset=standard)",
+      "inputSize": "43.85 MB compressed (75.52 MB uncompressed)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 315.73 ms, IQR 2.46 ms (min 313.63 ms, max 317.53 ms)",
+      "result": "315.73 ms median (138.88 MB/s (10^6 B/s), 791,825 rec/s)",
+      "peakMemory": "1.7 MiB (1,753,088 B) median RSS (max 1.7 MiB (1,769,472 B))",
+      "artifactSize": "444.5 KiB (455,152 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git c200661cbf0b-dirty on 2026-12-09T13:08:11Z. Single-member RFC 1952 gzip (level 6); throughput reported on compressed input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (single-member gzip)",
+        "inputBytes": 43848921,
+        "inputRecords": 250000,
+        "medianNanoseconds": 315726500,
+        "iqrNanoseconds": 2455900,
+        "peakMemoryBytes": 1753088,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 455152,
+        "runs": 7,
+        "throughputBytesPerSecond": 138882612
+      }
+    },
+    {
+      "id": "bench-gzip-decompress-native-bed3-multi-member-bgzf",
+      "workload": "gzip-decompress BED3 (multi-member BGZF) (preset=standard)",
+      "inputSize": "4.89 MB compressed (11.55 MB uncompressed)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 52.91 ms, IQR 0.52 ms (min 52.65 ms, max 53.73 ms)",
+      "result": "52.91 ms median (92.42 MB/s (10^6 B/s), 9,450,688 rec/s)",
+      "peakMemory": "1.7 MiB (1,769,472 B) median RSS (max 1.7 MiB (1,785,856 B))",
+      "artifactSize": "444.5 KiB (455,152 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git c200661cbf0b-dirty on 2026-12-09T13:08:11Z. Multi-member BGZF (64 KiB blocks + 28-byte EOF block); throughput reported on compressed input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "BED3 (multi-member BGZF)",
+        "inputBytes": 4889528,
+        "inputRecords": 500000,
+        "medianNanoseconds": 52906200,
+        "iqrNanoseconds": 515900,
+        "peakMemoryBytes": 1769472,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 455152,
+        "runs": 7,
+        "throughputBytesPerSecond": 92418809
+      }
+    },
+    {
+      "id": "bench-gzip-decompress-wasm-fastq-single-member-gzip",
+      "workload": "gzip-decompress FASTQ (single-member gzip) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "5.26 MB compressed (9.06 MB uncompressed)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 61.12 ms (IQR 0.13 ms); total median 62.24 ms (IQR 0.40 ms)",
+      "result": "85.99 MB/s core; 84.45 MB/s end-to-end; compile 0.17 ms, copy-in 0.22 ms, copy-out 0.88 ms",
+      "peakMemory": "54.7 MiB (57,344,000 B) WASM linear memory",
+      "artifactSize": "116.8 KiB (119,632 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git c200661cbf0b-dirty on 2026-12-09T13:08:11Z. Single-member RFC 1952 gzip (level 6); throughput reported on compressed input bytes (output capped under 10 MiB WASM limit).",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (single-member gzip)",
+        "inputBytes": 5255930,
+        "inputRecords": 30000,
+        "medianNanoseconds": 62239500,
+        "iqrNanoseconds": 398600,
+        "peakMemoryBytes": 57344000,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 119632,
+        "runs": 7,
+        "throughputBytesPerSecond": 84446854
+      }
+    },
+    {
+      "id": "bench-gzip-decompress-wasm-bed3-multi-member-bgzf",
+      "workload": "gzip-decompress BED3 (multi-member BGZF) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "0.98 MB compressed (2.31 MB uncompressed)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 15.81 ms (IQR 0.02 ms); total median 16.14 ms (IQR 0.11 ms)",
+      "result": "61.81 MB/s core; 60.53 MB/s end-to-end; compile 0.17 ms, copy-in 0.06 ms, copy-out 0.21 ms",
+      "peakMemory": "14.1 MiB (14,745,600 B) WASM linear memory",
+      "artifactSize": "116.8 KiB (119,632 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git c200661cbf0b-dirty on 2026-12-09T13:08:11Z. Multi-member BGZF (64 KiB blocks + 28-byte EOF block); throughput reported on compressed input bytes (output capped under 10 MiB WASM limit).",
+      "metrics": {
+        "target": "wasm",
+        "case": "BED3 (multi-member BGZF)",
+        "inputBytes": 977104,
+        "inputRecords": 100000,
+        "medianNanoseconds": 16142000,
+        "iqrNanoseconds": 110500,
+        "peakMemoryBytes": 14745600,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 119632,
+        "runs": 7,
+        "throughputBytesPerSecond": 60531780
+      }
     }
   ],
   "scientificValidation": {
