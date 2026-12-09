@@ -165,6 +165,48 @@ moonwater run-recipe recipes/vcf-filter-and-stats.json --input variants.vcf
 Note: structural/contract compatibility (`"composition":"compatible"`) does
 **not** imply whole-workflow scientific validation (`"scientificValidation":"not-provided"`).
 
+### Self-certifying execution provenance receipts (`--receipt` & `verify-receipt`)
+
+Pass `--receipt <FILE>` to `moonwater run` (single-input or multi-input
+`--input-port`) or `moonwater run-recipe` to emit a canonical, content-addressed
+SHA-256 provenance receipt (`schemaVersion: "1"`, ADR-0008) after execution
+succeeds (never written on failure). Receipts exclude execution settings
+(`--threads`, memory limits), timestamps, hostnames, and file paths—so they are
+privacy-safe and verify identically across thread counts and platforms:
+
+```bash
+# Generate a receipt for a microtool run (raw bytes hashed before --decompress gzip)
+moonwater run moonwater.seq-stats \
+  --config '{"format":"fasta"}' \
+  --threads 1 \
+  --input contigs.fa \
+  --output stats.json \
+  --receipt stats.receipt.json
+
+# Verify offline at any thread count against inputs and existing output artifact
+moonwater verify-receipt stats.receipt.json \
+  --input contigs.fa \
+  --output stats.json \
+  --threads 4 \
+  --json
+
+# Generate and verify a receipt for a multi-step recipe
+moonwater run-recipe recipes/filter-revcomp-stats.json \
+  --input contigs.fa \
+  --output recipe-stats.json \
+  --receipt recipe.receipt.json
+
+moonwater verify-receipt recipe.receipt.json \
+  --recipe recipes/filter-revcomp-stats.json \
+  --input contigs.fa \
+  --output recipe-stats.json \
+  --json
+```
+
+For multi-input tools (such as `moonwater.bed-intersect`), pass the same
+`--input-port <NAME>=<PATH>` bindings to `verify-receipt`. Any input, recipe,
+output, or receipt tampering exits with code `2` and `"kind":"receipt_mismatch"`.
+
 ## 4. Vendor or copy clean source into a user's Rust project (`shadcn/ui` workflow)
 
 When adopting or customizing a microtool inside another Rust project, prefer
@@ -213,8 +255,8 @@ with stable exit codes:
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
-| `3` | Invalid config, invalid `--decompress` codec or `--threads` (`0`), unknown tool/version, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config, flags, or recipe |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `line`/`record` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `3` | Invalid config, invalid `--decompress` codec or `--threads` (`0`), unknown tool/version, missing `--recipe`, or incompatible recipe | Run `moonwater describe <tool> --json` and fix the JSON config, flags, or recipe |
 | `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 

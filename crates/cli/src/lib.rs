@@ -7,7 +7,9 @@
 
 pub mod json;
 pub mod pipe;
+pub mod receipt;
 pub mod registry;
+pub mod sha256;
 pub mod vendor;
 
 pub use registry::{
