@@ -12,9 +12,9 @@ pub mod vendor;
 
 pub use registry::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
-    run_recipe_buffered, run_recipe_with_pipe, run_tool, validate_tool_config,
-    validated_recipe_json, CliError, ExecLimits, ToolEntry, ValidatedRecipe, EXIT_CONFIG,
-    EXIT_INPUT, EXIT_IO, EXIT_LIMIT, EXIT_OK, TOOLS,
+    run_recipe_buffered, run_recipe_with_pipe, run_tool, run_tool_multi, tool_input_ports,
+    validate_tool_config, validated_recipe_json, CliError, ExecLimits, ToolEntry, ValidatedRecipe,
+    EXIT_CONFIG, EXIT_INPUT, EXIT_IO, EXIT_LIMIT, EXIT_OK, TOOLS,
 };
 
 #[cfg(test)]

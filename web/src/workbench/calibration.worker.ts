@@ -27,6 +27,7 @@ type WorkerRequest = {
   adapterId?: string;
   moduleBytes?: ArrayBuffer;
   inputBytes?: ArrayBuffer;
+  inputs?: Record<string, ArrayBuffer>;
   config?: unknown;
 };
 
@@ -45,8 +46,14 @@ async function handle(message: WorkerRequest) {
       return;
     }
     if (message.type === 'execute') {
-      if (!adapter || !message.inputBytes) throw new WorkbenchError('preparation', 'Module was not prepared. Execution was not started.');
-      const result = await adapter.execute(message.inputBytes, message.config);
+      if (!adapter) throw new WorkbenchError('preparation', 'Module was not prepared. Execution was not started.');
+      const result = message.inputs
+        ? await executeMultiOnAdapter(adapter, message.inputs, message.config)
+        : message.inputBytes
+          ? await adapter.execute(message.inputBytes, message.config)
+          : (() => {
+              throw new WorkbenchError('preparation', 'Input bytes were not provided. Execution was not started.');
+            })();
       scope.postMessage({
         type: 'result',
         runId: message.runId,
@@ -65,4 +72,18 @@ async function handle(message: WorkerRequest) {
     const text = error instanceof Error ? error.message : 'Execution failed.';
     scope.postMessage({ type: 'error', runId: message.runId, failure, message: text });
   }
+}
+
+async function executeMultiOnAdapter(
+  activeAdapter: DemoAdapter,
+  inputs: Record<string, ArrayBuffer>,
+  config: unknown,
+) {
+  if (!activeAdapter.executeMulti) {
+    throw new WorkbenchError(
+      'preparation',
+      `Adapter ${activeAdapter.id} does not support multi-input execution. Execution was not started.`,
+    );
+  }
+  return activeAdapter.executeMulti(inputs, config);
 }

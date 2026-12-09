@@ -116,11 +116,39 @@ describe('test catalog with development fixtures', () => {
 
   it('rejects bytes that do not match the published hash', async () => {
     const { snapshot, documents, files } = await loadCatalog();
-    const path = snapshot.examples[0].input.path as string;
+    const first = snapshot.examples[0];
+    const path = (first.input?.path ?? (Object.values(first.inputs)[0] as { path: string }).path) as string;
     files.set(path, new Uint8Array([1, 2, 3]));
     const result = await validateCatalog(snapshot, documents, files);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.errors.join('\n')).toContain('hash');
+  });
+
+  it('validates multi-input example ports and rejects missing or undeclared ports', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    const multiEx = snapshot.examples.find((ex: { inputs?: unknown }) => Boolean(ex.inputs));
+    if (!multiEx) return;
+
+    const missingPort = structuredClone(snapshot);
+    const targetMissing = missingPort.examples.find((ex: { id: string }) => ex.id === multiEx.id);
+    delete targetMissing.inputs.b;
+    const missingRes = await validateCatalog(missingPort, documents);
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) expect(missingRes.errors.join('\n')).toContain('missing required input port b');
+
+    const extraPort = structuredClone(snapshot);
+    const targetExtra = extraPort.examples.find((ex: { id: string }) => ex.id === multiEx.id);
+    targetExtra.inputs.c = structuredClone(targetExtra.inputs.a);
+    const extraRes = await validateCatalog(extraPort, documents);
+    expect(extraRes.ok).toBe(false);
+    if (!extraRes.ok) expect(extraRes.errors.join('\n')).toContain('undeclared input port c');
+
+    const bothInputs = structuredClone(snapshot);
+    const targetBoth = bothInputs.examples.find((ex: { id: string }) => ex.id === multiEx.id);
+    targetBoth.input = structuredClone(targetBoth.inputs.a);
+    const bothRes = await validateCatalog(bothInputs, documents);
+    expect(bothRes.ok).toBe(false);
+    if (!bothRes.ok) expect(bothRes.errors.join('\n')).toContain('exactly one of input or inputs');
   });
 
   it('hashes the known abc vector and canonical config', async () => {

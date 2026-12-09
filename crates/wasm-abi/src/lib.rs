@@ -1,11 +1,14 @@
-//! Isolated linear-memory FFI runtime for `moonwater-abi-v1`.
+//! Isolated linear-memory FFI runtime for `moonwater-abi-v1` and `moonwater-abi-v2`.
 //!
-//! Contract: `specs/types/moonwater-abi-v1.md` (approved in ADR-0002).
+//! Contracts:
+//! - `specs/types/moonwater-abi-v1.md` (approved in ADR-0002)
+//! - `specs/types/moonwater-abi-v2.md` (approved in ADR-0007)
+//!
 //! License: `MIT OR Apache-2.0`.
 //!
 //! This crate owns the single `unsafe` WebAssembly linear-memory boundary so
-//! that scientific microtool crates (such as `moonwater-seq-stats`) remain
-//! `#![forbid(unsafe_code)]` and cleanly copy-pasteable.
+//! that scientific microtool crates remain `#![forbid(unsafe_code)]` and
+//! cleanly copy-pasteable.
 
 use std::alloc::{alloc, dealloc, Layout};
 use std::cell::RefCell;
@@ -13,6 +16,8 @@ use std::fmt::Write as _;
 
 /// `moonwater-abi-v1` version identifier returned by `mw_abi_version`.
 pub const ABI_VERSION: u32 = 1;
+/// `moonwater-abi-v2` version identifier returned by `mw_abi_version`.
+pub const ABI_VERSION_V2: u32 = 2;
 
 /// Execution succeeded; output buffer holds canonical result bytes.
 pub const STATUS_OK: u32 = 0;
@@ -253,6 +258,199 @@ where
     }
 }
 
+/// Encode named input ports into the canonical `moonwater-abi-v2` binary envelope.
+///
+/// Ports are canonicalized in strictly ascending UTF-8 byte order (`name.as_bytes()`).
+/// Rejects empty port names, duplicate port names, and lengths exceeding `u32::MAX`
+/// with `STATUS_CONFIG = 3`.
+pub fn encode_multi_inputs(ports: &[(&str, &[u8])]) -> Result<Vec<u8>, AbiError> {
+    let port_count =
+        u32::try_from(ports.len()).map_err(|_| AbiError::config("port count exceeds u32::MAX"))?;
+
+    let mut ordered: Vec<(&str, &[u8])> = ports.to_vec();
+    ordered.sort_by(|(a, _), (b, _)| a.as_bytes().cmp(b.as_bytes()));
+
+    let mut total_bytes: usize = 4;
+    let mut prev_name: Option<&str> = None;
+    for &(name, data) in &ordered {
+        if name.is_empty() {
+            return Err(AbiError::config("input port name must not be empty"));
+        }
+        if prev_name == Some(name) {
+            return Err(AbiError::config(format!(
+                "duplicate input port `{name}` in multi-input envelope"
+            )));
+        }
+        prev_name = Some(name);
+
+        let name_len = u32::try_from(name.len())
+            .map_err(|_| AbiError::config("input port name length exceeds u32::MAX"))?
+            as usize;
+        let data_len = u32::try_from(data.len())
+            .map_err(|_| AbiError::config("input port data length exceeds u32::MAX"))?
+            as usize;
+        total_bytes = total_bytes
+            .checked_add(4)
+            .and_then(|n| n.checked_add(name_len))
+            .and_then(|n| n.checked_add(4))
+            .and_then(|n| n.checked_add(data_len))
+            .ok_or_else(|| AbiError::config("multi-input envelope length overflowed usize"))?;
+    }
+
+    let mut out = Vec::with_capacity(total_bytes);
+    out.extend_from_slice(&port_count.to_le_bytes());
+    for (name, data) in ordered {
+        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+    }
+    Ok(out)
+}
+
+fn read_u32_le(bytes: &[u8], pos: &mut usize, field: &'static str) -> Result<u32, AbiError> {
+    let end = pos
+        .checked_add(4)
+        .filter(|&e| e <= bytes.len())
+        .ok_or_else(|| {
+            AbiError::config(format!(
+                "truncated multi-input envelope while reading {field}"
+            ))
+        })?;
+    let arr: [u8; 4] = bytes[*pos..end]
+        .try_into()
+        .expect("slice length checked to be 4");
+    *pos = end;
+    Ok(u32::from_le_bytes(arr))
+}
+
+/// Decode the canonical `moonwater-abi-v2` named-port binary envelope.
+///
+/// Validates header framing, non-empty UTF-8 port names, strictly ascending
+/// unique UTF-8 port order, payload bounds, and absence of trailing bytes.
+/// Any protocol violation returns `STATUS_CONFIG = 3`.
+pub fn decode_multi_inputs(bytes: &[u8]) -> Result<Vec<(&str, &[u8])>, AbiError> {
+    let mut pos: usize = 0;
+    let port_count = read_u32_le(bytes, &mut pos, "port_count")? as usize;
+
+    // Cap preallocation so a corrupt huge `port_count` fails bounds checking without OOMing.
+    let mut ports = Vec::with_capacity(port_count.min(1024));
+    let mut prev_name: Option<&str> = None;
+
+    for _ in 0..port_count {
+        let name_len = read_u32_le(bytes, &mut pos, "name_len")? as usize;
+        if name_len == 0 {
+            return Err(AbiError::config(
+                "multi-input envelope contains an empty port name",
+            ));
+        }
+        let name_end = pos
+            .checked_add(name_len)
+            .filter(|&e| e <= bytes.len())
+            .ok_or_else(|| {
+                AbiError::config("truncated multi-input envelope while reading port_name")
+            })?;
+        let port_name = std::str::from_utf8(&bytes[pos..name_end])
+            .map_err(|_| AbiError::config("multi-input envelope port name is not valid UTF-8"))?;
+        pos = name_end;
+
+        if let Some(prev) = prev_name {
+            match prev.as_bytes().cmp(port_name.as_bytes()) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(AbiError::config(format!(
+                        "duplicate input port `{port_name}` in multi-input envelope"
+                    )));
+                }
+                std::cmp::Ordering::Greater => {
+                    return Err(AbiError::config(format!(
+                        "multi-input envelope port names are not in strictly ascending UTF-8 order (`{prev}` before `{port_name}`)"
+                    )));
+                }
+            }
+        }
+        prev_name = Some(port_name);
+
+        let data_len = read_u32_le(bytes, &mut pos, "data_len")? as usize;
+        let data_end = pos
+            .checked_add(data_len)
+            .filter(|&e| e <= bytes.len())
+            .ok_or_else(|| {
+                AbiError::config("truncated multi-input envelope while reading port_bytes")
+            })?;
+        let port_bytes = &bytes[pos..data_end];
+        pos = data_end;
+
+        ports.push((port_name, port_bytes));
+    }
+
+    if pos != bytes.len() {
+        return Err(AbiError::config(format!(
+            "unexpected {} trailing byte(s) in multi-input envelope",
+            bytes.len() - pos
+        )));
+    }
+
+    Ok(ports)
+}
+
+/// Execute a pure Rust multi-input handler (`moonwater-abi-v2`) against
+/// host-supplied linear-memory slices.
+///
+/// # Safety
+/// The host must pass valid linear-memory ranges `(inputs_ptr, inputs_len)` and
+/// `(config_ptr, config_len)` that remain immutable for the duration of this call.
+pub unsafe fn execute_abi_v2<F>(
+    inputs_ptr: u32,
+    inputs_len: u32,
+    config_ptr: u32,
+    config_len: u32,
+    handler: F,
+) -> u32
+where
+    F: FnOnce(&[(&str, &[u8])], &[u8]) -> Result<Vec<u8>, AbiError>,
+{
+    // SAFETY: Upheld by host contract for `mw_execute`.
+    let inputs_raw = match unsafe { borrow_host_slice(inputs_ptr, inputs_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    // SAFETY: Upheld by host contract for `mw_execute`.
+    let config = match unsafe { borrow_host_slice(config_ptr, config_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    let decoded_inputs = match decode_multi_inputs(inputs_raw) {
+        Ok(ports) => ports,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    match handler(&decoded_inputs, config) {
+        Ok(bytes) => {
+            set_output(bytes);
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
 /// Export the `moonwater-abi-v1` entry points for a `wasm32` `cdylib` crate.
 ///
 /// The handler must have signature `fn(&[u8], &[u8]) -> Result<Vec<u8>, AbiError>`.
@@ -288,6 +486,60 @@ macro_rules! export_moonwater_abi_v1 {
         ) -> u32 {
             // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
             unsafe { $crate::execute_abi(input_ptr, input_len, config_ptr, config_len, $handler) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_output_ptr() -> u32 {
+            $crate::output_ptr()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_output_len() -> u32 {
+            $crate::output_len()
+        }
+    };
+}
+
+/// Export the `moonwater-abi-v2` multi-input entry points for a `wasm32` `cdylib` crate.
+///
+/// The handler must have signature
+/// `fn(&[(&str, &[u8])], &[u8]) -> Result<Vec<u8>, AbiError>`.
+#[macro_export]
+macro_rules! export_moonwater_abi_v2 {
+    ($handler:path) => {
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_abi_version() -> u32 {
+            $crate::ABI_VERSION_V2
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_alloc(len: u32) -> u32 {
+            $crate::abi_alloc(len)
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_dealloc(ptr: u32, len: u32) {
+            // SAFETY: Host passes exact `(ptr, len)` returned by `mw_alloc`.
+            unsafe { $crate::abi_dealloc(ptr, len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_execute(
+            inputs_ptr: u32,
+            inputs_len: u32,
+            config_ptr: u32,
+            config_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe {
+                $crate::execute_abi_v2(inputs_ptr, inputs_len, config_ptr, config_len, $handler)
+            }
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -348,5 +600,136 @@ mod tests {
         let status =
             unsafe { execute_abi(1, (MAX_ALLOC_BYTES + 1) as u32, 0, 0, |_, _| Ok(Vec::new())) };
         assert_eq!(status, STATUS_LIMIT);
+    }
+
+    #[test]
+    fn multi_input_encode_decode_round_trips_and_sorts_canonically() {
+        // Zero ports
+        let empty_env = encode_multi_inputs(&[]).unwrap();
+        assert_eq!(empty_env, 0u32.to_le_bytes());
+        assert_eq!(decode_multi_inputs(&empty_env).unwrap(), vec![]);
+
+        // Out-of-order input to encode is serialized in strictly ascending UTF-8 order
+        let encoded = encode_multi_inputs(&[("b", b"beta"), ("a", b""), ("c", b"gamma")]).unwrap();
+        let decoded = decode_multi_inputs(&encoded).unwrap();
+        assert_eq!(
+            decoded,
+            vec![("a", &b""[..]), ("b", &b"beta"[..]), ("c", &b"gamma"[..])]
+        );
+
+        // Encode rejects empty name and duplicates
+        assert_eq!(
+            encode_multi_inputs(&[("", b"x")]).unwrap_err().status,
+            STATUS_CONFIG
+        );
+        assert_eq!(
+            encode_multi_inputs(&[("a", b"1"), ("a", b"2")])
+                .unwrap_err()
+                .status,
+            STATUS_CONFIG
+        );
+    }
+
+    #[test]
+    fn multi_input_decode_rejects_malformed_envelopes_with_status_config() {
+        // Empty / truncated port_count
+        for truncated in [&b""[..], &b"\x01\x00"[..]] {
+            assert_eq!(
+                decode_multi_inputs(truncated).unwrap_err().status,
+                STATUS_CONFIG
+            );
+        }
+
+        // Huge port_count without payload must fail cleanly without OOM
+        let huge_count = u32::MAX.to_le_bytes();
+        assert_eq!(
+            decode_multi_inputs(&huge_count).unwrap_err().status,
+            STATUS_CONFIG
+        );
+
+        // Trailing bytes after valid envelope
+        let mut with_trailing = encode_multi_inputs(&[("a", b"hi")]).unwrap();
+        with_trailing.push(0xFF);
+        assert_eq!(
+            decode_multi_inputs(&with_trailing).unwrap_err().status,
+            STATUS_CONFIG
+        );
+
+        // Truncated inside name_len, port_name, data_len, and port_bytes
+        let valid = encode_multi_inputs(&[("ab", b"xyz")]).unwrap();
+        for cut in 0..valid.len() {
+            assert_eq!(
+                decode_multi_inputs(&valid[..cut]).unwrap_err().status,
+                STATUS_CONFIG,
+                "expected truncation error at cut={cut}"
+            );
+        }
+
+        // Empty port name (name_len == 0)
+        let mut empty_name = Vec::new();
+        empty_name.extend_from_slice(&1u32.to_le_bytes());
+        empty_name.extend_from_slice(&0u32.to_le_bytes());
+        empty_name.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            decode_multi_inputs(&empty_name).unwrap_err().status,
+            STATUS_CONFIG
+        );
+
+        // Non-UTF-8 port name
+        let mut bad_utf8 = Vec::new();
+        bad_utf8.extend_from_slice(&1u32.to_le_bytes());
+        bad_utf8.extend_from_slice(&2u32.to_le_bytes());
+        bad_utf8.extend_from_slice(&[0xFF, 0xFE]);
+        bad_utf8.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            decode_multi_inputs(&bad_utf8).unwrap_err().status,
+            STATUS_CONFIG
+        );
+
+        // Unsorted port names ("b" before "a")
+        let mut unsorted = Vec::new();
+        unsorted.extend_from_slice(&2u32.to_le_bytes());
+        unsorted.extend_from_slice(&1u32.to_le_bytes());
+        unsorted.extend_from_slice(b"b");
+        unsorted.extend_from_slice(&0u32.to_le_bytes());
+        unsorted.extend_from_slice(&1u32.to_le_bytes());
+        unsorted.extend_from_slice(b"a");
+        unsorted.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            decode_multi_inputs(&unsorted).unwrap_err().status,
+            STATUS_CONFIG
+        );
+
+        // Duplicate port names ("a", "a")
+        let mut duplicate = Vec::new();
+        duplicate.extend_from_slice(&2u32.to_le_bytes());
+        duplicate.extend_from_slice(&1u32.to_le_bytes());
+        duplicate.extend_from_slice(b"a");
+        duplicate.extend_from_slice(&0u32.to_le_bytes());
+        duplicate.extend_from_slice(&1u32.to_le_bytes());
+        duplicate.extend_from_slice(b"a");
+        duplicate.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            decode_multi_inputs(&duplicate).unwrap_err().status,
+            STATUS_CONFIG
+        );
+    }
+
+    #[test]
+    fn execute_abi_v2_dispatches_and_reports_errors() {
+        // Invalid host slices fail cleanly before dereferencing.
+        let status = unsafe { execute_abi_v2(0, 4, 0, 0, |_, _| Ok(Vec::new())) };
+        assert_eq!(status, STATUS_CONFIG);
+
+        // Empty (0-byte) envelope is missing 4-byte port_count -> STATUS_CONFIG.
+        let status = unsafe { execute_abi_v2(0, 0, 0, 0, |_, _| Ok(Vec::new())) };
+        assert_eq!(status, STATUS_CONFIG);
+        assert!(output_len() > 0);
+
+        // Valid envelope allocated via abi_alloc works on 32-bit/wasm32 and we can also test
+        // direct decode + handler logic cleanly via `decode_multi_inputs`.
+        let env = encode_multi_inputs(&[("a", b"123"), ("b", b"45")]).unwrap();
+        let decoded = decode_multi_inputs(&env).unwrap();
+        assert_eq!(decoded, vec![("a", &b"123"[..]), ("b", &b"45"[..])]);
     }
 }

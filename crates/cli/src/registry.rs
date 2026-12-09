@@ -212,6 +212,16 @@ const SEQIO_FILES: &[EmbeddedFile] = &[
     },
 ];
 
+const BED_INTERSECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_intersect.rs",
+    contents: include_str!("../../bed-intersect/src/lib.rs"),
+}];
+
+const BED_INTERSECT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_intersect_conformance.rs",
+    contents: include_str!("../../bed-intersect/tests/intersect.rs"),
+}];
+
 const BED_MERGE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bed_merge.rs",
     contents: include_str!("../../bed-merge/src/lib.rs"),
@@ -354,6 +364,18 @@ const VCF_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 }];
 
 pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.bed-intersect",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-intersect",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-intersect/moonwater-tool.json"),
+        source_files: BED_INTERSECT_SOURCES,
+        test_files: BED_INTERSECT_TESTS,
+    },
     ToolEntry {
         id: "moonwater.bed-merge",
         version: "0.1.0",
@@ -618,9 +640,44 @@ pub fn list_tools_human() -> String {
     out
 }
 
+/// Return declared input ports `(name, required)` in manifest order for `tool`.
+pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliError> {
+    let parsed = parse_json(tool.manifest_json)
+        .map_err(|e| CliError::io(format!("manifest parse failed: {e}")))?;
+    let ports = parsed
+        .as_object()
+        .and_then(|r| r.get("tool"))
+        .and_then(JsonValue::as_object)
+        .and_then(|t| t.get("inputs"))
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| CliError::io("manifest missing tool.inputs"))?;
+    let mut out = Vec::with_capacity(ports.len());
+    for port in ports {
+        let obj = port
+            .as_object()
+            .ok_or_else(|| CliError::io("input port entry is not object"))?;
+        let name = obj
+            .get("name")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| CliError::io("input port missing name"))?;
+        let required = obj
+            .get("required")
+            .and_then(|v| match v {
+                JsonValue::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(true);
+        out.push((name.to_string(), required));
+    }
+    Ok(out)
+}
+
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     match (tool.id, tool.version) {
+        ("moonwater.bed-intersect", "0.1.0") => moonwater_bed_intersect::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -675,6 +732,9 @@ pub fn run_tool<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.bed-intersect", "0.1.0") => Err(CliError::config(
+            "moonwater.bed-intersect requires multiple named input ports (`a`, `b`); pass `--input-port a=<PATH> --input-port b=<PATH>`",
+        )),
         ("moonwater.bed-merge", "0.1.0") => {
             let config = moonwater_bed_merge::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -804,6 +864,73 @@ pub fn run_tool<R: BufRead, W: Write>(
     }
 }
 
+/// Execute a multi-input (or named-port) tool against named buffered readers and a writer.
+pub fn run_tool_multi<W: Write>(
+    tool: &ToolEntry,
+    config_json: &[u8],
+    inputs: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+    writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1"));
+    }
+
+    let declared = tool_input_ports(tool)?;
+    for provided in inputs.keys() {
+        if !declared.iter().any(|(name, _)| name == provided) {
+            return Err(CliError::config(format!(
+                "unknown input port `{provided}` for {}@{}",
+                tool.id, tool.version
+            )));
+        }
+    }
+    for (name, required) in &declared {
+        if *required && !inputs.contains_key(name) {
+            return Err(CliError::config(format!(
+                "missing required input port `{name}` for {}@{}",
+                tool.id, tool.version
+            )));
+        }
+    }
+
+    match (tool.id, tool.version) {
+        ("moonwater.bed-intersect", "0.1.0") => {
+            let config = moonwater_bed_intersect::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let intersect_limits =
+                moonwater_bed_intersect::Limits::new(limits.max_line_bytes, limits.max_records);
+            let reader_a = inputs
+                .remove("a")
+                .ok_or_else(|| CliError::config("missing required input port `a`"))?;
+            let reader_b = inputs
+                .remove("b")
+                .ok_or_else(|| CliError::config("missing required input port `b`"))?;
+            moonwater_bed_intersect::intersect_intervals(
+                reader_a,
+                reader_b,
+                writer,
+                &config,
+                &intersect_limits,
+            )
+            .map(|_| ())
+            .map_err(map_bed_intersect_err)
+        }
+        _ => {
+            if declared.len() == 1 {
+                let port_name = &declared[0].0;
+                if let Some(reader) = inputs.remove(port_name) {
+                    return run_tool(tool, config_json, reader, writer, limits);
+                }
+            }
+            Err(CliError::config(format!(
+                "no multi-input runner wired for {}@{}",
+                tool.id, tool.version
+            )))
+        }
+    }
+}
+
 fn map_vcf_filter_err(err: moonwater_vcf_filter::Error) -> CliError {
     match err {
         moonwater_vcf_filter::Error::InvalidConfig(msg) => CliError::config(msg),
@@ -876,6 +1003,19 @@ fn map_gzip_decompress_err(err: moonwater_gzip_decompress::Error) -> CliError {
             CliError::limit("output_too_large", err.to_string())
         }
         moonwater_gzip_decompress::Error::Io(e) => CliError::io(e.to_string()),
+    }
+}
+
+fn map_bed_intersect_err(err: moonwater_bed_intersect::Error) -> CliError {
+    match err {
+        moonwater_bed_intersect::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_intersect::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_bed_intersect::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_bed_intersect::Error::BedIo { port, source } => {
+            let mut mapped = map_bedio_err(source);
+            mapped.message = format!("port `{port}`: {}", mapped.message);
+            mapped
+        }
     }
 }
 

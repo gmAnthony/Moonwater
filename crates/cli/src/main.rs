@@ -23,7 +23,8 @@ use std::process::ExitCode;
 use moonwater_cli::json::{parse_json, JsonValue};
 use moonwater_cli::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
-    run_tool, validate_tool_config, validated_recipe_json, CliError, ExecLimits, EXIT_OK,
+    run_tool, run_tool_multi, tool_input_ports, validate_tool_config, validated_recipe_json,
+    CliError, ExecLimits, EXIT_OK,
 };
 
 const USAGE: &str = "\
@@ -41,9 +42,10 @@ Commands:
   run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [OPTIONS]
       Execute one microtool using its exact scientific JSON configuration.
       Options:
-        --input <FILE>                 Input file path (default: stdin, or `-`)
+        --input <FILE>                 Single-input file path (default: stdin, or `-`)
+        --input-port <NAME>=<FILE>     Named input port binding (repeatable; required for multi-input tools; at most one `-` for stdin)
         --output <FILE>                Output file path (default: stdout, or `-`)
-        --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip)
+        --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
         --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF line (default: 1048576)
@@ -164,10 +166,23 @@ fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
         if let Some(defs) = t.and_then(|o| o.get("resolvedDefaults")) {
             println!("  defaults: {}", defs.to_canonical_string());
         }
-        println!(
-            "  run:      moonwater run {} --config '<JSON>' < input",
-            tool.id
-        );
+        let input_ports = tool_input_ports(tool)?;
+        if input_ports.len() > 1 {
+            let bindings: Vec<String> = input_ports
+                .iter()
+                .map(|(name, _)| format!("--input-port {name}=<{name}.bed>"))
+                .collect();
+            println!(
+                "  run:      moonwater run {} --config '<JSON>' {}",
+                tool.id,
+                bindings.join(" ")
+            );
+        } else {
+            println!(
+                "  run:      moonwater run {} --config '<JSON>' < input",
+                tool.id
+            );
+        }
         if tool.uses_seqio {
             println!(
                 "  copy:     moonwater copy {} --to ./src/moonwater --with-seqio",
@@ -198,6 +213,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let mut config_inline: Option<String> = None;
     let mut config_file: Option<String> = None;
     let mut input_path: Option<String> = None;
+    let mut input_ports: BTreeMap<String, String> = BTreeMap::new();
     let mut output_path: Option<String> = None;
     let mut decompress: Option<DecompressCodec> = None;
     let mut limits = ExecLimits::default();
@@ -228,6 +244,30 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                         .ok_or_else(|| CliError::config("--input requires a path"))?
                         .clone(),
                 );
+            }
+            "--input-port" => {
+                i += 1;
+                let spec = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--input-port requires `<port>=<PATH>`"))?;
+                let (port_name, port_path) = spec.split_once('=').ok_or_else(|| {
+                    CliError::config(format!(
+                        "invalid --input-port `{spec}` (expected `<port>=<PATH>`)"
+                    ))
+                })?;
+                if port_name.is_empty() || port_path.is_empty() {
+                    return Err(CliError::config(format!(
+                        "invalid --input-port `{spec}` (port name and path must be non-empty)"
+                    )));
+                }
+                if input_ports
+                    .insert(port_name.to_string(), port_path.to_string())
+                    .is_some()
+                {
+                    return Err(CliError::config(format!(
+                        "duplicate --input-port `{port_name}`"
+                    )));
+                }
             }
             "--output" | "-o" => {
                 i += 1;
@@ -328,12 +368,6 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let spec = tool_spec.ok_or_else(|| CliError::config("`run` requires `<tool-id[@version]>`"))?;
     let tool = find_tool(&spec)?;
 
-    if decompress == Some(DecompressCodec::Gzip) && tool.id == "moonwater.gzip-decompress" {
-        return Err(CliError::config(
-            "cannot combine --decompress gzip with moonwater.gzip-decompress",
-        ));
-    }
-
     let config_bytes: Vec<u8> = match (config_inline, config_file) {
         (Some(raw), None) => raw.into_bytes(),
         (None, Some(path)) => std::fs::read(&path)
@@ -349,6 +383,101 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             ));
         }
     };
+
+    let declared_ports = tool_input_ports(tool)?;
+    if declared_ports.len() > 1 {
+        if input_path.is_some() {
+            return Err(CliError::config(format!(
+                "{} takes multiple named inputs; use `--input-port <name>=<PATH>` instead of `--input`",
+                tool.id
+            )));
+        }
+        if decompress.is_some() {
+            return Err(CliError::config(format!(
+                "--decompress is not supported for multi-input tool {}",
+                tool.id
+            )));
+        }
+        for provided in input_ports.keys() {
+            if !declared_ports.iter().any(|(name, _)| name == provided) {
+                return Err(CliError::config(format!(
+                    "unknown input port `{provided}` for {}@{}",
+                    tool.id, tool.version
+                )));
+            }
+        }
+        for (name, required) in &declared_ports {
+            if *required && !input_ports.contains_key(name) {
+                return Err(CliError::config(format!(
+                    "missing required `--input-port {name}=<PATH>` for {}@{}",
+                    tool.id, tool.version
+                )));
+            }
+        }
+        let stdin_count = input_ports.values().filter(|p| p.as_str() == "-").count();
+        if stdin_count > 1 {
+            return Err(CliError::config(
+                "at most one `--input-port` may read from stdin (`-`)",
+            ));
+        }
+
+        validate_tool_config(tool, &config_bytes)?;
+
+        let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+        for (port_name, path) in &input_ports {
+            let reader: Box<dyn io::BufRead + Send> = if path == "-" {
+                Box::new(BufReader::new(io::stdin()))
+            } else {
+                let file = File::open(path).map_err(|e| {
+                    CliError::io(format!(
+                        "failed to open input port `{port_name}` (`{path}`): {e}"
+                    ))
+                })?;
+                Box::new(BufReader::new(file))
+            };
+            readers.insert(port_name.clone(), reader);
+        }
+
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+            Some(path) => {
+                let file = File::create(path)
+                    .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+                Box::new(BufWriter::new(file))
+            }
+        };
+
+        run_tool_multi(tool, &config_bytes, &mut readers, writer.as_mut(), &limits)?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+        return Ok(ExitCode::from(EXIT_OK));
+    }
+
+    // Single-input tool path (100% backward compatible).
+    if !input_ports.is_empty() {
+        if input_path.is_some() {
+            return Err(CliError::config(
+                "cannot combine `--input` and `--input-port`",
+            ));
+        }
+        let expected_port = declared_ports.first().map(|(name, _)| name.as_str());
+        for (port_name, port_path) in input_ports {
+            if Some(port_name.as_str()) != expected_port {
+                return Err(CliError::config(format!(
+                    "unknown input port `{port_name}` for {}@{}",
+                    tool.id, tool.version
+                )));
+            }
+            input_path = Some(port_path);
+        }
+    }
+
+    if decompress == Some(DecompressCodec::Gzip) && tool.id == "moonwater.gzip-decompress" {
+        return Err(CliError::config(
+            "cannot combine --decompress gzip with moonwater.gzip-decompress",
+        ));
+    }
 
     if decompress.is_some() {
         validate_tool_config(tool, &config_bytes)?;

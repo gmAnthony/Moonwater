@@ -52,8 +52,10 @@ export type RunInput = {
   tool: Ref;
   exampleId: string;
   artifact: Artifact;
-  input: Asset;
+  input?: Asset;
+  inputs?: Record<string, Asset>;
   localInput?: LocalRunInput;
+  localInputs?: Record<string, LocalRunInput>;
   moduleAsset: Asset;
   config: Record<string, unknown>;
   expectation: ExpectationChoice;
@@ -107,6 +109,13 @@ export function useWorkbench() {
     let timer = 0;
     setView({ ...idleView, phase: 'preparing', summary: 'Preparing example. Fetching catalog assets.' });
     try {
+      const isMultiInput = Boolean(input.inputs);
+      if (isMultiInput && input.gzipDecompressArtifact) {
+        throw new WorkbenchError(
+          'config',
+          'Opt-in gzip decompression is not supported for multi-input tools.',
+        );
+      }
       if (input.gzipDecompressArtifact && input.tool.id === GZIP_DECOMPRESS_TOOL_ID) {
         throw new WorkbenchError(
           'config',
@@ -117,8 +126,19 @@ export function useWorkbench() {
       const configBytes = new TextEncoder().encode(canonicalJson(input.config));
       const expectedDeclared = input.expectation.kind === 'compare' ? input.expectation.asset.bytes : 0;
       const adapterId = input.artifact.demoAdapterId;
-      const declaredInputBytes = input.localInput ? input.localInput.bytes.byteLength : input.input.bytes;
       const declaredModuleBytes = input.moduleAsset.bytes + (input.gzipDecompressArtifact?.asset.bytes ?? 0);
+
+      let declaredInputBytes = 0;
+      if (isMultiInput && input.inputs) {
+        for (const [portName, asset] of Object.entries(input.inputs)) {
+          const override = input.localInputs?.[portName];
+          declaredInputBytes += override ? override.bytes.byteLength : asset.bytes;
+        }
+      } else if (input.input) {
+        declaredInputBytes = input.localInput ? input.localInput.bytes.byteLength : input.input.bytes;
+      } else {
+        throw new WorkbenchError('preparation', 'Example input assets are missing. Execution was not started.');
+      }
 
       assertAssetBudget({
         inputBytes: declaredInputBytes,
@@ -128,17 +148,38 @@ export function useWorkbench() {
         adapterId: input.gzipDecompressArtifact ? GZIP_DECOMPRESS_ABI : adapterId,
       });
 
-      const [fixture, moduleBytes, expectedBytes, gzipModuleBytes] = await Promise.all([
-        input.localInput ? Promise.resolve(input.localInput.bytes) : fetchCatalogAsset(input.input, abort.signal),
+      const [moduleBytes, expectedBytes, gzipModuleBytes] = await Promise.all([
         fetchCatalogAsset(input.moduleAsset, abort.signal),
         input.expectation.kind === 'compare' ? fetchCatalogAsset(input.expectation.asset, abort.signal) : Promise.resolve(undefined),
         input.gzipDecompressArtifact ? fetchCatalogAsset(input.gzipDecompressArtifact.asset, abort.signal) : Promise.resolve(undefined),
       ]);
+
+      let singleFixture: Uint8Array | undefined;
+      let multiFixtures: Record<string, Uint8Array> | undefined;
+      let actualInputBytes = 0;
+
+      if (isMultiInput && input.inputs) {
+        const entries = Object.entries(input.inputs);
+        const loaded = await Promise.all(
+          entries.map(async ([portName, asset]) => {
+            const override = input.localInputs?.[portName];
+            const bytes = override ? override.bytes : await fetchCatalogAsset(asset, abort.signal);
+            return [portName, bytes] as const;
+          }),
+        );
+        multiFixtures = Object.fromEntries(loaded);
+        actualInputBytes = loaded.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0);
+      } else if (input.input) {
+        singleFixture = input.localInput
+          ? input.localInput.bytes
+          : await fetchCatalogAsset(input.input, abort.signal);
+        actualInputBytes = singleFixture.byteLength;
+      }
       if (runSeq.current !== runId) return;
 
       const actualModuleBytes = moduleBytes.byteLength + (gzipModuleBytes?.byteLength ?? 0);
       assertAssetBudget({
-        inputBytes: fixture.byteLength,
+        inputBytes: actualInputBytes,
         moduleBytes: actualModuleBytes,
         expectedBytes: expectedBytes?.byteLength ?? 0,
         configBytes: input.gzipDecompressArtifact ? 2 : configBytes.byteLength,
@@ -148,7 +189,7 @@ export function useWorkbench() {
       const worker = new Worker(new URL('./calibration.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
 
-      let toolInputBytes = fixture;
+      let toolInputBytes = singleFixture;
       let decompression: GzipDecompressionSummary | undefined;
 
       const startTimer = () => {
@@ -163,7 +204,7 @@ export function useWorkbench() {
         }, capTimeout(input.timeoutMs));
       };
 
-      if (input.gzipDecompressArtifact && gzipModuleBytes) {
+      if (input.gzipDecompressArtifact && gzipModuleBytes && singleFixture) {
         const gzCopy = gzipModuleBytes.slice();
         worker.postMessage(
           { type: 'prepare', runId, adapterId: GZIP_DECOMPRESS_ABI, moduleBytes: gzCopy.buffer },
@@ -176,7 +217,7 @@ export function useWorkbench() {
         setView({ ...idleView, phase: 'running', summary: 'Decompressing gzip / BGZF input in a worker.' });
         startTimer();
         const decompressStart = performance.now();
-        const compressedCopy = fixture.slice();
+        const compressedCopy = singleFixture.slice();
         worker.postMessage(
           { type: 'execute', runId, inputBytes: compressedCopy.buffer, config: {} },
           [compressedCopy.buffer],
@@ -202,7 +243,7 @@ export function useWorkbench() {
         decompression = {
           artifactId: input.gzipDecompressArtifact.id,
           artifactSha256: input.gzipDecompressArtifact.asset.sha256,
-          inputBytes: fixture.byteLength,
+          inputBytes: singleFixture.byteLength,
           outputBytes: decompressed.byteLength,
           elapsedMs: decompressElapsedMs,
           decompressedSha256,
@@ -222,8 +263,21 @@ export function useWorkbench() {
       }
       setView({ ...idleView, phase: 'running', summary: 'Running in a worker.', decompression });
       startTimer();
-      const inputCopy = toolInputBytes.slice();
-      worker.postMessage({ type: 'execute', runId, inputBytes: inputCopy.buffer, config: input.config }, [inputCopy.buffer]);
+      if (isMultiInput && multiFixtures) {
+        const portBuffers: Record<string, ArrayBuffer> = {};
+        const transferables: Transferable[] = [];
+        for (const [portName, bytes] of Object.entries(multiFixtures)) {
+          const copy = bytes.slice();
+          portBuffers[portName] = copy.buffer;
+          transferables.push(copy.buffer);
+        }
+        worker.postMessage({ type: 'execute', runId, inputs: portBuffers, config: input.config }, transferables);
+      } else if (toolInputBytes) {
+        const inputCopy = toolInputBytes.slice();
+        worker.postMessage({ type: 'execute', runId, inputBytes: inputCopy.buffer, config: input.config }, [inputCopy.buffer]);
+      } else {
+        throw new WorkbenchError('preparation', 'Input bytes were not prepared. Execution was not started.');
+      }
       const result = await nextMessage(worker, runId, abort.signal);
       window.clearTimeout(timer);
       if (runSeq.current !== runId) return;
@@ -241,10 +295,27 @@ export function useWorkbench() {
       const output = new Uint8Array(result.outputBytes);
       const comparison = finishComparison(input, expectedBytes, output);
       const preview = previewOutput(output, sitePolicy.previewBudgetBytes);
+
+      const fixtureSha256Promise = (async () => {
+        if (isMultiInput && input.inputs && multiFixtures) {
+          const digestEntries = await Promise.all(
+            Object.entries(input.inputs).map(async ([portName, asset]) => {
+              const digest = input.localInputs?.[portName]
+                ? await sha256Hex(multiFixtures[portName])
+                : asset.sha256;
+              return [portName, digest] as const;
+            }),
+          );
+          return sha256Hex(new TextEncoder().encode(canonicalJson(Object.fromEntries(digestEntries))));
+        }
+        if (input.localInput && singleFixture) return sha256Hex(singleFixture);
+        return input.input?.sha256 ?? '';
+      })();
+
       const [outputSha256, configSha256, fixtureSha256] = await Promise.all([
         sha256Hex(output),
         sha256Hex(new TextEncoder().encode(canonicalJson(input.config))),
-        input.localInput ? sha256Hex(fixture) : Promise.resolve(input.input.sha256),
+        fixtureSha256Promise,
       ]);
       if (runSeq.current !== runId) return;
       setView({

@@ -288,6 +288,47 @@ test('runs moonwater.seq-filter in the browser and displays the filter-and-stats
   await expect(page.getByText('Scientific validation: not-provided.')).toBeVisible();
 });
 
+test('runs multi-input moonwater.bed-intersect (moonwater-abi-v2) live in Chrome across all three modes', async ({ page }) => {
+  await page.goto('/tools/moonwater.bed-intersect/versions/0.1.0?tab=contract');
+  await expect(page.getByRole('heading', { name: 'BED interval intersect' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'a', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'b', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(B_a + B_b + N_a log N_a + N_b log N_b)' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'source' }).click();
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('#![forbid(unsafe_code)]');
+  await expect(page.getByLabel('Source code for lib.rs')).toContainText('pub fn intersect_intervals');
+
+  await page.getByRole('tab', { name: 'examples' }).click();
+  await expect(page.getByTestId('tool-input-port-a')).toBeVisible();
+  await expect(page.getByTestId('tool-input-port-b')).toBeVisible();
+
+  // 1. Default mode=intersect
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('chr1\t12\t18');
+  await expect(page.getByLabel('Observed output')).toContainText('chr2\t60\t80');
+
+  // 2. Switch mode parameter to keep-a -> automatically matches published keep-a golden
+  await page.getByRole('combobox', { name: 'mode' }).selectOption('keep-a');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('chr1\t10\t20');
+  await expect(page.getByLabel('Observed output')).toContainText('chr2\t50\t80');
+
+  // 3. Switch mode parameter to exclude-a -> automatically matches published exclude-a golden
+  await page.getByRole('combobox', { name: 'mode' }).selectOption('exclude-a');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByLabel('Observed output')).toContainText('chr1\t30\t40');
+  await expect(page.getByLabel('Observed output')).toContainText('chr10\t5\t15');
+
+  // 4. Select malformed inverted interval example -> Scientific input error
+  await page.locator('#example-select').selectOption({ label: 'Inverted interval [50, 30) on port a (rejected)' });
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Scientific input error\./);
+});
+
 async function openCensus(page: Page) {
   await page.goto(census);
   await expect(page.getByRole('heading', { name: 'Byte census calibration' })).toBeVisible();
