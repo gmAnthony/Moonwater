@@ -1,0 +1,5 @@
+# Clinical target panel (UCSC chr-prefixed)
+chr1	99	205	panel_exon1
+chr1	400	510	panel_exon2_del_boundary
+chr2	1049	1050	panel_chr2_1bp
+chrM	70	80	panel_mt

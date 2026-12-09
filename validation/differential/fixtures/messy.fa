@@ -1,0 +1,15 @@
+>contig_long_01	panel=onco_v2 desc=mixed IUPAC wrapped
+ACGTNRYSWKMBDHVacgtnryswkmbdhvACGTACGTACGTACG
+TGCATGCATGCATGCATNnRrYySsWwKkMmBbDdHhVvACGTAC
+G
+>contig_mid_02 clinical exon target	GC-rich
+GCGCGCGCGCATATATATATgcgcgcgcgc
+CCCCGGGGAAAATTTTNNNNacgtacgtac
+>contig_short_03  extra spaces  and	tab
+ACGTACGTACGTACG
+tgcatgcatgcatgc
+RYSWKMBDHVryswk
+>contig_s4_30bp single-line-desc
+AAAAACCCCCGGGGGTTTTTnnnnnacgta
+>contig_tiny_05
+ACGTacgtRYswKmb
