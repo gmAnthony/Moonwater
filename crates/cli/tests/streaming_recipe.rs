@@ -321,6 +321,7 @@ fn layer1_bounded_pipes_compose_with_layer2_intra_tool_threads() {
     };
 
     for path in [
+        "recipes/filter-and-stats.json",
         "recipes/filter-revcomp-stats.json",
         "recipes/filter-and-kmer.json",
     ] {
@@ -353,6 +354,38 @@ fn layer1_bounded_pipes_compose_with_layer2_intra_tool_threads() {
             "tight-pipe Layer 1 + Layer 2 threads=4 diverged from buffered t1 for {path}"
         );
     }
+
+    // VCF 2-stage recipe (vcf-filter -> vcf-stats) with Layer 1 pipes + Layer 2 threads=4.
+    let vcf = make_synthetic_vcf(12_000); // ~680 KiB across multiple 256 KiB batches
+    let vcf_recipe = load_recipe("recipes/vcf-filter-and-stats.json");
+    let mut vcf_buffered_t1 = Vec::new();
+    run_recipe_buffered(
+        &vcf_recipe,
+        Cursor::new(&vcf),
+        &mut vcf_buffered_t1,
+        &limits_t1,
+    )
+    .expect("buffered t1 vcf-filter-and-stats");
+    let mut vcf_streamed_t4 = Vec::new();
+    run_recipe(
+        &vcf_recipe,
+        Cursor::new(&vcf),
+        &mut vcf_streamed_t4,
+        &limits_t4,
+    )
+    .expect("streamed t4 vcf-filter-and-stats");
+    assert_eq!(vcf_streamed_t4, vcf_buffered_t1);
+    let mut vcf_tight_t4 = Vec::new();
+    run_recipe_with_pipe(
+        &vcf_recipe,
+        Cursor::new(&vcf),
+        &mut vcf_tight_t4,
+        &limits_t4,
+        64,
+        2,
+    )
+    .expect("tight-pipe t4 vcf-filter-and-stats");
+    assert_eq!(vcf_tight_t4, vcf_buffered_t1);
 
     // Downstream limit cancellation under Layer 1 + Layer 2 threads=4 must unblock without deadlock.
     let rc_recipe = load_recipe("recipes/filter-revcomp-stats.json");

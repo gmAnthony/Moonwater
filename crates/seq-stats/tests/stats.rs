@@ -286,3 +286,129 @@ fn randomized_invariants_order_and_chunk_invariance() {
         }
     }
 }
+
+fn make_multi_batch_seq_input(format: Format, target_bytes: usize) -> Vec<u8> {
+    let alphabet = b"ACGTUNacgtunRYKMSW-";
+    let mut rng = Rng(0x243f_6a88_85a3_08d3);
+    let mut out = Vec::with_capacity(target_bytes + 4096);
+    let mut rec_idx = 0usize;
+    while out.len() < target_bytes {
+        let len = match rec_idx % 200 {
+            0 => 160_000,
+            1 => 0,
+            2 => 5,
+            _ => 80 + rng.below(240),
+        };
+        let mut seq = Vec::with_capacity(len);
+        for _ in 0..len {
+            seq.push(alphabet[rng.below(alphabet.len())]);
+        }
+        match format {
+            Format::Fasta => {
+                out.extend_from_slice(format!(">contig_{rec_idx}\n").as_bytes());
+                if !seq.is_empty() {
+                    out.extend_from_slice(&seq);
+                    out.push(b'\n');
+                }
+            }
+            Format::Fastq => {
+                out.extend_from_slice(format!("@read_{rec_idx}\n").as_bytes());
+                out.extend_from_slice(&seq);
+                out.extend_from_slice(b"\n+\n");
+                out.extend(std::iter::repeat_n(b'I', seq.len()));
+                out.push(b'\n');
+            }
+        }
+        rec_idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = compute_stats(
+        &b">a\nACGT\n"[..],
+        &Config::new(Format::Fasta),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Empty input for both FASTA and FASTQ across threads = 1, 2, 4, 8.
+    for format in [Format::Fasta, Format::Fastq] {
+        let cfg = Config::new(format);
+        let expected = compute_stats(&b""[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+        for threads in [2usize, 4, 8] {
+            let actual =
+                compute_stats(&b""[..], &cfg, &Limits::default().with_threads(threads)).unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual.to_canonical_json(), expected.to_canonical_json());
+        }
+    }
+
+    // Multi-MB FASTA and FASTQ across threads = 1, 2, 4, 8.
+    for format in [Format::Fasta, Format::Fastq] {
+        let input = make_multi_batch_seq_input(format, 1_400_000);
+        let cfg = Config::new(format);
+        let expected = compute_stats(&input[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+        let expected_json = expected.to_canonical_json();
+        for threads in [2usize, 4, 8] {
+            let actual =
+                compute_stats(&input[..], &cfg, &Limits::default().with_threads(threads)).unwrap();
+            assert_eq!(
+                actual, expected,
+                "mismatch format={format:?} threads={threads}"
+            );
+            assert_eq!(actual.to_canonical_json(), expected_json);
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4.
+    let fq = b"@r1\nACGTACGTn\n+\nIIIIIIIII\n@r2\n\n+\n\n@r3\nGGCCUU\n+\nIIIIII\n";
+    let cfg = Config::new(Format::Fastq);
+    let expected = compute_stats(&fq[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+    let chunked = compute_stats(
+        BufReader::with_capacity(1, &fq[..]),
+        &cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(chunked, expected);
+    assert_eq!(chunked.to_canonical_json(), expected.to_canonical_json());
+}
+
+#[test]
+fn parallel_max_records_and_malformed_input_match_single_thread() {
+    let input = make_multi_batch_seq_input(Format::Fasta, 700_000);
+    let cfg = Config::new(Format::Fasta);
+    let full = compute_stats(&input[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+    let total_recs = full.record_count as usize;
+    assert!(total_recs > 10);
+
+    // Exact boundary succeeds across all thread counts.
+    let lim_ok = Limits::new(1024 * 1024, total_recs);
+    for threads in [2usize, 4, 8] {
+        let act = compute_stats(&input[..], &cfg, &lim_ok.with_threads(threads)).unwrap();
+        assert_eq!(act, full);
+    }
+
+    // Limit `total_recs - 1` fails with TooManyRecords across all thread counts.
+    let lim_fail = Limits::new(1024 * 1024, total_recs - 1);
+    let exp_err = compute_stats(&input[..], &cfg, &lim_fail.with_threads(1)).unwrap_err();
+    assert!(matches!(exp_err, Error::TooManyRecords { limit } if limit == total_recs - 1));
+    for threads in [2usize, 4, 8] {
+        let act_err = compute_stats(&input[..], &cfg, &lim_fail.with_threads(threads)).unwrap_err();
+        assert_eq!(act_err.to_string(), exp_err.to_string());
+    }
+
+    // Malformed FASTA after >300 KiB matches single-thread error.
+    let mut bad = make_multi_batch_seq_input(Format::Fasta, 320_000);
+    bad.extend_from_slice(b";invalid_comment_line\nACGT\n");
+    let exp_bad = compute_stats(&bad[..], &cfg, &Limits::default().with_threads(1)).unwrap_err();
+    for threads in [2usize, 4, 8] {
+        let act_bad =
+            compute_stats(&bad[..], &cfg, &Limits::default().with_threads(threads)).unwrap_err();
+        assert_eq!(act_bad.to_string(), exp_bad.to_string());
+    }
+}

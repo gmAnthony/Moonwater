@@ -3276,7 +3276,16 @@ def main() -> int:
 
         threading_scaling: list[dict[str, Any]] = []
         thread_counts = _resolve_thread_counts(args.thread_counts)
-        if len(thread_counts) >= 2 and (selected & {"seq-kmer", "seq-revcomp"}):
+        threaded_tools = {
+            "seq-kmer",
+            "seq-revcomp",
+            "seq-stats",
+            "seq-qual",
+            "seq-filter",
+            "vcf-stats",
+            "vcf-filter",
+        }
+        if len(thread_counts) >= 2 and (selected & threaded_tools):
             print(
                 f"[bench] Running ADR-0006 --threads scaling ({','.join(str(t) for t in thread_counts)})...",
                 file=sys.stderr,
@@ -3329,6 +3338,114 @@ def main() -> int:
                         input_path=fastq_path,
                         input_meta=fastq_meta,
                         binary_path=bin_revcomp,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
+            if "seq-stats" in selected:
+                bin_stats = native_dir / "moonwater-seq-stats"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="seq-stats FASTQ",
+                        tool_id="moonwater.seq-stats",
+                        base_cmd=[
+                            str(bin_stats),
+                            "--format",
+                            "fastq",
+                        ],
+                        input_path=fastq_path,
+                        input_meta=fastq_meta,
+                        binary_path=bin_stats,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=True,
+                    )
+                )
+            if "seq-qual" in selected:
+                bin_qual = native_dir / "moonwater-seq-qual"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="seq-qual FASTQ (phred33)",
+                        tool_id="moonwater.seq-qual",
+                        base_cmd=[
+                            str(bin_qual),
+                            "--encoding",
+                            "phred33",
+                        ],
+                        input_path=fastq_path,
+                        input_meta=fastq_meta,
+                        binary_path=bin_qual,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=True,
+                    )
+                )
+            if "seq-filter" in selected:
+                bin_filter = native_dir / "moonwater-seq-filter"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="seq-filter FASTQ (len>=120, N<=2)",
+                        tool_id="moonwater.seq-filter",
+                        base_cmd=[
+                            str(bin_filter),
+                            "--format",
+                            "fastq",
+                            "--min-length",
+                            "120",
+                            "--max-n-bases",
+                            "2",
+                        ],
+                        input_path=fastq_path,
+                        input_meta=fastq_meta,
+                        binary_path=bin_filter,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
+            if "vcf-stats" in selected:
+                bin_vcf = native_dir / "moonwater-vcf-stats"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="vcf-stats multi-sample VCF 4.2",
+                        tool_id="moonwater.vcf-stats",
+                        base_cmd=[
+                            str(bin_vcf),
+                        ],
+                        input_path=vcf_path,
+                        input_meta=vcf_meta,
+                        binary_path=bin_vcf,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=True,
+                    )
+                )
+            if "vcf-filter" in selected:
+                bin_vcf_filter = native_dir / "moonwater-vcf-filter"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="vcf-filter VCF 4.2 (PASS biallelic Q>=30)",
+                        tool_id="moonwater.vcf-filter",
+                        base_cmd=[
+                            str(bin_vcf_filter),
+                            "--pass-only",
+                            "--biallelic-only",
+                            "--variant-type",
+                            "all",
+                            "--min-qual",
+                            "30",
+                            "--missing-qual",
+                            "drop",
+                        ],
+                        input_path=vcf_path,
+                        input_meta=vcf_meta,
+                        binary_path=bin_vcf_filter,
                         thread_counts=thread_counts,
                         warmup=warmup,
                         reps=reps,

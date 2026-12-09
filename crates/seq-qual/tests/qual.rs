@@ -177,3 +177,191 @@ fn randomized_invariants_and_order_invariance() {
         }
     }
 }
+
+fn make_multi_batch_fastq(encoding: Encoding, target_bytes: usize) -> Vec<u8> {
+    let offset = encoding.ascii_offset();
+    let range = (126 - offset + 1) as u64;
+    let mut seed: u64 = 0x517c_c1b7_2722_0a95;
+    let mut next_u64 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    let mut out = Vec::with_capacity(target_bytes + 4096);
+    let mut rec_idx = 0usize;
+    while out.len() < target_bytes {
+        let len = match rec_idx % 200 {
+            0 => 0,
+            1 => 4,
+            _ => 100 + (next_u64() % 180) as usize,
+        };
+        let mut qual = Vec::with_capacity(len);
+        for _ in 0..len {
+            qual.push(offset + (next_u64() % range) as u8);
+        }
+        out.extend_from_slice(format!("@read_{rec_idx}\n").as_bytes());
+        out.extend(std::iter::repeat_n(b'A', len));
+        out.extend_from_slice(b"\n+\n");
+        out.extend_from_slice(&qual);
+        out.push(b'\n');
+        rec_idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = compute_qual_summary(
+        &b"@r1\nACGT\n+\nIIII\n"[..],
+        &Config::new(Encoding::Phred33),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Empty input across Phred33 and Phred64 and threads = 1, 2, 4, 8.
+    for encoding in [Encoding::Phred33, Encoding::Phred64] {
+        let cfg = Config::new(encoding);
+        let expected =
+            compute_qual_summary(&b""[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+        for threads in [2usize, 4, 8] {
+            let actual =
+                compute_qual_summary(&b""[..], &cfg, &Limits::default().with_threads(threads))
+                    .unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual.to_canonical_json(), expected.to_canonical_json());
+        }
+    }
+
+    // Multi-MB FASTQ for both Phred33 and Phred64 across threads = 1, 2, 4, 8.
+    for encoding in [Encoding::Phred33, Encoding::Phred64] {
+        let fq = make_multi_batch_fastq(encoding, 1_400_000);
+        let cfg = Config::new(encoding);
+        let expected =
+            compute_qual_summary(&fq[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+        let expected_json = expected.to_canonical_json();
+        for threads in [2usize, 4, 8] {
+            let actual =
+                compute_qual_summary(&fq[..], &cfg, &Limits::default().with_threads(threads))
+                    .unwrap();
+            assert_eq!(
+                actual, expected,
+                "mismatch encoding={encoding:?} threads={threads}"
+            );
+            assert_eq!(actual.to_canonical_json(), expected_json);
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4.
+    let small = b"@r1\nACGT\n+\n!5?I\n@r2\n\n+\n\n@r3\nGGCC\n+\n@III\n";
+    let cfg = Config::new(Encoding::Phred33);
+    let expected =
+        compute_qual_summary(&small[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+    let chunked = compute_qual_summary(
+        BufReader::with_capacity(1, &small[..]),
+        &cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(chunked, expected);
+    assert_eq!(chunked.to_canonical_json(), expected.to_canonical_json());
+}
+
+#[test]
+fn parallel_error_precedence_matches_single_thread_across_batches() {
+    let cfg = Config::new(Encoding::Phred64);
+    let pad_seq = vec![b'A'; 280_000];
+    let pad_qual = vec![b'h'; 280_000]; // 280 KiB -> distinct 256 KiB batches
+
+    let append_pad = |buf: &mut Vec<u8>, name: &str| {
+        buf.extend_from_slice(format!("@{name}\n").as_bytes());
+        buf.extend_from_slice(&pad_seq);
+        buf.extend_from_slice(b"\n+\n");
+        buf.extend_from_slice(&pad_qual);
+        buf.push(b'\n');
+    };
+
+    // 1. Multiple InvalidQualityScore errors across distinct batches -> earliest record wins.
+    let mut multi_err = Vec::new();
+    append_pad(&mut multi_err, "r0");
+    multi_err.extend_from_slice(b"@r1_first_bad\nACGT\n+\nhh!h\n");
+    append_pad(&mut multi_err, "r2");
+    multi_err.extend_from_slice(b"@r3_later_bad\nACGT\n+\n#hhh\n");
+
+    let exp_multi =
+        compute_qual_summary(&multi_err[..], &cfg, &Limits::default().with_threads(1)).unwrap_err();
+    assert!(matches!(
+        exp_multi,
+        Error::InvalidQualityScore {
+            encoding: Encoding::Phred64,
+            byte: b'!',
+            record: 1,
+            position: 2,
+        }
+    ));
+    for threads in [2usize, 4, 8] {
+        let act = compute_qual_summary(
+            &multi_err[..],
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_multi.to_string());
+    }
+
+    // 2. InvalidQualityScore in earlier batch + SeqIo error in later batch -> InvalidQualityScore wins.
+    let mut qual_before_io = Vec::new();
+    append_pad(&mut qual_before_io, "r0");
+    qual_before_io.extend_from_slice(b"@r1_bad_qual\nACGT\n+\nh\"hh\n");
+    append_pad(&mut qual_before_io, "r2");
+    qual_before_io.extend_from_slice(b"NOT_A_FASTQ_HEADER\nACGT\n+\nhhhh\n");
+
+    let exp_qi = compute_qual_summary(
+        &qual_before_io[..],
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        exp_qi,
+        Error::InvalidQualityScore {
+            byte: b'"',
+            record: 1,
+            position: 1,
+            ..
+        }
+    ));
+    for threads in [2usize, 4, 8] {
+        let act = compute_qual_summary(
+            &qual_before_io[..],
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_qi.to_string());
+    }
+
+    // 3. SeqIo error in earlier batch + InvalidQualityScore later -> SeqIo error wins.
+    let mut io_before_qual = Vec::new();
+    append_pad(&mut io_before_qual, "r0");
+    io_before_qual.extend_from_slice(b"BROKEN_FASTQ\n@r1_bad_qual\nACGT\n+\n!hhh\n");
+    let exp_iq = compute_qual_summary(
+        &io_before_qual[..],
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(exp_iq, Error::SeqIo(_)));
+    for threads in [2usize, 4, 8] {
+        let act = compute_qual_summary(
+            &io_before_qual[..],
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_iq.to_string());
+    }
+}

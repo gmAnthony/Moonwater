@@ -722,7 +722,8 @@ pub fn run_tool<R: BufRead, W: Write>(
         ("moonwater.seq-filter", "0.1.0") => {
             let config = moonwater_seq_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            let filter_limits = moonwater_seq_filter::Limits::new(limits.max_record_bytes);
+            let filter_limits = moonwater_seq_filter::Limits::new(limits.max_record_bytes)
+                .with_threads(limits.threads);
             moonwater_seq_filter::filter_sequences(reader, writer, &config, &filter_limits)
                 .map(|_| ())
                 .map_err(map_seq_filter_err)
@@ -744,7 +745,8 @@ pub fn run_tool<R: BufRead, W: Write>(
         ("moonwater.seq-qual", "0.1.0") => {
             let config = moonwater_seq_qual::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            let qual_limits = moonwater_seq_qual::Limits::new(limits.max_record_bytes);
+            let qual_limits = moonwater_seq_qual::Limits::new(limits.max_record_bytes)
+                .with_threads(limits.threads);
             let summary = moonwater_seq_qual::compute_qual_summary(reader, &config, &qual_limits)
                 .map_err(map_seq_qual_err)?;
             writer
@@ -766,7 +768,8 @@ pub fn run_tool<R: BufRead, W: Write>(
             let config = moonwater_seq_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let stats_limits =
-                moonwater_seq_stats::Limits::new(limits.max_record_bytes, limits.max_records);
+                moonwater_seq_stats::Limits::new(limits.max_record_bytes, limits.max_records)
+                    .with_threads(limits.threads);
             let stats = moonwater_seq_stats::compute_stats(reader, &config, &stats_limits)
                 .map_err(map_seq_stats_err)?;
             writer
@@ -779,7 +782,8 @@ pub fn run_tool<R: BufRead, W: Write>(
             let config = moonwater_vcf_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let filter_limits =
-                moonwater_vcf_filter::Limits::new(limits.max_line_bytes, limits.max_records);
+                moonwater_vcf_filter::Limits::new(limits.max_line_bytes, limits.max_records)
+                    .with_threads(limits.threads);
             moonwater_vcf_filter::filter_vcf(reader, writer, &config, &filter_limits)
                 .map(|_| ())
                 .map_err(map_vcf_filter_err)
@@ -788,7 +792,8 @@ pub fn run_tool<R: BufRead, W: Write>(
             let config = moonwater_vcf_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let stats_limits =
-                moonwater_vcf_stats::Limits::new(limits.max_line_bytes, limits.max_records);
+                moonwater_vcf_stats::Limits::new(limits.max_line_bytes, limits.max_records)
+                    .with_threads(limits.threads);
             let stats = moonwater_vcf_stats::compute_vcf_stats(reader, &config, &stats_limits)
                 .map_err(map_vcf_stats_err)?;
             writer

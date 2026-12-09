@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Status:** Accepted
 - **Decision owner:** Anthony Miller
-- **Scope:** `crates/seq-kmer`, `crates/seq-revcomp`, `crates/cli`
+- **Scope:** `crates/seq-kmer`, `crates/seq-revcomp`, `crates/seq-stats`, `crates/seq-qual`, `crates/seq-filter`, `crates/vcf-stats`, `crates/vcf-filter`, `crates/cli`
 - **Constitutional basis:** `CONSTITUTION.md` Article 4 (Explicit Inputs and Provenance), Article 5 (Portability and Scheduling Invariance), Article 6 (Composable Contracts and Bounded Execution), Article 9 (Measured Efficiency), and Article 10 (Zero-Dependency Shipped Core)
 
 ## Context
@@ -136,13 +136,29 @@ Applies to per-record transforms that must emit records in exact input order.
 ### 5. CLI & Recipe Integration (`crates/cli`)
 
 - `moonwater run` and `moonwater run-recipe` accept `--threads <N>` (default
-  `1`), forwarding `ExecLimits.threads` to `moonwater.seq-kmer` and
-  `moonwater.seq-revcomp`.
-- Both standalone tool CLIs (`moonwater-seq-kmer`, `moonwater-seq-revcomp`)
-  accept the same `--threads <N>` execution flag.
+  `1`), forwarding `ExecLimits.threads` to all Layer-2-enabled tools
+  (`moonwater.seq-kmer`, `moonwater.seq-revcomp`, `moonwater.seq-stats`,
+  `moonwater.seq-qual`, `moonwater.seq-filter`, `moonwater.vcf-stats`, and
+  `moonwater.vcf-filter`).
+- All seven standalone tool CLIs (`moonwater-seq-kmer`, `moonwater-seq-revcomp`,
+  `moonwater-seq-stats`, `moonwater-seq-qual`, `moonwater-seq-filter`,
+  `moonwater-vcf-stats`, and `moonwater-vcf-filter`) accept the same
+  `--threads <N>` execution flag and reject `0` with exit code `3`.
 - Layer 1 (`run_recipe` bounded edge pipes) and Layer 2 (`--threads N`) compose
   cleanly: stages run concurrently across bounded edge pipes while eligible
   stages parallelize internally with bit-for-bit identical results.
+
+## Implementation Status
+
+| Tool ID | Crate | Pattern | Parallel Work | Deterministic Output / Error Guarantee |
+| --- | --- | --- | --- | --- |
+| `moonwater.seq-kmer` | `crates/seq-kmer` | Pattern 1 (Parallel Reducer) | 2-bit k-mer encoding + thread-local hash maps | `AtomicU64` earliest-record fence, `checked_add` union merge, exact `max_distinct_kmers`, numeric radix sort |
+| `moonwater.seq-revcomp` | `crates/seq-revcomp` | Pattern 2 (Order-Preserving Transform) | In-place IUPAC reverse-complement + FASTA/FASTQ serialization | Bounded `2 * threads` in-flight budget, `BTreeMap` ordered emit, `AtomicU64` earliest-batch fence |
+| `moonwater.seq-stats` | `crates/seq-stats` | Pattern 1 (Parallel Reducer) | Base composition 256-bin histogram + per-record length collection | Coordinator-enforced `max_records`, `checked_add` histogram merge, exact N50/L50 sort over merged lengths |
+| `moonwater.seq-qual` | `crates/seq-qual` | Pattern 1 (Parallel Reducer) | Phred+33/+64 byte validation + thread-local 94-bin histogram | `AtomicU64` earliest-record fence (`InvalidQualityScore` vs `SeqIo`), `checked_add` 94-bin merge |
+| `moonwater.seq-filter` | `crates/seq-filter` | Pattern 2 (Order-Preserving Transform) | Length & `N`/`n` predicate evaluation + FASTA/FASTQ serialization | Bounded `2 * threads` in-flight budget, `BTreeMap` ordered emit, exact `FilterReport` sums |
+| `moonwater.vcf-stats` | `crates/vcf-stats` | Pattern 1 (Parallel Reducer) | ALT allele classification (`snp`/`ts`/`tv`/`indel`/`mnp`/`multiallelic`/`other`) into thread-local chromosome maps | `checked_add` per-chromosome & genome-wide merge, ascending ASCII chromosome sort |
+| `moonwater.vcf-filter` | `crates/vcf-filter` | Pattern 2 (Order-Preserving Transform) | Exact decimal `QUAL` comparison, strict `variantType`, `passOnly`/`biallelicOnly`/`chrom` predicates + verbatim line serialization | Bounded `2 * threads` in-flight budget, `BTreeMap` ordered emit, `AtomicU64` earliest-batch fence (`InvalidQual` vs `VcfIo`) |
 
 ## Consequences and Trade-offs
 
@@ -154,14 +170,14 @@ Applies to per-record transforms that must emit records in exact input order.
   - Strictly bounded `O(threads)` batch memory and mathematically deadlock-free
     reordering.
 - **Trade-offs (documented honestly):**
-  - Peak working memory scales linearly with `threads`: `seq-kmer` maintains
-    `threads` local k-mer hash tables (up to `threads * max_distinct_kmers`
-    entries in the worst case before merge), and `seq-revcomp` holds up to
-    `2 * threads` batches (~512 KiB per thread) in flight.
-  - Input parsing in `seq-kmer` and `seq-revcomp` remains sequential on the
-    calling thread; speedup saturates once single-thread FASTA/FASTQ line
-    parsing dominates per-record compute (e.g., very fast passes on tiny records
-    or low-core hosts).
+  - Peak working memory scales linearly with `threads`: Pattern 1 reducers
+    maintain `threads` local accumulators (for `seq-kmer`, up to
+    `threads * max_distinct_kmers` entries in the worst case before merge), and
+    Pattern 2 transforms hold up to `2 * threads` batches (~512 KiB per thread)
+    in flight.
+  - Input parsing remains sequential on the calling thread; speedup saturates
+    once single-thread FASTA/FASTQ/VCF line parsing dominates per-record
+    compute (e.g., very fast passes on tiny records or low-core hosts).
   - In a multi-stage recipe (`moonwater run-recipe --threads N`), each
     Layer-2-enabled stage receives `N` worker threads in addition to the stage
     coordination threads; users choosing explicit `--threads` in multi-stage

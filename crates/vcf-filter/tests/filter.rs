@@ -531,3 +531,310 @@ fn randomized_property_invariants_and_idempotence() {
         assert_eq!(rep2.records_dropped, 0);
     }
 }
+
+fn make_multi_batch_vcf(target_bytes: usize, crlf: bool) -> Vec<u8> {
+    let eol = if crlf { "\r\n" } else { "\n" };
+    let chroms = ["chr1", "chr2", "chr10", "chr22", "chrX"];
+    let ref_alts = [
+        ("A", "G"),
+        ("C", "T"),
+        ("a", "t"),
+        ("A", "G,C"),
+        ("A", "G,AT"),
+        ("AT", "A"),
+        ("C", "CGT"),
+        ("AC", "GT"),
+        ("G", "."),
+        ("A", "<DEL>"),
+        ("N", "A"),
+        ("T", "t"),
+    ];
+    let quals = [
+        ".",
+        "0",
+        "12.5",
+        "29.9999999999999999",
+        "30",
+        "30.0000000000000001",
+        "3e1",
+        "2.9999e1",
+        "100.25",
+    ];
+    let filters = ["PASS", "PASS", "LowQual", ".", "PASS;LowQual"];
+
+    let mut out = Vec::with_capacity(target_bytes + 4096);
+    out.extend_from_slice(format!("##fileformat=VCFv4.2{eol}").as_bytes());
+    out.extend_from_slice(format!("##source=moonwater-parallel-filter-test{eol}").as_bytes());
+    out.extend_from_slice(
+        format!("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2{eol}").as_bytes(),
+    );
+
+    let mut idx = 0usize;
+    while out.len() < target_bytes {
+        let chrom = chroms[idx % chroms.len()];
+        let (r, a) = ref_alts[(idx * 5 + idx / 7) % ref_alts.len()];
+        let q = quals[(idx * 3 + idx / 11) % quals.len()];
+        let f = filters[idx % filters.len()];
+        out.extend_from_slice(
+            format!(
+                "{chrom}\t{}\trs{idx}\t{r}\t{a}\t{q}\t{f}\tDP={}\tGT\t0/1\t1/1{eol}",
+                idx + 1,
+                10 + (idx % 90)
+            )
+            .as_bytes(),
+        );
+        idx += 1;
+    }
+    out
+}
+
+#[test]
+fn parallel_threads_match_single_thread_bit_for_bit() {
+    // threads = 0 must be rejected with InvalidConfig across all targets.
+    let err0 = filter_vcf(
+        SAMPLE_VCF,
+        &mut Vec::new(),
+        &Config::default(),
+        &Limits::default().with_threads(0),
+    )
+    .unwrap_err();
+    assert!(matches!(err0, Error::InvalidConfig(_)));
+
+    // Header-only VCF across threads = 1, 2, 4, 8.
+    let hdr_only = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let mut hdr_exp = Vec::new();
+    let hdr_rep_exp = filter_vcf(
+        &hdr_only[..],
+        &mut hdr_exp,
+        &Config::default(),
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    for threads in [2usize, 4, 8] {
+        let mut hdr_act = Vec::new();
+        let hdr_rep_act = filter_vcf(
+            &hdr_only[..],
+            &mut hdr_act,
+            &Config::default(),
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap();
+        assert_eq!(hdr_rep_act, hdr_rep_exp);
+        assert_eq!(hdr_act, hdr_exp);
+    }
+
+    // Multi-MB VCF across diverse filter configs (including 0-match header preservation) and LF/CRLF.
+    let configs = [
+        Config::default(),
+        Config {
+            pass_only: true,
+            biallelic_only: true,
+            variant_type: VariantType::Snp,
+            min_qual: 30,
+            missing_qual_policy: MissingQualPolicy::Drop,
+            chrom: String::new(),
+        },
+        Config {
+            pass_only: false,
+            biallelic_only: false,
+            variant_type: VariantType::Indel,
+            min_qual: 10,
+            missing_qual_policy: MissingQualPolicy::Keep,
+            chrom: "chr10".to_string(),
+        },
+        Config {
+            pass_only: true,
+            biallelic_only: false,
+            variant_type: VariantType::Mnp,
+            min_qual: 30,
+            missing_qual_policy: MissingQualPolicy::Keep,
+            chrom: String::new(),
+        },
+        Config {
+            pass_only: false,
+            biallelic_only: false,
+            variant_type: VariantType::Other,
+            min_qual: 0,
+            missing_qual_policy: MissingQualPolicy::Drop,
+            chrom: String::new(),
+        },
+        // 0-match filter (header preserved verbatim)
+        Config {
+            pass_only: false,
+            biallelic_only: false,
+            variant_type: VariantType::All,
+            min_qual: 0,
+            missing_qual_policy: MissingQualPolicy::Keep,
+            chrom: "chrNoSuchChrom".to_string(),
+        },
+    ];
+
+    for crlf in [false, true] {
+        let vcf = make_multi_batch_vcf(1_200_000, crlf);
+        for cfg in &configs {
+            let mut expected = Vec::new();
+            let exp_rep = filter_vcf(
+                &vcf[..],
+                &mut expected,
+                cfg,
+                &Limits::default().with_threads(1),
+            )
+            .unwrap();
+            for threads in [2usize, 4, 8] {
+                let mut actual = Vec::new();
+                let act_rep = filter_vcf(
+                    &vcf[..],
+                    &mut actual,
+                    cfg,
+                    &Limits::default().with_threads(threads),
+                )
+                .unwrap();
+                assert_eq!(
+                    act_rep, exp_rep,
+                    "report mismatch threads={threads} crlf={crlf} cfg={cfg:?}"
+                );
+                assert_eq!(
+                    actual, expected,
+                    "bytes mismatch threads={threads} crlf={crlf} cfg={cfg:?}"
+                );
+            }
+        }
+    }
+
+    // 1-byte BufReader chunk invariance under threads = 4.
+    let cfg = Config {
+        pass_only: true,
+        biallelic_only: true,
+        variant_type: VariantType::All,
+        min_qual: 30,
+        missing_qual_policy: MissingQualPolicy::Drop,
+        chrom: String::new(),
+    };
+    let mut exp_sample = Vec::new();
+    let exp_rep = filter_vcf(
+        SAMPLE_VCF,
+        &mut exp_sample,
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap();
+    let mut act_sample = Vec::new();
+    let act_rep = filter_vcf(
+        BufReader::with_capacity(1, SAMPLE_VCF),
+        &mut act_sample,
+        &cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(act_rep, exp_rep);
+    assert_eq!(act_sample, exp_sample);
+}
+
+#[test]
+fn parallel_error_precedence_matches_single_thread_across_batches() {
+    let cfg = Config::default();
+
+    // Helper: append ~300 KiB of valid records to push subsequent records into a new 256 KiB batch.
+    let append_valid_pad = |buf: &mut Vec<u8>, start_pos: usize| -> usize {
+        let mut pos = start_pos;
+        let target = buf.len() + 300_000;
+        while buf.len() < target {
+            buf.extend_from_slice(
+                format!("chr1\t{pos}\t.\tA\tG\t50\tPASS\tDP=40;INFO=PADDING_PAYLOAD_BYTES\tGT\t0/1\t1/1\n")
+                    .as_bytes(),
+            );
+            pos += 1;
+        }
+        pos
+    };
+
+    let header =
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n";
+
+    // 1. Multiple InvalidQual errors across distinct batches -> earliest record wins.
+    let mut multi_qual = Vec::from(&header[..]);
+    let p1 = append_valid_pad(&mut multi_qual, 1);
+    multi_qual.extend_from_slice(
+        format!("chr1\t{p1}\t.\tA\tG\t-1.5\tPASS\t.\tGT\t0/1\t1/1\n").as_bytes(),
+    );
+    let p2 = append_valid_pad(&mut multi_qual, p1 + 1);
+    multi_qual
+        .extend_from_slice(format!("chr1\t{p2}\t.\tA\tG\tNaN\tPASS\t.\tGT\t0/1\t1/1\n").as_bytes());
+
+    let exp_multi = filter_vcf(
+        &multi_qual[..],
+        &mut Vec::new(),
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        exp_multi,
+        Error::InvalidQual { ref value, .. } if value == "-1.5"
+    ));
+    for threads in [2usize, 4, 8] {
+        let act = filter_vcf(
+            &multi_qual[..],
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_multi.to_string());
+    }
+
+    // 2. InvalidQual in earlier batch + VcfIo parse error in later batch -> InvalidQual wins.
+    let mut qual_before_io = Vec::from(&header[..]);
+    let p1 = append_valid_pad(&mut qual_before_io, 1);
+    qual_before_io
+        .extend_from_slice(format!("chr1\t{p1}\t.\tA\tG\tInf\tPASS\t.\tGT\t0/1\t1/1\n").as_bytes());
+    let _p2 = append_valid_pad(&mut qual_before_io, p1 + 1);
+    qual_before_io.extend_from_slice(b"chr1\t0\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t1/1\n");
+
+    let exp_qi = filter_vcf(
+        &qual_before_io[..],
+        &mut Vec::new(),
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        exp_qi,
+        Error::InvalidQual { ref value, .. } if value == "Inf"
+    ));
+    for threads in [2usize, 4, 8] {
+        let act = filter_vcf(
+            &qual_before_io[..],
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_qi.to_string());
+    }
+
+    // 3. VcfIo parse error in earlier batch + InvalidQual in later batch -> VcfIo error wins.
+    let mut io_before_qual = Vec::from(&header[..]);
+    let _p1 = append_valid_pad(&mut io_before_qual, 1);
+    io_before_qual.extend_from_slice(b"chr1\t0\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t1/1\n");
+    io_before_qual.extend_from_slice(b"chr1\t999999\t.\tA\tG\t-9\tPASS\t.\tGT\t0/1\t1/1\n");
+
+    let exp_iq = filter_vcf(
+        &io_before_qual[..],
+        &mut Vec::new(),
+        &cfg,
+        &Limits::default().with_threads(1),
+    )
+    .unwrap_err();
+    assert!(matches!(exp_iq, Error::VcfIo(_)));
+    for threads in [2usize, 4, 8] {
+        let act = filter_vcf(
+            &io_before_qual[..],
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act.to_string(), exp_iq.to_string());
+    }
+}
