@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, Download, FileJson, Terminal, Upload } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, FileJson, FolderOpen, Terminal } from 'lucide-react';
 import type { Catalog, Recipe } from '../catalog/types.ts';
 import { downloadBytes } from '../components/download.ts';
 import { CodeBlock, Mono } from '../components/design.tsx';
@@ -207,7 +207,7 @@ export function ComposerImportPanel({
               size="sm"
               onClick={() => fileRef.current?.click()}
             >
-              <Upload className="size-3.5" /> Load .json file
+              <FolderOpen className="size-3.5" /> Select .json file
             </Button>
           </div>
         </div>

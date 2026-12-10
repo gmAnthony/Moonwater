@@ -82,7 +82,7 @@ test('downloads CLI-identical multi-input ADR-0008 receipt on moonwater.bed-inte
 
   // Load the downloaded receipt file into the Verify receipt panel.
   await page.getByRole('button', { name: 'Verify receipt' }).click();
-  await page.getByLabel('Upload receipt JSON file').setInputFiles(receiptPath!);
+  await page.getByLabel('Select receipt JSON file').setInputFiles(receiptPath!);
   await page.getByRole('button', { name: 'Verify against current run' }).click();
   await expect(page.getByTestId('receipt-verification-result')).toContainText('Receipt verified');
 
@@ -105,7 +105,7 @@ test('downloads CLI-identical multi-input ADR-0008 receipt on moonwater.bed-inte
 test('binds raw pre-decompression gzip bytes in ADR-0008 receipt when opt-in gzip decompression is enabled', async ({ page }) => {
   await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=examples');
 
-  await page.getByLabel('Upload local input file').setInputFiles(sampleFaGz);
+  await page.getByLabel('Select local input file').setInputFiles(sampleFaGz);
   await page.getByRole('checkbox', { name: /Input is gzip \/ BGZF/ }).check();
   await page.getByRole('button', { name: 'Run example' }).click();
   await expect(page.getByRole('status')).toHaveText(/Completed\./);

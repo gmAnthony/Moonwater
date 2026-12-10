@@ -11,8 +11,8 @@ test('uploads binary sample.fa.gz on moonwater.seq-stats, rejects without opt-in
   await expect(checkbox).toBeVisible();
   await expect(checkbox).not.toBeChecked();
 
-  // Upload real binary .fa.gz fixture (must stay binary in memory, never UTF-8 corrupted or auto-toggled).
-  await page.getByLabel('Upload local input file').setInputFiles(sampleFaGz);
+  // Select real binary .fa.gz fixture (must stay binary in memory, never UTF-8 corrupted or auto-toggled).
+  await page.getByLabel('Select local input file').setInputFiles(sampleFaGz);
   await expect(page.getByTestId('tool-binary-file-indicator')).toContainText('Binary file loaded: sample.fa.gz (49 B)');
   await expect(checkbox).not.toBeChecked();
   await expect(page.getByTestId('tool-gzip-hint')).toContainText('never auto-decompresses silently');
@@ -56,8 +56,8 @@ test('uploads binary bgzf-multi.bed.gz on moonwater.bed-merge-and-stats recipe a
   await expect(checkbox).toBeVisible();
   await expect(checkbox).not.toBeChecked();
 
-  // Upload real binary BGZF .bed.gz file without UTF-8 decoding into textarea.
-  await page.getByLabel('Upload local sequence file').setInputFiles(bgzfBedGz);
+  // Select real binary BGZF .bed.gz file without UTF-8 decoding into textarea.
+  await page.getByLabel('Select local sequence file').setInputFiles(bgzfBedGz);
   await expect(page.getByTestId('recipe-binary-file-indicator')).toContainText(
     'Binary file loaded: bgzf-multi.bed.gz (116 B)',
   );

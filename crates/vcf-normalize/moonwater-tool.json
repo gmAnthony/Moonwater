@@ -304,24 +304,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 99.00 ms, IQR 0.34 ms (min 98.77 ms, max 102.94 ms)",
-      "result": "99.00 ms median (117.48 MB/s (10^6 B/s), 2,525,158 rec/s)",
+      "variability": "median 96.37 ms, IQR 0.37 ms (min 96.05 ms, max 98.48 ms)",
+      "result": "96.37 ms median (120.69 MB/s (10^6 B/s), 2,594,171 rec/s)",
       "peakMemory": "2.6 MiB (2,768,896 B) median RSS (max 2.6 MiB (2,768,896 B))",
       "artifactSize": "455.3 KiB (466,240 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 4-contig repeat-rich FASTA (1.06 MB) x VCF 4.2 (250,000 records, 10.57 MB); Tan et al. Algorithm 1 with refMismatchPolicy=reject, chromMismatchPolicy=reject.",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. 4-contig repeat-rich FASTA (1.06 MB) x VCF 4.2 (250,000 records, 10.57 MB); Tan et al. Algorithm 1 with refMismatchPolicy=reject, chromMismatchPolicy=reject.",
       "metrics": {
         "target": "native",
         "case": "VCF 4.2 x FASTA (Tan et al. left-align)",
         "inputBytes": 11630608,
         "inputRecords": 250000,
-        "medianNanoseconds": 99003700,
-        "iqrNanoseconds": 340300,
+        "medianNanoseconds": 96369900,
+        "iqrNanoseconds": 373600,
         "peakMemoryBytes": 2768896,
         "peakMemoryKind": "rss",
         "artifactBytes": 466240,
         "runs": 7,
-        "throughputBytesPerSecond": 117476498
+        "throughputBytesPerSecond": 120687144
       }
     },
     {
@@ -333,24 +333,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 28.72 ms (IQR 0.19 ms); total median 29.05 ms (IQR 0.16 ms)",
-      "result": "110.58 MB/s core; 109.29 MB/s end-to-end; compile 0.26 ms, copy-in 0.22 ms, copy-out 0.10 ms",
+      "variability": "core median 28.10 ms (IQR 0.50 ms); total median 28.74 ms (IQR 0.97 ms)",
+      "result": "112.99 MB/s core; 110.49 MB/s end-to-end; compile 0.20 ms, copy-in 0.31 ms, copy-out 0.17 ms",
       "peakMemory": "13.3 MiB (13,959,168 B) WASM linear memory",
       "artifactSize": "127.3 KiB (130,358 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 4-contig repeat-rich FASTA (1.06 MB) x VCF 4.2 (50,000 records, 2.11 MB) (moonwater-abi-v2, refMismatchPolicy=reject, chromMismatchPolicy=reject).",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. 4-contig repeat-rich FASTA (1.06 MB) x VCF 4.2 (50,000 records, 2.11 MB) (moonwater-abi-v2, refMismatchPolicy=reject, chromMismatchPolicy=reject).",
       "metrics": {
         "target": "wasm",
         "case": "VCF 4.2 x FASTA (Tan et al. left-align)",
         "inputBytes": 3175366,
         "inputRecords": 50000,
-        "medianNanoseconds": 29054600,
-        "iqrNanoseconds": 159200,
+        "medianNanoseconds": 28740000,
+        "iqrNanoseconds": 966100,
         "peakMemoryBytes": 13959168,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 130358,
         "runs": 7,
-        "throughputBytesPerSecond": 109289613
+        "throughputBytesPerSecond": 110485943
       }
     }
   ],
