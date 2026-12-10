@@ -408,6 +408,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../vcf-bed-intersect/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.vcf-concordance",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-concordance",
+        lib_name: "moonwater_vcf_concordance",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::VcfIo],
+        cargo_toml: include_str!("../../vcf-concordance/Cargo.toml"),
+        lib_rs: include_str!("../../vcf-concordance/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.vcf-filter",
         version: "0.1.0",
         crate_name: "moonwater-vcf-filter",
