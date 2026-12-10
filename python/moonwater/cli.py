@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -35,6 +36,7 @@ from .types import (
     BedIntersectMode,
     BedStatsResult,
     ChromMismatchPolicy,
+    ChromOrder,
     DecompressCodec,
     ExecLimits,
     FastqIdMatching,
@@ -42,8 +44,15 @@ from .types import (
     FastqPairCheckResult,
     MissingQualPolicy,
     PhredEncoding,
+    PhredOffset,
+    QualityTrimMode,
     ReceiptVerificationResult,
     RecipeCheckResult,
+    RedactChromPolicy,
+    RedactCoordinateShift,
+    RedactFormat,
+    RedactInfoPolicy,
+    RedactQualities,
     SeqDetectResult,
     SeqFormat,
     SeqKmerResult,
@@ -484,7 +493,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 14 shipped microtools
+    # Typed high-level helpers for all 18 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -829,6 +838,145 @@ class Moonwater:
             "moonwater.gzip-decompress",
             {},
             data,
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+
+    def redact(
+        self,
+        source: DataInput,
+        *,
+        format: RedactFormat,
+        seed: int,
+        qualities: RedactQualities = "keep",
+        preserve_mate_suffix: bool = True,
+        chrom_policy: RedactChromPolicy = "keep",
+        coordinate_shift: RedactCoordinateShift = "random_offset",
+        info_policy: RedactInfoPolicy = "clear",
+        decompress: DecompressCodec | None = None,
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> bytes:
+        """Deterministically redact plain-text FASTA, FASTQ, BED3+, or VCF 4.x records (non-cryptographic)."""
+        return self._run_data(
+            "moonwater.redact",
+            {
+                "format": format,
+                "seed": seed,
+                "qualities": qualities,
+                "preserveMateSuffix": preserve_mate_suffix,
+                "chromPolicy": chrom_policy,
+                "coordinateShift": coordinate_shift,
+                "infoPolicy": info_policy,
+            },
+            source,
+            decompress=decompress,
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+
+    def seq_trim(
+        self,
+        source: DataInput,
+        *,
+        phred_offset: PhredOffset,
+        trim_left: int = 0,
+        trim_right: int = 0,
+        adapter_3prime: str | None = None,
+        adapter_min_overlap: int = 5,
+        quality_trim_mode: QualityTrimMode = "none",
+        quality_threshold: int = 20,
+        trim_5prime_quality: bool = False,
+        min_length: int = 1,
+        decompress: DecompressCodec | None = None,
+        threads: int | None = None,
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> bytes:
+        """Deterministically trim plain-text FASTQ reads (fixed crop, exact 3' adapter, quality/Mott, min length)."""
+        effective_limits = limits
+        if threads is not None:
+            if not isinstance(threads, int) or isinstance(threads, bool):
+                raise TypeError(
+                    f"threads must be an int or None, got {type(threads).__name__}"
+                )
+            if effective_limits is None:
+                effective_limits = ExecLimits(threads=threads)
+            elif effective_limits.threads is not None and effective_limits.threads != threads:
+                raise MoonwaterConfigError(
+                    "cannot pass conflicting `threads` and `limits.threads`",
+                    exit_code=EXIT_CONFIG,
+                )
+            else:
+                effective_limits = replace(effective_limits, threads=threads)
+
+        return self._run_data(
+            "moonwater.seq-trim",
+            {
+                "phredOffset": phred_offset,
+                "trimLeft": trim_left,
+                "trimRight": trim_right,
+                "adapter3Prime": adapter_3prime,
+                "adapterMinOverlap": adapter_min_overlap,
+                "qualityTrimMode": quality_trim_mode,
+                "qualityThreshold": quality_threshold,
+                "trim5PrimeQuality": trim_5prime_quality,
+                "minLength": min_length,
+            },
+            source,
+            decompress=decompress,
+            receipt_path=receipt_path,
+            limits=effective_limits,
+        )
+
+    def bed_complement(
+        self,
+        intervals: DataInput,
+        genome: DataInput,
+        *,
+        chrom_order: ChromOrder = "genome",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> bytes:
+        """Compute the exact genomic complement of unsorted BED3+ ``intervals`` against a ``genome`` table."""
+        _split_data_input(intervals)
+        _split_data_input(genome)
+        return self.run_multi(
+            "moonwater.bed-complement",
+            {
+                "chromOrder": chrom_order,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"intervals": intervals, "genome": genome},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+
+    def bed_slop(
+        self,
+        intervals: DataInput,
+        genome: DataInput,
+        *,
+        left: int = 0,
+        right: int = 0,
+        strand_aware: bool = False,
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> bytes:
+        """Deterministically extend plain-text BED3+ ``intervals`` clamped to ``genome`` chromosome sizes."""
+        _split_data_input(intervals)
+        _split_data_input(genome)
+        return self.run_multi(
+            "moonwater.bed-slop",
+            {
+                "left": left,
+                "right": right,
+                "strandAware": strand_aware,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"intervals": intervals, "genome": genome},
             receipt_path=receipt_path,
             limits=limits,
         )

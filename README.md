@@ -11,19 +11,19 @@ microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
 into your own codebase, or adopted independently as crates, CLI tools, Python
 bindings, or WASM modules.
 
-## Project status (`v0.2.0` experimental release)
+## Project status (`v0.3.0` experimental release)
 
-All 14 shipped microtools and 6 curated recipes carry maturity `experimental`
+All 18 shipped microtools and 6 curated recipes carry maturity `experimental`
 and `scientificValidation: "not-provided"` (component conformance is verified
 byte-for-byte against independent Python reference implementations on synthetic
 fixtures; whole-workflow scientific validation is not claimed):
 
 - **Shared plumbing (0 external dependencies)**:
   - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers and writers.
-  - [`crates/bedio`](crates/bedio/README.md): streaming plain-text BED3+ reading and canonical BED3 writing.
+  - [`crates/bedio`](crates/bedio/README.md): streaming plain-text BED3+ reading, canonical BED3 writing, `.chrom.sizes` / `.fa.fai` genome-table parsing, and canonical contig normalization.
   - [`crates/vcfio`](crates/vcfio/README.md): streaming plain-text VCF 4.x reading for native and WebAssembly targets.
   - `crates/wasm-abi`: isolates the `moonwater-abi-v1` (single-input) and `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)) linear-memory FFI boundaries (zero host imports).
-- **14 experimental microtools across 4 domains**:
+- **18 experimental microtools across 5 domains**:
   - **Sequence** (`crates/seq-*`, `crates/fastq-*`, 0 external dependencies):
     - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v0.1.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
     - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`, optional deterministic `--threads <N>`).
@@ -31,16 +31,21 @@ fixtures; whole-workflow scientific validation is not claimed):
     - [`crates/seq-qual`](crates/seq-qual/README.md) (`moonwater.seq-qual` v0.1.0): exact $O(1)$-record-memory streaming Phred33/Phred64 FASTQ quality summary (`minQ`/`medianQ`/`maxQ`, `sumQ`, `q20Bases`/`q30Bases`, sparse `qHistogram`, optional deterministic `--threads <N>`).
     - [`crates/seq-revcomp`](crates/seq-revcomp/README.md) (`moonwater.seq-revcomp` v0.1.0): exact $O(1)$-record-memory streaming DNA/RNA IUPAC reverse-complement with case preservation, lockstep FASTQ quality reversal, and optional deterministic `--threads <N>`.
     - [`crates/seq-stats`](crates/seq-stats/README.md) (`moonwater.seq-stats` v0.1.0): exact streaming FASTA/FASTQ summary statistics (`recordCount`, lengths, N50/L50, base counts, optional deterministic `--threads <N>`).
+    - [`crates/seq-trim`](crates/seq-trim/README.md) (`moonwater.seq-trim` v0.1.0): exact, fail-closed plain-text FASTQ trimmer with fixed 5'/3' cropping, exact full/partial-suffix 3' adapter cutting, `tail_threshold` and global argmax `mott` quality trimming, `minLength` filtering, and optional deterministic `--threads <N>`.
     - [`crates/fastq-pair-check`](crates/fastq-pair-check/README.md) (`moonwater.fastq-pair-check` v0.1.0): exact $O(L_{\max})$-RAM 2-input (`--input-port r1=... --input-port r2=...`, `moonwater-abi-v2`) lockstep paired-end FASTQ auditor catching swapped mates, ID mismatches, and truncated files (`idMatching`: `illumina`/`exact`, `mismatchPolicy`: `report`/`reject`).
   - **Intervals** (`crates/bed-*`, 0 external dependencies):
+    - [`crates/bed-complement`](crates/bed-complement/README.md) (`moonwater.bed-complement` v0.1.0): deterministic 2-input (`--input-port intervals=... --input-port genome=...`, `moonwater-abi-v2`) exact genomic interval complement $[0, L_c) \setminus \bigcup_i [s_i, e_i)$ against `.chrom.sizes` / `.fa.fai` with `chromOrder` (`genome`/`lexicographic`) and fail-closed `chromMismatchPolicy` / bounds guardrails.
     - [`crates/bed-intersect`](crates/bed-intersect/README.md) (`moonwater.bed-intersect` v0.1.0): deterministic 2-input (`--input-port a=... --input-port b=...`, `moonwater-abi-v2`) BED3+ interval intersection and overlap filter (`mode`: `intersect`, `keep-a`, `exclude-a`).
     - [`crates/bed-merge`](crates/bed-merge/README.md) (`moonwater.bed-merge` v0.1.0): exact deterministic BED3+ interval sorter and merger (`distance: 0..=1_000_000_000`, ASCII chromosome order).
+    - [`crates/bed-slop`](crates/bed-slop/README.md) (`moonwater.bed-slop` v0.1.0): streaming $O(G + L_{\max})$-RAM 2-input (`--input-port intervals=... --input-port genome=...`, `moonwater-abi-v2`) BED3+ interval extension clamped to $[0, L_c]$ with optional fail-closed strand-aware 5'/3' extension (`strandAware`) and verbatim BED4+ passthrough.
     - [`crates/bed-stats`](crates/bed-stats/README.md) (`moonwater.bed-stats` v0.1.0): exact genome-wide and per-chromosome BED3+ interval statistics (`intervalCount`, `totalBases`, union `mergedBases`, `mergedIntervalCount`, `minLength`, exact discrete lower `medianLength`, `maxLength`).
   - **Variants** (`crates/vcf-*`, 0 external dependencies):
     - [`crates/vcf-bed-intersect`](crates/vcf-bed-intersect/README.md) (`moonwater.vcf-bed-intersect` v0.1.0): streaming 2-input (`--input-port variants=... --input-port regions=...`, `moonwater-abi-v2`) VCF 4.x × BED3+ panel filter (`mode`: `keep`/`exclude`) with explicit `chromMismatchPolicy` (`reject`/`ignore`) guardrail catching silent `chr1` vs `1` / `chrM` vs `MT` mismatches.
     - [`crates/vcf-filter`](crates/vcf-filter/README.md) (`moonwater.vcf-filter` v0.1.0): exact $O(H + L_{\max})$-space streaming plain-text VCF 4.x record filter (`passOnly`, `biallelicOnly`, strict site `variantType`, exact arbitrary-precision decimal `minQual`, orthogonal `missingQualPolicy`, exact `chrom` match, optional deterministic `--threads <N>`).
     - [`crates/vcf-stats`](crates/vcf-stats/README.md) (`moonwater.vcf-stats` v0.1.0): exact $O(L_{\max} + C)$-space streaming VCF 4.x variant summary statistics (`sampleCount`, `recordCount`, `passCount`, `snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, ASCII-sorted per-chromosome breakdowns, optional deterministic `--threads <N>`).
-  - **Compression boundary adapter**:
+  - **Privacy** (`crates/redact`, 0 external dependencies):
+    - [`crates/redact`](crates/redact/README.md) (`moonwater.redact` v0.1.0): deterministic, grammar-preserving non-cryptographic anonymizer (*"keep the grammar, remove the biology"*) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (`SplitMix64` explicit `seed`, optional contig pseudonymization, deterministic per-contig coordinate shifts, INFO clearing/shape preservation; NOT encryption or legal HIPAA/GDPR certification).
+  - **Opt-in Compression** (`crates/gzip-decompress`):
     - [`crates/gzip-decompress`](crates/gzip-decompress/README.md) (`moonwater.gzip-decompress` v0.1.0): exact streaming RFC 1952 single-member gzip, multi-member gzip, and BGZF decompression boundary adapter (`flate2` `rust_backend`, recorded in [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md); scientific-core crates remain strictly 0 external dependencies).
 - **6 curated multi-step & fan-out recipes**:
   - [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) (`seq-filter` → `seq-stats`, FASTA)
@@ -50,22 +55,26 @@ fixtures; whole-workflow scientific validation is not claimed):
   - [`recipes/bed-merge-and-stats.json`](recipes/bed-merge-and-stats.json) (`bed-merge` → `bed-stats`, BED3+)
   - [`recipes/vcf-filter-and-stats.json`](recipes/vcf-filter-and-stats.json) (`vcf-filter` → `vcf-stats`, VCF 4.x)
   - Verified across native CLI, `wasm32-wasip1`, browser WASM builds, and independent Python reference scripts under [`validation/`](validation/).
-- **Agent-first unified CLI, concurrency layers, provenance receipts & skill**:
-  - [`crates/cli`](crates/cli/README.md) (`moonwater` v0.2.0): single binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for `bed-intersect`, `vcf-bed-intersect`, and `fastq-pair-check`), in-process linear and 1→N fan-out recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy --to --with-seqio --with-bedio --with-vcfio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), with structured JSON errors on stderr and contract exit codes (`0`/`1`/`2`/`3`/`4`).
+- **Agent-first unified CLI, concurrency layers, Error Contract v2, provenance receipts & skill**:
+  - [`crates/cli`](crates/cli/README.md) (`moonwater` v0.3.0): single binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for `bed-complement`, `bed-intersect`, `bed-slop`, `vcf-bed-intersect`, and `fastq-pair-check`), in-process linear and 1→N fan-out recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy --to --with-seqio --with-bedio --with-vcfio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`).
+  - **Error Contract v2 ([ADR-0010](docs/decisions/0010-error-contract-v2.md))**: compact canonical JSON stderr by default (plus presentation-only `--error-format <json|text>`) with structured `tool`/`step`/`port`/`line`/`record`/`hint` context, refined `EXIT_CONFIG` (`3`) kinds (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`), contract exit codes (`0`/`1`/`2`/`3`/`4`), and tested PHI-safe diagnostics.
   - **Layer 1 bounded streaming edge pipes & 1→N fan-out ([ADR-0005](docs/decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](docs/decisions/0009-single-pass-fanout-recipes.md))**: `moonwater run-recipe` streams concurrent linear and 1-to-N fan-out recipe stages in-process across fixed-capacity recycled-chunk pipes with blocking backpressure and zero intermediate temp files.
-  - **Layer 2 deterministic intra-tool parallelism ([ADR-0006](docs/decisions/0006-deterministic-intra-tool-parallelism.md))**: explicit `--threads <N>` execution setting (`N >= 1`, default `1`; never auto-detects host CPU count) across 7 microtools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `vcf-stats`, `vcf-filter`) and recipes containing them, implemented with pure Rust `std` under `#![forbid(unsafe_code)]` with bit-for-bit identical output to `--threads 1`.
+  - **Layer 2 deterministic intra-tool parallelism ([ADR-0006](docs/decisions/0006-deterministic-intra-tool-parallelism.md))**: explicit `--threads <N>` execution setting (`N >= 1`, default `1`; never auto-detects host CPU count) across 8 microtools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `seq-trim`, `vcf-stats`, `vcf-filter`) and recipes containing them, implemented with pure Rust `std` under `#![forbid(unsafe_code)]` with bit-for-bit identical output to `--threads 1`.
   - **Self-certifying execution provenance receipts ([ADR-0008](docs/decisions/0008-self-certifying-provenance-receipts.md))**: `--receipt <FILE>` and offline `verify-receipt` emit and verify canonical, privacy-safe `schemaVersion: "1"` SHA-256 receipts (zero timestamps, hostnames, file paths, or execution settings)—byte-for-byte compatible between the `moonwater` CLI and the browser WebAssembly workbench.
-  - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, multi-input ports, recipe & receipt verification, and source vendoring.
+  - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, multi-input ports, recipe & receipt verification, Error Contract v2 recovery, and source vendoring.
+- **Distribution & LMIC offline air-gapped bundles ([docs/distribution.md](docs/distribution.md))**:
+  - Prebuilt native CLI binaries (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`) with `SHA256SUMS.txt`, Homebrew formula (`Formula/moonwater.rb`), PyPI Trusted Publishing for the zero-dependency Python SDK, and self-verifying **LMIC air-gapped offline bundles** pairing the native binary, the full static offline `moonwater.dev` WASM catalog, `verify-offline.sh`, and a CSP-hardened localhost server (`serve-offline.py`).
 - **Zero-dependency typed Python SDK**: [`python/`](python/README.md)
-  (`python/moonwater` v0.2.0) provides a Python 3.10+ stdlib-only, PEP 561 typed
-  subprocess client covering all 14 microtools (including multi-input
-  `fastq_pair_check`, `bed_intersect`, `vcf_bed_intersect`), all 6 recipes,
-  explicit `decompress="gzip"`, `ExecLimits` (including `threads`), ADR-0008
-  `receipt_path` / `verify_receipt`, `vendor`, and structured contract
-  exceptions without duplicating scientific code in Python.
+  (`python/moonwater` v0.3.0) provides a Python 3.10+ stdlib-only, PEP 561 typed
+  subprocess client covering all 18 microtools (including `redact`, `seq_trim`,
+  and multi-input `fastq_pair_check`, `bed_intersect`, `bed_complement`,
+  `bed_slop`, `vcf_bed_intersect`), all 6 recipes, explicit `decompress="gzip"`,
+  `ExecLimits` (including `threads`), ADR-0008 `receipt_path` / `verify_receipt`,
+  `vendor`, and structured ADR-0010 contract exceptions without duplicating
+  scientific code in Python.
 - **Companion catalog & local WASM workbench**: [`web/`](web/README.md)
   (published via Vercel at [moonwater.dev](https://moonwater.dev)) is a
-  searchable static catalog of all 14 versioned tool contracts and 6 curated
+  searchable static catalog of all 18 versioned tool contracts and 6 curated
   recipes with an inspectable **Source** tab, isolated worker-based
   `moonwater-abi-v1` and `moonwater-abi-v2` WASM workbenches, browser ADR-0008
   receipt download and offline verification, and a live browser linear + fan-out
@@ -81,7 +90,9 @@ fixtures; whole-workflow scientific validation is not claimed):
   and licensing
 - [docs/roadmap.md](docs/roadmap.md) — versioned product roadmap, verification
   philosophy, and milestone tracker
-- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0` and `v0.2.0`)
+- [docs/distribution.md](docs/distribution.md) — Homebrew, PyPI, GitHub Releases,
+  and LMIC air-gapped offline bundle guide
+- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`, `v0.2.0`, and `v0.3.0`)
 - [docs/catalog-specification.md](docs/catalog-specification.md) — companion
   catalog website and WASM workbench specification
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
@@ -90,23 +101,24 @@ fixtures; whole-workflow scientific validation is not claimed):
 - [skills/moonwater/SKILL.md](skills/moonwater/SKILL.md) — agent skill for
   using Moonwater microtools via the `moonwater` CLI
 - [docs/decisions/](docs/decisions/) — recorded maintainer architecture,
-  scientific, licensing, concurrency, multi-input ABI, provenance, and
-  dependency decisions (`ADR-0001`–`ADR-0009`)
+  scientific, licensing, concurrency, multi-input ABI, provenance, error contract,
+  and dependency decisions (`ADR-0001`–`ADR-0010`)
 
 ## Repository layout
 
 | Path | Role |
 | --- | --- |
-| `crates/` | Cargo workspace for all 14 Rust microtools, 14 WASM wrappers, shared plumbing (`seqio`, `bedio`, `vcfio`, `wasm-abi`), optional I/O adapter (`gzip-decompress`), and unified `moonwater` CLI (`cli`) |
+| `crates/` | Cargo workspace for all 18 Rust microtools, 18 WASM wrappers, shared plumbing (`seqio`, `bedio`, `vcfio`, `wasm-abi`), optional I/O adapter (`gzip-decompress`), and unified `moonwater` CLI (`cli`) |
 | `recipes/` | 6 curated linear & fan-out recipe manifests (`bed-merge-and-stats.json`, `fastq-qc-bundle.json`, `filter-and-stats.json`, `filter-revcomp-stats.json`, `filter-and-kmer.json`, `vcf-filter-and-stats.json`) |
 | `python/` | Zero-dependency typed Python 3.10+ SDK (`python/moonwater`) and stdlib `unittest` conformance suite |
-| `validation/` | Independent Python reference verifiers cross-checking microtools and recipes byte-for-byte |
+| `validation/` | Independent Python reference verifiers and real-tool differential suite cross-checking microtools and recipes byte-for-byte |
 | `benchmarks/` | Reproducible zero-dependency native, ADR-0005 recipe, ADR-0009 fan-out, ADR-0006 `--threads`, and WebAssembly benchmark harness (`run_benchmarks.py`, `wasm_bench.mjs`) |
 | `skills/` | Agent skills (`skills/moonwater/SKILL.md`) for deterministic CLI and copy-paste adoption |
+| `Formula/` | Homebrew formula (`Formula/moonwater.rb`) rendered deterministically from release `SHA256SUMS.txt` |
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog, WASM workbench, browser receipt verifier, and live recipe runner (see [`web/README.md`](web/README.md)) |
-| `scripts/` | Catalog sealing (`seal-catalog.mjs`), atomic benchmark updater (`apply-benchmarks.py`), Node WASI test runner (`wasi-runner.mjs`), dependency guard (`scripts/ci/check-deps.py`), and CI scripts (`scripts/ci/rust.sh`) |
-| `docs/` | Roadmap, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0009`) |
+| `scripts/` | Catalog sealing (`seal-catalog.mjs`), offline bundle builder (`build-offline-bundle.mjs`), packaging helpers (`scripts/packaging/`), atomic benchmark updater (`apply-benchmarks.py`), Node WASI test runner (`wasi-runner.mjs`), dependency guard (`scripts/ci/check-deps.py`), and CI scripts (`scripts/ci/rust.sh`) |
+| `docs/` | Roadmap, distribution guide, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0010`) |
 
 ## Commands
 
@@ -134,17 +146,18 @@ PYTHONPATH=python MOONWATER_BIN="$PWD/target/debug/moonwater" \
   python3 -m unittest discover -s python/tests -v
 ```
 
-### Vendoring microtools & prebuilt CLI binaries
+### Vendoring microtools, prebuilt CLI binaries & LMIC offline bundles
 
 Prebuilt native `moonwater` CLI archives (`x86_64-unknown-linux-gnu` and
-`aarch64-apple-darwin`, with `SHA256SUMS.txt`) are published on GitHub Releases
+`aarch64-apple-darwin`, with `SHA256SUMS.txt`), Homebrew formula updates, PyPI
+packages, and self-verifying **LMIC air-gapped offline bundles** are published
 by [`.github/workflows/release.yml`](.github/workflows/release.yml) on `v*`
-tags (and can be dry-run via `workflow_dispatch`). From any standalone
+tags (see [docs/distribution.md](docs/distribution.md)). From any standalone
 `moonwater` binary, you can vendor zero-dependency Rust source offline into
 your own project:
 
 ```bash
-# List vendoreable tools and exact emitted files
+# List all 18 vendoreable tools and exact emitted files
 moonwater vendor --list
 
 # Pure-std tool: emits seq_detect.rs (verbatim) + README.md
@@ -158,7 +171,7 @@ cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-filter/Cargo.toml
 ### Benchmarks & same-machine catalog updates
 
 ```bash
-# Measure all 14 tools on one quiet local machine and atomically update tool manifests
+# Measure all 18 tools on one quiet local machine and atomically update tool manifests
 python3 benchmarks/run_benchmarks.py --preset standard --out benchmarks/results/local-standard.json \
   && python3 scripts/apply-benchmarks.py --require-all benchmarks/results/local-standard.json
 ```
