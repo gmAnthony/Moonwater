@@ -1,6 +1,6 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 14 shipped microtools against the canonical repository fixtures
+Exercises all 18 shipped microtools against the canonical repository fixtures
 and goldens, all 6 pinned recipes (including ADR-0009 fan-out bundles),
 discovery/vendoring commands, binary resolution precedence, explicit ``None``
 preservation on empty inputs, provenance receipts, and all structured error
@@ -2125,6 +2125,552 @@ class ErrorContractV2Tests(unittest.TestCase):
                 topo_ctx.exception.hint,
                 "Recipes must form a single-root directed tree (in-degree <= 1 per step).",
             )
+
+
+class RedactTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "redact" / "fixtures"
+
+    def test_redact_all_four_formats_paths_bytes_and_gzip(self) -> None:
+        import gzip
+
+        # FASTQ keep qualities
+        fq_path = self.fx / "sample.fq"
+        expected_fq_keep = (self.fx / "expected-fastq-keep.fq").read_bytes()
+        self.assertEqual(
+            moonwater.redact(fq_path, format="fastq", seed=42),
+            expected_fq_keep,
+        )
+        self.assertEqual(
+            self.client.redact(fq_path.read_bytes(), format="fastq", seed=42),
+            expected_fq_keep,
+        )
+
+        # FASTQ scramble qualities + opt-in decompress="gzip"
+        expected_fq_scramble = (self.fx / "expected-fastq-scramble.fq").read_bytes()
+        self.assertEqual(
+            moonwater.redact(fq_path, format="fastq", seed=42, qualities="scramble"),
+            expected_fq_scramble,
+        )
+        fq_gz = gzip.compress(fq_path.read_bytes(), mtime=0)
+        self.assertEqual(
+            moonwater.redact(
+                fq_gz,
+                format="fastq",
+                seed=42,
+                qualities="scramble",
+                decompress="gzip",
+            ),
+            expected_fq_scramble,
+        )
+
+        # FASTA
+        fa_path = self.fx / "sample.fa"
+        expected_fa = (self.fx / "expected-fasta.fa").read_bytes()
+        self.assertEqual(moonwater.redact(fa_path, format="fasta", seed=42), expected_fa)
+        self.assertEqual(
+            self.client.redact(fa_path.read_bytes(), format="fasta", seed=42),
+            expected_fa,
+        )
+
+        # BED pseudonymize + random_offset
+        bed_path = self.fx / "sample.bed"
+        expected_bed = (self.fx / "expected-bed-pseudonymize.bed").read_bytes()
+        self.assertEqual(
+            moonwater.redact(
+                bed_path,
+                format="bed",
+                seed=42,
+                chrom_policy="pseudonymize",
+                coordinate_shift="random_offset",
+            ),
+            expected_bed,
+        )
+
+        # VCF clear INFO + pseudonymize vs preserve_shape + keep chroms
+        vcf_path = self.fx / "sample.vcf"
+        expected_vcf_clear = (self.fx / "expected-vcf-clear.vcf").read_bytes()
+        self.assertEqual(
+            moonwater.redact(
+                vcf_path,
+                format="vcf",
+                seed=42,
+                chrom_policy="pseudonymize",
+                info_policy="clear",
+            ),
+            expected_vcf_clear,
+        )
+        expected_vcf_shape = (self.fx / "expected-vcf-shape.vcf").read_bytes()
+        self.assertEqual(
+            self.client.redact(
+                vcf_path.read_bytes(),
+                format="vcf",
+                seed=42,
+                chrom_policy="keep",
+                info_policy="preserve_shape",
+            ),
+            expected_vcf_shape,
+        )
+
+    def test_redact_receipt_and_fail_closed_errors(self) -> None:
+        import gzip
+
+        vcf_path = self.fx / "sample.vcf"
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "redact.receipt.json"
+            out = moonwater.redact(
+                vcf_path,
+                format="vcf",
+                seed=42,
+                chrom_policy="pseudonymize",
+                info_policy="clear",
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(out, (self.fx / "expected-vcf-clear.vcf").read_bytes())
+            receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt_data["moonwaterVersion"], moonwater.__version__)
+            verified = moonwater.verify_receipt(receipt_path, input_path=vcf_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.redact")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+        # Truncated FASTQ rejected with ADR-0010 tool and location context
+        with self.assertRaises(MoonwaterInputError) as trunc_ctx:
+            moonwater.redact(self.fx / "invalid-truncated.fq", format="fastq", seed=42)
+        self.assertEqual(trunc_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(trunc_ctx.exception.tool, "moonwater.redact")
+        self.assertIsNotNone(trunc_ctx.exception.line)
+
+        # Compressed bytes without decompress="gzip" rejected with hint
+        with self.assertRaises(MoonwaterInputError) as comp_ctx:
+            moonwater.redact(
+                gzip.compress(b"@r1\nACGT\n+\nIIII\n", mtime=0),
+                format="fastq",
+                seed=42,
+            )
+        self.assertEqual(comp_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(comp_ctx.exception.kind, "compressed_input")
+        self.assertEqual(comp_ctx.exception.tool, "moonwater.redact")
+        self.assertIsNotNone(comp_ctx.exception.hint)
+
+        # Invalid format config exits 3 with ADR-0010 tool context
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.redact(
+                b"@r1\nACGT\n+\nIIII\n",
+                format="bam",  # type: ignore[arg-type]
+                seed=42,
+            )
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.kind, "invalid_config")
+        self.assertEqual(cfg_ctx.exception.tool, "moonwater.redact")
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.redact(
+                self.fx / "sample.fq",
+                format="fastq",
+                seed=42,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.redact")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+
+class SeqTrimTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "seq-trim" / "fixtures"
+
+    def test_seq_trim_fixtures_paths_bytes_gzip_and_threads(self) -> None:
+        import gzip
+
+        mott_path = self.fx / "reads-mott-adapter.fq"
+        expected_mott = (self.fx / "expected-mott-adapter.fq").read_bytes()
+
+        from_path = moonwater.seq_trim(
+            mott_path,
+            phred_offset=33,
+            adapter_3prime="AGATCGGAAG",
+            adapter_min_overlap=5,
+            quality_trim_mode="mott",
+            quality_threshold=20,
+            min_length=6,
+        )
+        from_bytes = self.client.seq_trim(
+            mott_path.read_bytes(),
+            phred_offset=33,
+            adapter_3prime="AGATCGGAAG",
+            adapter_min_overlap=5,
+            quality_trim_mode="mott",
+            quality_threshold=20,
+            min_length=6,
+        )
+        self.assertEqual(from_path, expected_mott)
+        self.assertEqual(from_bytes, expected_mott)
+
+        # Opt-in decompress="gzip"
+        mott_gz = gzip.compress(mott_path.read_bytes(), mtime=0)
+        self.assertEqual(
+            moonwater.seq_trim(
+                mott_gz,
+                phred_offset=33,
+                adapter_3prime="AGATCGGAAG",
+                adapter_min_overlap=5,
+                quality_trim_mode="mott",
+                quality_threshold=20,
+                min_length=6,
+                decompress="gzip",
+            ),
+            expected_mott,
+        )
+
+        # Fixed crop + 5'/3' tail_threshold fixture
+        tail_path = self.fx / "reads-tail-crop.fq"
+        expected_tail = (self.fx / "expected-tail-crop.fq").read_bytes()
+        self.assertEqual(
+            moonwater.seq_trim(
+                tail_path,
+                phred_offset=33,
+                trim_left=2,
+                trim_right=1,
+                quality_trim_mode="tail_threshold",
+                quality_threshold=20,
+                trim_5prime_quality=True,
+                min_length=4,
+            ),
+            expected_tail,
+        )
+
+        # ADR-0006 deterministic --threads 1 == --threads 4 across multi-batch FASTQ
+        multi_fq = mott_path.read_bytes() * 200
+        out_1 = moonwater.seq_trim(
+            multi_fq,
+            phred_offset=33,
+            adapter_3prime="AGATCGGAAG",
+            quality_trim_mode="mott",
+            quality_threshold=20,
+            min_length=6,
+            threads=1,
+        )
+        out_4 = moonwater.seq_trim(
+            multi_fq,
+            phred_offset=33,
+            adapter_3prime="AGATCGGAAG",
+            quality_trim_mode="mott",
+            quality_threshold=20,
+            min_length=6,
+            threads=4,
+        )
+        out_4_limits = self.client.seq_trim(
+            multi_fq,
+            phred_offset=33,
+            adapter_3prime="AGATCGGAAG",
+            quality_trim_mode="mott",
+            quality_threshold=20,
+            min_length=6,
+            limits=ExecLimits(threads=4),
+        )
+        self.assertEqual(out_4, out_1)
+        self.assertEqual(out_4_limits, out_1)
+        self.assertEqual(out_1, expected_mott * 200)
+
+    def test_seq_trim_receipt_across_threads_and_fail_closed_errors(self) -> None:
+        mott_path = self.fx / "reads-mott-adapter.fq"
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "seq-trim.receipt.json"
+            out = moonwater.seq_trim(
+                mott_path,
+                phred_offset=33,
+                adapter_3prime="AGATCGGAAG",
+                quality_trim_mode="mott",
+                quality_threshold=20,
+                min_length=6,
+                threads=1,
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(out, (self.fx / "expected-mott-adapter.fq").read_bytes())
+            verified = moonwater.verify_receipt(
+                receipt_path,
+                input_path=mott_path,
+                limits=ExecLimits(threads=4),
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.seq-trim")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertIn("reads", verified.inputs)
+
+        # Invalid Phred+33 quality byte on second read rejected under phred_offset=64 (fail-closed)
+        with self.assertRaises(MoonwaterInputError) as phred_ctx:
+            moonwater.seq_trim(self.fx / "invalid-phred64.fq", phred_offset=64)
+        self.assertEqual(phred_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(phred_ctx.exception.kind, "invalid_quality_score")
+        self.assertEqual(phred_ctx.exception.tool, "moonwater.seq-trim")
+        self.assertEqual(phred_ctx.exception.record, 1)
+
+        # trim_5prime_quality=True with mott rejected (exit 3)
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.seq_trim(
+                mott_path,
+                phred_offset=33,
+                quality_trim_mode="mott",
+                trim_5prime_quality=True,
+            )
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.kind, "invalid_config")
+        self.assertEqual(cfg_ctx.exception.tool, "moonwater.seq-trim")
+
+        # threads=0 exits 3; conflicting threads & limits.threads exits 3; bool threads raises TypeError
+        with self.assertRaises(MoonwaterConfigError) as t0_ctx:
+            moonwater.seq_trim(mott_path, phred_offset=33, threads=0)
+        self.assertEqual(t0_ctx.exception.exit_code, EXIT_CONFIG)
+
+        with self.assertRaises(MoonwaterConfigError):
+            moonwater.seq_trim(
+                mott_path,
+                phred_offset=33,
+                threads=2,
+                limits=ExecLimits(threads=4),
+            )
+
+        with self.assertRaises(TypeError):
+            moonwater.seq_trim(mott_path, phred_offset=33, threads=True)  # type: ignore[arg-type]
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.seq_trim(
+                mott_path,
+                phred_offset=33,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.seq-trim")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+
+class BedComplementTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-complement" / "fixtures"
+
+    def test_bed_complement_fixtures_paths_bytes_and_mixed(self) -> None:
+        iv_path = self.fx / "intervals.bed"
+        genome_path = self.fx / "genome.chrom.sizes"
+        iv_bytes = iv_path.read_bytes()
+        genome_bytes = genome_path.read_bytes()
+
+        expected_genome = (self.fx / "expected-genome-order.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_complement(iv_path, genome_path, chrom_order="genome"),
+            expected_genome,
+        )
+        self.assertEqual(
+            self.client.bed_complement(iv_bytes, genome_bytes, chrom_order="genome"),
+            expected_genome,
+        )
+        self.assertEqual(
+            moonwater.bed_complement(iv_bytes, genome_path, chrom_order="genome"),
+            expected_genome,
+        )
+        self.assertEqual(
+            moonwater.bed_complement(iv_path, genome_bytes, chrom_order="genome"),
+            expected_genome,
+        )
+
+        expected_lex = (self.fx / "expected-lexicographic.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_complement(iv_path, genome_path, chrom_order="lexicographic"),
+            expected_lex,
+        )
+
+        expected_empty = (self.fx / "expected-empty-genome.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_complement(self.fx / "empty.bed", genome_path),
+            expected_empty,
+        )
+
+    def test_bed_complement_receipt_and_fail_closed_errors(self) -> None:
+        iv_path = self.fx / "intervals.bed"
+        genome_path = self.fx / "genome.chrom.sizes"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "bed-complement.receipt.json"
+            out = moonwater.bed_complement(
+                iv_path,
+                genome_path,
+                chrom_order="genome",
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(out, (self.fx / "expected-genome-order.bed").read_bytes())
+            verified = moonwater.verify_receipt(
+                receipt_path,
+                input_ports={"intervals": iv_path, "genome": genome_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bed-complement")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"intervals", "genome"})
+
+        # Contig naming mismatch rejected fail-closed with ADR-0010 tool/hint
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.bed_complement(self.fx / "mismatch-intervals.bed", genome_path)
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.bed-complement")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Out-of-bounds interval end > chrom_size rejected fail-closed with port="intervals"
+        with self.assertRaises(MoonwaterInputError) as oob_ctx:
+            moonwater.bed_complement(self.fx / "oob-intervals.bed", genome_path)
+        self.assertEqual(oob_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(oob_ctx.exception.kind, "coordinate_out_of_bounds")
+        self.assertEqual(oob_ctx.exception.tool, "moonwater.bed-complement")
+        self.assertEqual(oob_ctx.exception.port, "intervals")
+        self.assertIsNotNone(oob_ctx.exception.line)
+        self.assertIsNotNone(oob_ctx.exception.record)
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_complement(
+                iv_path,
+                genome_path,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bed-complement")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.bed_complement(str(iv_path), genome_path)  # type: ignore[arg-type]
+
+
+class BedSlopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-slop" / "fixtures"
+
+    def test_bed_slop_fixtures_paths_bytes_and_mixed(self) -> None:
+        iv_path = self.fx / "intervals.bed"
+        genome_path = self.fx / "genome.chrom.sizes"
+        iv_bytes = iv_path.read_bytes()
+        genome_bytes = genome_path.read_bytes()
+
+        expected_unstranded = (self.fx / "expected-unstranded.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_slop(iv_path, genome_path, left=5, right=10, strand_aware=False),
+            expected_unstranded,
+        )
+        self.assertEqual(
+            self.client.bed_slop(iv_bytes, genome_bytes, left=5, right=10, strand_aware=False),
+            expected_unstranded,
+        )
+        self.assertEqual(
+            moonwater.bed_slop(iv_bytes, genome_path, left=5, right=10, strand_aware=False),
+            expected_unstranded,
+        )
+        self.assertEqual(
+            moonwater.bed_slop(iv_path, genome_bytes, left=5, right=10, strand_aware=False),
+            expected_unstranded,
+        )
+
+        expected_stranded = (self.fx / "expected-strand-aware.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_slop(iv_path, genome_path, left=5, right=10, strand_aware=True),
+            expected_stranded,
+        )
+
+        expected_bed3 = (self.fx / "expected-bed3.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_slop(self.fx / "bed3-intervals.bed", genome_path, left=15, right=10),
+            expected_bed3,
+        )
+
+    def test_bed_slop_receipt_and_fail_closed_errors(self) -> None:
+        iv_path = self.fx / "intervals.bed"
+        genome_path = self.fx / "genome.chrom.sizes"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "bed-slop.receipt.json"
+            out = moonwater.bed_slop(
+                iv_path,
+                genome_path,
+                left=5,
+                right=10,
+                strand_aware=True,
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(out, (self.fx / "expected-strand-aware.bed").read_bytes())
+            verified = moonwater.verify_receipt(
+                receipt_path,
+                input_ports={"intervals": iv_path, "genome": genome_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bed-slop")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"intervals", "genome"})
+
+        # Invalid '.' strand under strand_aware=True rejected with port="intervals"
+        with self.assertRaises(MoonwaterInputError) as strand_ctx:
+            moonwater.bed_slop(
+                self.fx / "invalid-strand.bed",
+                genome_path,
+                left=5,
+                right=10,
+                strand_aware=True,
+            )
+        self.assertEqual(strand_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(strand_ctx.exception.kind, "invalid_strand")
+        self.assertEqual(strand_ctx.exception.tool, "moonwater.bed-slop")
+        self.assertEqual(strand_ctx.exception.port, "intervals")
+        self.assertIsNotNone(strand_ctx.exception.line)
+        self.assertIsNotNone(strand_ctx.exception.record)
+
+        # Contig naming mismatch rejected fail-closed
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.bed_slop(
+                self.fx / "mismatch-intervals.bed",
+                genome_path,
+                left=5,
+                right=10,
+            )
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.bed-slop")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Out-of-bounds interval end > chrom_size rejected fail-closed
+        with self.assertRaises(MoonwaterInputError) as oob_ctx:
+            moonwater.bed_slop(
+                self.fx / "oob-intervals.bed",
+                genome_path,
+                left=5,
+                right=10,
+            )
+        self.assertEqual(oob_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(oob_ctx.exception.kind, "coordinate_out_of_bounds")
+        self.assertEqual(oob_ctx.exception.tool, "moonwater.bed-slop")
+        self.assertEqual(oob_ctx.exception.port, "intervals")
+        self.assertIsNotNone(oob_ctx.exception.line)
+        self.assertIsNotNone(oob_ctx.exception.record)
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_slop(
+                iv_path,
+                genome_path,
+                left=5,
+                right=10,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bed-slop")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.bed_slop(iv_path, str(genome_path))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

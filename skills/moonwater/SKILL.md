@@ -23,20 +23,24 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, and examples) across all 14 built-in microtools:
+`complexity`, and examples) across all 18 built-in microtools:
 
 ```bash
+moonwater describe moonwater.bed-complement --json
 moonwater describe moonwater.bed-intersect --json
 moonwater describe moonwater.bed-merge --json
+moonwater describe moonwater.bed-slop --json
 moonwater describe moonwater.bed-stats --json
 moonwater describe moonwater.fastq-pair-check --json
 moonwater describe moonwater.gzip-decompress --json
+moonwater describe moonwater.redact --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
 moonwater describe moonwater.seq-kmer --json
 moonwater describe moonwater.seq-qual --json
 moonwater describe moonwater.seq-revcomp --json
 moonwater describe moonwater.seq-stats --json
+moonwater describe moonwater.seq-trim --json
 moonwater describe moonwater.vcf-bed-intersect --json
 moonwater describe moonwater.vcf-filter --json
 moonwater describe moonwater.vcf-stats --json
@@ -53,6 +57,12 @@ moonwater run moonwater.gzip-decompress \
   --config '{}' \
   --input reads.fq.gz \
   --output reads.fq
+
+# Deterministically redact FASTA/FASTQ/BED/VCF bug reproducers (non-cryptographic; explicit format + seed)
+moonwater run moonwater.redact \
+  --config '{"format":"vcf","seed":42,"chromPolicy":"pseudonymize","coordinateShift":"random_offset","infoPolicy":"clear"}' \
+  --input sensitive.vcf \
+  --output redacted.vcf
 
 # Sort and merge BED3+ genomic intervals
 moonwater run moonwater.bed-merge \
@@ -94,6 +104,11 @@ moonwater run moonwater.seq-filter \
   --input reads.fq \
   --output filtered.fq
 
+moonwater run moonwater.seq-trim \
+  --config '{"phredOffset":33,"adapter3Prime":"AGATCGGAAG","adapterMinOverlap":5,"qualityTrimMode":"mott","qualityThreshold":20,"minLength":30}' \
+  --input reads.fq \
+  --output trimmed.fq
+
 moonwater run moonwater.seq-revcomp \
   --config '{"format":"fasta","alphabet":"dna","unknownBytePolicy":"reject","lineWidth":0}' \
   --input contigs.fa \
@@ -106,7 +121,7 @@ moonwater run moonwater.seq-kmer \
 
 ### Multi-input microtools (`--input-port`, ADR-0007 / `moonwater-abi-v2`)
 
-Three built-in microtools accept two named input ports via repeatable
+Five built-in microtools accept two named input ports via repeatable
 `--input-port <name>=<path>` (at most one port may be `-` for stdin):
 
 ```bash
@@ -122,6 +137,20 @@ moonwater run moonwater.bed-intersect \
   --input-port a=peaks.bed \
   --input-port b=panel.bed \
   --output overlap.bed
+
+# Compute exact genomic complement [0, L_c) \ union(intervals_c) against .chrom.sizes or .fa.fai
+moonwater run moonwater.bed-complement \
+  --config '{"chromOrder":"genome","chromMismatchPolicy":"reject"}' \
+  --input-port intervals=peaks.bed \
+  --input-port genome=hg38.chrom.sizes \
+  --output uncovered.bed
+
+# Stream-extend BED3+ intervals clamped to [0, L_c] (with optional fail-closed strand-aware 5'/3' slop)
+moonwater run moonwater.bed-slop \
+  --config '{"left":100,"right":250,"strandAware":true,"chromMismatchPolicy":"reject"}' \
+  --input-port intervals=genes.bed \
+  --input-port genome=hg38.chrom.sizes \
+  --output padded.bed
 
 # Filter VCF 4.x variants against BED3+ panel regions (rejects silent chr1 vs 1 mismatch by default)
 moonwater run moonwater.vcf-bed-intersect \
@@ -156,18 +185,19 @@ unsupported codec exits with code `3` (`invalid_config`).
   `--max-output-bytes` bound memory and work without altering scientific results.
 - **Deterministic multi-threading (ADR-0006):** `--threads <N>` (`N >= 1`,
   default `1`; never auto-detects host CPU count) is strictly an execution
-  setting on `moonwater run` and `moonwater run-recipe`, supported across all 7
+  setting on `moonwater run` and `moonwater run-recipe`, supported across all 8
   Layer-2 microtools (`moonwater.seq-kmer`, `moonwater.seq-revcomp`,
   `moonwater.seq-stats`, `moonwater.seq-qual`, `moonwater.seq-filter`,
-  `moonwater.vcf-stats`, `moonwater.vcf-filter`) and recipes containing them.
-  Outputs and error reports are bit-for-bit identical to `--threads 1`. Passing
-  `--threads 0` exits with code `3` (`invalid_config`).
+  `moonwater.seq-trim`, `moonwater.vcf-stats`, `moonwater.vcf-filter`) and
+  recipes containing them. Outputs and error reports are bit-for-bit identical
+  to `--threads 1`. Passing `--threads 0` exits with code `3` (`invalid_config`).
 
 ```bash
-moonwater run moonwater.seq-kmer \
+moonwater run moonwater.seq-trim \
   --threads 4 \
-  --config '{"format":"fastq","alphabet":"dna","k":21,"canonical":true,"ambiguousBasePolicy":"skip","minCount":2}' \
-  --input reads.fq
+  --config '{"phredOffset":33,"adapter3Prime":"AGATCGGAAG","qualityTrimMode":"mott","qualityThreshold":20,"minLength":30}' \
+  --input reads.fq \
+  --output trimmed.fq
 ```
 
 ## 3. Validate and run multi-step & fan-out recipes in-process
@@ -241,36 +271,42 @@ moonwater verify-receipt qc-bundle.receipt.json \
   --json
 ```
 
-For multi-input tools (`moonwater.bed-intersect`, `moonwater.vcf-bed-intersect`,
-`moonwater.fastq-pair-check`), pass the same `--input-port <NAME>=<PATH>`
-bindings to `verify-receipt`. Any input, recipe, output, or receipt tampering
-exits with code `2` and `"kind":"receipt_mismatch"`.
+For multi-input tools (`moonwater.bed-complement`, `moonwater.bed-intersect`,
+`moonwater.bed-slop`, `moonwater.vcf-bed-intersect`, `moonwater.fastq-pair-check`),
+pass the same `--input-port <NAME>=<PATH>` bindings to `verify-receipt`. Any
+input, recipe, output, or receipt tampering exits with code `2` and
+`"kind":"receipt_mismatch"`.
 
 ## 4. Vendor or copy clean source into a user's Rust project (`shadcn/ui` workflow)
 
 When adopting or customizing a microtool inside another Rust project, prefer
 `moonwater vendor` to emit a ready-to-compile, zero-external-dependency layout
 offline (embedded in the standalone `moonwater` binary, including prebuilt
-GitHub Releases for `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
+GitHub Releases, Homebrew, and LMIC air-gapped offline bundles for
+`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
 
 ```bash
-# List all 14 vendoreable tools and exact emitted files
+# List all 18 vendoreable tools and exact emitted files
 moonwater vendor --list
 
 # seq-detect uses std only: emits seq_detect.rs (verbatim) + README.md
 moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 
-# bedio-backed tools (bed-intersect, bed-merge, bed-stats) emit standalone Cargo path crates
-moonwater vendor moonwater.bed-intersect --out ./vendor/moonwater
-cargo test --manifest-path ./vendor/moonwater/moonwater-bed-intersect/Cargo.toml
+# bedio-backed tools (bed-complement, bed-intersect, bed-merge, bed-slop, bed-stats) emit standalone Cargo path crates
+moonwater vendor moonwater.bed-complement --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-bed-complement/Cargo.toml
 
 # vcfio-backed tools (vcf-bed-intersect, vcf-filter, vcf-stats) emit standalone Cargo path crates (0 external crates)
 moonwater vendor moonwater.vcf-bed-intersect --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-vcf-bed-intersect/Cargo.toml
 
-# seqio-backed tools (including fastq-pair-check) emit standalone Cargo path crates (no workspace inheritance)
-moonwater vendor moonwater.fastq-pair-check --out ./vendor/moonwater
-cargo test --manifest-path ./vendor/moonwater/moonwater-fastq-pair-check/Cargo.toml
+# seqio-backed tools (including seq-trim and fastq-pair-check) emit standalone Cargo path crates (no workspace inheritance)
+moonwater vendor moonwater.seq-trim --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-seq-trim/Cargo.toml
+
+# multi-parser redact emits moonwater-redact + moonwater-seqio + moonwater-bedio + moonwater-vcfio (0 external crates)
+moonwater vendor moonwater.redact --out ./vendor/moonwater
+cargo test --manifest-path ./vendor/moonwater/moonwater-redact/Cargo.toml
 ```
 
 Existing files are never overwritten unless `--force` is passed (otherwise
@@ -305,27 +341,31 @@ moonwater --error-format text run moonwater.vcf-bed-intersect \
 ```
 
 Structured context fields (`tool`, `step`, `port`, `line`, `record`, `hint`)
-localize multi-input port failures (`a`/`b`, `regions`/`variants`, `r1`/`r2`)
-and linear/fan-out recipe step failures programmatically. Diagnostics are
-**PHI-safe** (Constitution Article 3): error messages and hints report only
-structural coordinates and token classes—never raw biological sequences, Phred
-quality strings, patient/sample/genotype payloads, or unbounded input lines.
+localize multi-input port failures (`a`/`b`, `intervals`/`genome`,
+`regions`/`variants`, `r1`/`r2`) and linear/fan-out recipe step failures
+programmatically. Diagnostics are **PHI-safe** (Constitution Article 3): error
+messages and hints report only structural coordinates and token classes—never
+raw biological sequences, Phred quality strings, patient/sample/genotype
+payloads, or unbounded input lines.
 
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `empty_genome`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
 | `3` | Refined config/usage/recipe error (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) | Check `kind`, `tool`, `step`, `port`, and `hint`: run `moonwater list --json` on `unknown_tool`, `moonwater describe <tool> --json` on `invalid_config`, or fix port wiring / single-root tree topology on `incompatible_recipe` / `unsupported_topology` |
 | `4` | Resource/arithmetic limit exceeded (`record_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules
 
-- Never guess input format (`fasta` vs `fastq`), compression, or chromosome
-  naming conventions (`chr1` vs `1`) silently—run `moonwater.seq-detect` when
-  format is unknown, opt into `--decompress gzip` (or `moonwater.gzip-decompress`)
-  explicitly when compressed, and pass `format` and `chromMismatchPolicy`
-  explicitly.
+- Never guess input format (`fasta` vs `fastq`), Phred offset (`33` vs `64`),
+  compression, or chromosome naming conventions (`chr1` vs `1`) silently—run
+  `moonwater.seq-detect` when format is unknown, opt into `--decompress gzip`
+  (or `moonwater.gzip-decompress`) explicitly when compressed, and pass `format`,
+  `phredOffset`, `seed`, and `chromMismatchPolicy` explicitly.
+- Never represent `moonwater.redact` as cryptographic encryption or a legal
+  HIPAA Safe Harbor / GDPR anonymization certification—it is a non-cryptographic
+  structural scrambler for safe bug reproducers.
 - Never coerce `null` summary fields (e.g. `n50: null` on empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
   recorded in the tool's evidence (see `CONSTITUTION.md` v0.5 and

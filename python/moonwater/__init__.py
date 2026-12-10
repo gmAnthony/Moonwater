@@ -33,6 +33,7 @@ from .types import (
     BedStatsResult,
     ChromBedStats,
     ChromMismatchPolicy,
+    ChromOrder,
     ChromVcfStats,
     CompressionCodec,
     DecompressCodec,
@@ -46,11 +47,18 @@ from .types import (
     KmerCount,
     MissingQualPolicy,
     PhredEncoding,
+    PhredOffset,
     QualHistogramBin,
+    QualityTrimMode,
     ReceiptKind,
     ReceiptVerificationResult,
     RecipeCheckResult,
     RecipeStepCheckDict,
+    RedactChromPolicy,
+    RedactCoordinateShift,
+    RedactFormat,
+    RedactInfoPolicy,
+    RedactQualities,
     SeqDetectResult,
     SeqFormat,
     SeqKmerResult,
@@ -67,7 +75,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -468,6 +476,116 @@ def gzip_decompress(
     )
 
 
+def redact(
+    source: DataInput,
+    *,
+    format: RedactFormat,
+    seed: int,
+    qualities: RedactQualities = "keep",
+    preserve_mate_suffix: bool = True,
+    chrom_policy: RedactChromPolicy = "keep",
+    coordinate_shift: RedactCoordinateShift = "random_offset",
+    info_policy: RedactInfoPolicy = "clear",
+    decompress: DecompressCodec | None = None,
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> bytes:
+    """Deterministically redact plain-text FASTA, FASTQ, BED3+, or VCF 4.x records (non-cryptographic)."""
+    return _DEFAULT_CLIENT.redact(
+        source,
+        format=format,
+        seed=seed,
+        qualities=qualities,
+        preserve_mate_suffix=preserve_mate_suffix,
+        chrom_policy=chrom_policy,
+        coordinate_shift=coordinate_shift,
+        info_policy=info_policy,
+        decompress=decompress,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
+def seq_trim(
+    source: DataInput,
+    *,
+    phred_offset: PhredOffset,
+    trim_left: int = 0,
+    trim_right: int = 0,
+    adapter_3prime: str | None = None,
+    adapter_min_overlap: int = 5,
+    quality_trim_mode: QualityTrimMode = "none",
+    quality_threshold: int = 20,
+    trim_5prime_quality: bool = False,
+    min_length: int = 1,
+    decompress: DecompressCodec | None = None,
+    threads: int | None = None,
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> bytes:
+    """Deterministically trim plain-text FASTQ reads (fixed crop, exact 3' adapter, quality/Mott, min length)."""
+    return _DEFAULT_CLIENT.seq_trim(
+        source,
+        phred_offset=phred_offset,
+        trim_left=trim_left,
+        trim_right=trim_right,
+        adapter_3prime=adapter_3prime,
+        adapter_min_overlap=adapter_min_overlap,
+        quality_trim_mode=quality_trim_mode,
+        quality_threshold=quality_threshold,
+        trim_5prime_quality=trim_5prime_quality,
+        min_length=min_length,
+        decompress=decompress,
+        threads=threads,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
+def bed_complement(
+    intervals: DataInput,
+    genome: DataInput,
+    *,
+    chrom_order: ChromOrder = "genome",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> bytes:
+    """Compute the exact genomic complement of unsorted BED3+ ``intervals`` against a ``genome`` table."""
+    return _DEFAULT_CLIENT.bed_complement(
+        intervals,
+        genome,
+        chrom_order=chrom_order,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
+def bed_slop(
+    intervals: DataInput,
+    genome: DataInput,
+    *,
+    left: int = 0,
+    right: int = 0,
+    strand_aware: bool = False,
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> bytes:
+    """Deterministically extend plain-text BED3+ ``intervals`` clamped to ``genome`` chromosome sizes."""
+    return _DEFAULT_CLIENT.bed_slop(
+        intervals,
+        genome,
+        left=left,
+        right=right,
+        strand_aware=strand_aware,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
@@ -476,6 +594,7 @@ __all__ = [
     "BedStatsResult",
     "ChromBedStats",
     "ChromMismatchPolicy",
+    "ChromOrder",
     "ChromVcfStats",
     "CompressionCodec",
     "DataInput",
@@ -502,12 +621,19 @@ __all__ = [
     "MoonwaterIoError",
     "MoonwaterLimitError",
     "PhredEncoding",
+    "PhredOffset",
     "PortInput",
     "QualHistogramBin",
+    "QualityTrimMode",
     "ReceiptKind",
     "ReceiptVerificationResult",
     "RecipeCheckResult",
     "RecipeStepCheckDict",
+    "RedactChromPolicy",
+    "RedactCoordinateShift",
+    "RedactFormat",
+    "RedactInfoPolicy",
+    "RedactQualities",
     "SeqDetectResult",
     "SeqFormat",
     "SeqKmerResult",
@@ -523,14 +649,17 @@ __all__ = [
     "VendorListEntry",
     "VendorResult",
     "__version__",
+    "bed_complement",
     "bed_intersect",
     "bed_merge",
+    "bed_slop",
     "bed_stats",
     "check_recipe",
     "describe",
     "fastq_pair_check",
     "gzip_decompress",
     "list_tools",
+    "redact",
     "resolve_binary",
     "run",
     "run_multi",
@@ -541,6 +670,7 @@ __all__ = [
     "seq_qual",
     "seq_revcomp",
     "seq_stats",
+    "seq_trim",
     "vcf_bed_intersect",
     "vcf_filter",
     "vcf_stats",

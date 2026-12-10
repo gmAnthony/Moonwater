@@ -22,11 +22,11 @@ python3 benchmarks/run_benchmarks.py \
 # Compare workspace default opt-level="z" against native opt-level=3
 python3 benchmarks/run_benchmarks.py --preset standard --native-opt-level 3 --skip-wasm
 
-# Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, paired FASTQ pair-check, VCF 4.2 Decimal filter, VCF 4.2 stats, BED3 intersect, VCF x BED intersect; plus single-threaded `seqkit -j 1` if installed)
+# Include pure-Python stdlib baselines (FASTQ stats, FASTQ revcomp, FASTQ SplitMix64 redact, FASTQ 3' adapter + Mott seq-trim, paired FASTQ pair-check, VCF 4.2 Decimal filter, VCF 4.2 stats, BED3 intersect, BED3 complement, BED6 strand-aware slop, VCF x BED intersect; plus single-threaded `seqkit -j 1` if installed)
 python3 benchmarks/run_benchmarks.py --preset standard --compare-references
 
 # Run a targeted subset of suites (`--suites` and `--only` are aliases)
-python3 benchmarks/run_benchmarks.py --preset quick --suites fastq-pair-check,bed-intersect,vcf-bed-intersect,recipes
+python3 benchmarks/run_benchmarks.py --preset quick --suites redact,seq-trim,bed-complement,bed-slop
 ```
 
 ## Presets
@@ -43,16 +43,23 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
 - **FASTA/FASTQ template pool**: drawn from a 262 KiB mixed-case DNA pool (~1% N),
   plus a dedicated **skewed `seq-kmer` FASTQ** workload (~1% point substitutions
   over a 64 KiB template pool) to stress hash tables with singleton sequencing-error
-  21-mers alongside solid repeats, a **low-N streaming FASTA** workload
-  (~75% of contigs have `<= 2` `N` bases) so multi-step recipes using
-  `maxNBases=2` stream real multi-megabyte payloads across every stage, and a
-  **paired-end R1/R2 FASTQ** workload (`fastq_reads // 2` synchronized pairs
-  alternating modern Illumina Casava 1.8+ and legacy `/1` & `/2` headers) for
-  2-input `fastq-pair-check` (`report`, `reject`).
-- **BED3+ interval pairs & targets**: 24 human-like chromosomes (`chr1`..`chr22`,
-  `chrX`, `chrY`) with hotspot clusters (~35–50% overlapping/touching) emitted in
-  both shuffled and pre-sorted ASCII `(chrom, start, end)` order, plus a paired
-  target BED3 mask (half the interval count sharing hotspot centers) for 2-input
+  21-mers alongside solid repeats, a **trimmable `seq-trim` FASTQ** workload
+  (150 bp Phred+33 reads with full/partial 3' `AGATCGGAAG` adapter tails and
+  low-quality 3' tails with occasional high-Q tip bases to exercise global argmax
+  Mott), a **low-N streaming FASTA** workload (~75% of contigs have `<= 2` `N`
+  bases) so multi-step recipes using `maxNBases=2` stream real multi-megabyte
+  payloads across every stage, and a **paired-end R1/R2 FASTQ** workload
+  (`fastq_reads // 2` synchronized pairs alternating modern Illumina Casava 1.8+
+  and legacy `/1` & `/2` headers) for 2-input `fastq-pair-check` (`report`,
+  `reject`).
+- **BED3+/BED6 interval pairs, `.chrom.sizes`, & targets**: 24 human-like
+  chromosomes (`chr1`..`chr22`, `chrX`, `chrY`) with hotspot clusters (~35–50%
+  overlapping/touching) emitted in both shuffled and pre-sorted ASCII
+  `(chrom, start, end)` order, paired with a 24-chromosome `.chrom.sizes` table
+  (`60_000_000` bp per chromosome) for 2-input `bed-complement`, a 24-chromosome
+  unsorted **BED6+ stranded** workload (`+`/`-` strands including boundary-clamped
+  intervals near `0` and `L_c`) for 2-input `bed-slop`, and a paired target BED3
+  mask (half the interval count sharing hotspot centers) for 2-input
   `bed-intersect` (`intersect`, `keep-a`, `exclude-a`).
 - **VCF 4.2 multi-sample stream & target panel BED3**: 24 human-like chromosomes
   (`chr1`..`chr22`, `chrX`, `chrY`) with 4 sample genotype columns (`S1`..`S4`),
@@ -60,7 +67,8 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
   MNPs, multiallelic sites (including spanning deletion `*`), non-variant `.`,
   symbolic `<DEL>`, IUPAC `N`, `REF == ALT`, and `PASS` / `LowQual` / `.`
   filters, paired with an unsorted clinical-panel BED3 covering ~40% of the
-  variant coordinate span for 2-input `vcf-bed-intersect` (`keep`, `exclude`).
+  variant coordinate span for 2-input `vcf-bed-intersect` (`keep`, `exclude`) and
+  reused for `redact` VCF 4.2 (`infoPolicy=clear`).
 - **Gzip & BGZF compressed streams**: deterministic level-6 single-member RFC 1952
   gzip of the synthetic FASTQ workload and genuine multi-member BGZF (64 KiB
   uncompressed blocks with `FEXTRA` `BC` subfields + final 28-byte empty BGZF EOF
@@ -84,14 +92,18 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     Rust child uses less memory, and RSS above that floor reflects actual child
     growth.*
   - Release executable size on disk.
-  - Covers all 14 shipped microtools—`moonwater-bed-intersect` (`intersect`,
-    `keep-a`, `exclude-a`), `moonwater-bed-merge`, `moonwater-bed-stats`,
+  - Covers all 18 shipped microtools—`moonwater-bed-complement` (unsorted BED3
+    × `.chrom.sizes` in genome order), `moonwater-bed-intersect` (`intersect`,
+    `keep-a`, `exclude-a`), `moonwater-bed-merge`, `moonwater-bed-slop` (BED6
+    strand-aware `-l 100 -r 250 -s` × `.chrom.sizes`), `moonwater-bed-stats`,
     `moonwater-fastq-pair-check` (`illumina` `report` and `reject`),
     `moonwater-gzip-decompress` (single-member gzip FASTQ + multi-member BGZF
-    BED3), `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
+    BED3), `moonwater-redact` (FASTQ `qualities=keep` + VCF 4.2 `infoPolicy=clear`),
+    `moonwater-seq-detect` (1 KB vs multi-MB to empirically check $O(1)$
     scaling), `moonwater-seq-filter`, `moonwater-seq-kmer` (uniform template pool
     + skewed ~1% error spectrum), `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, `moonwater-vcf-bed-intersect` (`keep`, `exclude`),
+    `moonwater-seq-stats`, `moonwater-seq-trim` (exact 3' adapter + global argmax
+    Mott Q20), `moonwater-vcf-bed-intersect` (`keep`, `exclude`),
     `moonwater-vcf-filter` (24-chrom, 4-sample VCF 4.2 with PASS biallelic
     `QUAL>=30` and pure-SNP filters), and `moonwater-vcf-stats` (24-chrom,
     4-sample VCF 4.2)—plus all 6 curated in-process recipes
@@ -126,11 +138,12 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     before timing and reporting wall-clock median/IQR, throughput, speedup vs.
     3-pass, and peak RSS.
 - **Deterministic Multi-Threading Scaling (`--thread-counts`, ADR-0006):**
-  - Measures `moonwater-seq-kmer`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
-    `moonwater-seq-qual`, `moonwater-seq-filter`, `moonwater-vcf-stats`, and
-    `moonwater-vcf-filter` across explicit `--threads <N>` counts (default: `1`
-    and `min(4, os.cpu_count())` when `cpu_count >= 2`; override with
-    `--thread-counts 1,2,4,8` or `--thread-counts none` to skip).
+  - Measures all 8 Layer-2 microtools—`moonwater-seq-kmer`, `moonwater-seq-revcomp`,
+    `moonwater-seq-stats`, `moonwater-seq-qual`, `moonwater-seq-filter`,
+    `moonwater-seq-trim`, `moonwater-vcf-stats`, and `moonwater-vcf-filter`—across
+    explicit `--threads <N>` counts (default: `1` and `min(4, os.cpu_count())`
+    when `cpu_count >= 2`; override with `--thread-counts 1,2,4,8` or
+    `--thread-counts none` to skip).
   - Verifies **bit-for-bit identical stdout SHA-256** against `--threads 1`
     before timing, records entries in the report's `threadingScaling` array
     (including `speedupVsSingleThread` and `outputSha256`), and prints a
@@ -139,8 +152,8 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
 - **WebAssembly (`benchmarks/wasm_bench.mjs` on Node V8):**
   - Supports both single-input `moonwater-abi-v1` (`--input <PATH>`) and
     multi-input `moonwater-abi-v2` (`--input-port <name>=<PATH>`, ADR-0007
-    canonical little-endian envelope framing across `bed-intersect`,
-    `vcf-bed-intersect`, and `fastq-pair-check`).
+    canonical little-endian envelope framing across `bed-complement`,
+    `bed-intersect`, `bed-slop`, `vcf-bed-intersect`, and `fastq-pair-check`).
   - Cold `WebAssembly.compile` time (`compileMs`).
   - Host envelope framing (v2) + allocation + buffer copy into WASM linear memory
     (`copyInMs`).
@@ -148,17 +161,17 @@ seed (`--seed 20261208`) so large test files are never committed to Git:
     3 V8 tier-up warmup runs (Liftoff → TurboFan steady state).
   - Output extraction + `mw_dealloc` (`copyOutMs`, plus end-to-end `MB/s`).
   - Peak WASM linear memory size (`memory.buffer.byteLength`), `.wasm` byte size,
-    and verification of `0` host imports across all 14 WASM modules.
+    and verification of `0` host imports across all 18 WASM modules.
 
 ## Publishing same-machine measured results into the catalog
 
 Per Constitution Article 9, **do not publish timings from noisy shared CI
-runners as official catalog budgets**. To refresh **all 14** tool manifests
+runners as official catalog budgets**. To refresh **all 18** tool manifests
 from one quiet local machine (for example an Apple M1 before tagging a release)
 with strict catalog-schema validation and atomic writes, run:
 
 ```bash
-# Measure all 14 tools and atomically update every crates/*/moonwater-tool.json
+# Measure all 18 tools and atomically update every crates/*/moonwater-tool.json
 python3 benchmarks/run_benchmarks.py --preset standard --out benchmarks/results/local-standard.json \
   && python3 scripts/apply-benchmarks.py --require-all benchmarks/results/local-standard.json
 ```
@@ -173,7 +186,7 @@ python3 scripts/apply-benchmarks.py --dry-run benchmarks/results/local-standard.
 python3 scripts/apply-benchmarks.py --check benchmarks/results/local-standard.json
 
 # Apply only a subset of tools (short names or full moonwater.<id>)
-python3 scripts/apply-benchmarks.py --tools fastq-pair-check,bed-intersect,vcf-bed-intersect benchmarks/results/local-standard.json
+python3 scripts/apply-benchmarks.py --tools redact,seq-trim,bed-complement,bed-slop benchmarks/results/local-standard.json
 ```
 
 (`npm run bench:publish` / `--apply-to-manifests` also remains available as a

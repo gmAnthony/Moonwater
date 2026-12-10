@@ -33,6 +33,14 @@ MissingQualPolicy = Literal["keep", "drop"]
 BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
 VcfBedIntersectMode = Literal["keep", "exclude"]
 ChromMismatchPolicy = Literal["reject", "ignore"]
+ChromOrder = Literal["genome", "lexicographic"]
+PhredOffset = Literal[33, 64]
+QualityTrimMode = Literal["none", "tail_threshold", "mott"]
+RedactFormat = Literal["fasta", "fastq", "bed", "vcf"]
+RedactQualities = Literal["keep", "scramble"]
+RedactChromPolicy = Literal["keep", "pseudonymize"]
+RedactCoordinateShift = Literal["random_offset", "none"]
+RedactInfoPolicy = Literal["clear", "preserve_shape"]
 ReceiptKind = Literal["tool", "recipe"]
 DetectedFormat = Literal["fasta", "fastq", "compressed", "empty", "unknown"]
 CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
@@ -882,6 +890,7 @@ __all__ = [
     "BedStatsResult",
     "ChromBedStats",
     "ChromMismatchPolicy",
+    "ChromOrder",
     "ChromVcfStats",
     "CompressionCodec",
     "DecompressCodec",
@@ -895,11 +904,18 @@ __all__ = [
     "KmerCount",
     "MissingQualPolicy",
     "PhredEncoding",
+    "PhredOffset",
     "QualHistogramBin",
+    "QualityTrimMode",
     "ReceiptKind",
     "ReceiptVerificationResult",
     "RecipeCheckResult",
     "RecipeStepCheckDict",
+    "RedactChromPolicy",
+    "RedactCoordinateShift",
+    "RedactFormat",
+    "RedactInfoPolicy",
+    "RedactQualities",
     "SeqDetectResult",
     "SeqFormat",
     "SeqKmerResult",

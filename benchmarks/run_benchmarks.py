@@ -2,12 +2,13 @@
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
 Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+, VCF 4.2, and gzip/BGZF workloads across:
-  - Native release binaries (`moonwater-bed-intersect`, `moonwater-bed-merge`,
-    `moonwater-bed-stats`, `moonwater-fastq-pair-check`, `moonwater-gzip-decompress`,
+  - Native release binaries (`moonwater-bed-complement`, `moonwater-bed-intersect`,
+    `moonwater-bed-merge`, `moonwater-bed-slop`, `moonwater-bed-stats`,
+    `moonwater-fastq-pair-check`, `moonwater-gzip-decompress`, `moonwater-redact`,
     `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
     `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
-    `moonwater-vcf-bed-intersect`, `moonwater-vcf-filter`, `moonwater-vcf-stats`,
-    and `moonwater run-recipe`)
+    `moonwater-seq-trim`, `moonwater-vcf-bed-intersect`, `moonwater-vcf-filter`,
+    `moonwater-vcf-stats`, and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
   - ADR-0009 single-pass 1->3 fan-out comparison (`moonwater run-recipe recipes/fastq-qc-bundle.json`
@@ -661,6 +662,132 @@ def generate_vcf_panel_bed(
         "bases": total_span,
         "bytes": path.stat().st_size,
     }
+
+
+def generate_chrom_sizes(path: Path, chrom_length: int = 60_000_000) -> dict[str, int]:
+    """Generate a deterministic 24-chromosome UCSC `.chrom.sizes` table matching BED/VCF workloads.
+
+    Every chromosome length (default 60,000,000 bp) strictly exceeds all synthetic
+    interval end coordinates in `generate_bed_pair` and `generate_bed6_stranded`.
+    """
+    chroms = [f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"]
+    payload = "".join(f"{c}\t{chrom_length}\n" for c in chroms).encode("ascii")
+    path.write_bytes(payload)
+    return {
+        "records": len(chroms),
+        "bases": len(chroms) * chrom_length,
+        "bytes": len(payload),
+    }
+
+
+def generate_bed6_stranded(
+    path: Path,
+    num_intervals: int,
+    seed: int,
+    chrom_length: int = 60_000_000,
+) -> dict[str, int]:
+    """Generate deterministic unsorted 24-chromosome BED6 intervals with +/- strands for `bed-slop`.
+
+    Includes ~5% intervals near coordinate 0 and ~5% near `chrom_length` so clamping
+    at both chromosome boundaries and strand-aware 5'/3' swapping are exercised.
+    """
+    rng = random.Random(seed)
+    chroms = [f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"]
+    num_chroms = len(chroms)
+
+    rows: list[tuple[str, int, int, int, str]] = []
+    total_span = 0
+    for idx in range(num_intervals):
+        chrom = chroms[idx % num_chroms]
+        length = 50 + rng.randrange(950)
+        rem20 = idx % 20
+        if rem20 == 0:
+            start = rng.randrange(0, 80)
+        elif rem20 == 1:
+            start = chrom_length - length - rng.randrange(1, 120)
+        else:
+            start = rng.randrange(1_000, 50_000_000)
+        end = start + length
+        strand = "+" if (idx & 1) == 0 else "-"
+        rows.append((chrom, start, end, idx, strand))
+        total_span += length
+
+    rng.shuffle(rows)
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for chrom, start, end, fid, strand in rows:
+            chunks.append(
+                f"{chrom}\t{start}\t{end}\tfeat_{fid:07d}\t100\t{strand}\n".encode("ascii")
+            )
+            if len(chunks) >= 10_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {
+        "records": num_intervals,
+        "bases": total_span,
+        "bytes": path.stat().st_size,
+    }
+
+
+def generate_trimmable_fastq(
+    path: Path,
+    num_reads: int,
+    seed: int,
+    adapter: bytes = b"AGATCGGAAG",
+) -> dict[str, int]:
+    """Generate deterministic 150 bp Phred+33 FASTQ exercising `seq-trim` adapter + Mott stages.
+
+    Mixes full 3' adapter occurrences (~20%), partial 5..9 bp 3' suffix overlaps (~20%),
+    low-quality 3' tails with occasional high-Q tip bases (~30%, exercising global argmax
+    Mott), and clean high-quality reads (~30%).
+    """
+    rng = random.Random(seed)
+    seq_pool = _build_sequence_pool(rng)
+    pool_mask = len(seq_pool) - 512
+    high_q = bytes(61 + rng.randrange(13) for _ in range(65_536))  # Q28..Q40 ('='..'I')
+    low_q = bytes(35 + rng.randrange(11) for _ in range(65_536))   # Q2..Q12 ('#'..'-')
+    q_mask = len(high_q) - 256
+
+    total_bases = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for idx in range(num_reads):
+            length = 150
+            off = rng.randrange(pool_mask)
+            qoff = rng.randrange(q_mask)
+            seq = bytearray(seq_pool[off : off + length])
+            qual = bytearray(high_q[qoff : qoff + length])
+            bucket = idx % 10
+            if bucket < 2:
+                # Full 3' adapter starting around position 110..130.
+                pos = 110 + (idx % 21)
+                seq[pos : pos + len(adapter)] = adapter
+            elif bucket < 4:
+                # Exact partial 3' suffix-prefix overlap of length 5..9 bp.
+                ov = 5 + (idx % 5)
+                seq[length - ov : length] = adapter[:ov]
+            elif bucket < 7:
+                # Low-quality 3' tail (20..50 bp) with a high-Q tip base every other read.
+                tail = 20 + (idx % 31)
+                qual[length - tail : length] = low_q[qoff : qoff + tail]
+                if (idx & 1) == 0:
+                    qual[-1] = ord("I")
+            chunks.append(f"@tread_{idx:07d}\n".encode("ascii"))
+            chunks.append(bytes(seq))
+            chunks.append(b"\n+\n")
+            chunks.append(bytes(qual))
+            chunks.append(b"\n")
+            total_bases += length
+            if len(chunks) >= 5_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {"records": num_reads, "bases": total_bases, "bytes": path.stat().st_size}
 
 
 # Keep WASM gzip-decompress inputs safely below WASM_MAX_OUTPUT_BYTES (10 MiB).
@@ -1890,6 +2017,12 @@ def bench_python_references(
     pair_r1_path: Path | None = None,
     pair_r2_path: Path | None = None,
     pair_meta: dict[str, int] | None = None,
+    trim_fastq_path: Path | None = None,
+    trim_fastq_meta: dict[str, int] | None = None,
+    chrom_sizes_path: Path | None = None,
+    bed_complement_meta: dict[str, int] | None = None,
+    bed6_path: Path | None = None,
+    bed_slop_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -1944,6 +2077,92 @@ def bench_python_references(
             reps=min(reps, 3),
         )
     )
+
+    py_redact_code = (
+        "import sys\n"
+        "MASK = 0xFFFFFFFFFFFFFFFF\n"
+        "state = 42\n"
+        "UP = b'ACGT'; LO = b'acgt'\n"
+        "UP_SET = frozenset(UP); LO_SET = frozenset(LO)\n"
+        "out = sys.stdout.buffer\n"
+        "idx = 0\n"
+        "with open(sys.argv[1], 'rb') as f:\n"
+        "    while True:\n"
+        "        h = f.readline()\n"
+        "        if not h: break\n"
+        "        s = f.readline().rstrip(b'\\r\\n'); f.readline(); q = f.readline().rstrip(b'\\r\\n')\n"
+        "        idx += 1\n"
+        "        buf = bytearray(len(s))\n"
+        "        for i, b in enumerate(s):\n"
+        "            if b in UP_SET:\n"
+        "                state = (state + 0x9E3779B97F4A7C15) & MASK\n"
+        "                z = state\n"
+        "                z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK\n"
+        "                z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK\n"
+        "                buf[i] = UP[(z ^ (z >> 31)) & 3]\n"
+        "            elif b in LO_SET:\n"
+        "                state = (state + 0x9E3779B97F4A7C15) & MASK\n"
+        "                z = state\n"
+        "                z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK\n"
+        "                z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK\n"
+        "                buf[i] = LO[(z ^ (z >> 31)) & 3]\n"
+        "            else:\n"
+        "                buf[i] = b\n"
+        "        out.write(f'@read_{idx:06d}\\n'.encode('ascii'))\n"
+        "        out.write(buf); out.write(b'\\n+\\n'); out.write(q); out.write(b'\\n')\n"
+    )
+    results.append(
+        bench_native(
+            label="python3-stdlib redact (FASTQ SplitMix64 baseline)",
+            tool_id="reference.python3-stdlib",
+            cmd=[sys.executable, "-c", py_redact_code, str(fastq_path)],
+            input_meta=fastq_meta,
+            binary_path=Path(sys.executable),
+            warmup=warmup,
+            reps=min(reps, 3),
+        )
+    )
+
+    if trim_fastq_path is not None and trim_fastq_meta:
+        py_seq_trim_code = (
+            "import sys\n"
+            "ADAPTER = b'AGATCGGAAG'; M = len(ADAPTER); MIN_OV = 5; T = 20; MIN_LEN = 30\n"
+            "out = sys.stdout.buffer\n"
+            "with open(sys.argv[1], 'rb') as f:\n"
+            "    while True:\n"
+            "        h = f.readline()\n"
+            "        if not h: break\n"
+            "        s = f.readline().rstrip(b'\\r\\n'); f.readline(); q = f.readline().rstrip(b'\\r\\n')\n"
+            "        for qb in q:\n"
+            "            if qb < 33 or qb > 126: raise ValueError('bad phred')\n"
+            "        su = s.upper(); end = len(s)\n"
+            "        pos = su.find(ADAPTER)\n"
+            "        if pos != -1:\n"
+            "            end = pos\n"
+            "        else:\n"
+            "            max_ov = min(end, M - 1)\n"
+            "            for ov in range(max_ov, MIN_OV - 1, -1):\n"
+            "                if su[end - ov:end] == ADAPTER[:ov]:\n"
+            "                    end -= ov; break\n"
+            "        running = 0; max_sum = 0; cut = end\n"
+            "        for i in range(end - 1, -1, -1):\n"
+            "            running += T - (q[i] - 33)\n"
+            "            if running > max_sum:\n"
+            "                max_sum = running; cut = i\n"
+            "        if cut >= MIN_LEN:\n"
+            "            out.write(h); out.write(s[:cut] + b'\\n+\\n' + q[:cut] + b'\\n')\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib seq-trim (FASTQ 3' adapter + Mott Q20 baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_seq_trim_code, str(trim_fastq_path)],
+                input_meta=trim_fastq_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
 
     if vcf_path is not None and vcf_meta:
         py_vcf_stats_code = (
@@ -2077,6 +2296,112 @@ def bench_python_references(
                     str(bed_b_path),
                 ],
                 input_meta=bed_intersect_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if bed_a_path is not None and chrom_sizes_path is not None and bed_complement_meta:
+        py_bed_complement_code = (
+            "import sys\n"
+            "genome = []\n"
+            "gmap = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as gf:\n"
+            "    for line in gf:\n"
+            "        s = line.strip()\n"
+            "        if not s or s[0] == '#': continue\n"
+            "        cols = s.split('\\t')\n"
+            "        c, sz = cols[0], int(cols[1])\n"
+            "        genome.append((c, sz)); gmap[c] = sz\n"
+            "by_c = {}\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if not line or line[0] == '#' or line.startswith(('track ', 'track\\t', 'browser ', 'browser\\t')):\n"
+            "            continue\n"
+            "        s = line.strip()\n"
+            "        if not s: continue\n"
+            "        c, st, en = s.split('\\t', 3)[:3]\n"
+            "        by_c.setdefault(c, []).append((int(st), int(en)))\n"
+            "out = sys.stdout.buffer\n"
+            "for c, sz in genome:\n"
+            "    ivs = by_c.get(c)\n"
+            "    if not ivs:\n"
+            "        out.write(f'{c}\\t0\\t{sz}\\n'.encode('ascii')); continue\n"
+            "    ivs.sort()\n"
+            "    cur = 0; buf = []\n"
+            "    cs, ce = ivs[0]\n"
+            "    for st, en in ivs[1:]:\n"
+            "        if st <= ce:\n"
+            "            if en > ce: ce = en\n"
+            "        else:\n"
+            "            if cur < cs: buf.append(f'{c}\\t{cur}\\t{cs}\\n'.encode('ascii'))\n"
+            "            cur = ce; cs, ce = st, en\n"
+            "    if cur < cs: buf.append(f'{c}\\t{cur}\\t{cs}\\n'.encode('ascii'))\n"
+            "    cur = ce\n"
+            "    if cur < sz: buf.append(f'{c}\\t{cur}\\t{sz}\\n'.encode('ascii'))\n"
+            "    if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-complement (BED3 genome-order baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bed_complement_code,
+                    str(bed_a_path),
+                    str(chrom_sizes_path),
+                ],
+                input_meta=bed_complement_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if bed6_path is not None and chrom_sizes_path is not None and bed_slop_meta:
+        py_bed_slop_code = (
+            "import sys\n"
+            "gmap = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as gf:\n"
+            "    for line in gf:\n"
+            "        s = line.strip()\n"
+            "        if not s or s[0] == '#': continue\n"
+            "        cols = s.split('\\t')\n"
+            "        gmap[cols[0]] = int(cols[1])\n"
+            "L = 100; R = 250\n"
+            "out = sys.stdout.buffer\n"
+            "buf = []\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if not line or line[0] == '#' or line.startswith(('track ', 'track\\t', 'browser ', 'browser\\t')):\n"
+            "            continue\n"
+            "        s = line.rstrip('\\r\\n')\n"
+            "        if not s: continue\n"
+            "        cols = s.split('\\t', 6)\n"
+            "        c = cols[0]; sz = gmap[c]; st = int(cols[1]); en = int(cols[2]); strand = cols[5]\n"
+            "        al, ar = (L, R) if strand == '+' else (R, L)\n"
+            "        ns = st - al if st > al else 0\n"
+            "        ne = en + ar; ne = sz if ne > sz else ne\n"
+            "        rest = '\\t'.join(cols[3:])\n"
+            "        buf.append(f'{c}\\t{ns}\\t{ne}\\t{rest}\\n'.encode('ascii'))\n"
+            "        if len(buf) >= 8000:\n"
+            "            out.write(b''.join(buf)); buf.clear()\n"
+            "if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-slop (BED6 strand-aware baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bed_slop_code,
+                    str(bed6_path),
+                    str(chrom_sizes_path),
+                ],
+                input_meta=bed_slop_meta,
                 binary_path=Path(sys.executable),
                 warmup=warmup,
                 reps=min(reps, 3),
@@ -2312,6 +2637,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.bed-",
     "moonwater.gzip-",
     "moonwater.vcf-",
+    "moonwater.redact",
 )
 
 
@@ -2325,7 +2651,7 @@ def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
             f"{rec['inputBytes'] / 1e6:.2f} MB compressed "
             f"({rec['inputBases'] / 1e6:.2f} MB uncompressed)"
         )
-    if tid.startswith("moonwater.vcf-"):
+    if tid.startswith("moonwater.vcf-") or (tid == "moonwater.redact" and "VCF" in rec["label"]):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} ALT alleles)"
     return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} records, {rec['inputBases']:,} bases)"
 
@@ -2677,7 +3003,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-intersect,bed-merge,bed-stats,fastq-pair-check,gzip-decompress,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,vcf-bed-intersect,vcf-filter,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bed-complement,bed-intersect,bed-merge,bed-slop,bed-stats,fastq-pair-check,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-filter,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -2728,17 +3054,21 @@ def main() -> int:
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
         else {
+            "bed-complement",
             "bed-intersect",
             "bed-merge",
+            "bed-slop",
             "bed-stats",
             "fastq-pair-check",
             "gzip-decompress",
+            "redact",
             "seq-detect",
             "seq-filter",
             "seq-kmer",
             "seq-qual",
             "seq-revcomp",
             "seq-stats",
+            "seq-trim",
             "vcf-bed-intersect",
             "vcf-filter",
             "vcf-stats",
@@ -2765,6 +3095,13 @@ def main() -> int:
         fasta_path = tmp_dir / "contigs.fa"
         fastq_meta = generate_fastq(fastq_path, cfg["fastq_reads"], args.seed)
         fasta_meta = generate_fasta(fasta_path, cfg["fasta_contigs"], args.seed + 1)
+
+        trim_fastq_path = tmp_dir / "trimmable_reads.fq"
+        trim_fastq_meta = (
+            generate_trimmable_fastq(trim_fastq_path, cfg["fastq_reads"], args.seed + 20)
+            if ("seq-trim" in selected or args.compare_references)
+            else {}
+        )
 
         pair_r1_path = tmp_dir / "paired_r1.fq"
         pair_r2_path = tmp_dir / "paired_r2.fq"
@@ -2797,7 +3134,15 @@ def main() -> int:
         bed_sorted_path = tmp_dir / "intervals_sorted.bed"
         bed_b_unsorted_path = tmp_dir / "intervals_b_unsorted.bed"
         need_bed = bool(
-            selected & {"bed-intersect", "bed-merge", "bed-stats", "gzip-decompress", "recipes"}
+            selected
+            & {
+                "bed-complement",
+                "bed-intersect",
+                "bed-merge",
+                "bed-stats",
+                "gzip-decompress",
+                "recipes",
+            }
             or args.compare_references
         )
         if need_bed:
@@ -2806,6 +3151,31 @@ def main() -> int:
             )
         else:
             bed_unsorted_meta, bed_sorted_meta = {}, {}
+
+        chrom_sizes_path = tmp_dir / "genome.chrom.sizes"
+        need_genome = bool(selected & {"bed-complement", "bed-slop"} or args.compare_references)
+        chrom_sizes_meta = generate_chrom_sizes(chrom_sizes_path) if need_genome else {}
+
+        if "bed-complement" in selected or args.compare_references:
+            bed_complement_meta = {
+                "records": bed_unsorted_meta["records"],
+                "bases": bed_unsorted_meta["bases"],
+                "bytes": bed_unsorted_meta["bytes"] + chrom_sizes_meta["bytes"],
+            }
+        else:
+            bed_complement_meta = {}
+
+        bed6_path = tmp_dir / "intervals_bed6.bed"
+        if "bed-slop" in selected or args.compare_references:
+            bed6_meta = generate_bed6_stranded(bed6_path, cfg["bed_intervals"], args.seed + 21)
+            bed_slop_meta = {
+                "records": bed6_meta["records"],
+                "bases": bed6_meta["bases"],
+                "bytes": bed6_meta["bytes"] + chrom_sizes_meta["bytes"],
+            }
+        else:
+            bed6_meta = {}
+            bed_slop_meta = {}
 
         if "bed-intersect" in selected or args.compare_references:
             bed_b_meta = generate_bed_target(
@@ -2827,7 +3197,11 @@ def main() -> int:
         vcf_path = tmp_dir / "variants.vcf"
         vcf_meta = (
             generate_vcf(vcf_path, cfg["vcf_records"], args.seed + 5)
-            if (selected & {"vcf-bed-intersect", "vcf-filter", "vcf-stats", "recipes"} or args.compare_references)
+            if (
+                selected
+                & {"redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats", "recipes"}
+                or args.compare_references
+            )
             else {}
         )
 
@@ -2870,6 +3244,7 @@ def main() -> int:
         detect_gz_meta = {"records": 1, "bases": detect_small_meta["bases"], "bytes": detect_gz_path.stat().st_size}
 
         wasm_fastq_path = tmp_dir / "wasm_reads.fq"
+        wasm_trim_fastq_path = tmp_dir / "wasm_trimmable_reads.fq"
         wasm_fasta_path = tmp_dir / "wasm_contigs.fa"
         wasm_pair_r1_path = tmp_dir / "wasm_paired_r1.fq"
         wasm_pair_r2_path = tmp_dir / "wasm_paired_r2.fq"
@@ -2877,12 +3252,20 @@ def main() -> int:
         wasm_bed_unsorted_path = tmp_dir / "wasm_intervals_unsorted.bed"
         wasm_bed_sorted_path = tmp_dir / "wasm_intervals_sorted.bed"
         wasm_bed_b_unsorted_path = tmp_dir / "wasm_intervals_b_unsorted.bed"
+        wasm_bed6_path = tmp_dir / "wasm_intervals_bed6.bed"
         wasm_vcf_path = tmp_dir / "wasm_variants.vcf"
         wasm_vcf_panel_bed_path = tmp_dir / "wasm_vcf_panel.bed"
         wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
         wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
         if not args.skip_wasm:
             wasm_fastq_meta = generate_fastq(wasm_fastq_path, cfg["wasm_fastq_reads"], args.seed + 10)
+            wasm_trim_fastq_meta = (
+                generate_trimmable_fastq(
+                    wasm_trim_fastq_path, cfg["wasm_fastq_reads"], args.seed + 22
+                )
+                if "seq-trim" in selected
+                else {}
+            )
             wasm_fasta_meta = generate_fasta(wasm_fasta_path, cfg["wasm_fasta_contigs"], args.seed + 11)
             wasm_pair_meta = (
                 generate_paired_fastq(
@@ -2901,7 +3284,13 @@ def main() -> int:
                 if "seq-kmer" in selected
                 else {}
             )
-            if selected & {"bed-intersect", "bed-merge", "bed-stats", "gzip-decompress"}:
+            if selected & {
+                "bed-complement",
+                "bed-intersect",
+                "bed-merge",
+                "bed-stats",
+                "gzip-decompress",
+            }:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = generate_bed_pair(
                     wasm_bed_unsorted_path,
                     wasm_bed_sorted_path,
@@ -2910,6 +3299,26 @@ def main() -> int:
                 )
             else:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = {}, {}
+            if "bed-complement" in selected:
+                wasm_bed_complement_meta = {
+                    "records": wasm_bed_unsorted_meta["records"],
+                    "bases": wasm_bed_unsorted_meta["bases"],
+                    "bytes": wasm_bed_unsorted_meta["bytes"] + chrom_sizes_meta["bytes"],
+                }
+            else:
+                wasm_bed_complement_meta = {}
+            if "bed-slop" in selected:
+                wasm_bed6_meta = generate_bed6_stranded(
+                    wasm_bed6_path, cfg["wasm_bed_intervals"], args.seed + 23
+                )
+                wasm_bed_slop_meta = {
+                    "records": wasm_bed6_meta["records"],
+                    "bases": wasm_bed6_meta["bases"],
+                    "bytes": wasm_bed6_meta["bytes"] + chrom_sizes_meta["bytes"],
+                }
+            else:
+                wasm_bed6_meta = {}
+                wasm_bed_slop_meta = {}
             if "bed-intersect" in selected:
                 wasm_bed_b_meta = generate_bed_target(
                     wasm_bed_b_unsorted_path,
@@ -2928,7 +3337,7 @@ def main() -> int:
                 wasm_bed_intersect_meta = {}
             wasm_vcf_meta = (
                 generate_vcf(wasm_vcf_path, cfg["wasm_vcf_records"], args.seed + 14)
-                if (selected & {"vcf-bed-intersect", "vcf-filter", "vcf-stats"})
+                if (selected & {"redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats"})
                 else {}
             )
             if "vcf-bed-intersect" in selected:
@@ -2968,11 +3377,15 @@ def main() -> int:
                 wasm_bgzf_bed_meta = {}
         else:
             wasm_fastq_meta = {}
+            wasm_trim_fastq_meta = {}
             wasm_fasta_meta = {}
             wasm_pair_meta = {}
             wasm_kmer_skewed_meta = {}
             wasm_bed_unsorted_meta = {}
             wasm_bed_sorted_meta = {}
+            wasm_bed_complement_meta = {}
+            wasm_bed6_meta = {}
+            wasm_bed_slop_meta = {}
             wasm_bed_b_meta = {}
             wasm_bed_intersect_meta = {}
             wasm_vcf_meta = {}
@@ -3916,6 +4329,274 @@ def main() -> int:
                         )
                     )
 
+        # --- moonwater.redact ---
+        if "redact" in selected:
+            bin_redact = native_dir / "moonwater-redact"
+            native_results.append(
+                bench_native(
+                    "redact FASTQ (qualities=keep)",
+                    "moonwater.redact",
+                    [
+                        str(bin_redact),
+                        "--format",
+                        "fastq",
+                        "--seed",
+                        "42",
+                        "--qualities",
+                        "keep",
+                        str(fastq_path),
+                    ],
+                    fastq_meta,
+                    bin_redact,
+                    warmup,
+                    reps,
+                    note="SplitMix64 nucleotide scrambling + header replacement, preserving Phred+33 qualities verbatim.",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "redact VCF 4.2 (infoPolicy=clear)",
+                    "moonwater.redact",
+                    [
+                        str(bin_redact),
+                        "--format",
+                        "vcf",
+                        "--seed",
+                        "42",
+                        "--info-policy",
+                        "clear",
+                        str(vcf_path),
+                    ],
+                    vcf_meta,
+                    bin_redact,
+                    warmup,
+                    reps,
+                    note="24-chrom, 4-sample VCF 4.2 grammar-preserving redaction (header sanitization, per-contig coordinate shift, INFO cleared, GT scrambled).",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_redact = wasm_dir / "moonwater_redact_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "redact FASTQ (qualities=keep)",
+                        "moonwater.redact",
+                        wasm_redact,
+                        wasm_fastq_path,
+                        wasm_fastq_meta,
+                        {
+                            "chromPolicy": "keep",
+                            "coordinateShift": "random_offset",
+                            "format": "fastq",
+                            "infoPolicy": "clear",
+                            "preserveMateSuffix": True,
+                            "qualities": "keep",
+                            "seed": 42,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note="SplitMix64 nucleotide scrambling + header replacement, preserving Phred+33 qualities verbatim.",
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "redact VCF 4.2 (infoPolicy=clear)",
+                        "moonwater.redact",
+                        wasm_redact,
+                        wasm_vcf_path,
+                        wasm_vcf_meta,
+                        {
+                            "chromPolicy": "keep",
+                            "coordinateShift": "random_offset",
+                            "format": "vcf",
+                            "infoPolicy": "clear",
+                            "preserveMateSuffix": True,
+                            "qualities": "keep",
+                            "seed": 42,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note="24-chrom, 4-sample VCF 4.2 grammar-preserving redaction (header sanitization, per-contig coordinate shift, INFO cleared, GT scrambled).",
+                    )
+                )
+
+        # --- moonwater.seq-trim ---
+        if "seq-trim" in selected:
+            bin_trim = native_dir / "moonwater-seq-trim"
+            trim_note = (
+                "150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; "
+                "exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30."
+            )
+            native_results.append(
+                bench_native(
+                    "seq-trim FASTQ (3' adapter + Mott Q20)",
+                    "moonwater.seq-trim",
+                    [
+                        str(bin_trim),
+                        "--phred-offset",
+                        "33",
+                        "--adapter-3-prime",
+                        "AGATCGGAAG",
+                        "--adapter-min-overlap",
+                        "5",
+                        "--quality-trim-mode",
+                        "mott",
+                        "--quality-threshold",
+                        "20",
+                        "--min-length",
+                        "30",
+                        str(trim_fastq_path),
+                    ],
+                    trim_fastq_meta,
+                    bin_trim,
+                    warmup,
+                    reps,
+                    note=trim_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_trim = wasm_dir / "moonwater_seq_trim_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "seq-trim FASTQ (3' adapter + Mott Q20)",
+                        "moonwater.seq-trim",
+                        wasm_trim,
+                        wasm_trim_fastq_path,
+                        wasm_trim_fastq_meta,
+                        {
+                            "adapter3Prime": "AGATCGGAAG",
+                            "adapterMinOverlap": 5,
+                            "minLength": 30,
+                            "phredOffset": 33,
+                            "qualityThreshold": 20,
+                            "qualityTrimMode": "mott",
+                            "trim5PrimeQuality": False,
+                            "trimLeft": 0,
+                            "trimRight": 0,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=trim_note,
+                    )
+                )
+
+        # --- moonwater.bed-complement ---
+        if "bed-complement" in selected:
+            bin_bed_comp = native_dir / "moonwater-bed-complement"
+            comp_note = (
+                f"24-chrom unsorted BED3 ({bed_unsorted_meta['records']:,} intervals, "
+                f"{bed_unsorted_meta['bytes'] / 1e6:.2f} MB) x 24-chrom .chrom.sizes; "
+                "chromOrder=genome, chromMismatchPolicy=reject."
+            )
+            native_results.append(
+                bench_native(
+                    "bed-complement unsorted BED3 (genome order)",
+                    "moonwater.bed-complement",
+                    [
+                        str(bin_bed_comp),
+                        "-i",
+                        str(bed_unsorted_path),
+                        "-g",
+                        str(chrom_sizes_path),
+                        "--chrom-order",
+                        "genome",
+                        "--chrom-mismatch",
+                        "reject",
+                    ],
+                    bed_complement_meta,
+                    bin_bed_comp,
+                    warmup,
+                    reps,
+                    note=comp_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bed_comp = wasm_dir / "moonwater_bed_complement_wasm.wasm"
+                wasm_comp_note = (
+                    f"24-chrom unsorted BED3 ({wasm_bed_unsorted_meta['records']:,} intervals, "
+                    f"{wasm_bed_unsorted_meta['bytes'] / 1e6:.2f} MB) x 24-chrom .chrom.sizes "
+                    "(moonwater-abi-v2, chromOrder=genome, chromMismatchPolicy=reject)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-complement unsorted BED3 (genome order)",
+                        "moonwater.bed-complement",
+                        wasm_bed_comp,
+                        None,
+                        wasm_bed_complement_meta,
+                        {"chromMismatchPolicy": "reject", "chromOrder": "genome"},
+                        wasm_warmup,
+                        reps,
+                        note=wasm_comp_note,
+                        input_ports={
+                            "genome": chrom_sizes_path,
+                            "intervals": wasm_bed_unsorted_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.bed-slop ---
+        if "bed-slop" in selected:
+            bin_bed_slop = native_dir / "moonwater-bed-slop"
+            slop_note = (
+                f"24-chrom unsorted BED6 (+/- strands, {bed6_meta['records']:,} intervals, "
+                f"{bed6_meta['bytes'] / 1e6:.2f} MB) x 24-chrom .chrom.sizes; "
+                "left=100, right=250, strandAware=true, chromMismatchPolicy=reject."
+            )
+            native_results.append(
+                bench_native(
+                    "bed-slop BED6 strand-aware (l=100, r=250)",
+                    "moonwater.bed-slop",
+                    [
+                        str(bin_bed_slop),
+                        "-i",
+                        str(bed6_path),
+                        "-g",
+                        str(chrom_sizes_path),
+                        "-l",
+                        "100",
+                        "-r",
+                        "250",
+                        "-s",
+                        "--chrom-mismatch",
+                        "reject",
+                    ],
+                    bed_slop_meta,
+                    bin_bed_slop,
+                    warmup,
+                    reps,
+                    note=slop_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bed_slop = wasm_dir / "moonwater_bed_slop_wasm.wasm"
+                wasm_slop_note = (
+                    f"24-chrom unsorted BED6 (+/- strands, {wasm_bed6_meta['records']:,} intervals, "
+                    f"{wasm_bed6_meta['bytes'] / 1e6:.2f} MB) x 24-chrom .chrom.sizes "
+                    "(moonwater-abi-v2, left=100, right=250, strandAware=true)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-slop BED6 strand-aware (l=100, r=250)",
+                        "moonwater.bed-slop",
+                        wasm_bed_slop,
+                        None,
+                        wasm_bed_slop_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "left": 100,
+                            "right": 250,
+                            "strandAware": True,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_slop_note,
+                        input_ports={
+                            "genome": chrom_sizes_path,
+                            "intervals": wasm_bed6_path,
+                        },
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         fanout_comparison: list[dict[str, Any]] = []
@@ -4201,6 +4882,7 @@ def main() -> int:
             "seq-stats",
             "seq-qual",
             "seq-filter",
+            "seq-trim",
             "vcf-stats",
             "vcf-filter",
         }
@@ -4327,6 +5009,36 @@ def main() -> int:
                         check_json_stdout=False,
                     )
                 )
+            if "seq-trim" in selected:
+                bin_trim = native_dir / "moonwater-seq-trim"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="seq-trim FASTQ (3' adapter + Mott Q20)",
+                        tool_id="moonwater.seq-trim",
+                        base_cmd=[
+                            str(bin_trim),
+                            "--phred-offset",
+                            "33",
+                            "--adapter-3-prime",
+                            "AGATCGGAAG",
+                            "--adapter-min-overlap",
+                            "5",
+                            "--quality-trim-mode",
+                            "mott",
+                            "--quality-threshold",
+                            "20",
+                            "--min-length",
+                            "30",
+                        ],
+                        input_path=trim_fastq_path,
+                        input_meta=trim_fastq_meta,
+                        binary_path=bin_trim,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
             if "vcf-stats" in selected:
                 bin_vcf = native_dir / "moonwater-vcf-stats"
                 threading_scaling.extend(
@@ -4392,6 +5104,12 @@ def main() -> int:
                 pair_r1_path=pair_r1_path,
                 pair_r2_path=pair_r2_path,
                 pair_meta=pair_meta,
+                trim_fastq_path=trim_fastq_path,
+                trim_fastq_meta=trim_fastq_meta,
+                chrom_sizes_path=chrom_sizes_path,
+                bed_complement_meta=bed_complement_meta,
+                bed6_path=bed6_path,
+                bed_slop_meta=bed_slop_meta,
             )
 
     report = {
