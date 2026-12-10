@@ -4,8 +4,8 @@
 Compares Moonwater microtools side-by-side against established community
 bioinformatics tools installed on the host:
   - seqkit   (seq-stats, seq-filter, seq-revcomp, seq-qual, redact FASTQ parity)
-  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, redact BED parity)
-  - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect, redact VCF parity)
+  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, gff-to-bed interop, redact BED parity)
+  - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect, vcf-normalize, redact VCF parity)
 
 Every test case classifies the live comparison honestly as either:
   - EXACT_AGREEMENT       Exact numeric, canonical record-set, or byte-for-byte
@@ -125,6 +125,7 @@ def run_mw(
     *,
     input_path: Path | None = None,
     input_ports: dict[str, Path] | None = None,
+    stdin_bytes: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     argv = [str(mw_bin), "run", tool_id, "--config", json.dumps(config, separators=(",", ":"))]
     if input_path is not None:
@@ -132,7 +133,7 @@ def run_mw(
     if input_ports:
         for port_name, port_path in sorted(input_ports.items()):
             argv.extend(["--input-port", f"{port_name}={port_path}"])
-    return run_cmd(argv)
+    return run_cmd(argv, stdin_bytes=stdin_bytes)
 
 
 def parse_seqkit_stats_tsv(stdout: bytes) -> dict[str, str]:
@@ -1561,11 +1562,396 @@ def run_bcftools_cases(mw_bin: Path, bcftools_bin: str) -> list[CaseResult]:
         )
     )
 
+    # 33-38. moonwater.vcf-normalize vs bcftools norm (1.19)
+    norm_ref = FIXTURES_DIR / "norm_ref.fa"
+    norm_variants = FIXTURES_DIR / "norm_variants.vcf"
+    norm_ref_mismatch = FIXTURES_DIR / "norm_ref_mismatch.vcf"
+    norm_edge_cases = FIXTURES_DIR / "norm_edge_cases.vcf"
+    norm_no_chr = FIXTURES_DIR / "norm_no_chr.vcf"
+
+    norm_cfg_reject = {"refMismatchPolicy": "reject", "chromMismatchPolicy": "reject"}
+    norm_cfg_skip = {"refMismatchPolicy": "skip", "chromMismatchPolicy": "reject"}
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-norm-") as tmpdir:
+        tmp = Path(tmpdir)
+        # Copy FASTA to tempdir so bcftools norm -f writes its .fai outside fixtures/
+        tmp_ref = tmp / "norm_ref.fa"
+        shutil.copy2(norm_ref, tmp_ref)
+
+        # 33. vcf-normalize Tan et al. joint parsimony & left-alignment vs bcftools norm -c e
+        mw_norm = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            norm_cfg_reject,
+            input_ports={"reference": norm_ref, "variants": norm_variants},
+        )
+        bc_norm = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(norm_variants)])
+        assert mw_norm.returncode == 0, mw_norm.stderr.decode()
+        assert bc_norm.returncode == 0, bc_norm.stderr.decode()
+        mw_norm_keys = parse_vcf_site_keys(mw_norm.stdout)
+        bc_norm_keys = parse_vcf_site_keys(bc_norm.stdout)
+        assert mw_norm_keys == bc_norm_keys, (
+            f"vcf-normalize mismatch vs bcftools norm:\n  mw={mw_norm_keys}\n  bc={bc_norm_keys}"
+        )
+        assert len(mw_norm_keys) == 13
+        assert mw_norm_keys[0] == ("chr1", "1", "pos1_del", "AA", "A")
+        assert mw_norm_keys[1] == ("chr1", "1", "pos1_ins", "A", "AA")
+        assert mw_norm_keys[2] == ("chr1", "11", "tandem_del", "GAC", "G")
+        assert mw_norm_keys[3] == ("chr1", "26", "homopol_del", "TG", "T")
+        assert mw_norm_keys[4] == ("chr1", "36", "padded_snp", "G", "A")
+        assert mw_norm_keys[5] == ("chr1", "37", "padded_mnp", "TA", "CC")
+        assert mw_norm_keys[6] == ("chr1", "45", "ma_homopol", "CT", "CTT,C")
+        assert mw_norm_keys[7] == ("chr1", "53", "ma_mnp", "GA", "GT,AA")
+        assert mw_norm_keys[9] == ("chr2", "7", "lower_del", "TA", "T")
+        assert mw_norm_keys[10] == ("chr2", "15", "span_del", "A", "*")
+        assert mw_norm_keys[11] == ("chr2", "16", "ma_span_del", "C", "T,*")
+        assert mw_norm_keys[12] == ("chr2", "19", "single_bnd", "C", "C[chr1:10[")
+        assert b"##bcftools_norm" not in mw_norm.stdout
+        results.append(
+            CaseResult(
+                case_id="vcf-normalize-tan-parsimony-left-align",
+                family="variants",
+                moonwater_tool="moonwater.vcf-normalize",
+                reference_tool="bcftools norm -f norm_ref.fa -c e",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="Tan et al. Algorithm 1 parsimony & left-alignment across SNPs, MNPs, repeats, POS=1, multiallelics, *, and BND",
+                moonwater_observed=(
+                    "exit=0; 13/13 normalized (CHROM, POS, ID, REF, ALT) tuples match identically "
+                    "(9 realigned/trimmed, 4 untouched; verbatim headers)"
+                ),
+                reference_observed=(
+                    "exit=0; 13/13 identical tuples (`Lines total/split/joined/realigned/skipped: 13/0/0/9/0`)"
+                ),
+                rationale=(
+                    "Exact tuple-for-tuple agreement across `POS=1` contig-start indels, dinucleotide "
+                    "tandem repeats (`chr1:17 -> 11`), homopolymers (`chr1:31 -> 26`), left/right-padded "
+                    "SNPs/MNPs, multiallelic joint parsimony (`CT -> CTT,C`), lowercase allele uppercasing, "
+                    "spanning deletion `*`, and single breakends."
+                ),
+            )
+        )
+
+        # 34. vcf-normalize refMismatchPolicy="skip" vs bcftools norm -c x
+        mw_skip = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            norm_cfg_skip,
+            input_ports={"reference": norm_ref, "variants": norm_ref_mismatch},
+        )
+        bc_skip = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "x", str(norm_ref_mismatch)])
+        assert mw_skip.returncode == 0, mw_skip.stderr.decode()
+        assert bc_skip.returncode == 0, bc_skip.stderr.decode()
+        mw_skip_keys = parse_vcf_site_keys(mw_skip.stdout)
+        bc_skip_keys = parse_vcf_site_keys(bc_skip.stdout)
+        assert mw_skip_keys == bc_skip_keys == [("chr1", "26", "valid_del", "TG", "T")]
+        results.append(
+            CaseResult(
+                case_id="vcf-normalize-ref-mismatch-skip",
+                family="variants",
+                moonwater_tool="moonwater.vcf-normalize",
+                reference_tool="bcftools norm -f norm_ref.fa -c x",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="REF mismatch skip policy: drop wrong-REF site and normalize remaining valid indel",
+                moonwater_observed="exit=0; 1/2 records kept and left-aligned (`chr1:26 valid_del TG->T`)",
+                reference_observed=(
+                    "exit=0; identical 1/2 record (`Lines total/split/joined/realigned/skipped: 2/0/0/1/1`)"
+                ),
+                rationale=(
+                    "Contract `vcf-normalize-v1` `refMismatchPolicy: 'skip'` drops REF-mismatched records "
+                    "and normalizes surviving records identically to `bcftools norm -c x`."
+                ),
+            )
+        )
+
+        # 35. vcf-normalize refMismatchPolicy="reject" vs bcftools norm -c e
+        mw_rej = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            norm_cfg_reject,
+            input_ports={"reference": norm_ref, "variants": norm_ref_mismatch},
+        )
+        bc_rej = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(norm_ref_mismatch)])
+        assert mw_rej.returncode == 2 and mw_rej.stdout == b""
+        mw_rej_err = json.loads(mw_rej.stderr)
+        assert mw_rej_err["kind"] == "ref_mismatch"
+        assert mw_rej_err["port"] == "variants"
+        assert mw_rej_err["record"] == 0
+        # Verify PHI-safe error omits raw allele sequences
+        assert "CGA" not in mw_rej_err["message"] and "AGA" not in mw_rej_err["message"]
+        assert bc_rej.returncode != 0 and bc_rej.stdout == b""
+        assert b"Reference allele mismatch at chr1:10" in bc_rej.stderr
+        results.append(
+            CaseResult(
+                case_id="vcf-normalize-ref-mismatch-reject",
+                family="variants",
+                moonwater_tool="moonwater.vcf-normalize",
+                reference_tool="bcftools norm -f norm_ref.fa -c e",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="REF mismatch reject policy: fail-closed non-zero exit with 0 stdout bytes on wrong REF",
+                moonwater_observed=(
+                    "exit=2 (`ref_mismatch`, port=`variants`, record=0, 0 stdout bytes; PHI-safe message)"
+                ),
+                reference_observed=(
+                    f"exit={bc_rej.returncode} (`Reference allele mismatch at chr1:10`, 0 stdout bytes)"
+                ),
+                rationale=(
+                    "Both tools fail closed with non-zero exit and zero leaked stdout bytes on a "
+                    "first-record REF mismatch; Moonwater additionally returns structured JSON with "
+                    "a PHI-safe diagnostic omitting raw allele sequences."
+                ),
+            )
+        )
+
+        # Split norm_edge_cases.vcf into single-record VCFs for isolated bcftools probes
+        ec_lines = norm_edge_cases.read_text(encoding="utf-8").splitlines()
+        ec_hdr = "\n".join(ln for ln in ec_lines if ln.startswith("#")) + "\n"
+        ec_recs = {ln.split("\t")[2]: ln for ln in ec_lines if ln and not ln.startswith("#")}
+
+        def _write_single_vcf(rec_id: str) -> Path:
+            p = tmp / f"{rec_id}.vcf"
+            p.write_text(ec_hdr + ec_recs[rec_id] + "\n", encoding="utf-8")
+            return p
+
+        # Run Moonwater once across the entire edge-case VCF (must succeed & preserve all 5 verbatim)
+        mw_ec = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            norm_cfg_reject,
+            input_ports={"reference": norm_ref, "variants": norm_edge_cases},
+        )
+        assert mw_ec.returncode == 0, mw_ec.stderr.decode()
+        mw_ec_rows = {r[2]: r for r in parse_vcf_rows(mw_ec.stdout)}
+        assert set(mw_ec_rows) == {"ident_alleles", "sym_ma_del", "sym_del", "mono_dot", "ma_bnd"}
+        for rec_id, raw_line in ec_recs.items():
+            assert "\t".join(mw_ec_rows[rec_id]) == raw_line
+
+        # 36. vcf-normalize symbolic <DEL> (and non-nucleotide ALT) preservation vs bcftools norm (DELIBERATE_DIVERGENCE)
+        sym_del_vcf = _write_single_vcf("sym_del")
+        sym_ma_del_vcf = _write_single_vcf("sym_ma_del")
+        mono_dot_vcf = _write_single_vcf("mono_dot")
+        ma_bnd_vcf = _write_single_vcf("ma_bnd")
+
+        bc_sym = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(sym_del_vcf)])
+        bc_sym_ma = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(sym_ma_del_vcf)])
+        bc_mono = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(mono_dot_vcf)])
+        bc_mabnd = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(ma_bnd_vcf)])
+
+        assert bc_sym.returncode == 0
+        bc_sym_row = parse_vcf_rows(bc_sym.stdout)[0]
+        assert (bc_sym_row[1], bc_sym_row[3], bc_sym_row[4]) == ("35", "C", "<DEL>")
+
+        assert bc_sym_ma.returncode == 0
+        bc_sym_ma_row = parse_vcf_rows(bc_sym_ma.stdout)[0]
+        assert (bc_sym_ma_row[1], bc_sym_ma_row[3], bc_sym_ma_row[4], bc_sym_ma_row[7]) == (
+            "33",
+            "ATCGTACGAATGCTTTT",
+            "ATCA,<DEL>",
+            "SVTYPE=DEL;END=49",
+        )
+
+        assert bc_mono.returncode == 0
+        bc_mono_row = parse_vcf_rows(bc_mono.stdout)[0]
+        assert (bc_mono_row[1], bc_mono_row[3], bc_mono_row[4]) == ("41", "A", ".")
+
+        assert bc_mabnd.returncode != 0 and b"Non-ACGTN alternate allele" in bc_mabnd.stderr
+        results.append(
+            CaseResult(
+                case_id="vcf-normalize-symbolic-del-preserved",
+                family="variants",
+                moonwater_tool="moonwater.vcf-normalize",
+                reference_tool="bcftools norm -f norm_ref.fa -c e",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Symbolic <DEL> (plus '.' and multiallelic BND): pass-through untouched vs REF trim & POS/END shift",
+                moonwater_observed=(
+                    "exit=0; verifies REF and preserves `sym_del` (`chr1:35 CGTA-><DEL>`, `END=50`), "
+                    "`sym_ma_del` (`chr1:34 TCGT->TCAT,<DEL>`, `END=50`), `mono_dot`, and `ma_bnd` verbatim"
+                ),
+                reference_observed=(
+                    f"`sym_del`: trims REF `CGTA->C`; `sym_ma_del`: shifts POS `34->33`, expands REF to 17-bp "
+                    f"`ATCGTACGAATGCTTTT` & rewrites `END=50->49`; `mono_dot`: trims `AAT->A`; `ma_bnd`: "
+                    f"exit={bc_mabnd.returncode} (`Non-ACGTN alternate allele`)"
+                ),
+                rationale=(
+                    "Contract `vcf-normalize-v1` passes any record containing a non-nucleotide ALT allele "
+                    "through untouched (after verifying `REF` against the reference FASTA) so symbolic SV "
+                    "`POS`, `REF`, and `INFO/END` coordinates are never silently altered."
+                ),
+            )
+        )
+
+        # 37. vcf-normalize identical alleles (AAA -> AAA) guard vs bcftools norm -c e (DELIBERATE_DIVERGENCE)
+        ident_vcf = _write_single_vcf("ident_alleles")
+        mw_ident = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            norm_cfg_reject,
+            input_ports={"reference": norm_ref, "variants": ident_vcf},
+        )
+        bc_ident_e = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(ident_vcf)])
+        bc_ident_w = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "w", str(ident_vcf)])
+        assert mw_ident.returncode == 0
+        assert parse_vcf_site_keys(mw_ident.stdout) == [("chr1", "3", "ident_alleles", "AAA", "AAA")]
+        assert bc_ident_e.returncode != 0 and bc_ident_e.stdout == b""
+        assert b"Duplicate alleles at chr1:3" in bc_ident_e.stderr
+        assert bc_ident_w.returncode == 0 and b"ALT_DUP" in bc_ident_w.stderr
+        assert parse_vcf_site_keys(bc_ident_w.stdout) == [("chr1", "3", "ident_alleles", "AAA", "AAA")]
+        results.append(
+            CaseResult(
+                case_id="vcf-normalize-identical-alleles-guard",
+                family="variants",
+                moonwater_tool="moonwater.vcf-normalize",
+                reference_tool="bcftools norm -f norm_ref.fa -c e / -c w",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="All-identical alleles (`chr1:3 AAA -> AAA`): pass-through guard vs `-c e` abort",
+                moonwater_observed="exit=0; passes `chr1:3 AAA -> AAA` through untouched (does not slide to POS=1)",
+                reference_observed=(
+                    f"`-c e`: exit={bc_ident_e.returncode} (`Duplicate alleles at chr1:3`, 0 stdout bytes); "
+                    "`-c w`: exit=0 with `ALT_DUP` stderr warning, passes `chr1:3 AAA -> AAA` through"
+                ),
+                rationale=(
+                    "Contract `vcf-normalize-v1` guards against degenerate all-identical alleles by passing "
+                    "them through untouched (after verifying `REF`) so Algorithm 1 never slides an unanchored "
+                    "site all the way to `POS = 1`."
+                ),
+            )
+        )
+
+        # 38. vcf-normalize silent chr1-vs-1 mismatch guardrail vs bcftools norm (DELIBERATE_DIVERGENCE)
+        mw_nc_rej = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            norm_cfg_reject,
+            input_ports={"reference": norm_ref, "variants": norm_no_chr},
+        )
+        mw_nc_ign = run_mw(
+            mw_bin,
+            "moonwater.vcf-normalize",
+            {"refMismatchPolicy": "reject", "chromMismatchPolicy": "ignore"},
+            input_ports={"reference": norm_ref, "variants": norm_no_chr},
+        )
+        bc_nc = run_cmd([bcftools_bin, "norm", "-f", str(tmp_ref), "-c", "e", str(norm_no_chr)])
+        assert mw_nc_rej.returncode == 2 and mw_nc_rej.stdout == b""
+        mw_nc_rej_err = json.loads(mw_nc_rej.stderr)
+        assert mw_nc_rej_err["kind"] == "chrom_naming_mismatch"
+        assert mw_nc_ign.returncode == 2 and mw_nc_ign.stdout == b""
+        mw_nc_ign_err = json.loads(mw_nc_ign.stderr)
+        assert mw_nc_ign_err["kind"] == "unknown_chrom"
+        assert bc_nc.returncode != 0 and bc_nc.stdout == b""
+        assert b'The sequence "1" was not found' in bc_nc.stderr
+        results.append(
+            CaseResult(
+                case_id="vcf-normalize-chrom-mismatch-guardrail",
+                family="variants",
+                moonwater_tool="moonwater.vcf-normalize",
+                reference_tool="bcftools norm -f norm_ref.fa -c e",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Contig naming mismatch (`1` vs `chr1`): structured `chrom_naming_mismatch` vs generic faidx error",
+                moonwater_observed=(
+                    "chromMismatchPolicy='reject' (default): exit=2 (`chrom_naming_mismatch`, 0 stdout bytes); "
+                    "'ignore': exit=2 (`unknown_chrom`, 0 stdout bytes)"
+                ),
+                reference_observed=(
+                    f"exit={bc_nc.returncode} (`[E::faidx_adjust_position] The sequence \"1\" was not found`, "
+                    "0 stdout bytes)"
+                ),
+                rationale=(
+                    "Contract `vcf-normalize-v1` explicitly distinguishes UCSC-vs-Ensembl contig naming "
+                    "mismatches (`chrom_naming_mismatch` with actionable hint, 0 leaked stdout bytes) from "
+                    "genuinely missing contigs (`unknown_chrom`)."
+                ),
+            )
+        )
+
     return results
 
 
 # ---------------------------------------------------------------------------
-# Family 4: Privacy / Redaction Interoperability (moonwater.redact)
+# Family 4: Annotations Interoperability (moonwater.gff-to-bed + bedtools)
+# ---------------------------------------------------------------------------
+
+
+def run_annotations_cases(mw_bin: Path, bedtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    gff3_in = FIXTURES_DIR / "sample_annotations.gff3"
+
+    # 39. gff-to-bed (exons, BED6) piped into bedtools merge vs moonwater.bed-merge
+    mw_g2b = run_mw(
+        mw_bin,
+        "moonwater.gff-to-bed",
+        {"format": "gff3", "featureType": "exon", "bedColumns": 6, "nameAttribute": "ID"},
+        input_path=gff3_in,
+    )
+    assert mw_g2b.returncode == 0, mw_g2b.stderr.decode()
+    bed6_lines = mw_g2b.stdout.decode("utf-8").splitlines()
+    assert len(bed6_lines) == 8
+    assert all(len(ln.split("\t")) == 6 for ln in bed6_lines)
+    # Verify exact 1-based closed -> 0-based half-open conversion, %XX decode, ? strand -> ., space sanitize -> .
+    assert "chr1\t0\t120\texon:TP53/1\t0\t+" in bed6_lines
+    assert "chr2\t200\t300\texon:BRCA2/alt\t80\t." in bed6_lines
+    assert "chr1\t200\t300\t.\t0\t." in bed6_lines
+
+    mw_merged = run_mw(
+        mw_bin,
+        "moonwater.bed-merge",
+        {"distance": 0},
+        stdin_bytes=mw_g2b.stdout,
+    )
+    assert mw_merged.returncode == 0, mw_merged.stderr.decode()
+
+    # Sort full BED6 rows in ASCII coordinate order and pipe directly into live bedtools merge
+    sorted_bed6_rows = sorted(
+        (ln.split("\t") for ln in bed6_lines),
+        key=lambda r: (r[0].encode("ascii"), int(r[1]), int(r[2])),
+    )
+    sorted_bed6_bytes = "".join("\t".join(r) + "\n" for r in sorted_bed6_rows).encode("utf-8")
+    bt_merged = run_cmd([bedtools_bin, "merge", "-i", "-"], stdin_bytes=sorted_bed6_bytes)
+    assert bt_merged.returncode == 0, bt_merged.stderr.decode()
+    assert bt_merged.stderr == b"", f"Unexpected bedtools merge stderr: {bt_merged.stderr.decode()!r}"
+    assert mw_merged.stdout == bt_merged.stdout, "Byte mismatch between moonwater.bed-merge and bedtools merge on gff-to-bed BED6"
+    merged_lines = mw_merged.stdout.decode("ascii").splitlines()
+    assert merged_lines == [
+        "chr1\t0\t300",
+        "chr1\t500\t650",
+        "chr2\t100\t450",
+        "chr2\t500\t600",
+    ]
+    results.append(
+        CaseResult(
+            case_id="gff-to-bed-bedtools-merge-interop",
+            family="annotations",
+            moonwater_tool="moonwater.gff-to-bed",
+            reference_tool="LC_ALL=C sort | bedtools merge -i -",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="GFF3 exon BED6 projection (##FASTA, %XX IDs, +/-/? strands) merged via bedtools vs moonwater.bed-merge",
+            moonwater_observed=(
+                f"exit=0; 8 BED6 exons -> moonwater.bed-merge: {len(merged_lines)} merged BED3 intervals "
+                f"({len(mw_merged.stdout)} bytes: chr1:0-300, chr1:500-650, chr2:100-450, chr2:500-600)"
+            ),
+            reference_observed=(
+                f"bedtools merge on sorted BED6: exit=0, 0 stderr warnings, identical {len(bt_merged.stdout)} bytes "
+                "(exact byte-for-byte match)"
+            ),
+            rationale=(
+                "Contract `gff-to-bed-v1` converts 1-based closed `[start, end]` GFF3 features to exact "
+                "0-based half-open `[start-1, end)` BED6 (stopping at `##FASTA`, percent-decoding `ID`, "
+                "sanitizing whitespace to `.`, and mapping `?` strand to `.`), producing strictly valid "
+                "BED6 that `bedtools merge v2.31.1` and `moonwater.bed-merge` merge identically."
+            ),
+        )
+    )
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Family 5: Privacy / Redaction Interoperability (moonwater.redact)
 # ---------------------------------------------------------------------------
 
 PHI_SENTINELS = (
@@ -1885,6 +2271,11 @@ def main() -> int:
         all_cases.extend(run_bcftools_cases(mw_bin, ref_probes["bcftools"][0]))
     else:
         skipped_families.append("variants (bcftools not found)")
+
+    if ref_probes["bedtools"][0]:
+        all_cases.extend(run_annotations_cases(mw_bin, ref_probes["bedtools"][0]))
+    else:
+        skipped_families.append("annotations (bedtools not found)")
 
     all_cases.extend(
         run_redact_cases(

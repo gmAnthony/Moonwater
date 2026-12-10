@@ -1,0 +1,20 @@
+##gff-version 3
+##sequence-region chr1 1 2000
+##sequence-region chr2 1 1500
+# Synthetic overlapping and book-ended exons across two contigs with mixed strands, percent-encoded IDs, and ##FASTA
+chr2	HAVANA	gene	101	600	.	-	.	ID=gene%3ABRCA2;Name=BRCA2
+chr2	HAVANA	exon	301	450	95.5	-	.	ID=exon%3ABRCA2%2F2;Parent=gene%3ABRCA2
+chr2	HAVANA	exon	101	250	.	-	.	ID=exon%3ABRCA2%2F1;Parent=gene%3ABRCA2
+chr2	HAVANA	exon	201	300	80	?	.	ID=exon%3ABRCA2%2Falt;Parent=gene%3ABRCA2
+chr2	HAVANA	exon	501	600	.	-	.	ID=exon%3ABRCA2%2F3;Parent=gene%3ABRCA2
+chr1	HAVANA	gene	1	1000	.	+	.	ID=gene%3ATP53;Name=TP53
+chr1	HAVANA	exon	501	650	100	+	.	ID=exon%3ATP53%2F3;Parent=gene%3ATP53
+chr1	HAVANA	exon	1	120	.	+	.	ID=exon%3ATP53%2F1;Parent=gene%3ATP53
+chr1	HAVANA	exon	100	200	50	+	.	ID=exon%3ATP53%2F1b;Parent=gene%3ATP53
+chr1	HAVANA	CDS	100	200	.	+	0	ID=cds%3ATP53%2F1;Parent=gene%3ATP53
+chr1	HAVANA	exon	201	300	.	.	.	ID=exon%20with%20space;Parent=gene%3ATP53
+##FASTA
+>chr1
+ACGTACGTACGTACGT
+>chr2
+TTTTGGGGCCCCAAAA

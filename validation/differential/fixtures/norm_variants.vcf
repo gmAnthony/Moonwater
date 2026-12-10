@@ -1,0 +1,18 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=55>
+##contig=<ID=chr2,length=30>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
+chr1	4	pos1_del	AA	A	50	PASS	.	GT	0/1
+chr1	5	pos1_ins	A	AA	50	PASS	.	GT	0/1
+chr1	17	tandem_del	CAC	C	60	PASS	.	GT	0/1
+chr1	31	homopol_del	GG	G	70	PASS	.	GT	0/1
+chr1	34	padded_snp	TCGT	TCAT	80	PASS	.	GT	0/1
+chr1	35	padded_mnp	CGTACG	CGCCCG	85	PASS	.	GT	0/1
+chr1	46	ma_homopol	TTTTTCG	TTTTTTCG,TTTTCG	90	PASS	.	GT	1/2
+chr1	51	ma_mnp	CGGAC	CGGTC,CGAAC	95	PASS	.	GT	1/2
+chr2	2	simple_snp	G	T	40	PASS	.	GT	0/1
+chr2	9	lower_del	aaac	aac	55	PASS	.	GT	0/1
+chr2	15	span_del	A	*	45	PASS	.	GT	0/1
+chr2	16	ma_span_del	C	T,*	45	PASS	.	GT	1/2
+chr2	19	single_bnd	C	C[chr1:10[	35	PASS	.	GT	0/1
