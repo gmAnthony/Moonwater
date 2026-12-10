@@ -1,0 +1,96 @@
+# Formal Verification Pilot (Lean 4)
+
+> **Tier 2a Specification Proof — NOT Implementation Extraction and NOT Tier 3 Clinical Validation.**
+> The machine-checked theorems on this page prove mathematical properties of Project Moonwater's formal algorithm specifications across **all** valid inputs using Lean 4's kernel (`v4.36.0`, zero external dependencies). They do **not** yet prove equivalence between the Lean 4 specification and the shipped Rust parser/I/O implementations (future Rust-level verification via Aeneas or Kani is tracked separately), and they **never** constitute clinical or biological validation (`scientificValidation: "not-provided"`, [Constitution Article 2](../CONSTITUTION.md#article-2-evidence-before-claims)).
+
+## Why Specification Proofs Complement Testing
+
+Unit tests, property tests, and [differential characterization](differential-characterization.md) exercise finite fixture sets against real binaries (`seqkit`, `bedtools`, `bcftools`). Formal verification adds a distinct, orthogonal layer of assurance:
+
+- **Universal quantification over all inputs:** A Lean 4 proof covers every possible interval list, every DNA reference sequence and valid biallelic variant, and every record-stream partition — not just sampled cases.
+- **Zero-dependency, offline kernel check:** The entire proof library (`formal/lean/`) uses pure Lean 4 core only (no Mathlib or third-party packages), compiles offline in roughly 5 seconds, and carries zero impact on Moonwater's shipped Rust crates, `Cargo.toml`, `Cargo.lock`, Python SDK, or sealed catalog assets.
+- **Audited axiom hygiene:** Every headline theorem is audited via `#print axioms` in `formal/lean/Moonwater/VerifyAxioms.lean` and `scripts/ci/check-formal.sh`. Any `sorry`, `admit`, `partial`, `sorryAx`, or custom `axiom` fails the check with a non-zero exit code.
+
+## Scope and Evidence Boundary
+
+To keep claims strictly honest under [Constitution Article 2](../CONSTITUTION.md#article-2-evidence-before-claims), Moonwater separates four distinct verification tiers:
+
+| Tier | What it establishes | Current status for pilot tools |
+| --- | --- | --- |
+| **Tier 1: Unit & golden tests** | Determinism, error contracts, and ABI parity across native Rust, `wasm32-unknown-unknown`, and `wasm32-wasip1` | Passed in CI |
+| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`) | **16 / 16 theorems kernel-checked** (this pilot) |
+| **Tier 2b: Implementation verification & differential testing** | Live comparison against `seqkit`/`bedtools`/`bcftools` ([Differential Characterization Report](differential-characterization.md)); formal Rust-to-spec equivalence (Aeneas/Kani) | Differential suite passed; Rust extraction/bounded model checking is a **future milestone** |
+| **Tier 3: Scientific / clinical validation** | Fitness for a specific wet-lab assay, reference build, or medical decision on real samples | **`not-provided`** (belongs to the laboratory or study) |
+
+### What this pilot proves vs. does not prove
+
+- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, and commutative-monoid chunk invariance).
+- **Not yet proved formally:** Byte-level FASTA/FASTQ/BED/VCF parsing, UTF-8/ASCII framing, `u64` checked arithmetic overflow paths, OS/WASM thread scheduling, and Rust-to-Lean code equivalence. Those boundaries remain covered by Tier 1/2b Rust tests, differential tests, and `#![forbid(unsafe_code)]`.
+
+## Verified Modules and Theorems
+
+Toolchain: `leanprover/lean4:v4.36.0` (Lake `5.0.0`, zero external dependencies).
+All 16 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion is elaborated) with zero `sorryAx` and zero custom axioms.
+
+### 1. `Moonwater.IntervalAlgebra` — Half-Open Genomic Interval Algebra
+
+- **Source:** `formal/lean/Moonwater/IntervalAlgebra.lean`
+- **Corresponding contracts:** [`moonwater.bed-merge`](../specs/tools/bed-merge-v1.md), [`moonwater.bed-complement`](../specs/tools/bed-complement-v1.md), [`moonwater.bed-slop`](../specs/tools/bed-slop-v1.md)
+- **Model:** Half-open 0-based `Interval` (`start < end_`), `SortedStart` (non-decreasing `start`), `Canonical` (strictly separated `a.end_ < b.start` — sorted, disjoint, and non-book-ended), exact sweep-line `mergeSorted`, exact sweep-line `complementSorted`, and clamped `slopInterval`.
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `mergeSorted_canonical` | For any start-sorted interval list `xs`, `mergeSorted xs` is `Canonical` (sorted, disjoint, non-book-ended). | `propext`, `Quot.sound` |
+| `mem_mergeSorted` | For any start-sorted `xs` and coordinate `x`, `x` is covered by `mergeSorted xs` if and only if `x` is covered by `xs`. | `propext`, `Quot.sound` |
+| `mergeSorted_idempotent` | If `xs` is already `Canonical`, then `mergeSorted xs = xs`. | `propext`, `Quot.sound` |
+| `complementSorted_canonical` | For any `Canonical` list `xs` bounded by `L`, `complementSorted xs L` is `Canonical`. | `propext`, `Quot.sound` |
+| `mem_complementSorted` | For any `Canonical` list `xs` bounded by `L` and coordinate `x`, `x` is covered by `complementSorted xs L` if and only if `x < L` and `x` is not covered by `xs`. | `propext`, `Quot.sound` |
+| `slopInterval_bounds` | If `iv.end_ ≤ L`, then `(slopInterval iv left right L h).end_ ≤ L` (and `start < end_` holds by construction of `Interval`). | `propext`, `Quot.sound` |
+| `slopInterval_contains` | Slopping never shrinks an interval: every coordinate `x` in `iv` remains in `slopInterval iv left right L h`. | `propext`, `Quot.sound` |
+
+### 2. `Moonwater.VcfNormalize` — Tan, Abecasis & Kang (2015) Algorithm 1
+
+- **Source:** `formal/lean/Moonwater/VcfNormalize.lean`
+- **Corresponding contract:** [`moonwater.vcf-normalize`](../specs/tools/vcf-normalize-v1.md) (`crates/vcf-normalize/src/lib.rs`)
+- **Model:** 0-based biallelic `Variant` (`pos = POS - 1`, `ref`, `alt`) over DNA sequences `Seq := List UInt8`, reference validity `MatchesRef R v`, exact mutated haplotype semantics `applyVariant R v = R.take v.pos ++ v.alt ++ R.drop (v.pos + v.ref.length)`, identical-allele guard (`v.ref == v.alt` passed through unchanged), `rightTrimLeftAlign`, and `leftTrim`.
+- **Kernel-checked termination:** Both `rightTrimLeftAlign` (measure `v.pos + v.ref.length + v.alt.length`) and `leftTrim` (measure `v.ref.length`) are proved terminating by Lean 4's well-founded recursion kernel with zero `partial` annotations.
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `normalize_preserves_ref` | If `MatchesRef R v`, then `MatchesRef R (normalize R v)`. | `propext`, `Classical.choice`, `Quot.sound` |
+| `normalize_preserves_haplotype` | For every reference `R` and valid variant `v`, `applyVariant R (normalize R v) = applyVariant R v` (exact mutated DNA sequence preservation). | `propext`, `Classical.choice`, `Quot.sound` |
+| `normalize_parsimonious` | For every valid non-monomorphic variant (`v.ref ≠ v.alt`), `normalize R v` is `Parsimonious` (non-empty alleles, not right-trimmable/left-shiftable, and not left-trimmable). | `propext`, `Classical.choice`, `Quot.sound` |
+
+### 3. `Moonwater.ParallelMonoid` — Deterministic Parallel Reduction (ADR-0006)
+
+- **Source:** `formal/lean/Moonwater/ParallelMonoid.lean`
+- **Corresponding contract & decision:** [`moonwater.seq-stats`](../specs/tools/seq-stats-v1.md), [ADR-0006](decisions/0006-deterministic-parallelism-boundary.md)
+- **Model:** Per-record projection `SeqRecord` (`len`, `gc`, `nBases`), summary accumulator `SeqStatsAcc` (`recordCount`, `totalBases`, `minLen`, `maxLen`, `gcBases`, `nBases`, `emptyRecordCount`), identity `empty`, singleton `ofRecord`, merge `combine`, serial fold `reduceSerial`, and arbitrary chunked fold `reduceChunked`.
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `combine_empty_left` | `SeqStatsAcc.empty.combine a = a`. | `propext` |
+| `combine_empty_right` | `a.combine SeqStatsAcc.empty = a`. | `propext` |
+| `combine_assoc` | `(a.combine b).combine c = a.combine (b.combine c)`. | `propext`, `Quot.sound` |
+| `combine_comm` | `a.combine b = b.combine a` (worker completion order cannot alter combined statistics). | `propext`, `Quot.sound` |
+| `reduceSerial_append` | `reduceSerial (xs ++ ys) = (reduceSerial xs).combine (reduceSerial ys)`. | `propext`, `Quot.sound` |
+| `reduceChunked_eq_reduceSerial` | For every chunk partition `chunks`, `reduceChunked chunks = reduceSerial chunks.flatten` (`--threads N` equals `--threads 1`). | `propext`, `Quot.sound` |
+
+## Reproducing Locally
+
+Install `elan` and the pinned toolchain in `formal/lean/lean-toolchain` (`leanprover/lean4:v4.36.0`), then run the verification gate from the repository root:
+
+```bash
+scripts/ci/check-formal.sh
+```
+
+The script checks that:
+
+1. No proof file contains `sorry`, `admit`, `partial`, or custom `axiom` declarations.
+2. `lake build` compiles all modules in `formal/lean/` with zero errors and zero warnings.
+3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 16 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
+
+## Future Milestones
+
+- **Multiallelic VCF normalization:** Extend `Moonwater.VcfNormalize` from biallelic `(ref, alt)` pairs to joint multiallelic `List Seq` normalization matching `normalize_alleles_in_place` across arbitrary allele lists.
+- **Rust implementation bridge:** Evaluate Kani bounded model checking and/or Aeneas Rust-to-Lean extraction on pure core functions (`crates/vcf-normalize`, `crates/bed-merge`, `crates/bed-complement`, `crates/bed-slop`) to close the gap between Tier 2a specification proofs and compiled Rust code without adding any shipped-core dependencies.

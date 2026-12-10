@@ -72,6 +72,9 @@ export function resolveMarkdownHref(
   if (normalized === 'docs/differential-characterization.md') {
     return { kind: 'route', to: `/about/validation/differential${hashSuffix}` };
   }
+  if (normalized === 'docs/formal-verification.md') {
+    return { kind: 'route', to: `/about/validation/formal${hashSuffix}` };
+  }
   const toolSpecMatch = /^(?:docs\/)?specs\/tools\/([a-z0-9-]+)-v\d+\.md$/i.exec(normalized);
   if (toolSpecMatch) {
     return { kind: 'route', to: `/tools/moonwater.${toolSpecMatch[1]}?tab=contract` };

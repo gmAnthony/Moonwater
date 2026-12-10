@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project Moonwater — Lean 4 Formal Verification Gate
+# Builds the zero-dependency Lean 4 specification proof library (`formal/lean/`),
+# audits `#print axioms` for every headline theorem, and rejects any `sorry`,
+# `admit`, `partial`, `sorryAx`, or custom `axiom` declarations.
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+LEAN_DIR="$ROOT_DIR/formal/lean"
+
+if ! command -v lake >/dev/null 2>&1; then
+  if [[ -x "${HOME}/.elan/bin/lake" ]]; then
+    export PATH="${HOME}/.elan/bin:${PATH}"
+  else
+    echo "error: 'lake' not found in PATH or \$HOME/.elan/bin" >&2
+    exit 1
+  fi
+fi
+
+echo "==> Checking Lean toolchain"
+(cd "$LEAN_DIR" && lean --version && lake --version)
+
+echo "==> Auditing proof sources for forbidden tokens (sorry, admit, partial, axiom)"
+PROOF_FILES=(
+  "$LEAN_DIR/Moonwater.lean"
+  "$LEAN_DIR/Moonwater/IntervalAlgebra.lean"
+  "$LEAN_DIR/Moonwater/VcfNormalize.lean"
+  "$LEAN_DIR/Moonwater/ParallelMonoid.lean"
+)
+
+if grep -nE '\b(sorry|admit|partial)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' "${PROOF_FILES[@]}"; then
+  echo "error: forbidden proof escape hatch (sorry/admit/partial/axiom) found in formal/lean/" >&2
+  exit 1
+fi
+
+echo "==> Building Moonwater Lean 4 proof library (zero external dependencies)"
+BUILD_LOG="$(mktemp)"
+AXIOM_LOG="$(mktemp)"
+trap 'rm -f "$BUILD_LOG" "$AXIOM_LOG"' EXIT
+
+(cd "$LEAN_DIR" && lake build) 2>&1 | tee "$BUILD_LOG"
+
+if grep -qE '^warning:' "$BUILD_LOG"; then
+  echo "error: Lean build emitted compiler warnings" >&2
+  exit 1
+fi
+
+echo "==> Auditing theorem axioms via Moonwater/VerifyAxioms.lean"
+(cd "$LEAN_DIR" && lake env lean Moonwater/VerifyAxioms.lean) 2>&1 | tee "$AXIOM_LOG"
+
+if grep -qE '^warning:|^error:' "$AXIOM_LOG"; then
+  echo "error: VerifyAxioms.lean emitted warnings or errors" >&2
+  exit 1
+fi
+
+if grep -q 'sorryAx' "$AXIOM_LOG"; then
+  echo "error: sorryAx detected in theorem axioms!" >&2
+  exit 1
+fi
+
+# Verify every theorem uses strictly Lean 4's standard foundational axioms only
+# (propext, Classical.choice, Quot.sound) and zero custom axioms.
+python3 - "$AXIOM_LOG" <<'PY'
+import re
+import sys
+
+log_path = sys.argv[1]
+allowed_axioms = {"propext", "Classical.choice", "Quot.sound"}
+required_theorems = [
+    "Moonwater.IntervalAlgebra.mergeSorted_canonical",
+    "Moonwater.IntervalAlgebra.mem_mergeSorted",
+    "Moonwater.IntervalAlgebra.mergeSorted_idempotent",
+    "Moonwater.IntervalAlgebra.complementSorted_canonical",
+    "Moonwater.IntervalAlgebra.mem_complementSorted",
+    "Moonwater.IntervalAlgebra.slopInterval_bounds",
+    "Moonwater.IntervalAlgebra.slopInterval_contains",
+    "Moonwater.VcfNormalize.normalize_preserves_ref",
+    "Moonwater.VcfNormalize.normalize_preserves_haplotype",
+    "Moonwater.VcfNormalize.normalize_parsimonious",
+    "Moonwater.ParallelMonoid.combine_empty_left",
+    "Moonwater.ParallelMonoid.combine_empty_right",
+    "Moonwater.ParallelMonoid.combine_assoc",
+    "Moonwater.ParallelMonoid.combine_comm",
+    "Moonwater.ParallelMonoid.reduceSerial_append",
+    "Moonwater.ParallelMonoid.reduceChunked_eq_reduceSerial",
+]
+
+with open(log_path, "r", encoding="utf-8") as fh:
+    lines = [line.strip() for line in fh if line.strip()]
+
+found = {}
+dep_re = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$")
+none_re = re.compile(r"^'([^']+)' does not depend on any axioms$")
+
+for line in lines:
+    m_dep = dep_re.match(line)
+    m_none = none_re.match(line)
+    if m_dep:
+        thm = m_dep.group(1)
+        axioms = [a.strip() for a in m_dep.group(2).split(",") if a.strip()]
+        bad = [a for a in axioms if a not in allowed_axioms]
+        if bad:
+            sys.exit(f"error: theorem '{thm}' depends on disallowed axiom(s): {bad}")
+        found[thm] = axioms
+    elif m_none:
+        found[m_none.group(1)] = []
+    else:
+        sys.exit(f"error: unexpected output from VerifyAxioms.lean: {line}")
+
+missing = [t for t in required_theorems if t not in found]
+if missing:
+    sys.exit(f"error: missing expected theorem axiom reports: {missing}")
+
+print("")
+print(f"PASS: {len(found)} theorems machine-checked by Lean 4 kernel with zero sorryAx and zero custom axioms:")
+for thm in required_theorems:
+    ax = ", ".join(found[thm]) if found[thm] else "none"
+    print(f"  [OK] {thm}  (axioms: [{ax}])")
+PY

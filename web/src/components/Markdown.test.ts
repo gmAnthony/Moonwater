@@ -49,6 +49,14 @@ describe('Markdown helpers', () => {
       kind: 'route',
       to: '/about/validation/differential',
     });
+    expect(resolveMarkdownHref('formal-verification.md', 'docs')).toEqual({
+      kind: 'route',
+      to: '/about/validation/formal',
+    });
+    expect(resolveMarkdownHref('docs/formal-verification.md#scope-and-evidence-boundary', '')).toEqual({
+      kind: 'route',
+      to: '/about/validation/formal#scope-and-evidence-boundary',
+    });
     expect(resolveMarkdownHref('specs/tools/vcf-bed-intersect-v1.md', 'docs')).toEqual({
       kind: 'route',
       to: '/tools/moonwater.vcf-bed-intersect?tab=contract',

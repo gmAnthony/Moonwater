@@ -447,6 +447,16 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report tr
   await expect(page).toHaveURL(/\/about\/validation\/differential$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Differential Characterization Report' })).toBeVisible();
   await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
+
+  await page.getByRole('link', { name: '← Validation Overview' }).click();
+  await expect(page).toHaveURL(/\/about\/validation$/);
+  await page.getByRole('link', { name: 'Formal Verification Pilot (Lean 4)' }).click();
+  await expect(page).toHaveURL(/\/about\/validation\/formal$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Formal Verification Pilot (Lean 4)' })).toBeVisible();
+  await expect(page.getByText('VcfNormalize', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('IntervalAlgebra', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('ParallelMonoid', { exact: false }).first()).toBeVisible();
+  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 });
 
 async function openCensus(page: Page) {
