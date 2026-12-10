@@ -1,0 +1,6 @@
+##gff-version 3
+# Header-only GFF3 with no feature records before ##FASTA.
+
+##FASTA
+>chr1
+ACGT

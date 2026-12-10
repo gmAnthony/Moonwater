@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/gff-to-bed/verify_reference.py on GTF exon filtering and quoted transcript_id extraction. Component conformance only."}

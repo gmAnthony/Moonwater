@@ -1,0 +1,2 @@
+##gff-version 3
+chr1	RefSeq	gene	0	100	.	+	.	ID=bad_zero_start
