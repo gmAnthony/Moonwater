@@ -120,7 +120,7 @@ optional gzip boundary adapter, enforced by `scripts/ci/check-deps.py`):
 | **Self-Certifying Provenance Receipts** | Zero-dep FIPS 180-4 SHA-256 receipts (`--receipt`, `moonwater verify-receipt`) with byte-for-byte compatible **Download Receipt** and offline **Verify Receipt** in Chrome at `moonwater.dev` | [ADR-0008](decisions/0008-self-certifying-provenance-receipts.md) |
 | **Error Contract v2 & PHI-Safe Diagnostics** | Structured `tool`/`step`/`port`/`hint` JSON stderr context, refined `EXIT_CONFIG` kinds, presentation-only `--error-format <json\|text>`, and tested PHI-safe diagnostics | [ADR-0010](decisions/0010-error-contract-v2.md) |
 | **PHI-Safe Grammar-Preserving Anonymizer** | Deterministic `SplitMix64` structural redactor (`moonwater.redact`) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers across CLI and zero-upload Chrome WASM | [redact-v1](specs/tools/redact-v1.md) |
-| **Lean 4 Formal Verification Pilot (Tier 2a)** | 20 audited zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) theorems over core interval, variant, annotation, and DAG specifications, inspectable live on `moonwater.dev` | [Formal Verification](formal-verification.md) |
+| **Lean 4 Formal Verification Pilot (Tier 2a)** | 20 audited zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) theorems across `IntervalAlgebra` (`bed-merge`/`bed-complement`/`bed-slop`), `VcfNormalize` (Tan et al. Algorithm 1), `ParallelMonoid` (ADR-0006 `--threads` determinism for `seq-stats`), and `RecipeDag` (ADR-0011 multi-port DAG acyclicity, deadlock freedom & termination), inspectable live on `moonwater.dev` | [Formal Verification](formal-verification.md) |
 | **Real-Tool Differential Suite** | Executable differential characterization suite verified live against `seqkit`, `bedtools`, and `bcftools` documenting exact agreements and deliberate divergences | [Differential Characterization](differential-characterization.md) |
 | **Packaging, LMIC Offline Bundles & Benchmarks** | Prebuilt Linux `x86_64` + macOS `arm64` binaries with `SHA256SUMS.txt`, Homebrew formula, PyPI Trusted Publishing, self-verifying LMIC air-gapped offline bundles, typed 22-tool Python SDK (`python/moonwater`), and reproducible 22-tool benchmark harness | [distribution.md](distribution.md), `benchmarks/`, `python/` |
 | **Public Governance & Transparency** | Constitution v0.5, Roadmap, all 11 [Architecture Decisions](decisions/), Lean 4 [Formal Verification](formal-verification.md), and the Differential Characterization report published directly on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) |
@@ -170,7 +170,7 @@ Focused on exact clinical-grade variant normalization/concordance, lifting recip
 4. **Gene Annotation Core (`moonwater-gffio`, `moonwater.gff-stats`, `moonwater.gff-to-bed`) — Shipped:**
    - Zero-dependency streaming GFF3/GTF parser (`crates/gffio`) with strict 1-based closed coordinate/attribute validation and `##FASTA` termination, exact annotation summary statistics ([gff-stats-v1](specs/tools/gff-stats-v1.md)), and exact streaming BED3/BED6 projection ([gff-to-bed-v1](specs/tools/gff-to-bed-v1.md)).
 5. **Lean 4 Formal Verification Pilot ([Formal Verification](formal-verification.md)) — Shipped:**
-   - Zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) proof suite under `formal/lean/` auditing **20 machine-checked Tier 2a theorems** across BED interval algebra, VCF normalization/concordance invariants, GFF-to-BED coordinate bijection, and ADR-0011 DAG acyclicity/determinism, published with inspectable proof sources on `moonwater.dev`.
+   - Zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) proof suite under `formal/lean/` auditing **20 machine-checked Tier 2a theorems** across `IntervalAlgebra` (`bed-merge`, `bed-complement`, `bed-slop`), `VcfNormalize` (Tan et al. Algorithm 1), `ParallelMonoid` (ADR-0006 `--threads` determinism for `seq-stats`), and `RecipeDag` (ADR-0011 multi-port DAG acyclicity, deadlock freedom & termination), published with inspectable proof sources on `moonwater.dev`.
 
 ---
 
@@ -182,7 +182,7 @@ Focused on proving robustness against large public genomics corpora, visual offl
    - Reproducible download + differential characterization scripts covering real public slices (Genome in a Bottle medically relevant genes, ClinVar VCF releases, public Illumina/ONT FASTQ slices) alongside our deterministic synthetic stress fixtures, with updated agreement/divergence tables published at `/about/validation/differential`.
 2. **Offline Visual Recipe Composer on `moonwater.dev`:**
    - Client-side node-graph editor that connects microtools visually, runs live port and semantic-contract compatibility checks in browser memory, executes directly in Chrome WASM on local files, and exports canonical recipe JSON + ready-to-run `moonwater run-recipe` CLI commands (100% offline, zero accounts, zero uploads).
-3. **Article-10-Gated Optional Format Adapters:**
+3. **Article-10-Gated Optional Format Adapters ([ADR-0012 (Proposed)](decisions/0012-optional-format-adapters-evaluation.md)):**
    - Evaluate optional, strictly isolated boundary adapters (following the ADR-0004 model, keeping the shipped scientific core 0-dep):
      - Compressed output boundaries (`bgzf-compress`, `zstd` framing) for streaming end-to-end compressed pipelines.
      - Read-only alignment summary inspection (`bam-stats` / `cram` boundary) evaluated for ecosystem interoperability with `noodles` / `rust-htslib` rather than re-inventing BAM/CRAM codecs from scratch.
@@ -233,7 +233,7 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | `moonwater-gffio`, `gff-stats` & `gff-to-bed` | [gff-stats-v1](specs/tools/gff-stats-v1.md), [gff-to-bed-v1](specs/tools/gff-to-bed-v1.md) | **Shipped** | `v0.4.0` |
 | Lean 4 Formal Verification Pilot (20 Tier 2a Theorems + Proof UI) | [Formal Verification](formal-verification.md) | **Shipped** | `v0.4.0` |
 | Public Real-Data Differential Corpus & Offline Visual Recipe Composer | Spec pending | **Planned** | `v0.5.0` |
-| Optional Format Adapters (BGZF/Zstd output, BAM read-only evaluation) | Article 10 ADR pending | **Exploratory** | `v0.5.0` |
+| Optional Format Adapters (BGZF/Zstd output, BAM/CRAM read-only evaluation) | [ADR-0012 (Proposed)](decisions/0012-optional-format-adapters-evaluation.md) | **Proposed** | `v0.5.0` |
 | Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---
