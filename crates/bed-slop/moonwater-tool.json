@@ -351,24 +351,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 126.68 ms, IQR 0.57 ms (min 125.62 ms, max 127.06 ms)",
-      "result": "126.68 ms median (164.15 MB/s (10^6 B/s), 3,947,059 rec/s)",
+      "variability": "median 129.55 ms, IQR 0.73 ms (min 128.99 ms, max 130.25 ms)",
+      "result": "129.55 ms median (160.52 MB/s (10^6 B/s), 3,859,648 rec/s)",
       "peakMemory": "1.5 MiB (1,572,864 B) median RSS (max 1.5 MiB (1,572,864 B))",
       "artifactSize": "430.7 KiB (440,992 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom unsorted BED6 (+/- strands, 500,000 intervals, 20.79 MB) x 24-chrom .chrom.sizes; left=100, right=250, strandAware=true, chromMismatchPolicy=reject.",
+      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 24-chrom unsorted BED6 (+/- strands, 500,000 intervals, 20.79 MB) x 24-chrom .chrom.sizes; left=100, right=250, strandAware=true, chromMismatchPolicy=reject.",
       "metrics": {
         "target": "native",
         "case": "BED6 strand-aware (l=100, r=250)",
         "inputBytes": 20794047,
         "inputRecords": 500000,
-        "medianNanoseconds": 126676600,
-        "iqrNanoseconds": 574000,
+        "medianNanoseconds": 129545500,
+        "iqrNanoseconds": 725300,
         "peakMemoryBytes": 1572864,
         "peakMemoryKind": "rss",
         "artifactBytes": 440992,
         "runs": 7,
-        "throughputBytesPerSecond": 164150656
+        "throughputBytesPerSecond": 160515394
       }
     },
     {
@@ -380,24 +380,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 31.41 ms (IQR 0.09 ms); total median 32.26 ms (IQR 0.49 ms)",
-      "result": "132.41 MB/s core; 128.95 MB/s end-to-end; compile 0.18 ms, copy-in 0.62 ms, copy-out 0.17 ms",
+      "variability": "core median 31.68 ms (IQR 0.20 ms); total median 32.43 ms (IQR 0.30 ms)",
+      "result": "131.31 MB/s core; 128.26 MB/s end-to-end; compile 0.20 ms, copy-in 0.44 ms, copy-out 0.23 ms",
       "peakMemory": "17.4 MiB (18,284,544 B) WASM linear memory",
       "artifactSize": "104.3 KiB (106,841 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom unsorted BED6 (+/- strands, 100,000 intervals, 4.16 MB) x 24-chrom .chrom.sizes (moonwater-abi-v2, left=100, right=250, strandAware=true).",
+      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 24-chrom unsorted BED6 (+/- strands, 100,000 intervals, 4.16 MB) x 24-chrom .chrom.sizes (moonwater-abi-v2, left=100, right=250, strandAware=true).",
       "metrics": {
         "target": "wasm",
         "case": "BED6 strand-aware (l=100, r=250)",
         "inputBytes": 4159539,
         "inputRecords": 100000,
-        "medianNanoseconds": 32257100,
-        "iqrNanoseconds": 492400,
+        "medianNanoseconds": 32431400,
+        "iqrNanoseconds": 299100,
         "peakMemoryBytes": 18284544,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 106841,
         "runs": 7,
-        "throughputBytesPerSecond": 128949565
+        "throughputBytesPerSecond": 128256535
       }
     }
   ],

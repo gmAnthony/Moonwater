@@ -237,7 +237,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-gff-stats-native-gff3-24-chrom-annotations",
+      "workload": "gff-stats GFF3 (24-chrom annotations) (preset=standard)",
+      "inputSize": "25.21 MB (250,000 features, 232,167,697 bp span)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 108.95 ms, IQR 0.50 ms (min 108.75 ms, max 109.77 ms)",
+      "result": "108.95 ms median (231.4 MB/s (10^6 B/s), 2,294,525 rec/s)",
+      "peakMemory": "3.5 MiB (3,653,632 B) median RSS (max 3.5 MiB (3,653,632 B))",
+      "artifactSize": "471.7 KiB (483,008 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 24-chrom GFF3 (250,000 gene/mRNA/exon/CDS features, 25.21 MB); format=gff3.",
+      "metrics": {
+        "target": "native",
+        "case": "GFF3 (24-chrom annotations)",
+        "inputBytes": 25212475,
+        "inputRecords": 250000,
+        "medianNanoseconds": 108955000,
+        "iqrNanoseconds": 497000,
+        "peakMemoryBytes": 3653632,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 483008,
+        "runs": 7,
+        "throughputBytesPerSecond": 231402643
+      }
+    },
+    {
+      "id": "bench-gff-stats-wasm-gff3-24-chrom-annotations",
+      "workload": "gff-stats GFF3 (24-chrom annotations) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "4.99 MB (50,000 features, 46,667,793 bp span)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 22.22 ms (IQR 0.29 ms); total median 22.43 ms (IQR 0.37 ms)",
+      "result": "224.69 MB/s core; 222.59 MB/s end-to-end; compile 0.22 ms, copy-in 0.14 ms, copy-out 0.02 ms",
+      "peakMemory": "6.9 MiB (7,208,960 B) WASM linear memory",
+      "artifactSize": "143.8 KiB (147,250 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 24-chrom GFF3 (50,000 gene/mRNA/exon/CDS features, 4.99 MB) (moonwater-abi-v1, format=gff3).",
+      "metrics": {
+        "target": "wasm",
+        "case": "GFF3 (24-chrom annotations)",
+        "inputBytes": 4992444,
+        "inputRecords": 50000,
+        "medianNanoseconds": 22428600,
+        "iqrNanoseconds": 372400,
+        "peakMemoryBytes": 7208960,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 147250,
+        "runs": 7,
+        "throughputBytesPerSecond": 222592761
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

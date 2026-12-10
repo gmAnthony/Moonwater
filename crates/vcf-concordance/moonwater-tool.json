@@ -77,7 +77,7 @@
       "Under chromMismatchPolicy=reject (default), if truth and query both have >=1 included variant, share 0 exact chromosomes, and at least one pair matches after canonical contig normalization (chr1<->1, chrM<->MT), execution fails closed with exit code 2 (chrom_naming_mismatch)."
     ],
     "limitations": [
-      "Performs exact coordinate/allele and genotype set comparison only—NOT haplotype-graph equivalence benchmarking (hap.py / rtg vcfeval). Normalize inputs first with moonwater.vcf-normalize.",
+      "Performs exact coordinate/allele and genotype set comparison only\u2014NOT haplotype-graph equivalence benchmarking (hap.py / rtg vcfeval). Normalize inputs first with moonwater.vcf-normalize.",
       "Materializes distinct variant keys from truth and query in O(K_t + K_q) memory (bounded per port by max_line_bytes and max_records).",
       "Shipped core has 0 external dependencies (internal moonwater-vcfio only) and #![forbid(unsafe_code)].",
       "Component conformance is verified against an independent pure-Python oracle on synthetic fixtures and seeded randomized trials; clinical and whole-workflow scientific validation is not-provided."
@@ -108,7 +108,7 @@
       ],
       "note": "Streams truth and query independently through moonwater-vcfio into hash maps of distinct variant keys and genotype states (bounded independently per port by max_line_bytes and max_records), then sorts the C distinct chromosomes ascending by ASCII name."
     },
-    "markdown": "Exact 2-input VCF 4.x variant and single-sample genotype concordance microtool (`moonwater-vcf-concordance`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `truth` and `query` (plain-text VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact set & genotype metrics**: computes `truePositives`, `falsePositives`, `falseNegatives`, `precision`, `recall`, `f1`, ASCII-sorted `byChrom`, and optional `genotypeStats` (`exact_allele` or `site_pos`, `passOnly`, `phaseSensitive`, `sampleIndex`).\n- **Honest scope (Article 2)**: exact coordinate/allele and genotype set comparison only—NOT a haplotype-graph engine like `hap.py` or `rtg vcfeval`. Normalize both callsets first with `moonwater.vcf-normalize`; clinical validation belongs to the laboratory/study (`scientificValidation: not-provided`)."
+    "markdown": "Exact 2-input VCF 4.x variant and single-sample genotype concordance microtool (`moonwater-vcf-concordance`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `truth` and `query` (plain-text VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact set & genotype metrics**: computes `truePositives`, `falsePositives`, `falseNegatives`, `precision`, `recall`, `f1`, ASCII-sorted `byChrom`, and optional `genotypeStats` (`exact_allele` or `site_pos`, `passOnly`, `phaseSensitive`, `sampleIndex`).\n- **Honest scope (Article 2)**: exact coordinate/allele and genotype set comparison only\u2014NOT a haplotype-graph engine like `hap.py` or `rtg vcfeval`. Normalize both callsets first with `moonwater.vcf-normalize`; clinical validation belongs to the laboratory/study (`scientificValidation: not-provided`)."
   },
   "configSchema": {
     "id": "schema.moonwater.vcf-concordance.v1",
@@ -424,7 +424,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-vcf-concordance-native-exact-allele-gt-24-chrom-vcf-4-2",
+      "workload": "vcf-concordance exact_allele + GT (24-chrom VCF 4.2) (preset=standard)",
+      "inputSize": "22.39 MB (531,250 records, 531,250 ALT alleles)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 706.63 ms, IQR 25.11 ms (min 701.39 ms, max 808.96 ms)",
+      "result": "706.63 ms median (31.68 MB/s (10^6 B/s), 751,812 rec/s)",
+      "peakMemory": "231.8 MiB (243,105,792 B) median RSS (max 231.9 MiB (243,138,560 B))",
+      "artifactSize": "498.1 KiB (510,032 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 24-chrom truth (250,000 records) x query (281,250 records) VCF 4.2; matchMode=exact_allele, compareGenotypes=true, chromMismatchPolicy=reject.",
+      "metrics": {
+        "target": "native",
+        "case": "exact_allele + GT (24-chrom VCF 4.2)",
+        "inputBytes": 22386423,
+        "inputRecords": 531250,
+        "medianNanoseconds": 706626500,
+        "iqrNanoseconds": 25114500,
+        "peakMemoryBytes": 243105792,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 510032,
+        "runs": 7,
+        "throughputBytesPerSecond": 31680701
+      }
+    },
+    {
+      "id": "bench-vcf-concordance-wasm-exact-allele-gt-24-chrom-vcf-4-2",
+      "workload": "vcf-concordance exact_allele + GT (24-chrom VCF 4.2) [WASM moonwater-abi-v2] (preset=standard)",
+      "inputSize": "4.43 MB (106,250 records, 106,250 ALT alleles)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 96.67 ms (IQR 1.48 ms); total median 97.65 ms (IQR 1.10 ms)",
+      "result": "45.78 MB/s core; 45.32 MB/s end-to-end; compile 0.22 ms, copy-in 0.66 ms, copy-out 0.04 ms",
+      "peakMemory": "24.8 MiB (25,952,256 B) WASM linear memory",
+      "artifactSize": "169.9 KiB (173,934 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 1b20f2f5a4dd-dirty on 2026-12-10T18:24:09Z. 24-chrom truth (50,000 records) x query (56,250 records) VCF 4.2 (moonwater-abi-v2, matchMode=exact_allele, compareGenotypes=true).",
+      "metrics": {
+        "target": "wasm",
+        "case": "exact_allele + GT (24-chrom VCF 4.2)",
+        "inputBytes": 4425863,
+        "inputRecords": 106250,
+        "medianNanoseconds": 97654000,
+        "iqrNanoseconds": 1098300,
+        "peakMemoryBytes": 25952256,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 173934,
+        "runs": 7,
+        "throughputBytesPerSecond": 45321881
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }
