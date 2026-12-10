@@ -71,7 +71,10 @@
         "ev-bam-stats-sample",
         "ev-bam-stats-empty"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bam-stats-native-bgzf-bam-4-chrom-alignments",
+        "bench-bam-stats-wasm-bgzf-bam-4-chrom-alignments"
+      ],
       "artifactIds": [
         "art-bam-stats-wasm"
       ]
@@ -561,7 +564,12 @@
         "ev-bgzf-compress-sample-bed-gzip",
         "ev-bgzf-compress-empty"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bgzf-compress-native-fastq-bgzf-level-6",
+        "bench-bgzf-compress-native-fasta-gzip-level-6",
+        "bench-bgzf-compress-wasm-fastq-bgzf-level-6",
+        "bench-bgzf-compress-wasm-fasta-gzip-level-6"
+      ],
       "artifactIds": [
         "art-bgzf-compress-wasm"
       ]
