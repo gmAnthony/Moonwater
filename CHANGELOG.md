@@ -5,7 +5,7 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] — Unreleased
+## [0.4.0] — 2026-12-10
 
 Expands Project Moonwater from 18 to **22 microtools** across **6 domains**
 (adding the `annotations` domain) and from 6 to **8 curated recipes**, ships
@@ -13,13 +13,14 @@ exact variant normalization (`moonwater.vcf-normalize`), exact site/allele and
 genotype concordance (`moonwater.vcf-concordance`), a zero-dependency streaming
 GFF3/GTF annotation core (`moonwater-gffio`, `moonwater.gff-stats`,
 `moonwater.gff-to-bed`), multi-port acyclic DAG recipe execution
-([ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md)), and
-a zero-dependency **Lean 4 Formal Verification Pilot** with **20 audited
+([ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md)), a
+zero-dependency **Lean 4 Formal Verification Pilot** with **20 audited
 machine-checked Tier 2a theorems** surfaced with inspectable proof sources on
 `moonwater.dev` ([docs/formal-verification.md](docs/formal-verification.md)),
-alongside full 22-tool / 8-recipe parity across the Python SDK and benchmark
-harness. All individual sealed microtool contracts remain backwards-compatible
-at `0.1.0`.
+an expanded **42-case** live real-tool differential characterization suite, and
+**75 unified Apple M1 benchmark entries across all 22 microtools** alongside
+full 22-tool / 8-recipe parity in the Python SDK and benchmark harness. All
+individual sealed microtool contracts remain backwards-compatible at `0.1.0`.
 
 ### Added
 
@@ -31,17 +32,18 @@ at `0.1.0`.
 - `moonwater.gff-to-bed` (`crates/gff-to-bed`, `crates/gff-to-bed-wasm`, `moonwater-abi-v1`, domain `annotations`): streaming `O(L_max)`-RAM GFF3/GTF-to-BED3/BED6 projection (`[start - 1, end)`) with optional exact `featureType` filter and deterministic column-9 `nameAttribute` decoding.
 
 #### Multi-Port DAG Recipes (ADR-0011) & 2 New Curated Recipes (6 → 8 Recipes)
-- Multi-port recipe wiring (`inputs[]`, `edges[].toPort`) and concurrent acyclic fan-in DAG execution across the `moonwater` CLI, browser WASM recipe runner, Python SDK (`run_recipe(input_ports=...)`), and ADR-0008 provenance receipts ([ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md)).
+- Multi-port recipe wiring (`inputs[]`, `edges[].toPort`) and deadlock-free topological acyclic DAG execution across the `moonwater` CLI, browser WASM recipe runner, Python SDK (`run_recipe(input_ports=...)`), and ADR-0008 provenance receipts ([ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md)).
 - 7th curated recipe: `recipes/clinical-panel-vcf-qc.json` (`moonwater.clinical-panel-vcf-qc`, ports `variants` + `panel`: `vcf-filter` + `bed-merge` → `vcf-bed-intersect` → `vcf-stats`).
 - 8th curated recipe: `recipes/gff-exon-panel-vcf-stats.json` (`moonwater.gff-exon-panel-vcf-stats`, ports `annotations` + `variants`: `gff-to-bed` → `bed-merge` + `variants` → `vcf-bed-intersect` → `vcf-stats`).
 
-#### Lean 4 Formal Verification Pilot (Tier 2a) & Proof Browser UI
-- Zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) formal verification pilot (`formal/lean/`, [docs/formal-verification.md](docs/formal-verification.md)) auditing **20 machine-checked Tier 2a specification theorems** across BED interval merge/complement algebra, BED slop clamping, VCF Tan et al. haplotype-preserving normalization & idempotency, VCF concordance conservation laws, GFF-to-BED coordinate bijection, and ADR-0011 DAG acyclicity & determinism.
-- Interactive proof browser on `moonwater.dev` (`/about/validation/formal`) and per-tool theorem links surfacing inspectable Lean 4 theorem sources alongside clear Tier 2a scope boundaries.
+#### Lean 4 Formal Verification Pilot (Tier 2a) & Inspectable Proof UI
+- Zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) formal verification pilot (`formal/lean/`, [docs/formal-verification.md](docs/formal-verification.md)) auditing **20 machine-checked Tier 2a specification theorems** across four modules: `IntervalAlgebra` (`bed-merge`, `bed-complement`, `bed-slop`), `VcfNormalize` (Tan et al. termination, reference preservation, haplotype sequence equivalence, and parsimony), `ParallelMonoid` (ADR-0006 `--threads` monoid and arbitrary-partition invariance for `seq-stats`), and `RecipeDag` (ADR-0011 DAG forward-edge ordering, staged input readiness / deadlock freedom, termination, and ADR-0009 tree precondition).
+- Inspectable proof browser on `moonwater.dev` (`/about/validation/formal`) with Copy / Download `.lean` controls and collapsed-by-default Tier 2a proof disclosures on covered tool `Validation` tabs, clearly separated from component conformance and Tier 3 clinical validation.
 
-#### Python SDK, Benchmark Harness & Release Readiness Parity (22 Tools / 8 Recipes)
+#### Differential Characterization, Python SDK & Unified 22-Tool Benchmarks
+- Real-tool differential characterization (`validation/differential/`, `docs/differential-characterization.md`): expanded to **42 live cases** (`26` exact agreements, `16` documented deliberate divergences, `0` failures) across 15 tools verified live against `seqkit v2.3.0`, `bedtools v2.31.1`, and `bcftools 1.19`, adding live `vcf-normalize` vs `bcftools norm` and `gff-to-bed` → `bedtools merge` checks.
 - Python SDK (`python/moonwater` v0.4.0): added typed `vcf_normalize`, `vcf_concordance`, `gff_stats`, and `gff_to_bed` methods on `Moonwater` and module-level exports, frozen result dataclasses (`VcfConcordanceResult`, `VcfConcordanceChromStat`, `VcfConcordanceGenotypeStats`, `GffStatsResult`, `GffFeatureTypeCount`, `GffSeqidStat`, `GffStrandCounts`) and literals (`RefMismatchPolicy`, `ConcordanceMatchMode`, `GffFormat`, `GffBedColumns`), and comprehensive `unittest` coverage including opt-in gzip, ADR-0008 receipts, and ADR-0010 error assertions.
-- Benchmark harness (`benchmarks/run_benchmarks.py`): added native + WASM (`moonwater-abi-v1`/`moonwater-abi-v2`) benchmarks and pure-Python stdlib baselines for `vcf-normalize`, `vcf-concordance`, `gff-stats`, and `gff-to-bed`, `"moonwater.gff-"` catalog snippet support, and native multi-port DAG benchmarks for `clinical-panel-vcf-qc` and `gff-exon-panel-vcf-stats`.
+- Benchmark harness & unified Apple M1 measurements (`benchmarks/run_benchmarks.py`, `crates/*/moonwater-tool.json`): added native + WASM (`moonwater-abi-v1`/`moonwater-abi-v2`) benchmarks and pure-Python stdlib baselines for `vcf-normalize`, `vcf-concordance`, `gff-stats`, and `gff-to-bed`, native multi-port DAG benchmarks for `clinical-panel-vcf-qc` and `gff-exon-panel-vcf-stats`, and **75 unified Apple M1 benchmark entries across all 22 microtools**.
 - Updated distribution version to `0.4.0` across `crates/cli`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts`).
 
 ## [0.3.0] — 2026-12-09

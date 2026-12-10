@@ -579,7 +579,10 @@
         "ev-gff-stats-gtf",
         "ev-gff-stats-empty"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-gff-stats-native-gff3-24-chrom-annotations",
+        "bench-gff-stats-wasm-gff3-24-chrom-annotations"
+      ],
       "artifactIds": [
         "art-gff-stats-wasm"
       ]
@@ -656,7 +659,10 @@
         "ev-gff-to-bed-gtf-exons-bed6",
         "ev-gff-to-bed-gff3-exons-bed3"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-gff-to-bed-native-gff3-exons-bed6",
+        "bench-gff-to-bed-wasm-gff3-exons-bed6"
+      ],
       "artifactIds": [
         "art-gff-to-bed-wasm"
       ]
@@ -1557,7 +1563,10 @@
         "ev-vcf-concordance-phase-sensitive",
         "ev-vcf-concordance-header-only"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-vcf-concordance-native-exact-allele-gt-24-chrom-vcf-4-2",
+        "bench-vcf-concordance-wasm-exact-allele-gt-24-chrom-vcf-4-2"
+      ],
       "artifactIds": [
         "art-vcf-concordance-wasm"
       ]
@@ -1726,7 +1735,10 @@
         "ev-vcf-normalize-standard",
         "ev-vcf-normalize-ref-mismatch-skip"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-vcf-normalize-native-vcf-4-2-x-fasta-tan-et-al-left-align",
+        "bench-vcf-normalize-wasm-vcf-4-2-x-fasta-tan-et-al-left-align"
+      ],
       "artifactIds": [
         "art-vcf-normalize-wasm"
       ]
