@@ -314,24 +314,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 59.52 ms, IQR 0.34 ms (min 59.12 ms, max 59.67 ms)",
-      "result": "59.52 ms median (222.3 MB/s (10^6 B/s), 4,200,368 rec/s)",
+      "variability": "median 60.60 ms, IQR 0.39 ms (min 60.21 ms, max 62.78 ms)",
+      "result": "60.60 ms median (218.33 MB/s (10^6 B/s), 4,125,331 rec/s)",
       "peakMemory": "1.5 MiB (1,605,632 B) median RSS (max 1.5 MiB (1,605,632 B))",
       "artifactSize": "526.0 KiB (538,656 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z. 24-chrom, 4-sample VCF 4.2 (~75% kept: PASS, biallelic, exact decimal QUAL>=30, missing QUAL dropped).",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom, 4-sample VCF 4.2 (~75% kept: PASS, biallelic, exact decimal QUAL>=30, missing QUAL dropped).",
       "metrics": {
         "target": "native",
         "case": "VCF 4.2 (PASS biallelic Q>=30)",
         "inputBytes": 13230782,
         "inputRecords": 250000,
-        "medianNanoseconds": 59518600,
-        "iqrNanoseconds": 335000,
+        "medianNanoseconds": 60601200,
+        "iqrNanoseconds": 391100,
         "peakMemoryBytes": 1605632,
         "peakMemoryKind": "rss",
         "artifactBytes": 538656,
         "runs": 7,
-        "throughputBytesPerSecond": 222296593
+        "throughputBytesPerSecond": 218325413
       }
     },
     {
@@ -343,24 +343,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 59.29 ms, IQR 0.33 ms (min 59.07 ms, max 60.00 ms)",
-      "result": "59.29 ms median (223.14 MB/s (10^6 B/s), 4,216,349 rec/s)",
+      "variability": "median 60.22 ms, IQR 0.19 ms (min 60.02 ms, max 60.45 ms)",
+      "result": "60.22 ms median (219.71 MB/s (10^6 B/s), 4,151,486 rec/s)",
       "peakMemory": "1.5 MiB (1,605,632 B) median RSS (max 1.5 MiB (1,605,632 B))",
       "artifactSize": "526.0 KiB (538,656 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z. 24-chrom, 4-sample VCF 4.2 (strict pure-SNP site filter, exact decimal QUAL>=30, missing QUAL dropped).",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom, 4-sample VCF 4.2 (strict pure-SNP site filter, exact decimal QUAL>=30, missing QUAL dropped).",
       "metrics": {
         "target": "native",
         "case": "VCF 4.2 (PASS pure SNPs Q>=30)",
         "inputBytes": 13230782,
         "inputRecords": 250000,
-        "medianNanoseconds": 59293000,
-        "iqrNanoseconds": 325000,
+        "medianNanoseconds": 60219400,
+        "iqrNanoseconds": 186200,
         "peakMemoryBytes": 1605632,
         "peakMemoryKind": "rss",
         "artifactBytes": 538656,
         "runs": 7,
-        "throughputBytesPerSecond": 223142395
+        "throughputBytesPerSecond": 219709628
       }
     },
     {
@@ -372,24 +372,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 13.06 ms (IQR 0.08 ms); total median 13.32 ms (IQR 0.14 ms)",
-      "result": "200.48 MB/s core; 196.59 MB/s end-to-end; compile 0.13 ms, copy-in 0.07 ms, copy-out 0.20 ms",
+      "variability": "core median 13.21 ms (IQR 0.11 ms); total median 13.51 ms (IQR 0.14 ms)",
+      "result": "198.25 MB/s core; 193.76 MB/s end-to-end; compile 0.17 ms, copy-in 0.07 ms, copy-out 0.18 ms",
       "peakMemory": "11.4 MiB (11,993,088 B) WASM linear memory",
       "artifactSize": "85.5 KiB (87,552 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z. 24-chrom, 4-sample VCF 4.2 (~75% kept: PASS, biallelic, exact decimal QUAL>=30, missing QUAL dropped).",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom, 4-sample VCF 4.2 (~75% kept: PASS, biallelic, exact decimal QUAL>=30, missing QUAL dropped).",
       "metrics": {
         "target": "wasm",
         "case": "VCF 4.2 (PASS biallelic Q>=30)",
         "inputBytes": 2618542,
         "inputRecords": 50000,
-        "medianNanoseconds": 13320000,
-        "iqrNanoseconds": 142000,
+        "medianNanoseconds": 13514300,
+        "iqrNanoseconds": 144100,
         "peakMemoryBytes": 11993088,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 87552,
         "runs": 7,
-        "throughputBytesPerSecond": 196587237
+        "throughputBytesPerSecond": 193760831
       }
     },
     {
@@ -401,24 +401,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 12.98 ms (IQR 0.04 ms); total median 13.16 ms (IQR 0.10 ms)",
-      "result": "201.77 MB/s core; 198.95 MB/s end-to-end; compile 0.16 ms, copy-in 0.06 ms, copy-out 0.12 ms",
+      "variability": "core median 13.23 ms (IQR 0.05 ms); total median 13.43 ms (IQR 0.07 ms)",
+      "result": "197.96 MB/s core; 194.98 MB/s end-to-end; compile 0.18 ms, copy-in 0.06 ms, copy-out 0.15 ms",
       "peakMemory": "11.4 MiB (11,993,088 B) WASM linear memory",
       "artifactSize": "85.5 KiB (87,552 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z. 24-chrom, 4-sample VCF 4.2 (strict pure-SNP site filter, exact decimal QUAL>=30, missing QUAL dropped).",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom, 4-sample VCF 4.2 (strict pure-SNP site filter, exact decimal QUAL>=30, missing QUAL dropped).",
       "metrics": {
         "target": "wasm",
         "case": "VCF 4.2 (PASS pure SNPs Q>=30)",
         "inputBytes": 2618542,
         "inputRecords": 50000,
-        "medianNanoseconds": 13161800,
-        "iqrNanoseconds": 104700,
+        "medianNanoseconds": 13429800,
+        "iqrNanoseconds": 68900,
         "peakMemoryBytes": 11993088,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 87552,
         "runs": 7,
-        "throughputBytesPerSecond": 198950144
+        "throughputBytesPerSecond": 194979970
       }
     }
   ],

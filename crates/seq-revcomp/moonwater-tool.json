@@ -276,24 +276,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 192.33 ms, IQR 1.52 ms (min 191.92 ms, max 206.86 ms)",
-      "result": "192.33 ms median (392.68 MB/s (10^6 B/s), 1,299,825 rec/s)",
+      "variability": "median 187.88 ms, IQR 0.66 ms (min 187.10 ms, max 188.26 ms)",
+      "result": "187.88 ms median (401.99 MB/s (10^6 B/s), 1,330,644 rec/s)",
       "peakMemory": "1.5 MiB (1,572,864 B) median RSS (max 1.5 MiB (1,589,248 B))",
       "artifactSize": "526.4 KiB (539,072 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z.",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z.",
       "metrics": {
         "target": "native",
         "case": "FASTQ (DNA)",
         "inputBytes": 75524976,
         "inputRecords": 250000,
-        "medianNanoseconds": 192333600,
-        "iqrNanoseconds": 1521500,
+        "medianNanoseconds": 187878900,
+        "iqrNanoseconds": 664600,
         "peakMemoryBytes": 1572864,
         "peakMemoryKind": "rss",
         "artifactBytes": 539072,
         "runs": 7,
-        "throughputBytesPerSecond": 392676974
+        "throughputBytesPerSecond": 401987536
       }
     },
     {
@@ -305,24 +305,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 71.87 ms, IQR 0.48 ms (min 71.21 ms, max 75.06 ms)",
-      "result": "71.87 ms median (448.38 MB/s (10^6 B/s), 69,572 rec/s)",
+      "variability": "median 69.52 ms, IQR 0.19 ms (min 69.49 ms, max 70.00 ms)",
+      "result": "69.52 ms median (463.5 MB/s (10^6 B/s), 71,918 rec/s)",
       "peakMemory": "1.6 MiB (1,638,400 B) median RSS (max 1.6 MiB (1,638,400 B))",
       "artifactSize": "526.4 KiB (539,072 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z.",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z.",
       "metrics": {
         "target": "native",
         "case": "FASTA (DNA)",
         "inputBytes": 32223739,
         "inputRecords": 5000,
-        "medianNanoseconds": 71867500,
-        "iqrNanoseconds": 478100,
+        "medianNanoseconds": 69523300,
+        "iqrNanoseconds": 187700,
         "peakMemoryBytes": 1638400,
         "peakMemoryKind": "rss",
         "artifactBytes": 539072,
         "runs": 7,
-        "throughputBytesPerSecond": 448377069
+        "throughputBytesPerSecond": 463495533
       }
     },
     {
@@ -334,24 +334,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 24.82 ms (IQR 0.29 ms); total median 26.01 ms (IQR 0.42 ms)",
-      "result": "365.16 MB/s core; 348.4 MB/s end-to-end; compile 0.15 ms, copy-in 0.30 ms, copy-out 0.89 ms",
+      "variability": "core median 24.60 ms (IQR 0.23 ms); total median 25.73 ms (IQR 0.89 ms)",
+      "result": "368.47 MB/s core; 352.26 MB/s end-to-end; compile 0.14 ms, copy-in 0.33 ms, copy-out 0.73 ms",
       "peakMemory": "37.9 MiB (39,714,816 B) WASM linear memory",
       "artifactSize": "74.4 KiB (76,212 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z.",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z.",
       "metrics": {
         "target": "wasm",
         "case": "FASTQ (DNA)",
         "inputBytes": 9062880,
         "inputRecords": 30000,
-        "medianNanoseconds": 26013000,
-        "iqrNanoseconds": 423500,
+        "medianNanoseconds": 25727800,
+        "iqrNanoseconds": 887400,
         "peakMemoryBytes": 39714816,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 76212,
         "runs": 7,
-        "throughputBytesPerSecond": 348398109
+        "throughputBytesPerSecond": 352260201
       }
     },
     {
@@ -363,24 +363,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 17.72 ms (IQR 0.10 ms); total median 18.23 ms (IQR 0.56 ms)",
-      "result": "367.05 MB/s core; 356.85 MB/s end-to-end; compile 0.15 ms, copy-in 0.20 ms, copy-out 0.37 ms",
+      "variability": "core median 17.61 ms (IQR 0.08 ms); total median 18.26 ms (IQR 0.20 ms)",
+      "result": "369.43 MB/s core; 356.31 MB/s end-to-end; compile 0.12 ms, copy-in 0.20 ms, copy-out 0.46 ms",
       "peakMemory": "41.9 MiB (43,909,120 B) WASM linear memory",
       "artifactSize": "74.4 KiB (76,212 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 3bf0a36b921d-dirty on 2026-12-09T19:04:20Z.",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z.",
       "metrics": {
         "target": "wasm",
         "case": "FASTA (DNA)",
         "inputBytes": 6505238,
         "inputRecords": 1000,
-        "medianNanoseconds": 18229400,
-        "iqrNanoseconds": 556900,
+        "medianNanoseconds": 18257400,
+        "iqrNanoseconds": 200100,
         "peakMemoryBytes": 43909120,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 76212,
         "runs": 7,
-        "throughputBytesPerSecond": 356854203
+        "throughputBytesPerSecond": 356306922
       }
     }
   ],

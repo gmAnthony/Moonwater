@@ -5,7 +5,7 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] — Unreleased
+## [0.3.0] — 2026-12-09
 
 Expands Project Moonwater from 14 to **18 microtools** across **5 domains**
 (adding the `privacy` domain), introduces **Error Contract v2** with
@@ -16,9 +16,11 @@ FASTQ trimming (`moonwater.seq-trim`) and 2-input genomic interval algebra
 (`moonwater.bed-complement`, `moonwater.bed-slop`), expands Layer-2
 deterministic `--threads <N>` coverage to **8 microtools**, adds Homebrew, PyPI
 Trusted Publishing, and self-verifying **LMIC air-gapped offline bundles**,
-expands the public Roadmap through `v1.0.0`, and achieves full 18-tool parity
-across the zero-dependency Python SDK and benchmark harness. All individual
-sealed microtool contracts remain backwards-compatible at `0.1.0`.
+expands the live real-tool differential suite to **35 cases**, refreshes **67**
+unified Apple M1 benchmarks across all **18 microtools**, expands the public
+Roadmap through `v1.0.0`, and achieves full 18-tool parity across the
+zero-dependency Python SDK and benchmark harness. All individual sealed
+microtool contracts remain backwards-compatible at `0.1.0`.
 
 ### Added
 
@@ -31,17 +33,18 @@ sealed microtool contracts remain backwards-compatible at `0.1.0`.
 #### 4 New Microtools & Browser WASM Modules (14 → 18 Tools)
 - `moonwater.redact` (`crates/redact`, `crates/redact-wasm`, `moonwater-abi-v1`, domain `privacy`): deterministic, grammar-preserving non-cryptographic anonymizer (*"keep the grammar, remove the biology"*) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers using explicit `format` and `SplitMix64` `seed`, optional contig pseudonymization, deterministic per-contig coordinate shifts, and VCF INFO clearing/shape preservation (`0` external crates, `#![forbid(unsafe_code)]`; explicitly not encryption or HIPAA/GDPR certification).
 - `moonwater.seq-trim` (`crates/seq-trim`, `crates/seq-trim-wasm`, `moonwater-abi-v1`, domain `sequence`): exact, fail-closed plain-text FASTQ trimmer supporting explicit `phredOffset` (`33` or `64`), fixed 5'/3' cropping (`trimLeft`/`trimRight`), exact full and partial-suffix 3' adapter cutting (`adapter3Prime`/`adapterMinOverlap`), `tail_threshold` and full right-to-left global argmax `mott` quality trimming, `minLength` filtering, and Layer-2 deterministic `--threads <N>` parallelism (expanding Layer-2 coverage to **8 microtools**; `0` external crates, `#![forbid(unsafe_code)]`).
-- `moonwater.bed-complement` (`crates/bed-complement`, `crates/bed-complement-wasm`, `moonwater-abi-v2`, domain `intervals`): deterministic 2-input (`intervals`, `genome`) exact genomic interval complement $[0, L_c) \setminus \bigcup_i [s_i, e_i)$ against UCSC `.chrom.sizes` or SAMtools `.fa.fai` tables with `chromOrder` (`genome`/`lexicographic`) and fail-closed `chromMismatchPolicy`, unknown-contig, and out-of-bounds guardrails (`0` external crates, `#![forbid(unsafe_code)]`).
-- `moonwater.bed-slop` (`crates/bed-slop`, `crates/bed-slop-wasm`, `moonwater-abi-v2`, domain `intervals`): streaming $O(G + L_{\max})$-RAM 2-input (`intervals`, `genome`) BED3+ interval extension clamped strictly to $[0, L_c]$ with optional fail-closed strand-aware 5'/3' swapping (`strandAware`), verbatim BED4+ passthrough, and reference-build guardrails (`0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bed-complement` (`crates/bed-complement`, `crates/bed-complement-wasm`, `moonwater-abi-v2`, domain `intervals`): deterministic 2-input (`intervals`, `genome`) exact genomic interval complement `[0, L_c) \ union_i [s_i, e_i)` against UCSC `.chrom.sizes` or SAMtools `.fa.fai` tables with `chromOrder` (`genome`/`lexicographic`) and fail-closed `chromMismatchPolicy`, unknown-contig, and out-of-bounds guardrails (`0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bed-slop` (`crates/bed-slop`, `crates/bed-slop-wasm`, `moonwater-abi-v2`, domain `intervals`): streaming `O(G + L_max)`-RAM 2-input (`intervals`, `genome`) BED3+ interval extension clamped strictly to `[0, L_c]` with optional fail-closed strand-aware 5'/3' swapping (`strandAware`), verbatim BED4+ passthrough, and reference-build guardrails (`0` external crates, `#![forbid(unsafe_code)]`).
 - Shared `.chrom.sizes` / `.fa.fai` genome-table parsing and canonical contig normalization added to `moonwater-bedio` (`crates/bedio`, `0` external crates).
 
 #### Distribution, LMIC Air-Gapped Offline Bundles & Expanded Roadmap
 - Packaging & zero-friction distribution ([docs/distribution.md](docs/distribution.md)): deterministic Homebrew formula (`Formula/moonwater.rb`, `scripts/packaging/render-homebrew.py`), PyPI Trusted Publishing metadata (`python/pyproject.toml`), and automated **LMIC air-gapped offline bundles** (`scripts/build-offline-bundle.mjs`, `scripts/packaging/verify-offline.sh`, `scripts/packaging/serve-offline.py`) bundling native CLI binaries, `SHA256SUMS.txt`, and the full offline static `moonwater.dev` catalog.
 - Expanded public Roadmap (`docs/roadmap.md`) through `v1.0.0` documenting Moonwater's scope criteria, three-tier evidence ladder, ecosystem stewardship, and upcoming `v0.4.0`–`v1.0.0` horizons.
 
-#### Python SDK & Benchmark Harness 18-Tool Parity
+#### Differential Characterization, Python SDK & Unified 18-Tool Benchmarks
+- Real-tool differential characterization (`validation/differential/`, `docs/differential-characterization.md`): expanded to **35 live cases** (`22` exact agreements, `13` documented deliberate divergences, `0` failures) across 13 tools verified live against `seqkit v2.3.0`, `bedtools v2.31.1`, and `bcftools 1.19`, covering `bed-complement`, `bed-slop`, and `redact` downstream grammar/geometry invariance.
 - Python SDK (`python/moonwater` v0.3.0): added typed `redact`, `seq_trim` (with `threads` and `ExecLimits`), `bed_complement`, and `bed_slop` methods on `Moonwater` and module-level exports, typed literal aliases (`RedactFormat`, `RedactQualities`, `RedactChromPolicy`, `RedactCoordinateShift`, `RedactInfoPolicy`, `PhredOffset`, `QualityTrimMode`, `ChromOrder`), full `unittest` conformance & ADR-0010 error coverage, and bumped distribution version to `0.3.0`.
-- Benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/README.md`): added native + WASM (`moonwater-abi-v1` / `moonwater-abi-v2`) benchmarks, pure-Python stdlib reference baselines for all 4 new tools, `seq-trim` ADR-0006 `--threads` deterministic scaling sweep (8 Layer-2 tools total), and `catalogBenchmarks` coverage across all 18 microtools.
+- Benchmark harness & unified Apple M1 measurements (`benchmarks/run_benchmarks.py`, `crates/*/moonwater-tool.json`): added native + WASM (`moonwater-abi-v1` / `moonwater-abi-v2`) benchmarks, pure-Python stdlib reference baselines for all 4 new tools, `seq-trim` ADR-0006 `--threads` deterministic scaling sweep (8 Layer-2 tools total), and **67 unified Apple M1 benchmark entries across all 18 microtools**.
 - Updated distribution version to `0.3.0` across `crates/cli`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts`).
 
 ## [0.2.0] — 2026-12-09
