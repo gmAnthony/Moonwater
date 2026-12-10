@@ -36,6 +36,7 @@ from .types import (
     ChromOrder,
     ChromVcfStats,
     CompressionCodec,
+    ConcordanceMatchMode,
     DecompressCodec,
     DetectedFormat,
     ExecLimits,
@@ -44,6 +45,12 @@ from .types import (
     FastqMismatchKind,
     FastqMismatchPolicy,
     FastqPairCheckResult,
+    GffBedColumns,
+    GffFeatureTypeCount,
+    GffFormat,
+    GffSeqidStat,
+    GffStatsResult,
+    GffStrandCounts,
     KmerCount,
     MissingQualPolicy,
     PhredEncoding,
@@ -59,6 +66,7 @@ from .types import (
     RedactFormat,
     RedactInfoPolicy,
     RedactQualities,
+    RefMismatchPolicy,
     SeqDetectResult,
     SeqFormat,
     SeqKmerResult,
@@ -68,6 +76,9 @@ from .types import (
     ToolRefDict,
     UnknownBytePolicy,
     VcfBedIntersectMode,
+    VcfConcordanceChromStat,
+    VcfConcordanceGenotypeStats,
+    VcfConcordanceResult,
     VcfStatsResult,
     VcfVariantType,
     VendorLayout,
@@ -75,7 +86,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -588,6 +599,96 @@ def bed_slop(
     )
 
 
+def vcf_normalize(
+    variants: DataInput,
+    reference: DataInput,
+    *,
+    ref_mismatch_policy: RefMismatchPolicy = "reject",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> bytes:
+    """Left-align and parsimoniously normalize plain-text VCF 4.x ``variants`` against a FASTA ``reference``."""
+    return _DEFAULT_CLIENT.vcf_normalize(
+        variants,
+        reference,
+        ref_mismatch_policy=ref_mismatch_policy,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
+def vcf_concordance(
+    truth: DataInput,
+    query: DataInput,
+    *,
+    match_mode: ConcordanceMatchMode = "exact_allele",
+    pass_only: bool = False,
+    compare_genotypes: bool = True,
+    sample_index: int = 0,
+    phase_sensitive: bool = False,
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> VcfConcordanceResult:
+    """Compute exact site/allele and single-sample genotype concordance between ``truth`` and ``query`` VCFs."""
+    return _DEFAULT_CLIENT.vcf_concordance(
+        truth,
+        query,
+        match_mode=match_mode,
+        pass_only=pass_only,
+        compare_genotypes=compare_genotypes,
+        sample_index=sample_index,
+        phase_sensitive=phase_sensitive,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
+def gff_stats(
+    source: DataInput,
+    *,
+    format: GffFormat,
+    decompress: DecompressCodec | None = None,
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> GffStatsResult:
+    """Compute exact GFF3/GTF annotation summary statistics (explicit ``format`` required)."""
+    return _DEFAULT_CLIENT.gff_stats(
+        source,
+        format=format,
+        decompress=decompress,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
+def gff_to_bed(
+    source: DataInput,
+    *,
+    format: GffFormat,
+    feature_type: str = "",
+    bed_columns: GffBedColumns = 6,
+    name_attribute: str = "ID",
+    decompress: DecompressCodec | None = None,
+    limits: ExecLimits | None = None,
+    receipt_path: str | Path | None = None,
+) -> bytes:
+    """Stream-project plain-text GFF3 or GTF annotations into exact 0-based half-open BED3 or BED6 intervals."""
+    return _DEFAULT_CLIENT.gff_to_bed(
+        source,
+        format=format,
+        feature_type=feature_type,
+        bed_columns=bed_columns,
+        name_attribute=name_attribute,
+        decompress=decompress,
+        limits=limits,
+        receipt_path=receipt_path,
+    )
+
+
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
@@ -599,6 +700,7 @@ __all__ = [
     "ChromOrder",
     "ChromVcfStats",
     "CompressionCodec",
+    "ConcordanceMatchMode",
     "DataInput",
     "DecompressCodec",
     "DetectedFormat",
@@ -613,6 +715,12 @@ __all__ = [
     "FastqMismatchKind",
     "FastqMismatchPolicy",
     "FastqPairCheckResult",
+    "GffBedColumns",
+    "GffFeatureTypeCount",
+    "GffFormat",
+    "GffSeqidStat",
+    "GffStatsResult",
+    "GffStrandCounts",
     "KmerCount",
     "MissingQualPolicy",
     "Moonwater",
@@ -636,6 +744,7 @@ __all__ = [
     "RedactFormat",
     "RedactInfoPolicy",
     "RedactQualities",
+    "RefMismatchPolicy",
     "SeqDetectResult",
     "SeqFormat",
     "SeqKmerResult",
@@ -645,6 +754,9 @@ __all__ = [
     "ToolRefDict",
     "UnknownBytePolicy",
     "VcfBedIntersectMode",
+    "VcfConcordanceChromStat",
+    "VcfConcordanceGenotypeStats",
+    "VcfConcordanceResult",
     "VcfStatsResult",
     "VcfVariantType",
     "VendorLayout",
@@ -659,6 +771,8 @@ __all__ = [
     "check_recipe",
     "describe",
     "fastq_pair_check",
+    "gff_stats",
+    "gff_to_bed",
     "gzip_decompress",
     "list_tools",
     "redact",
@@ -674,7 +788,9 @@ __all__ = [
     "seq_stats",
     "seq_trim",
     "vcf_bed_intersect",
+    "vcf_concordance",
     "vcf_filter",
+    "vcf_normalize",
     "vcf_stats",
     "vendor",
     "vendor_list",

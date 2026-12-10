@@ -1,10 +1,10 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 20 shipped microtools against the canonical repository fixtures
-and goldens, all 6 pinned recipes (including ADR-0009 fan-out bundles),
-discovery/vendoring commands, binary resolution precedence, explicit ``None``
-preservation on empty inputs, provenance receipts, and all structured error
-classes.
+Exercises all 22 shipped microtools against the canonical repository fixtures
+and goldens, all 8 pinned recipes (linear, ADR-0009 fan-out bundles, and
+ADR-0011 multi-port DAGs), discovery/vendoring commands, binary resolution
+precedence, explicit ``None`` preservation on empty inputs, provenance
+receipts, and all structured error classes.
 """
 
 from __future__ import annotations
@@ -26,6 +26,10 @@ from moonwater import (
     ExecLimits,
     FastqFirstMismatch,
     FastqPairCheckResult,
+    GffFeatureTypeCount,
+    GffSeqidStat,
+    GffStatsResult,
+    GffStrandCounts,
     Moonwater,
     MoonwaterBinaryNotFoundError,
     MoonwaterConfigError,
@@ -36,6 +40,9 @@ from moonwater import (
     SeqKmerResult,
     SeqQualResult,
     SeqStatsResult,
+    VcfConcordanceChromStat,
+    VcfConcordanceGenotypeStats,
+    VcfConcordanceResult,
     resolve_binary,
 )
 
@@ -2714,6 +2721,441 @@ class BedSlopTests(unittest.TestCase):
         # Type guard: str rejected in favor of bytes | Path
         with self.assertRaises(TypeError):
             moonwater.bed_slop(iv_path, str(genome_path))  # type: ignore[arg-type]
+
+
+class VcfNormalizeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "vcf-normalize" / "fixtures"
+
+    def test_vcf_normalize_fixtures_paths_bytes_and_mixed(self) -> None:
+        var_path = self.fx / "variants.vcf"
+        ref_path = self.fx / "reference.fa"
+        var_bytes = var_path.read_bytes()
+        ref_bytes = ref_path.read_bytes()
+        expected = (self.fx / "expected-normalized.vcf").read_bytes()
+
+        self.assertEqual(moonwater.vcf_normalize(var_path, ref_path), expected)
+        self.assertEqual(self.client.vcf_normalize(var_bytes, ref_bytes), expected)
+        self.assertEqual(moonwater.vcf_normalize(var_bytes, ref_path), expected)
+        self.assertEqual(moonwater.vcf_normalize(var_path, ref_bytes), expected)
+
+        # Idempotency: normalizing normalized output is byte-for-byte identical
+        self.assertEqual(moonwater.vcf_normalize(expected, ref_bytes), expected)
+
+        # Explicit ref_mismatch_policy="skip" drops mismatched records cleanly
+        expected_skip = (self.fx / "expected-ref-mismatch-skip.vcf").read_bytes()
+        self.assertEqual(
+            moonwater.vcf_normalize(
+                self.fx / "variants-ref-mismatch.vcf",
+                ref_path,
+                ref_mismatch_policy="skip",
+            ),
+            expected_skip,
+        )
+
+    def test_vcf_normalize_receipt_and_fail_closed_errors(self) -> None:
+        var_path = self.fx / "variants.vcf"
+        ref_path = self.fx / "reference.fa"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "vcf-normalize.receipt.json"
+            out = moonwater.vcf_normalize(
+                var_path,
+                ref_path,
+                ref_mismatch_policy="reject",
+                chrom_mismatch_policy="reject",
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(out, (self.fx / "expected-normalized.vcf").read_bytes())
+            verified = moonwater.verify_receipt(
+                receipt_path,
+                input_ports={"variants": var_path, "reference": ref_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.vcf-normalize")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"variants", "reference"})
+
+        # REF mismatch rejected fail-closed with port="variants" and ADR-0010 fields
+        with self.assertRaises(MoonwaterInputError) as ref_ctx:
+            moonwater.vcf_normalize(self.fx / "variants-ref-mismatch.vcf", ref_path)
+        self.assertEqual(ref_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ref_ctx.exception.kind, "ref_mismatch")
+        self.assertEqual(ref_ctx.exception.tool, "moonwater.vcf-normalize")
+        self.assertEqual(ref_ctx.exception.port, "variants")
+        self.assertIsNotNone(ref_ctx.exception.line)
+        self.assertIsNotNone(ref_ctx.exception.record)
+        self.assertIsNotNone(ref_ctx.exception.hint)
+
+        # Silent chromosome-naming mismatch rejected fail-closed
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.vcf_normalize(self.fx / "variants-chrom-mismatch.vcf", ref_path)
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.vcf-normalize")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Coordinate out of reference contig bounds rejected fail-closed
+        with self.assertRaises(MoonwaterInputError) as oob_ctx:
+            moonwater.vcf_normalize(self.fx / "variants-oob.vcf", ref_path)
+        self.assertEqual(oob_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(oob_ctx.exception.kind, "coordinate_out_of_bounds")
+        self.assertEqual(oob_ctx.exception.tool, "moonwater.vcf-normalize")
+        self.assertEqual(oob_ctx.exception.port, "variants")
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.vcf_normalize(
+                var_path,
+                ref_path,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.vcf-normalize")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+        # Invalid ref_mismatch_policy rejected with exit 3
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.vcf_normalize(
+                var_path,
+                ref_path,
+                ref_mismatch_policy="overwrite",  # type: ignore[arg-type]
+            )
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.tool, "moonwater.vcf-normalize")
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.vcf_normalize(str(var_path), ref_path)  # type: ignore[arg-type]
+
+
+class VcfConcordanceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "vcf-concordance" / "fixtures"
+
+    def test_vcf_concordance_fixtures_modes_paths_bytes_and_mixed(self) -> None:
+        truth_path = self.fx / "truth.vcf"
+        query_path = self.fx / "query.vcf"
+        truth_bytes = truth_path.read_bytes()
+        query_bytes = query_path.read_bytes()
+
+        expected_exact = _load_json(self.fx / "expected-exact-allele.json")
+        res = moonwater.vcf_concordance(truth_path, query_path)
+        self.assertIsInstance(res, VcfConcordanceResult)
+        self.assertEqual(res.to_dict(), expected_exact)
+        self.assertEqual(res.match_mode, "exact_allele")
+        self.assertEqual(res.true_positives, 5)
+        self.assertEqual(res.false_positives, 2)
+        self.assertEqual(res.false_negatives, 2)
+        self.assertEqual(len(res.by_chrom), 2)
+        self.assertIsInstance(res.by_chrom[0], VcfConcordanceChromStat)
+        self.assertIsInstance(res.genotype_stats, VcfConcordanceGenotypeStats)
+        assert res.genotype_stats is not None
+        self.assertEqual(res.genotype_stats.compared, 4)
+        self.assertEqual(res.genotype_stats.concordant, 2)
+        self.assertEqual(res.genotype_stats.discordant, 2)
+        self.assertEqual(res.genotype_stats.missing, 1)
+        self.assertEqual(res.genotype_stats.concordance_rate, 0.5)
+
+        # Bytes and mixed Path/bytes equivalence
+        self.assertEqual(self.client.vcf_concordance(truth_bytes, query_bytes), res)
+        self.assertEqual(moonwater.vcf_concordance(truth_bytes, query_path), res)
+        self.assertEqual(moonwater.vcf_concordance(truth_path, query_bytes), res)
+
+        # PASS-only, phase-sensitive, and site_pos modes
+        res_pass = moonwater.vcf_concordance(truth_path, query_path, pass_only=True)
+        self.assertEqual(res_pass.to_dict(), _load_json(self.fx / "expected-pass-only.json"))
+
+        res_phased = moonwater.vcf_concordance(truth_path, query_path, phase_sensitive=True)
+        self.assertEqual(
+            res_phased.to_dict(),
+            _load_json(self.fx / "expected-phase-sensitive.json"),
+        )
+
+        res_site = moonwater.vcf_concordance(truth_path, query_path, match_mode="site_pos")
+        self.assertEqual(res_site.to_dict(), _load_json(self.fx / "expected-site-pos.json"))
+
+        # Explicit None preservation on header-only VCFs
+        header_only = self.fx / "header-only.vcf"
+        res_empty = moonwater.vcf_concordance(header_only, header_only)
+        self.assertEqual(res_empty.to_dict(), _load_json(self.fx / "expected-header-only.json"))
+        self.assertIsNone(res_empty.precision)
+        self.assertIsNone(res_empty.recall)
+        self.assertIsNone(res_empty.f1)
+        assert res_empty.genotype_stats is not None
+        self.assertIsNone(res_empty.genotype_stats.concordance_rate)
+
+        # compare_genotypes=False accepts sites-only VCFs and returns genotype_stats=None
+        sites_only = self.fx / "sites-only.vcf"
+        res_sites = moonwater.vcf_concordance(
+            sites_only,
+            sites_only,
+            compare_genotypes=False,
+        )
+        self.assertIsNone(res_sites.genotype_stats)
+        self.assertEqual(res_sites.true_positives, res_sites.truth_count)
+
+    def test_vcf_concordance_receipt_and_fail_closed_errors(self) -> None:
+        truth_path = self.fx / "truth.vcf"
+        query_path = self.fx / "query.vcf"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "vcf-concordance.receipt.json"
+            res = moonwater.vcf_concordance(
+                truth_path,
+                query_path,
+                match_mode="exact_allele",
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(res.to_dict(), _load_json(self.fx / "expected-exact-allele.json"))
+            verified = moonwater.verify_receipt(
+                receipt_path,
+                input_ports={"truth": truth_path, "query": query_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.vcf-concordance")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"truth", "query"})
+
+        # Contig naming mismatch rejected fail-closed with ADR-0010 tool/hint
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.vcf_concordance(truth_path, self.fx / "query-chrom-mismatch.vcf")
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.vcf-concordance")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Missing sample column when compare_genotypes=True rejected with port="query"
+        with self.assertRaises(MoonwaterInputError) as sample_ctx:
+            moonwater.vcf_concordance(truth_path, self.fx / "sites-only.vcf")
+        self.assertEqual(sample_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(sample_ctx.exception.kind, "missing_sample")
+        self.assertEqual(sample_ctx.exception.tool, "moonwater.vcf-concordance")
+        self.assertEqual(sample_ctx.exception.port, "query")
+        self.assertIsNotNone(sample_ctx.exception.hint)
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.vcf_concordance(
+                truth_path,
+                query_path,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.vcf-concordance")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.vcf_concordance(truth_path, str(query_path))  # type: ignore[arg-type]
+
+
+class GffStatsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "gff-stats" / "fixtures"
+
+    def test_gff_stats_gff3_gtf_empty_bytes_and_gzip(self) -> None:
+        import gzip
+
+        gff3_path = self.fx / "sample.gff3"
+        gtf_path = self.fx / "sample.gtf"
+        empty_path = self.fx / "empty.gff3"
+
+        expected_gff3 = _load_json(self.fx / "expected-gff3.json")
+        res_gff3 = moonwater.gff_stats(gff3_path, format="gff3")
+        self.assertIsInstance(res_gff3, GffStatsResult)
+        self.assertEqual(res_gff3.to_dict(), expected_gff3)
+        self.assertEqual(res_gff3.record_count, 6)
+        self.assertEqual(res_gff3.seqid_count, 3)
+        self.assertIsInstance(res_gff3.feature_type_counts[0], GffFeatureTypeCount)
+        self.assertIsInstance(res_gff3.seqids[0], GffSeqidStat)
+        self.assertIsInstance(res_gff3.strand_counts, GffStrandCounts)
+        self.assertAlmostEqual(res_gff3.mean_length or 0.0, 891 / 6)
+
+        # Bytes input matches Path input
+        self.assertEqual(self.client.gff_stats(gff3_path.read_bytes(), format="gff3"), res_gff3)
+
+        # Explicit opt-in gzip decompression
+        gz_bytes = gzip.compress(gff3_path.read_bytes())
+        self.assertEqual(
+            moonwater.gff_stats(gz_bytes, format="gff3", decompress="gzip"),
+            res_gff3,
+        )
+
+        # GTF fixture
+        res_gtf = moonwater.gff_stats(gtf_path, format="gtf")
+        self.assertEqual(res_gtf.to_dict(), _load_json(self.fx / "expected-gtf.json"))
+
+        # Empty / directive-only GFF3 preserves explicit None for min/median/max/mean
+        res_empty = moonwater.gff_stats(empty_path, format="gff3")
+        self.assertEqual(res_empty.to_dict(), _load_json(self.fx / "expected-empty.json"))
+        self.assertIsNone(res_empty.min_length)
+        self.assertIsNone(res_empty.median_length)
+        self.assertIsNone(res_empty.max_length)
+        self.assertIsNone(res_empty.mean_length)
+
+    def test_gff_stats_receipt_and_fail_closed_errors(self) -> None:
+        import gzip
+
+        gff3_path = self.fx / "sample.gff3"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "gff-stats.receipt.json"
+            res = moonwater.gff_stats(gff3_path, format="gff3", receipt_path=receipt_path)
+            self.assertEqual(res.to_dict(), _load_json(self.fx / "expected-gff3.json"))
+            verified = moonwater.verify_receipt(receipt_path, input_path=gff3_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.gff-stats")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+        # Malformed 0-based start coordinate rejected fail-closed with ADR-0010 tool/line/record
+        with self.assertRaises(MoonwaterInputError) as bad_ctx:
+            moonwater.gff_stats(self.fx / "malformed-zero-start.gff3", format="gff3")
+        self.assertEqual(bad_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(bad_ctx.exception.kind, "invalid_interval")
+        self.assertEqual(bad_ctx.exception.tool, "moonwater.gff-stats")
+        self.assertEqual(bad_ctx.exception.line, 2)
+        self.assertEqual(bad_ctx.exception.record, 0)
+
+        # Compressed input without explicit decompress="gzip" fails closed (exit 2)
+        with self.assertRaises(MoonwaterInputError) as gz_ctx:
+            moonwater.gff_stats(gzip.compress(gff3_path.read_bytes()), format="gff3")
+        self.assertEqual(gz_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(gz_ctx.exception.kind, "compressed_input")
+        self.assertEqual(gz_ctx.exception.tool, "moonwater.gff-stats")
+        self.assertIsNotNone(gz_ctx.exception.hint)
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.gff_stats(
+                gff3_path,
+                format="gff3",
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.gff-stats")
+        self.assertIsNotNone(lim_ctx.exception.hint)
+
+        # Invalid format rejected with exit 3
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.gff_stats(gff3_path, format="gff2")  # type: ignore[arg-type]
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.tool, "moonwater.gff-stats")
+
+
+class GffToBedTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "gff-to-bed" / "fixtures"
+
+    def test_gff_to_bed_gff3_gtf_bed3_bed6_bytes_and_gzip(self) -> None:
+        import gzip
+
+        gff3_path = self.fx / "sample.gff3"
+        gtf_path = self.fx / "sample.gtf"
+
+        expected_gff3_bed6 = (self.fx / "expected-gff3-bed6.bed").read_bytes()
+        self.assertEqual(
+            moonwater.gff_to_bed(gff3_path, format="gff3"),
+            expected_gff3_bed6,
+        )
+        self.assertEqual(
+            self.client.gff_to_bed(gff3_path.read_bytes(), format="gff3"),
+            expected_gff3_bed6,
+        )
+
+        # Explicit opt-in gzip decompression
+        gz_bytes = gzip.compress(gff3_path.read_bytes())
+        self.assertEqual(
+            moonwater.gff_to_bed(gz_bytes, format="gff3", decompress="gzip"),
+            expected_gff3_bed6,
+        )
+
+        # GFF3 exons -> BED3
+        expected_gff3_bed3 = (self.fx / "expected-gff3-exons-bed3.bed").read_bytes()
+        self.assertEqual(
+            moonwater.gff_to_bed(
+                gff3_path,
+                format="gff3",
+                feature_type="exon",
+                bed_columns=3,
+            ),
+            expected_gff3_bed3,
+        )
+
+        # GTF exons -> BED6 with transcript_id name attribute
+        expected_gtf_bed6 = (self.fx / "expected-gtf-exons-bed6.bed").read_bytes()
+        self.assertEqual(
+            moonwater.gff_to_bed(
+                gtf_path,
+                format="gtf",
+                feature_type="exon",
+                bed_columns=6,
+                name_attribute="transcript_id",
+            ),
+            expected_gtf_bed6,
+        )
+
+    def test_gff_to_bed_receipt_and_fail_closed_errors(self) -> None:
+        import gzip
+
+        gff3_path = self.fx / "sample.gff3"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "gff-to-bed.receipt.json"
+            out = moonwater.gff_to_bed(
+                gff3_path,
+                format="gff3",
+                feature_type="exon",
+                bed_columns=3,
+                receipt_path=receipt_path,
+            )
+            self.assertEqual(out, (self.fx / "expected-gff3-exons-bed3.bed").read_bytes())
+            verified = moonwater.verify_receipt(receipt_path, input_path=gff3_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.gff-to-bed")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+        # Malformed inverted coordinates (start > end) rejected fail-closed with ADR-0010 tool/line/record
+        with self.assertRaises(MoonwaterInputError) as bad_ctx:
+            moonwater.gff_to_bed(self.fx / "malformed-inverted.gff3", format="gff3")
+        self.assertEqual(bad_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(bad_ctx.exception.kind, "invalid_interval")
+        self.assertEqual(bad_ctx.exception.tool, "moonwater.gff-to-bed")
+        self.assertEqual(bad_ctx.exception.line, 2)
+        self.assertEqual(bad_ctx.exception.record, 0)
+
+        # Compressed input without decompress="gzip" fails closed
+        with self.assertRaises(MoonwaterInputError) as gz_ctx:
+            moonwater.gff_to_bed(gzip.compress(gff3_path.read_bytes()), format="gff3")
+        self.assertEqual(gz_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(gz_ctx.exception.kind, "compressed_input")
+        self.assertEqual(gz_ctx.exception.tool, "moonwater.gff-to-bed")
+        self.assertIsNotNone(gz_ctx.exception.hint)
+
+        # Invalid bed_columns (e.g. 4) rejected with exit 3
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.gff_to_bed(
+                gff3_path,
+                format="gff3",
+                bed_columns=4,  # type: ignore[arg-type]
+            )
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.tool, "moonwater.gff-to-bed")
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.gff_to_bed(
+                gff3_path,
+                format="gff3",
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.gff-to-bed")
+        self.assertIsNotNone(lim_ctx.exception.hint)
 
 
 if __name__ == "__main__":
