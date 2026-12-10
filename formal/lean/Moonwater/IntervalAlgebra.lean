@@ -1,0 +1,454 @@
+/-
+  Project Moonwater — Formal Specification Proofs: Half-Open Interval Algebra
+  Corresponds to contracts:
+    - `specs/tools/bed-merge-v1.md` (`crates/bed-merge/src/lib.rs`)
+    - `specs/tools/bed-complement-v1.md` (`crates/bed-complement/src/lib.rs`)
+    - `specs/tools/bed-slop-v1.md` (`crates/bed-slop/src/lib.rs`)
+  License: MIT OR Apache-2.0
+
+  Evidence boundary (Constitution Article 2):
+  These theorems are Tier 2a Specification Proofs in Lean 4 core (zero external
+  dependencies). They prove mathematical properties of the formal sweep-line
+  and clamping specifications across all inputs; they do not by themselves
+  verify Rust parser/I/O equivalence or clinical/biological validity.
+-/
+
+namespace Moonwater.IntervalAlgebra
+
+/-- A non-empty half-open 0-based genomic interval `[start, end_)`. -/
+structure Interval where
+  start : Nat
+  end_ : Nat
+  valid : start < end_
+deriving DecidableEq, Repr
+
+/-- Exact half-open point membership: `x ∈ [iv.start, iv.end_)`. -/
+def Interval.mem (x : Nat) (iv : Interval) : Prop :=
+  iv.start ≤ x ∧ x < iv.end_
+
+/-- Point membership in the union of a list of half-open intervals. -/
+def memList (x : Nat) (xs : List Interval) : Prop :=
+  ∃ iv ∈ xs, iv.mem x
+
+/-- Non-decreasing `start` coordinates. -/
+def SortedStart : List Interval → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => a.start ≤ b.start ∧ SortedStart (b :: rest)
+
+/-- Canonical BED3 interval list: strictly sorted, pairwise disjoint, and
+    non-book-ended (`a.end_ < b.start` for every adjacent pair). -/
+def Canonical : List Interval → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => a.end_ < b.start ∧ Canonical (b :: rest)
+
+theorem SortedStart.tail {a : Interval} {xs : List Interval} (h : SortedStart (a :: xs)) :
+    SortedStart xs := by
+  cases xs with
+  | nil => trivial
+  | cons b rest => exact h.2
+
+theorem SortedStart.head_le :
+    ∀ {a : Interval} {xs : List Interval}, SortedStart (a :: xs) → ∀ iv ∈ xs, a.start ≤ iv.start
+  | _, [], _, _, hmem => by cases hmem
+  | a, b :: rest, h, iv, hmem => by
+    rcases h with ⟨hab, hrest⟩
+    cases List.mem_cons.mp hmem with
+    | inl heq => subst heq; exact hab
+    | inr htail =>
+      have hbi := SortedStart.head_le hrest iv htail
+      exact Nat.le_trans hab hbi
+
+theorem Canonical.tail {a : Interval} {xs : List Interval} (h : Canonical (a :: xs)) :
+    Canonical xs := by
+  cases xs with
+  | nil => trivial
+  | cons b rest => exact h.2
+
+theorem Canonical.head_lt :
+    ∀ {a : Interval} {xs : List Interval}, Canonical (a :: xs) → ∀ iv ∈ xs, a.end_ < iv.start
+  | _, [], _, _, hmem => by cases hmem
+  | a, b :: rest, h, iv, hmem => by
+    rcases h with ⟨hab, hrest⟩
+    cases List.mem_cons.mp hmem with
+    | inl heq => subst heq; exact hab
+    | inr htail =>
+      have hbi := Canonical.head_lt hrest iv htail
+      have hb : b.start < b.end_ := b.valid
+      omega
+
+theorem Canonical.toSortedStart : ∀ {xs : List Interval}, Canonical xs → SortedStart xs
+  | [] => fun _ => trivial
+  | [_] => fun _ => trivial
+  | a :: b :: rest => fun ⟨hab, hrest⟩ =>
+    ⟨by have := a.valid; omega, Canonical.toSortedStart hrest⟩
+
+/-! ### Sweep-line Merge (`bed-merge`, distance = 0) -/
+
+/-- Sweep-line merge step carrying the current active interval `cur`, matching
+    `crates/bed-merge/src/lib.rs` (distance = 0) and `merge_sorted_in_place` in
+    `crates/bed-complement/src/lib.rs`. -/
+def mergeStep (cur : Interval) : List Interval → List Interval
+  | [] => [cur]
+  | next :: rest =>
+    if next.start ≤ cur.end_ then
+      let merged : Interval :=
+        { start := cur.start
+          end_ := max cur.end_ next.end_
+          valid := Nat.lt_of_lt_of_le cur.valid (Nat.le_max_left _ _) }
+      mergeStep merged rest
+    else
+      cur :: mergeStep next rest
+
+/-- Exact sweep-line merge of start-sorted half-open intervals. -/
+def mergeSorted : List Interval → List Interval
+  | [] => []
+  | a :: rest => mergeStep a rest
+
+private theorem mergeStep_canonical_and_head :
+    ∀ (rest : List Interval) (cur : Interval),
+      (∀ iv ∈ rest, cur.start ≤ iv.start) →
+      SortedStart rest →
+      Canonical (mergeStep cur rest) ∧
+        ∃ h t, mergeStep cur rest = h :: t ∧ h.start = cur.start
+  | [], cur, _, _ =>
+    ⟨trivial, cur, [], rfl, rfl⟩
+  | next :: rest, cur, hle, hsorted => by
+    unfold mergeStep
+    split
+    · rename_i htouch
+      let merged : Interval :=
+        { start := cur.start
+          end_ := max cur.end_ next.end_
+          valid := Nat.lt_of_lt_of_le cur.valid (Nat.le_max_left _ _) }
+      have hle' : ∀ iv ∈ rest, merged.start ≤ iv.start := fun iv hiv => by
+        exact hle iv (List.mem_cons_of_mem next hiv)
+      exact mergeStep_canonical_and_head rest merged hle' hsorted.tail
+    · rename_i hsep
+      have hleNext : ∀ iv ∈ rest, next.start ≤ iv.start := SortedStart.head_le hsorted
+      obtain ⟨hcanRest, h, t, heq, hstart⟩ :=
+        mergeStep_canonical_and_head rest next hleNext hsorted.tail
+      refine ⟨?_, cur, mergeStep next rest, rfl, rfl⟩
+      rw [heq]
+      refine ⟨?_, ?_⟩
+      · rw [hstart]; omega
+      · rw [← heq]; exact hcanRest
+
+/-- `mergeSorted` always produces a canonical (strictly sorted, disjoint,
+    non-book-ended) interval list from any start-sorted input. -/
+theorem mergeSorted_canonical {xs : List Interval} (h : SortedStart xs) :
+    Canonical (mergeSorted xs) := by
+  cases xs with
+  | nil => trivial
+  | cons a rest =>
+    exact (mergeStep_canonical_and_head rest a (SortedStart.head_le h) h.tail).1
+
+private theorem mem_mergeStep (x : Nat) :
+    ∀ (rest : List Interval) (cur : Interval),
+      (∀ iv ∈ rest, cur.start ≤ iv.start) →
+      SortedStart rest →
+      (memList x (mergeStep cur rest) ↔ cur.mem x ∨ memList x rest)
+  | [], cur, _, _ => by
+    simp [mergeStep, memList]
+  | next :: rest, cur, hle, hsorted => by
+    unfold mergeStep
+    split
+    · rename_i htouch
+      let merged : Interval :=
+        { start := cur.start
+          end_ := max cur.end_ next.end_
+          valid := Nat.lt_of_lt_of_le cur.valid (Nat.le_max_left _ _) }
+      have hle' : ∀ iv ∈ rest, merged.start ≤ iv.start := fun iv hiv =>
+        hle iv (List.mem_cons_of_mem next hiv)
+      have hcur_le_next : cur.start ≤ next.start := hle next (List.mem_cons_self ..)
+      have ih := mem_mergeStep x rest merged hle' hsorted.tail
+      rw [ih]
+      have hmerged_mem : merged.mem x ↔ cur.mem x ∨ next.mem x := by
+        simp only [Interval.mem, merged]
+        constructor
+        · intro ⟨hs, he⟩
+          by_cases hx : x < cur.end_
+          · exact Or.inl ⟨hs, hx⟩
+          · refine Or.inr ⟨by omega, ?_⟩
+            have hmax : cur.end_ < next.end_ ∨ next.end_ ≤ cur.end_ := by omega
+            omega
+        · intro hdisj
+          cases hdisj with
+          | inl hc => exact ⟨hc.1, Nat.lt_of_lt_of_le hc.2 (Nat.le_max_left _ _)⟩
+          | inr hn => exact ⟨Nat.le_trans hcur_le_next hn.1, Nat.lt_of_lt_of_le hn.2 (Nat.le_max_right _ _)⟩
+      simp only [memList, List.mem_cons]
+      constructor
+      · intro h0
+        cases h0 with
+        | inl hm =>
+          cases hmerged_mem.mp hm with
+          | inl hc => exact Or.inl hc
+          | inr hn => exact Or.inr ⟨next, Or.inl rfl, hn⟩
+        | inr hr =>
+          rcases hr with ⟨iv, hiv, hmx⟩
+          exact Or.inr ⟨iv, Or.inr hiv, hmx⟩
+      · intro h0
+        cases h0 with
+        | inl hc => exact Or.inl (hmerged_mem.mpr (Or.inl hc))
+        | inr hr =>
+          rcases hr with ⟨iv, hiv, hmx⟩
+          cases hiv with
+          | inl heq => subst heq; exact Or.inl (hmerged_mem.mpr (Or.inr hmx))
+          | inr htail => exact Or.inr ⟨iv, htail, hmx⟩
+    · rename_i hsep
+      have hleNext : ∀ iv ∈ rest, next.start ≤ iv.start := SortedStart.head_le hsorted
+      have ih := mem_mergeStep x rest next hleNext hsorted.tail
+      simp only [memList, List.mem_cons] at ih ⊢
+      constructor
+      · rintro ⟨iv, rfl | htail, hmx⟩
+        · exact Or.inl hmx
+        · cases ih.mp ⟨iv, htail, hmx⟩ with
+          | inl hn => exact Or.inr ⟨next, Or.inl rfl, hn⟩
+          | inr hr =>
+            rcases hr with ⟨j, hj, hmj⟩
+            exact Or.inr ⟨j, Or.inr hj, hmj⟩
+      · intro h0
+        cases h0 with
+        | inl hc => exact ⟨cur, Or.inl rfl, hc⟩
+        | inr hr =>
+          rcases hr with ⟨iv, rfl | htail, hmx⟩
+          · obtain ⟨j, hj, hmj⟩ := ih.mpr (Or.inl hmx)
+            exact ⟨j, Or.inr hj, hmj⟩
+          · obtain ⟨j, hj, hmj⟩ := ih.mpr (Or.inr ⟨iv, htail, hmx⟩)
+            exact ⟨j, Or.inr hj, hmj⟩
+
+/-- `mergeSorted` preserves exact point-set membership for every coordinate `x`. -/
+theorem mem_mergeSorted {xs : List Interval} (h : SortedStart xs) (x : Nat) :
+    memList x (mergeSorted xs) ↔ memList x xs := by
+  cases xs with
+  | nil => simp [mergeSorted, memList]
+  | cons a rest =>
+    have hm := mem_mergeStep x rest a (SortedStart.head_le h) h.tail
+    simpa [mergeSorted, memList] using hm
+
+private theorem mergeStep_canonical_id :
+    ∀ (rest : List Interval) (cur : Interval),
+      Canonical (cur :: rest) → mergeStep cur rest = cur :: rest
+  | [], cur, _ => rfl
+  | next :: rest, cur, ⟨hlt, hrest⟩ => by
+    unfold mergeStep
+    have hnot : ¬ (next.start ≤ cur.end_) := by omega
+    simp [hnot, mergeStep_canonical_id rest next hrest]
+
+/-- `mergeSorted` is idempotent on canonical interval lists. -/
+theorem mergeSorted_idempotent {xs : List Interval} (h : Canonical xs) :
+    mergeSorted xs = xs := by
+  cases xs with
+  | nil => rfl
+  | cons a rest => exact mergeStep_canonical_id rest a h
+
+/-! ### Sweep-line Complement (`bed-complement`) -/
+
+/-- Exact sweep-line complement `[cursor, L) \ union(xs)`, matching
+    `crates/bed-complement/src/lib.rs`. -/
+def complementSweep (cursor L : Nat) : List Interval → List Interval
+  | [] =>
+    if h : cursor < L then
+      [{ start := cursor, end_ := L, valid := h }]
+    else
+      []
+  | iv :: rest =>
+    if h : cursor < iv.start then
+      { start := cursor, end_ := iv.start, valid := h } :: complementSweep iv.end_ L rest
+    else
+      complementSweep iv.end_ L rest
+
+/-- Genomic complement `[0, L) \ union(xs)` for a canonical list `xs` bounded by `L`. -/
+def complementSorted (xs : List Interval) (L : Nat) : List Interval :=
+  complementSweep 0 L xs
+
+private theorem complementSweep_start_ge :
+    ∀ (xs : List Interval) (cursor L : Nat),
+      Canonical xs →
+      (∀ iv ∈ xs, cursor ≤ iv.start) →
+      ∀ g ∈ complementSweep cursor L xs, cursor ≤ g.start
+  | [], cursor, L, _, _, g, hg => by
+    unfold complementSweep at hg
+    split at hg
+    · simp only [List.mem_singleton] at hg
+      subst hg
+      exact Nat.le_refl _
+    · cases hg
+  | iv :: rest, cursor, L, hcan, hle, g, hg => by
+    have hcur_iv : cursor ≤ iv.start := hle iv (List.mem_cons_self ..)
+    have hiv_rest : ∀ j ∈ rest, iv.end_ ≤ j.start := fun j hj =>
+      Nat.le_of_lt (Canonical.head_lt hcan j hj)
+    unfold complementSweep at hg
+    split at hg
+    · cases List.mem_cons.mp hg with
+      | inl heq =>
+        subst heq
+        exact Nat.le_refl _
+      | inr htail =>
+        have hge := complementSweep_start_ge rest iv.end_ L hcan.tail hiv_rest g htail
+        have hv := iv.valid
+        omega
+    · have hge := complementSweep_start_ge rest iv.end_ L hcan.tail hiv_rest g hg
+      have hv := iv.valid
+      omega
+
+private theorem complementSweep_canonical :
+    ∀ (xs : List Interval) (cursor L : Nat),
+      Canonical xs →
+      (∀ iv ∈ xs, cursor ≤ iv.start) →
+      Canonical (complementSweep cursor L xs)
+  | [], cursor, L, _, _ => by
+    unfold complementSweep
+    split <;> trivial
+  | iv :: rest, cursor, L, hcan, _ => by
+    have hiv_rest : ∀ j ∈ rest, iv.end_ ≤ j.start := fun j hj =>
+      Nat.le_of_lt (Canonical.head_lt hcan j hj)
+    have ih := complementSweep_canonical rest iv.end_ L hcan.tail hiv_rest
+    unfold complementSweep
+    split
+    · rename_i hlt
+      cases heq : complementSweep iv.end_ L rest with
+      | nil => trivial
+      | cons g gs =>
+        rw [heq] at ih
+        refine ⟨?_, ih⟩
+        have hg_mem : g ∈ complementSweep iv.end_ L rest := by
+          rw [heq]; exact List.mem_cons_self ..
+        have hge := complementSweep_start_ge rest iv.end_ L hcan.tail hiv_rest g hg_mem
+        have hv := iv.valid
+        dsimp only
+        omega
+    · exact ih
+
+/-- `complementSorted` always produces a canonical (strictly sorted, disjoint,
+    non-book-ended) interval list. -/
+theorem complementSorted_canonical {xs : List Interval} {L : Nat}
+    (hcan : Canonical xs) (_hbound : ∀ iv ∈ xs, iv.end_ ≤ L) :
+    Canonical (complementSorted xs L) :=
+  complementSweep_canonical xs 0 L hcan (fun _ _ => Nat.zero_le _)
+
+private theorem mem_complementSweep (x : Nat) :
+    ∀ (xs : List Interval) (cursor L : Nat),
+      Canonical xs →
+      (∀ iv ∈ xs, iv.end_ ≤ L) →
+      (∀ iv ∈ xs, cursor ≤ iv.start) →
+      (memList x (complementSweep cursor L xs) ↔ cursor ≤ x ∧ x < L ∧ ¬ memList x xs)
+  | [], cursor, L, _, _, _ => by
+    unfold complementSweep
+    split
+    · rename_i hlt
+      simp only [memList, List.mem_singleton, exists_eq_left, Interval.mem,
+        List.not_mem_nil, false_and, exists_false, not_false_eq_true, and_true]
+    · rename_i hnlt
+      simp only [memList, List.not_mem_nil, false_and, exists_false, not_false_eq_true,
+        and_true, false_iff]
+      omega
+  | iv :: rest, cursor, L, hcan, hbound, hle => by
+    have hcur_iv : cursor ≤ iv.start := hle iv (List.mem_cons_self ..)
+    have hiv_bound : iv.end_ ≤ L := hbound iv (List.mem_cons_self ..)
+    have hiv_valid : iv.start < iv.end_ := iv.valid
+    have hiv_rest : ∀ j ∈ rest, iv.end_ ≤ j.start := fun j hj =>
+      Nat.le_of_lt (Canonical.head_lt hcan j hj)
+    have hbound_rest : ∀ j ∈ rest, j.end_ ≤ L := fun j hj =>
+      hbound j (List.mem_cons_of_mem iv hj)
+    have ih := mem_complementSweep x rest iv.end_ L hcan.tail hbound_rest hiv_rest
+    unfold complementSweep
+    split
+    · rename_i hlt
+      constructor
+      · intro hmem
+        rcases hmem with ⟨g, hg, hgx⟩
+        cases List.mem_cons.mp hg with
+        | inl heq =>
+          subst heq
+          rcases hgx with ⟨hcx, hxs⟩
+          dsimp only at hcx hxs
+          refine ⟨hcx, by omega, ?_⟩
+          rintro ⟨j, hj, hjs, _⟩
+          cases List.mem_cons.mp hj with
+          | inl hj_eq => subst hj_eq; omega
+          | inr hj_tail =>
+            have := Canonical.head_lt hcan j hj_tail
+            omega
+        | inr htail =>
+          obtain ⟨he_x, hxL, hnot_rest⟩ := ih.mp ⟨g, htail, hgx⟩
+          refine ⟨by omega, hxL, ?_⟩
+          rintro ⟨j, hj, hjm⟩
+          cases List.mem_cons.mp hj with
+          | inl hj_eq =>
+            subst hj_eq
+            exact absurd hjm.2 (by omega)
+          | inr hj_tail =>
+            exact hnot_rest ⟨j, hj_tail, hjm⟩
+      · intro ⟨hcx, hxL, hnot_xs⟩
+        by_cases hxs : x < iv.start
+        · exact ⟨{ start := cursor, end_ := iv.start, valid := hlt },
+            List.mem_cons_self .., ⟨hcx, hxs⟩⟩
+        · have he_x : iv.end_ ≤ x := by
+            by_cases hx_lt : x < iv.end_
+            · exfalso
+              exact hnot_xs ⟨iv, List.mem_cons_self .., ⟨by omega, hx_lt⟩⟩
+            · omega
+          have hnot_rest : ¬ memList x rest := fun ⟨j, hj, hjm⟩ =>
+            hnot_xs ⟨j, List.mem_cons_of_mem iv hj, hjm⟩
+          obtain ⟨g, hg, hgm⟩ := ih.mpr ⟨he_x, hxL, hnot_rest⟩
+          exact ⟨g, List.mem_cons_of_mem _ hg, hgm⟩
+    · rename_i hnlt
+      rw [ih]
+      constructor
+      · intro ⟨he_x, hxL, hnot_rest⟩
+        refine ⟨by omega, hxL, ?_⟩
+        rintro ⟨j, hj, hjm⟩
+        cases List.mem_cons.mp hj with
+        | inl hj_eq => subst hj_eq; exact absurd hjm.2 (by omega)
+        | inr hj_tail => exact hnot_rest ⟨j, hj_tail, hjm⟩
+      · intro ⟨hcx, hxL, hnot_xs⟩
+        have he_x : iv.end_ ≤ x := by
+          by_cases hx_lt : x < iv.end_
+          · exfalso
+            exact hnot_xs ⟨iv, List.mem_cons_self .., ⟨by omega, hx_lt⟩⟩
+          · omega
+        have hnot_rest : ¬ memList x rest := fun ⟨j, hj, hjm⟩ =>
+          hnot_xs ⟨j, List.mem_cons_of_mem iv hj, hjm⟩
+        exact ⟨he_x, hxL, hnot_rest⟩
+
+/-- Exact set-difference semantics of `complementSorted`:
+    a coordinate `x` is covered iff `x < L` and `x` is not covered by `xs`. -/
+theorem mem_complementSorted {xs : List Interval} {L : Nat}
+    (hcan : Canonical xs) (hbound : ∀ iv ∈ xs, iv.end_ ≤ L) (x : Nat) :
+    memList x (complementSorted xs L) ↔ x < L ∧ ¬ memList x xs := by
+  have hm := mem_complementSweep x xs 0 L hcan hbound (fun _ _ => Nat.zero_le _)
+  simpa [complementSorted] using hm
+
+/-! ### Clamped Interval Slop (`bed-slop`) -/
+
+/-- Exact clamped interval extension matching `crates/bed-slop/src/lib.rs`:
+    `start' = start - left` (saturating at `0`),
+    `end' = min (end_ + right) L`, requiring `iv.end_ ≤ L`. -/
+def slopInterval (iv : Interval) (left right L : Nat) (h : iv.end_ ≤ L) : Interval where
+  start := iv.start - left
+  end_ := min (iv.end_ + right) L
+  valid := by
+    have hsub : iv.start - left ≤ iv.start := Nat.sub_le _ _
+    have hval : iv.start < iv.end_ := iv.valid
+    have hmin : iv.end_ ≤ min (iv.end_ + right) L :=
+      Nat.le_min.mpr ⟨Nat.le_add_right _ _, h⟩
+    omega
+
+/-- `slopInterval` never exceeds the chromosome bound `L` (and preserves
+    `start < end_` by construction of `Interval`). -/
+theorem slopInterval_bounds (iv : Interval) (left right L : Nat) (h : iv.end_ ≤ L) :
+    (slopInterval iv left right L h).end_ ≤ L :=
+  Nat.min_le_right _ _
+
+/-- `slopInterval` is monotonic: every base in `iv` remains covered after slopping. -/
+theorem slopInterval_contains (iv : Interval) (left right L : Nat) (h : iv.end_ ≤ L) (x : Nat) :
+    iv.mem x → (slopInterval iv left right L h).mem x := by
+  intro ⟨hs, he⟩
+  refine ⟨Nat.le_trans (Nat.sub_le _ _) hs, ?_⟩
+  have hmin : iv.end_ ≤ min (iv.end_ + right) L :=
+    Nat.le_min.mpr ⟨Nat.le_add_right _ _, h⟩
+  exact Nat.lt_of_lt_of_le he hmin
+
+end Moonwater.IntervalAlgebra

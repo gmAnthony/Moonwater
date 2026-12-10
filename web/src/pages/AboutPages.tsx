@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import constitutionSource from '../../../CONSTITUTION.md?raw';
 import differentialSource from '../../../docs/differential-characterization.md?raw';
+import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
 import { InlineCode, PageHeader } from '../components/design.tsx';
 import { Markdown } from '../components/Markdown.tsx';
@@ -163,6 +164,27 @@ export function DifferentialAboutPage() {
   );
 }
 
+export function FormalVerificationAboutPage() {
+  return (
+    <article className="space-y-8">
+      <div className="space-y-3">
+        <Link
+          to="/about/validation"
+          className="inline-flex items-center text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+        >
+          ← Validation Overview
+        </Link>
+        <PageHeader
+          title="Formal Verification Pilot (Lean 4)"
+          description="Machine-checked Lean 4 specification proofs (zero external dependencies, zero sorry) covering half-open interval algebra, Tan et al. VCF normalization, and ADR-0006 parallel monoid reduction."
+        />
+      </div>
+      <DocumentToc source={formalVerificationSource} />
+      <Markdown source={formalVerificationSource} variant="article" docDir="docs" skipFirstH1 />
+    </article>
+  );
+}
+
 export function ValidationAboutPage() {
   return (
     <article className="space-y-8">
@@ -213,6 +235,17 @@ export function ValidationAboutPage() {
             Differential Characterization Report
           </Link>{' '}
           (Tier 2 component verification, not clinical validation).
+        </p>
+        <p>
+          For machine-checked mathematical proofs of Moonwater&apos;s core algorithm specifications across all valid
+          inputs (half-open interval algebra, Tan et al. VCF normalization, and ADR-0006 parallel reduction), read the{' '}
+          <Link
+            to="/about/validation/formal"
+            className="text-foreground underline underline-offset-4"
+          >
+            Formal Verification Pilot (Lean 4)
+          </Link>{' '}
+          (Tier 2a specification proofs, not yet Rust implementation extraction and not clinical validation).
         </p>
         <p>An illustrative record, when one is published, exercises the catalog and is not a laboratory result. A browser run is browser-observed and does not replace publisher evidence. Passing the cases in a suite does not prove universal correctness or clinical suitability.</p>
         <p>Unknown comparison-policy versions are unavailable, not successful. Editing a demo parameter drops the published expected output unless another published example uses that exact configuration.</p>

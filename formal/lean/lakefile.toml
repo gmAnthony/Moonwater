@@ -1,0 +1,5 @@
+name = "moonwater_formal"
+defaultTargets = ["Moonwater"]
+
+[[lean_lib]]
+name = "Moonwater"

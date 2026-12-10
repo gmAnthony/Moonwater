@@ -5,6 +5,7 @@ import {
   DecisionDetailPage,
   DecisionsIndexPage,
   DifferentialAboutPage,
+  FormalVerificationAboutPage,
   NotFoundPage,
   PrivacyAboutPage,
   RoadmapAboutPage,
@@ -31,6 +32,7 @@ export function App() {
         <Route path="/about/constitution" element={<ConstitutionAboutPage />} />
         <Route path="/about/validation" element={<ValidationAboutPage />} />
         <Route path="/about/validation/differential" element={<DifferentialAboutPage />} />
+        <Route path="/about/validation/formal" element={<FormalVerificationAboutPage />} />
         <Route path="/about/privacy" element={<PrivacyAboutPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

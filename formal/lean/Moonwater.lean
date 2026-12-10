@@ -1,0 +1,8 @@
+/-
+  Project Moonwater — Lean 4 Formal Verification Pilot
+  Root module importing all specification proof libraries.
+  License: MIT OR Apache-2.0
+-/
+import Moonwater.IntervalAlgebra
+import Moonwater.VcfNormalize
+import Moonwater.ParallelMonoid
