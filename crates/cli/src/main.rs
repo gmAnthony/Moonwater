@@ -7,7 +7,7 @@
 //!   moonwater check-recipe <recipe.json> [--json]
 //!   moonwater run-recipe <recipe.json> [--decompress gzip] [--threads N] [--input FILE] [--output FILE] [--receipt FILE]
 //!   moonwater verify-receipt <receipt.json> [--input FILE | --input-port NAME=FILE] [--recipe FILE] [--output FILE] [--threads N] [--json]
-//!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-tests] [--force] [--json]
+//!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-gffio] [--with-tests] [--force] [--json]
 //!   moonwater vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
 //!
 //! All errors are emitted as compact structured JSON on stderr with contract exit
@@ -64,7 +64,7 @@ Commands:
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
         --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp, seq-stats, seq-filter, seq-qual, seq-trim, vcf-filter, vcf-stats)
         --max-record-bytes <BYTES>     Execution limit per sequence record
-        --max-line-bytes <BYTES>       Execution limit per BED/VCF line (default: 1048576)
+        --max-line-bytes <BYTES>       Execution limit per BED/VCF/GFF line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
@@ -88,7 +88,7 @@ Commands:
         --json                         Emit canonical JSON verification report
         (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-output-bytes)
 
-  copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-tests] [--force] [--json]
+  copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-gffio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
 
   vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
@@ -310,6 +310,11 @@ fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
         } else if tool.uses_vcfio {
             println!(
                 "  copy:     moonwater copy {} --to ./src/moonwater --with-vcfio",
+                tool.id
+            );
+        } else if tool.uses_gffio {
+            println!(
+                "  copy:     moonwater copy {} --to ./src/moonwater --with-gffio",
                 tool.id
             );
         } else {
@@ -1424,6 +1429,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
     let mut with_seqio = false;
     let mut with_bedio = false;
     let mut with_vcfio = false;
+    let mut with_gffio = false;
     let mut with_tests = false;
     let mut force = false;
     let mut as_json = false;
@@ -1441,6 +1447,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
             "--with-seqio" => with_seqio = true,
             "--with-bedio" => with_bedio = true,
             "--with-vcfio" => with_vcfio = true,
+            "--with-gffio" => with_gffio = true,
             "--with-tests" => with_tests = true,
             "--force" => force = true,
             "--json" => as_json = true,
@@ -1463,7 +1470,7 @@ fn cmd_copy(args: &[String]) -> Result<ExitCode, CliError> {
     let dest = dest_dir.ok_or_else(|| CliError::usage("`copy` requires `--to <DIR>`"))?;
     let tool = find_tool(&spec)?;
     let written = copy_tool_source(
-        tool, &dest, with_seqio, with_bedio, with_vcfio, with_tests, force,
+        tool, &dest, with_seqio, with_bedio, with_vcfio, with_gffio, with_tests, force,
     )?;
 
     if as_json {

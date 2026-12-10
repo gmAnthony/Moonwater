@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-gff-stats-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 cdylib wrapper for moonwater-gff-stats."
+
+[lib]
+name = "moonwater_gff_stats_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-gff-stats = { path = "../gff-stats" }
+moonwater-gffio = { path = "../gffio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

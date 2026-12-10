@@ -1,0 +1,7 @@
+#!genome-build GRCh38
+# Synthetic GTF fixture exercising quoted and unquoted attributes and odd median length.
+chr1	HAVANA	gene	1001	1500	.	+	.	gene_id "ENSG0001"; gene_name "GENE1";
+chr1	HAVANA	exon	1001	1100	.	+	.	gene_id "ENSG0001"; transcript_id "ENST0001"; exon_number 1;
+chr1	HAVANA	CDS	1021	1080	95.0	+	0	gene_id "ENSG0001"; transcript_id "ENST0001";
+chr2	HAVANA	exon	51	130	.	-	.	gene_id "ENSG0002"; transcript_id "ENST0002";
+chr2	HAVANA	exon	201	250	.	-	.	gene_id "ENSG0002"; transcript_id "ENST0002";
