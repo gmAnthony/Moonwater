@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-concordance/verify_reference.py confirming exact-allele multiallelic decomposition, ALT='.' exclusion, per-chrom conservation, and single-sample genotype concordance. Component conformance only."}

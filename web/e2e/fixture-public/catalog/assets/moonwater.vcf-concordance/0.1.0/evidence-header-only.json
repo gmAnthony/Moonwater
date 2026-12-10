@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-concordance/verify_reference.py confirming explicit null precision, recall, f1, and concordanceRate on zero-variant inputs. Component conformance only."}
