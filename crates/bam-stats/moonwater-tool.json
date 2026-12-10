@@ -1,0 +1,246 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-stats",
+      "version": "0.1.0"
+    },
+    "name": "BAM alignment statistics",
+    "summary": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary (samtools flagstat, idxstats, header metadata, read lengths, MAPQ, and CIGAR op totals) reusing ADR-0004 flate2 with zero new external crates.",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bgzf",
+      "flagstat",
+      "idxstats",
+      "stats",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "stats",
+        "type": {
+          "id": "moonwater.bam-stats.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.exact-summary-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-stats.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-stats.v1",
+    "resolvedDefaults": {
+      "requireBgzfEof": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-stats.0.1.0",
+    "title": "BAM alignment statistics 0.1.0",
+    "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 §4.2 BAM files in O(n_ref) memory (zero per-read heap retention) and compute exact samtools-1.19.2-compatible flagstat, per-reference mapped/unmapped counts (idxstats without requiring a .bai index), header metadata, read-length bounds, MAPQ counts, and CIGAR op totals—offline on native CLI, WASI, or locally in Chrome WASM with zero upload.",
+    "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2), and do not use it for BAM sorting, indexing, duplicate marking, alignment, or BAM writing.",
+    "assumptions": [
+      "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream whose decompressed bytes begin with exact 4-byte magic BAM\\x01.",
+      "Every RFC 1952 member's DEFLATE payload, CRC32 checksum, and ISIZE trailer are verified; corrupt streams, trailing non-gzip bytes, truncated headers/records, out-of-range refID/next_refID, missing NUL terminators, and unknown CIGAR op codes (>8) fail closed with exit code 2.",
+      "When requireBgzfEof is false (default), valid gzipped BAMs without the trailing 28-byte SAMv1 §4.1.2 BGZF EOF marker are accepted (matching samtools tolerance) and header.bgzfEofPresent is reported as false; when requireBgzfEof is true, absence of the 28-byte EOF marker fails closed with exit code 2 (missing_bgzf_eof).",
+      "Flagstat partitions (qcPass/qcFail) and per-reference counts (references/unplacedUnmapped) match samtools 1.19.2 exact integer definitions, including secondary-over-supplementary precedence when both 0x100 and 0x800 are set and raw u8 mapq >= 5 comparison on mate-on-different-chr."
+    ],
+    "limitations": [
+      "Optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 (miniz_oxide 0.9.1 + crc32fast 1.5.6; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A.",
+      "Read-only alignment summary only; does not parse CRAM or plain-text SAM and does not perform alignment, sorting, indexing, or BAM writing.",
+      "Component conformance is verified against an independent pure-Python BAM parser oracle and live samtools 1.19.2 (flagstat and idxstats) on synthetic edge-case fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-stats-v1.md",
+        "note": "Approved contract for moonwater.bam-stats 0.1.0 (Exact numerical profile, SAMv1 §4.2 and samtools 1.19.2 parity)."
+      },
+      {
+        "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+        "note": "ADR-0012 Option 2A recording zero-new-crate pure-Rust read-only BAM inspection reusing ADR-0004 flate2."
+      },
+      {
+        "label": "validation/bam-stats/verify_reference.py",
+        "note": "Independent pure-Python binary BAM parser oracle, live samtools 1.19.2 flagstat/idxstats cross-check, and WASM parity verifier."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass streaming scan over compressed BAM records; memory scales only with reference sequence count",
+      "time": "O(B_in + B_out)",
+      "space": "O(R)",
+      "variables": [
+        "B_in = compressed BAM input bytes",
+        "B_out = decompressed BAM bytes (bounded by max_decompressed_bytes)",
+        "R = reference sequences in BAM header dictionary (n_ref)"
+      ],
+      "note": "Streams compressed BGZF/gzip blocks and SAMv1 alignment records with zero per-read heap allocation (64 KiB I/O buffer, 32 KiB DEFLATE window, fixed stack scratch buffers, and 28-byte BGZF EOF tail window); only the R reference names and counters are retained in memory."
+    },
+    "markdown": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-stats.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.alignments.exact-summary-v1",
+      "summary": "Exact canonical JSON alignment summary from moonwater.bam-stats v0.1.0 (header metadata, samtools-1.19.2-compatible qcPass/qcFail flagstat, per-reference mapped/unmapped counts, unplacedUnmapped, readLength, mapq, and cigarOps)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.bam-stats.summary",
+      "version": "1",
+      "name": "moonwater.bam-stats.summary",
+      "summary": "Exact canonical JSON BAM alignment summary emitted by moonwater.bam-stats v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-stats-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bam-stats -- sample.bam` or `moonwater run moonwater.bam-stats --config '{\"requireBgzfEof\":false}' --input sample.bam`, or verify via `python3 validation/bam-stats/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-stats-v1",
+    "version": "1",
+    "name": "bam-stats v1 independent reference and samtools parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python SAMv1 binary parser and live samtools 1.19.2 flagstat/idxstats in validation/bam-stats/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-stats/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-stats-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_stats_wasm.wasm",
+    "assetName": "moonwater_bam_stats_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-stats-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-stats-sample",
+      "label": "Multi-chromosome BGZF BAM covering flagstat, idxstats, MAPQ, and all 9 CIGAR ops",
+      "inputPath": "fixtures/sample.bam",
+      "assetName": "sample.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-sample.json",
+      "expectedAssetName": "expected-sample.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-stats-sample",
+        "detailsAssetName": "evidence-sample.json",
+        "referenceName": "samtools-1.19.2-and-python-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against independent pure-Python BAM parser oracle and exact integer match against live samtools 1.19.2 flagstat and idxstats in validation/bam-stats/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-stats-empty",
+      "label": "Header-only BGZF BAM with zero alignment records",
+      "inputPath": "fixtures/empty.bam",
+      "assetName": "empty.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-empty.json",
+      "expectedAssetName": "expected-empty.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-stats-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "samtools-1.19.2-and-python-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact zero counts, null readLength/mapq bounds, preserved reference dictionary, and bgzfEofPresent=true against independent Python oracle and samtools 1.19.2. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-stats-no-eof-strict",
+      "label": "Gzipped BAM without 28-byte BGZF EOF marker (rejected with requireBgzfEof=true)",
+      "inputPath": "fixtures/no-eof.bam",
+      "assetName": "no-eof.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "requireBgzfEof": true
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bam-stats-plain-sam-rejected",
+      "label": "Plain-text SAM input (rejected fail-closed)",
+      "inputPath": "fixtures/not-a-bam.sam",
+      "assetName": "not-a-bam.sam",
+      "inputMediaType": "text/plain",
+      "config": {
+        "requireBgzfEof": false
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bam-stats-truncated-rejected",
+      "label": "Truncated BAM alignment record (rejected fail-closed)",
+      "inputPath": "fixtures/truncated.bam",
+      "assetName": "truncated.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "requireBgzfEof": false
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

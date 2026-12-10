@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against independent pure-Python BAM parser oracle and exact integer match against live samtools 1.19.2 flagstat and idxstats in validation/bam-stats/verify_reference.py. Component conformance only."}

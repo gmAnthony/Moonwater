@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact zero counts, null readLength/mapq bounds, preserved reference dictionary, and bgzfEofPresent=true against independent Python oracle and samtools 1.19.2. Component conformance only."}
