@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-vcf-normalize-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v2 cdylib wrapper for moonwater-vcf-normalize."
+
+[lib]
+name = "moonwater_vcf_normalize_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-seqio = { path = "../seqio" }
+moonwater-vcf-normalize = { path = "../vcf-normalize" }
+moonwater-vcfio = { path = "../vcfio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

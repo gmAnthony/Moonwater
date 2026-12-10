@@ -75,6 +75,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.seq-trim",
         "moonwater.vcf-bed-intersect",
         "moonwater.vcf-filter",
+        "moonwater.vcf-normalize",
         "moonwater.vcf-stats",
     ] {
         assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
@@ -94,6 +95,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-vcfio/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-bed-intersect/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-filter/Cargo.toml"));
+    assert!(stdout.contains("moonwater-vcf-normalize/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-stats/Cargo.toml"));
 
     let json_out = moonwater_bin()
@@ -103,7 +105,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 18);
+    assert_eq!(arr.len(), 19);
     let gz_item = arr
         .iter()
         .find(|v| {
@@ -374,6 +376,11 @@ fn vendor_all_remaining_path_crate_tools_compile_standalone_offline() {
             "vcf-bed-intersect",
         ),
         ("moonwater.vcf-filter", "moonwater-vcf-filter", "vcf-filter"),
+        (
+            "moonwater.vcf-normalize",
+            "moonwater-vcf-normalize",
+            "vcf-normalize",
+        ),
         ("moonwater.vcf-stats", "moonwater-vcf-stats", "vcf-stats"),
     ] {
         let out_dir = tmp.path().join(crate_dir);

@@ -1,0 +1,21 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=30>
+##contig=<ID=chr2,length=15>
+##ALT=<ID=DEL,Description="Deletion">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">
+##INFO=<ID=END,Number=1,Type=Integer,Description="End position">
+##INFO=<ID=SVTYPE,Number=1,Type=String,Description="SV type">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
+chr1	6	snp1	C	T	90	PASS	DP=30	GT	0/1
+chr1	6	left_pad_mnp	C	T	85	PASS	DP=28	GT	0/1
+chr1	12	right_pad_del	TAA	T	80	PASS	DP=25	GT	0/1
+chr1	12	right_pad_ins	T	TAA	75	PASS	DP=22	GT	0/1
+chr1	12	multi_joint	TAA	T,TA	70	PASS	DP=40	GT	1/2
+chr1	1	pos1_del	AA	A	65	PASS	DP=18	GT	0/1
+chr1	12	lower_del	TAA	T	60	PASS	DP=19	GT	0/1
+chr1	14	star_multi	AAA	A,*	55	PASS	DP=15	GT	1/2
+chr1	14	sym_del	AA	<DEL>	50	PASS	END=25	GT	0/1
+chr1	6	bnd1	C	C[chr2:5[	45	PASS	SVTYPE=BND	GT	0/1
+chr1	20	multiline_ins	C	CT	40	PASS	DP=12	GT	0/1
+chr2	1	gg_pos1	GG	G	50	PASS	DP=16	GT	0/1

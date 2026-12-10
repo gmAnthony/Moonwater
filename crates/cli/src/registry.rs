@@ -40,6 +40,10 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             "Harmonize contig names (for example, chr1 vs 1) or set chromMismatchPolicy to \"ignore\"."
                 .to_string(),
         ),
+        "ref_mismatch" => Some(
+            "Verify that the VCF and FASTA use the same reference genome assembly, or set refMismatchPolicy to \"skip\" to drop mismatched records."
+                .to_string(),
+        ),
         "unknown_tool" => {
             Some("Run `moonwater list --json` to see available microtools.".to_string())
         }
@@ -49,6 +53,7 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
         "limit_exceeded"
         | "output_too_large"
         | "record_too_large"
+        | "reference_too_large"
         | "line_too_long"
         | "line_too_large"
         | "too_many_records"
@@ -587,6 +592,16 @@ const VCF_FILTER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../vcf-filter/tests/filter.rs"),
 }];
 
+const VCF_NORMALIZE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_normalize.rs",
+    contents: include_str!("../../vcf-normalize/src/lib.rs"),
+}];
+
+const VCF_NORMALIZE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/vcf_normalize_conformance.rs",
+    contents: include_str!("../../vcf-normalize/tests/normalize.rs"),
+}];
+
 const VCF_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "vcf_stats.rs",
     contents: include_str!("../../vcf-stats/src/lib.rs"),
@@ -801,6 +816,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../vcf-filter/moonwater-tool.json"),
         source_files: VCF_FILTER_SOURCES,
         test_files: VCF_FILTER_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.vcf-normalize",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-normalize",
+        uses_seqio: true,
+        uses_bedio: false,
+        uses_vcfio: true,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-normalize/moonwater-tool.json"),
+        source_files: VCF_NORMALIZE_SOURCES,
+        test_files: VCF_NORMALIZE_TESTS,
     },
     ToolEntry {
         id: "moonwater.vcf-stats",
@@ -1042,6 +1069,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.vcf-filter", "0.1.0") => moonwater_vcf_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.vcf-normalize", "0.1.0") => moonwater_vcf_normalize::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.vcf-stats", "0.1.0") => moonwater_vcf_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1226,6 +1256,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_vcf_filter_err)
         }
+        ("moonwater.vcf-normalize", "0.1.0") => Err(CliError::usage(
+            "moonwater.vcf-normalize requires multiple named input ports (`reference`, `variants`); pass `--input-port reference=<FASTA> --input-port variants=<VCF>`",
+        )),
         ("moonwater.vcf-stats", "0.1.0") => {
             let config = moonwater_vcf_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1401,6 +1434,31 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_vcf_bed_intersect_err)
         }
+        ("moonwater.vcf-normalize", "0.1.0") => {
+            let config = moonwater_vcf_normalize::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let norm_limits = moonwater_vcf_normalize::Limits::new(
+                limits.max_line_bytes,
+                limits.max_record_bytes,
+                moonwater_vcf_normalize::Limits::DEFAULT_MAX_REFERENCE_BYTES,
+                limits.max_records,
+            );
+            let reference_reader = inputs.remove("reference").ok_or_else(|| {
+                CliError::usage("missing required input port `reference`").with_port("reference")
+            })?;
+            let variants_reader = inputs.remove("variants").ok_or_else(|| {
+                CliError::usage("missing required input port `variants`").with_port("variants")
+            })?;
+            moonwater_vcf_normalize::normalize_vcf(
+                variants_reader,
+                reference_reader,
+                writer,
+                &config,
+                &norm_limits,
+            )
+            .map(|_| ())
+            .map_err(map_vcf_normalize_err)
+        }
         _ => {
             if declared.len() == 1 {
                 let port_name = &declared[0].0;
@@ -1461,6 +1519,63 @@ fn map_vcf_bed_intersect_err(err: moonwater_vcf_bed_intersect::Error) -> CliErro
             mapped.with_port("regions")
         }
         moonwater_vcf_bed_intersect::Error::VcfIo(vcf_err) => {
+            let mut mapped = map_vcfio_err(vcf_err);
+            mapped.message = format!("port `variants`: {}", mapped.message);
+            mapped.with_port("variants")
+        }
+    }
+}
+
+fn map_vcf_normalize_err(err: moonwater_vcf_normalize::Error) -> CliError {
+    match err {
+        moonwater_vcf_normalize::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_vcf_normalize::Error::Overflow => {
+            CliError::limit("overflow", err.to_string()).with_port("variants")
+        }
+        moonwater_vcf_normalize::Error::TooManyReferenceContigs { .. } => {
+            CliError::limit("too_many_records", err.to_string()).with_port("reference")
+        }
+        moonwater_vcf_normalize::Error::ReferenceTooLarge { .. } => {
+            CliError::limit("reference_too_large", err.to_string()).with_port("reference")
+        }
+        moonwater_vcf_normalize::Error::EmptyReference => {
+            CliError::input("empty_reference", err.to_string(), None, None).with_port("reference")
+        }
+        moonwater_vcf_normalize::Error::InvalidRefChrom { record } => {
+            CliError::input("invalid_chrom", err.to_string(), None, Some(record))
+                .with_port("reference")
+        }
+        moonwater_vcf_normalize::Error::DuplicateChrom { record, .. } => {
+            CliError::input("duplicate_chrom", err.to_string(), None, Some(record))
+                .with_port("reference")
+        }
+        moonwater_vcf_normalize::Error::ChromNamingMismatch { .. } => {
+            CliError::input("chrom_naming_mismatch", err.to_string(), None, None)
+        }
+        moonwater_vcf_normalize::Error::UnknownChrom { line, record, .. } => {
+            CliError::input("unknown_chrom", err.to_string(), Some(line), Some(record))
+                .with_port("variants")
+        }
+        moonwater_vcf_normalize::Error::CoordinateOutOfBounds { line, record, .. } => {
+            CliError::input(
+                "coordinate_out_of_bounds",
+                err.to_string(),
+                Some(line),
+                Some(record),
+            )
+            .with_port("variants")
+        }
+        moonwater_vcf_normalize::Error::RefMismatch { line, record, .. } => {
+            CliError::input("ref_mismatch", err.to_string(), Some(line), Some(record))
+                .with_port("variants")
+        }
+        moonwater_vcf_normalize::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_vcf_normalize::Error::SeqIo(seq_err) => {
+            let mut mapped = map_seqio_err(seq_err);
+            mapped.message = format!("port `reference`: {}", mapped.message);
+            mapped.with_port("reference")
+        }
+        moonwater_vcf_normalize::Error::VcfIo(vcf_err) => {
             let mut mapped = map_vcfio_err(vcf_err);
             mapped.message = format!("port `variants`: {}", mapped.message);
             mapped.with_port("variants")
