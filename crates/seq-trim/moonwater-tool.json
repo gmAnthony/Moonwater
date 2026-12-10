@@ -59,7 +59,7 @@
   "documentation": {
     "id": "doc.moonwater.seq-trim.0.1.0",
     "title": "FASTQ trimmer 0.1.0",
-    "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing—fixed 5'/3' cropping, exact full and partial-suffix 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering—before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
+    "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing\u2014fixed 5'/3' cropping, exact full and partial-suffix 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering\u2014before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
     "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when fuzzy/mismatch-tolerant adapter alignment or poly-G auto-detection heuristics are required.",
     "assumptions": [
       "Input is strict four-line unwrapped plain-text FASTQ conforming to moonwater-seqio (matching sequence/quality lengths, printable ASCII 0x21..=0x7E, compressed inputs rejected).",
@@ -292,7 +292,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-seq-trim-native-fastq-3-adapter-mott-q20",
+      "workload": "seq-trim FASTQ (3' adapter + Mott Q20) (preset=standard)",
+      "inputSize": "79.75 MB (250,000 records, 37,500,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 358.06 ms, IQR 1.76 ms (min 355.24 ms, max 359.17 ms)",
+      "result": "358.06 ms median (222.73 MB/s (10^6 B/s), 698,198 rec/s)",
+      "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
+      "artifactSize": "522.9 KiB (535,408 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (3' adapter + Mott Q20)",
+        "inputBytes": 79750000,
+        "inputRecords": 250000,
+        "medianNanoseconds": 358064700,
+        "iqrNanoseconds": 1764700,
+        "peakMemoryBytes": 1589248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 535408,
+        "runs": 7,
+        "throughputBytesPerSecond": 222725111
+      }
+    },
+    {
+      "id": "bench-seq-trim-wasm-fastq-3-adapter-mott-q20",
+      "workload": "seq-trim FASTQ (3' adapter + Mott Q20) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "9.57 MB (30,000 records, 4,500,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 46.62 ms (IQR 0.47 ms); total median 48.09 ms (IQR 0.43 ms)",
+      "result": "205.29 MB/s core; 199.0 MB/s end-to-end; compile 0.19 ms, copy-in 0.34 ms, copy-out 0.85 ms",
+      "peakMemory": "57.4 MiB (60,162,048 B) WASM linear memory",
+      "artifactSize": "74.5 KiB (76,238 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (3' adapter + Mott Q20)",
+        "inputBytes": 9570000,
+        "inputRecords": 30000,
+        "medianNanoseconds": 48091600,
+        "iqrNanoseconds": 426900,
+        "peakMemoryBytes": 60162048,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 76238,
+        "runs": 7,
+        "throughputBytesPerSecond": 198995251
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

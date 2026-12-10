@@ -69,7 +69,7 @@
       "VCF meta-information lines are stripped down to minimal sanitized VCFv4.2 headers, samples are renamed to SAMPLE_001..N, variant IDs become var_000001, SNPs/MNPs/indels/symbolic/breakend classes are preserved, INFO is cleared or shape-redacted without raw string values, and FORMAT/samples emit GT with scrambled alleles preserving ploidy, phasing, and missingness."
     ],
     "limitations": [
-      "Non-cryptographic structural scrambler only—NOT encryption and NOT a legal HIPAA Safe Harbor or GDPR certification. Always review redacted output before external sharing.",
+      "Non-cryptographic structural scrambler only\u2014NOT encryption and NOT a legal HIPAA Safe Harbor or GDPR certification. Always review redacted output before external sharing.",
       "O(1) record streaming memory for FASTA/FASTQ/BED/VCF plus O(C) distinct contig names for BED/VCF chromPolicy=\"pseudonymize\" and O(H) for VCF headers.",
       "Shipped core has 0 external dependencies (internal moonwater-seqio, moonwater-bedio, moonwater-vcfio only) and #![forbid(unsafe_code)].",
       "Component conformance is verified byte-for-byte against an independent pure-Python SplitMix64 reference oracle on synthetic PHI-sentinel fixtures and randomized stress inputs; scientific validation is not-provided."
@@ -96,7 +96,7 @@
       ],
       "note": "Streams FASTA, FASTQ, BED3+, and VCF 4.x records in one linear pass using a single reused record buffer bounded by max_record_bytes / max_line_bytes and max_records."
     },
-    "markdown": "Deterministic, grammar-preserving non-cryptographic anonymizer (**\"keep the grammar, remove the biology\"**) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (`moonwater-redact`).\n\n> **Privacy notice:** `moonwater.redact` is a non-cryptographic structural scrambler for sharing bug reproducers—it is **not** an encryption tool or a legal HIPAA Safe Harbor certification (`scientificValidation: \"not-provided\"`).\n\n- **Zero external dependencies** (`moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **100% offline & deterministic**: explicit `format` and `seed` (`SplitMix64`), zero network uploads in Chrome WASM, bit-for-bit cross-checked against Python.\n- **Composable outputs**: redacted paired FASTQ passes `moonwater.fastq-pair-check`; redacted BED/VCF preserve interval stats, variant classes, and cross-file overlaps."
+    "markdown": "Deterministic, grammar-preserving non-cryptographic anonymizer (**\"keep the grammar, remove the biology\"**) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (`moonwater-redact`).\n\n> **Privacy notice:** `moonwater.redact` is a non-cryptographic structural scrambler for sharing bug reproducers\u2014it is **not** an encryption tool or a legal HIPAA Safe Harbor certification (`scientificValidation: \"not-provided\"`).\n\n- **Zero external dependencies** (`moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **100% offline & deterministic**: explicit `format` and `seed` (`SplitMix64`), zero network uploads in Chrome WASM, bit-for-bit cross-checked against Python.\n- **Composable outputs**: redacted paired FASTQ passes `moonwater.fastq-pair-check`; redacted BED/VCF preserve interval stats, variant classes, and cross-file overlaps."
   },
   "configSchema": {
     "id": "schema.moonwater.redact.v1",
@@ -399,7 +399,124 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-redact-native-fastq-qualities-keep",
+      "workload": "redact FASTQ (qualities=keep) (preset=standard)",
+      "inputSize": "75.52 MB (250,000 records, 35,512,488 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 387.42 ms, IQR 1.22 ms (min 385.13 ms, max 388.34 ms)",
+      "result": "387.42 ms median (194.94 MB/s (10^6 B/s), 645,299 rec/s)",
+      "peakMemory": "1.5 MiB (1,572,864 B) median RSS (max 1.5 MiB (1,572,864 B))",
+      "artifactSize": "479.8 KiB (491,344 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. SplitMix64 nucleotide scrambling + header replacement, preserving Phred+33 qualities verbatim.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ (qualities=keep)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 387417100,
+        "iqrNanoseconds": 1218800,
+        "peakMemoryBytes": 1572864,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 491344,
+        "runs": 7,
+        "throughputBytesPerSecond": 194944869
+      }
+    },
+    {
+      "id": "bench-redact-native-vcf-4-2-infopolicy-clear",
+      "workload": "redact VCF 4.2 (infoPolicy=clear) (preset=standard)",
+      "inputSize": "13.23 MB (250,000 records, 287,412 ALT alleles)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 187.27 ms, IQR 0.60 ms (min 186.42 ms, max 188.65 ms)",
+      "result": "187.27 ms median (70.65 MB/s (10^6 B/s), 1,334,940 rec/s)",
+      "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
+      "artifactSize": "479.8 KiB (491,344 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom, 4-sample VCF 4.2 grammar-preserving redaction (header sanitization, per-contig coordinate shift, INFO cleared, GT scrambled).",
+      "metrics": {
+        "target": "native",
+        "case": "VCF 4.2 (infoPolicy=clear)",
+        "inputBytes": 13230782,
+        "inputRecords": 250000,
+        "medianNanoseconds": 187274300,
+        "iqrNanoseconds": 598400,
+        "peakMemoryBytes": 1589248,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 491344,
+        "runs": 7,
+        "throughputBytesPerSecond": 70649213
+      }
+    },
+    {
+      "id": "bench-redact-wasm-fastq-qualities-keep",
+      "workload": "redact FASTQ (qualities=keep) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "9.06 MB (30,000 records, 4,261,440 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 59.64 ms (IQR 0.39 ms); total median 60.95 ms (IQR 0.65 ms)",
+      "result": "151.96 MB/s core; 148.7 MB/s end-to-end; compile 0.22 ms, copy-in 0.32 ms, copy-out 0.98 ms",
+      "peakMemory": "37.5 MiB (39,321,600 B) WASM linear memory",
+      "artifactSize": "150.9 KiB (154,526 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. SplitMix64 nucleotide scrambling + header replacement, preserving Phred+33 qualities verbatim.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ (qualities=keep)",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 60947300,
+        "iqrNanoseconds": 647400,
+        "peakMemoryBytes": 39321600,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 154526,
+        "runs": 7,
+        "throughputBytesPerSecond": 148700271
+      }
+    },
+    {
+      "id": "bench-redact-wasm-vcf-4-2-infopolicy-clear",
+      "workload": "redact VCF 4.2 (infoPolicy=clear) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "2.62 MB (50,000 records, 57,496 ALT alleles)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 47.26 ms (IQR 0.14 ms); total median 47.59 ms (IQR 0.24 ms)",
+      "result": "55.41 MB/s core; 55.03 MB/s end-to-end; compile 0.22 ms, copy-in 0.09 ms, copy-out 0.28 ms",
+      "peakMemory": "11.8 MiB (12,320,768 B) WASM linear memory",
+      "artifactSize": "150.9 KiB (154,526 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 48164eb7d4b2-dirty on 2026-12-10T03:16:52Z. 24-chrom, 4-sample VCF 4.2 grammar-preserving redaction (header sanitization, per-contig coordinate shift, INFO cleared, GT scrambled).",
+      "metrics": {
+        "target": "wasm",
+        "case": "VCF 4.2 (infoPolicy=clear)",
+        "inputBytes": 2618542,
+        "inputRecords": 50000,
+        "medianNanoseconds": 47585700,
+        "iqrNanoseconds": 237400,
+        "peakMemoryBytes": 12320768,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 154526,
+        "runs": 7,
+        "throughputBytesPerSecond": 55027918
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }
