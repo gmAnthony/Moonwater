@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
-Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+/BED6, VCF 4.2, GFF3, and gzip/BGZF workloads across:
-  - Native release binaries (`moonwater-bed-complement`, `moonwater-bed-intersect`,
-    `moonwater-bed-merge`, `moonwater-bed-slop`, `moonwater-bed-stats`,
-    `moonwater-fastq-pair-check`, `moonwater-gff-stats`, `moonwater-gff-to-bed`,
-    `moonwater-gzip-decompress`, `moonwater-redact`, `moonwater-seq-detect`,
-    `moonwater-seq-filter`, `moonwater-seq-kmer`, `moonwater-seq-qual`,
-    `moonwater-seq-revcomp`, `moonwater-seq-stats`, `moonwater-seq-trim`,
-    `moonwater-vcf-bed-intersect`, `moonwater-vcf-concordance`,
-    `moonwater-vcf-filter`, `moonwater-vcf-normalize`, `moonwater-vcf-stats`,
-    and `moonwater run-recipe`)
+Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+/BED6, VCF 4.2, GFF3, BGZF/gzip, and SAMv1 BAM workloads across:
+  - Native release binaries (`moonwater-bam-stats`, `moonwater-bed-complement`,
+    `moonwater-bed-intersect`, `moonwater-bed-merge`, `moonwater-bed-slop`,
+    `moonwater-bed-stats`, `moonwater-bgzf-compress`, `moonwater-fastq-pair-check`,
+    `moonwater-gff-stats`, `moonwater-gff-to-bed`, `moonwater-gzip-decompress`,
+    `moonwater-redact`, `moonwater-seq-detect`, `moonwater-seq-filter`,
+    `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
+    `moonwater-seq-stats`, `moonwater-seq-trim`, `moonwater-vcf-bed-intersect`,
+    `moonwater-vcf-concordance`, `moonwater-vcf-filter`, `moonwater-vcf-normalize`,
+    `moonwater-vcf-stats`, and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
   - ADR-0009 single-pass 1->3 fan-out comparison (`moonwater run-recipe recipes/fastq-qc-bundle.json`
@@ -64,12 +64,14 @@ PRESETS: dict[str, dict[str, int]] = {
         "bed_intervals": 50_000,
         "vcf_records": 25_000,
         "gff_records": 25_000,
+        "bam_records": 10_000,
         "wasm_fastq_reads": 5_000,
         "wasm_fasta_contigs": 250,
         "wasm_kmer_skewed_reads": 2_500,
         "wasm_bed_intervals": 25_000,
         "wasm_vcf_records": 10_000,
         "wasm_gff_records": 10_000,
+        "wasm_bam_records": 5_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 5,
@@ -81,12 +83,14 @@ PRESETS: dict[str, dict[str, int]] = {
         "bed_intervals": 500_000,
         "vcf_records": 250_000,
         "gff_records": 250_000,
+        "bam_records": 50_000,
         "wasm_fastq_reads": 30_000,
         "wasm_fasta_contigs": 1_000,
         "wasm_kmer_skewed_reads": 8_000,
         "wasm_bed_intervals": 100_000,
         "wasm_vcf_records": 50_000,
         "wasm_gff_records": 50_000,
+        "wasm_bam_records": 15_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 7,
@@ -98,12 +102,14 @@ PRESETS: dict[str, dict[str, int]] = {
         "bed_intervals": 2_000_000,
         "vcf_records": 1_000_000,
         "gff_records": 1_000_000,
+        "bam_records": 200_000,
         "wasm_fastq_reads": 50_000,
         "wasm_fasta_contigs": 1_500,
         "wasm_kmer_skewed_reads": 10_000,
         "wasm_bed_intervals": 200_000,
         "wasm_vcf_records": 100_000,
         "wasm_gff_records": 100_000,
+        "wasm_bam_records": 25_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 7,
@@ -1194,6 +1200,206 @@ def _compress_file_gzip(src_path: Path, dst_path: Path, compresslevel: int = 6) 
                 gz_fh.write(chunk)
                 total_raw += len(chunk)
     return total_raw
+
+
+def generate_bam(
+    path: Path,
+    num_records: int,
+    seed: int,
+) -> dict[str, int]:
+    """Generate a deterministic BGZF-compressed SAMv1 §4.2 BAM workload (zero external deps).
+
+    Covers 4 reference contigs (`chr1`..`chr4`) and a realistic mix of primary
+    properly-paired R1/R2 reads, duplicates, mate-on-different-chr (MAPQ>=5 and
+    MAPQ<5), singletons, secondary alignments, supplementary alignments, QC-fail
+    records, placed unmapped mates, unplaced unmapped reads, MAPQ 0/20/30/60/255,
+    and all standard CIGAR operations (`M`, `I`, `D`, `S`, `H`, `=`, `X`).
+    """
+    rng = random.Random(seed)
+    refs: list[tuple[bytes, int]] = [
+        (b"chr1", 50_000_000),
+        (b"chr2", 40_000_000),
+        (b"chr3", 30_000_000),
+        (b"chr4", 20_000_000),
+    ]
+    header_text = (
+        b"@HD\tVN:1.6\tSO:coordinate\n"
+        + b"".join(f"@SQ\tSN:{name.decode('ascii')}\tLN:{length}\n".encode("ascii") for name, length in refs)
+    )
+
+    bam_prefix = bytearray()
+    bam_prefix.extend(b"BAM\x01")
+    bam_prefix.extend(struct.pack("<I", len(header_text)))
+    bam_prefix.extend(header_text)
+    bam_prefix.extend(struct.pack("<I", len(refs)))
+    for name, length in refs:
+        name_nul = name + b"\x00"
+        bam_prefix.extend(struct.pack("<I", len(name_nul)))
+        bam_prefix.extend(name_nul)
+        bam_prefix.extend(struct.pack("<I", length))
+
+    # Pre-build pools of packed 4-bit SEQ (A=1, C=2, G=4, T=8) and raw Phred QUAL
+    # bytes (Q20..Q40) so each BAM record slices distinct realistic bytes (preventing
+    # artificial 96% DEFLATE compression ratios while keeping generation fast).
+    nibbles = (1, 2, 4, 8)
+    seq_pool_len = 131_072
+    seq_pool = bytes(
+        (nibbles[rng.randrange(4)] << 4) | nibbles[rng.randrange(4)]
+        for _ in range(seq_pool_len)
+    )
+    qual_pool_len = 131_072
+    qual_pool = bytes(20 + rng.randrange(21) for _ in range(qual_pool_len))
+    seq_pool_mask = seq_pool_len - 128
+    qual_pool_mask = qual_pool_len - 256
+
+    # Pre-packed CIGAR templates (op codes: M=0, I=1, D=2, N=3, S=4, H=5, P=6, eq=7, X=8)
+    cigar_150m = struct.pack("<I", (150 << 4) | 0)
+    cigar_150_indel = struct.pack("<III", (70 << 4) | 0, (2 << 4) | 1, (78 << 4) | 0)
+    cigar_150_del = struct.pack("<III", (60 << 4) | 0, (3 << 4) | 2, (90 << 4) | 0)
+    cigar_100_clip = struct.pack("<III", (5 << 4) | 4, (90 << 4) | 7, (5 << 4) | 8)
+    cigar_100_supp = struct.pack("<II", (50 << 4) | 5, (100 << 4) | 0)
+    aux_nm0 = b"NMC\x00"
+
+    pack_hdr = struct.Struct("<IiiBBHHHIiii").pack
+    total_bases = 0
+    total_raw_bytes = 0
+    bgzf_block_size = 65_280
+
+    buf = bytearray(bam_prefix)
+    total_raw_bytes += len(bam_prefix)
+    blocks = 0
+
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        def flush_full_blocks() -> None:
+            nonlocal blocks
+            pos = 0
+            n = len(buf)
+            while n - pos >= bgzf_block_size:
+                fh.write(_bgzf_block(bytes(buf[pos : pos + bgzf_block_size])))
+                pos += bgzf_block_size
+                blocks += 1
+            if pos > 0:
+                del buf[:pos]
+
+        flush_full_blocks()
+
+        for idx in range(num_records):
+            ref_id = idx & 3
+            pos = 1000 + (idx * 37) % 10_000_000
+            qname = f"r{idx:07d}\x00".encode("ascii")
+            l_qname = len(qname)
+            slot = idx % 20
+            s_off = rng.randrange(seq_pool_mask)
+            q_off = rng.randrange(qual_pool_mask)
+
+            if slot < 10:
+                # Primary properly-paired mapped R1/R2 (150 bp)
+                flag = 0x63 if (slot & 1) == 0 else 0xA3
+                mapq = 60 if slot < 6 else (35 if slot < 8 else 22)
+                cigar = cigar_150m if slot < 6 else (cigar_150_indel if slot < 8 else cigar_150_del)
+                n_cigar = 1 if slot < 6 else 3
+                l_seq = 150
+                next_ref, next_pos, tlen = ref_id, pos + 250, 400
+            elif slot == 10:
+                # Primary duplicate (150 bp)
+                flag, mapq = 0x463, 42
+                cigar, n_cigar = cigar_150m, 1
+                l_seq = 150
+                next_ref, next_pos, tlen = ref_id, pos + 200, 350
+            elif slot == 11:
+                # Mate mapped to different chr (MAPQ=50 >= 5)
+                flag, mapq = 0x41, 50
+                cigar, n_cigar = cigar_100_clip, 3
+                l_seq = 100
+                next_ref, next_pos, tlen = (ref_id + 1) & 3, pos, 0
+            elif slot == 12:
+                # Mate mapped to different chr (MAPQ=0 < 5)
+                flag, mapq = 0x41, 0
+                cigar, n_cigar = cigar_100_clip, 3
+                l_seq = 100
+                next_ref, next_pos, tlen = (ref_id + 2) & 3, pos, 0
+            elif slot == 13:
+                # Singleton (mate unmapped)
+                flag, mapq = 0x49, 28
+                cigar, n_cigar = cigar_150m, 1
+                l_seq = 150
+                next_ref, next_pos, tlen = -1, -1, 0
+            elif slot == 14:
+                # Secondary alignment (MAPQ=255 unavailable)
+                flag, mapq = 0x163, 255
+                cigar, n_cigar = cigar_150m, 1
+                l_seq = 150
+                next_ref, next_pos, tlen = ref_id, pos + 250, 400
+            elif slot == 15:
+                # Supplementary alignment (hard-clipped)
+                flag, mapq = 0x863, 20
+                cigar, n_cigar = cigar_100_supp, 2
+                l_seq = 100
+                next_ref, next_pos, tlen = ref_id, pos + 250, 400
+            elif slot == 16:
+                # QC-fail mapped primary
+                flag, mapq = 0x263, 15
+                cigar, n_cigar = cigar_100_clip, 3
+                l_seq = 100
+                next_ref, next_pos, tlen = ref_id, pos + 200, 300
+            elif slot == 17:
+                # Placed unmapped mate
+                flag, mapq = 0x45, 0
+                cigar, n_cigar = b"", 0
+                l_seq = 100
+                next_ref, next_pos, tlen = ref_id, pos, 0
+            else:
+                # Unplaced unmapped read (refID = -1)
+                ref_id, pos = -1, -1
+                flag, mapq = 0x4, 0
+                cigar, n_cigar = b"", 0
+                l_seq = 100
+                next_ref, next_pos, tlen = -1, -1, 0
+
+            seq_b = seq_pool[s_off : s_off + (l_seq + 1) // 2]
+            qual_b = qual_pool[q_off : q_off + l_seq]
+            block_size = 32 + l_qname + len(cigar) + len(seq_b) + len(qual_b) + len(aux_nm0)
+            rec_bytes = (
+                pack_hdr(
+                    block_size,
+                    ref_id,
+                    pos,
+                    l_qname,
+                    mapq,
+                    4680,
+                    n_cigar,
+                    flag,
+                    l_seq,
+                    next_ref,
+                    next_pos,
+                    tlen,
+                )
+                + qname
+                + cigar
+                + seq_b
+                + qual_b
+                + aux_nm0
+            )
+            buf.extend(rec_bytes)
+            total_raw_bytes += len(rec_bytes)
+            total_bases += l_seq
+            if len(buf) >= bgzf_block_size * 4:
+                flush_full_blocks()
+
+        flush_full_blocks()
+        if buf:
+            fh.write(_bgzf_block(bytes(buf)))
+            blocks += 1
+        # Standard 28-byte SAMv1 §4.1.2 empty BGZF EOF block.
+        fh.write(_bgzf_block(b""))
+
+    return {
+        "records": num_records,
+        "bases": total_bases,
+        "bytes": path.stat().st_size,
+        "decompressedBytes": total_raw_bytes,
+        "blocks": blocks,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2337,6 +2543,8 @@ def bench_python_references(
     vcf_conc_meta: dict[str, int] | None = None,
     gff_path: Path | None = None,
     gff_meta: dict[str, int] | None = None,
+    bam_path: Path | None = None,
+    bam_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -3023,6 +3231,74 @@ def bench_python_references(
             )
         )
 
+    py_bgzf_code = (
+        "import struct, sys, zlib\n"
+        "out = sys.stdout.buffer.write\n"
+        "def block(chunk):\n"
+        "    c = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)\n"
+        "    cd = c.compress(chunk) + c.flush()\n"
+        "    bs = 18 + len(cd) + 8 - 1\n"
+        "    hdr = struct.pack('<BBBBIBBHBBHH', 31, 139, 8, 4, 0, 0, 255, 6, 66, 67, 2, bs)\n"
+        "    trl = struct.pack('<II', zlib.crc32(chunk) & 0xFFFFFFFF, len(chunk))\n"
+        "    return hdr + cd + trl\n"
+        "with open(sys.argv[1], 'rb') as f:\n"
+        "    while True:\n"
+        "        ch = f.read(65280)\n"
+        "        if not ch: break\n"
+        "        out(block(ch))\n"
+        "out(block(b''))\n"
+    )
+    results.append(
+        bench_native(
+            label="python3-stdlib bgzf-compress (FASTQ -> BGZF level 6 baseline)",
+            tool_id="reference.python3-stdlib",
+            cmd=[sys.executable, "-c", py_bgzf_code, str(fastq_path)],
+            input_meta=fastq_meta,
+            binary_path=Path(sys.executable),
+            warmup=warmup,
+            reps=min(reps, 3),
+        )
+    )
+
+    if bam_path is not None and bam_meta:
+        py_bam_stats_code = (
+            "import gzip, struct, sys\n"
+            "with gzip.open(sys.argv[1], 'rb') as f:\n"
+            "    assert f.read(4) == b'BAM\\x01'\n"
+            "    l_text = struct.unpack('<I', f.read(4))[0]\n"
+            "    f.read(l_text)\n"
+            "    n_ref = struct.unpack('<I', f.read(4))[0]\n"
+            "    ref_mapped = [0] * n_ref\n"
+            "    for _ in range(n_ref):\n"
+            "        ln = struct.unpack('<I', f.read(4))[0]\n"
+            "        f.read(ln + 4)\n"
+            "    unpack_hdr = struct.Struct('<iiBBHHHIiii').unpack\n"
+            "    total = mapped = qc_fail = bases = 0\n"
+            "    while True:\n"
+            "        bs_raw = f.read(4)\n"
+            "        if not bs_raw: break\n"
+            "        bs = struct.unpack('<I', bs_raw)[0]\n"
+            "        rec = f.read(bs)\n"
+            "        ref_id, pos, l_rn, mapq, _bin, n_cig, flag, l_seq, nref, npos, tlen = unpack_hdr(rec[:32])\n"
+            "        total += 1; bases += l_seq\n"
+            "        if flag & 0x200: qc_fail += 1\n"
+            "        if (flag & 0x4) == 0:\n"
+            "            mapped += 1\n"
+            "            if ref_id >= 0: ref_mapped[ref_id] += 1\n"
+            "print(total, mapped, qc_fail, bases, sum(ref_mapped))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bam-stats (BGZF BAM summary baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_bam_stats_code, str(bam_path)],
+                input_meta=bam_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
     seqkit = shutil.which("seqkit")
     if seqkit:
         seqkit_path = Path(seqkit)
@@ -3139,17 +3415,21 @@ def _metrics(
 
 
 CATALOG_TOOL_PREFIXES = (
-    "moonwater.seq-",
-    "moonwater.fastq-",
+    "moonwater.bam-",
     "moonwater.bed-",
+    "moonwater.bgzf-",
+    "moonwater.fastq-",
     "moonwater.gff-",
     "moonwater.gzip-",
-    "moonwater.vcf-",
     "moonwater.redact",
+    "moonwater.seq-",
+    "moonwater.vcf-",
 )
 
 
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
+    if tid.startswith("moonwater.bam-"):
+        return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.bed-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} intervals, {rec['inputBases']:,} bp span)"
     if tid.startswith("moonwater.gff-"):
@@ -3513,7 +3793,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-complement,bed-intersect,bed-merge,bed-slop,bed-stats,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bam-stats,bed-complement,bed-intersect,bed-merge,bed-slop,bed-stats,bgzf-compress,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -3564,11 +3844,13 @@ def main() -> int:
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
         else {
+            "bam-stats",
             "bed-complement",
             "bed-intersect",
             "bed-merge",
             "bed-slop",
             "bed-stats",
+            "bgzf-compress",
             "fastq-pair-check",
             "gff-stats",
             "gff-to-bed",
@@ -3794,6 +4076,12 @@ def main() -> int:
             gzip_fastq_meta = {}
             bgzf_bed_meta = {}
 
+        bam_path = tmp_dir / "alignments.bam"
+        if "bam-stats" in selected or args.compare_references:
+            bam_meta = generate_bam(bam_path, cfg["bam_records"], args.seed + 30)
+        else:
+            bam_meta = {}
+
         detect_small_path = tmp_dir / "detect_small.fa"
         detect_small_meta = generate_fasta(detect_small_path, 1, args.seed + 2)
         detect_gz_path = tmp_dir / "detect_small.fa.gz"
@@ -3819,6 +4107,7 @@ def main() -> int:
         wasm_gff_path = tmp_dir / "wasm_annotations.gff3"
         wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
         wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
+        wasm_bam_path = tmp_dir / "wasm_alignments.bam"
         if not args.skip_wasm:
             wasm_fastq_meta = generate_fastq(wasm_fastq_path, cfg["wasm_fastq_reads"], args.seed + 10)
             wasm_trim_fastq_meta = (
@@ -3971,6 +4260,12 @@ def main() -> int:
             else:
                 wasm_gzip_fastq_meta = {}
                 wasm_bgzf_bed_meta = {}
+            if "bam-stats" in selected:
+                wasm_bam_meta = generate_bam(
+                    wasm_bam_path, cfg["wasm_bam_records"], args.seed + 31
+                )
+            else:
+                wasm_bam_meta = {}
         else:
             wasm_fastq_meta = {}
             wasm_trim_fastq_meta = {}
@@ -3989,6 +4284,7 @@ def main() -> int:
             wasm_vcf_bed_intersect_meta = {}
             wasm_gzip_fastq_meta = {}
             wasm_bgzf_bed_meta = {}
+            wasm_bam_meta = {}
 
         native_results: list[dict[str, Any]] = []
         wasm_results: list[dict[str, Any]] = []
@@ -5415,6 +5711,150 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.bgzf-compress ---
+        if "bgzf-compress" in selected:
+            bin_bgzf = native_dir / "moonwater-bgzf-compress"
+            # Verify round-trip correctness before timing both BGZF and gzip modes.
+            verify_bgzf_src = wasm_fastq_path if not args.skip_wasm else detect_small_path
+            verify_gzip_src = wasm_fasta_path if not args.skip_wasm else detect_small_path
+            bgzf_check = subprocess.check_output(
+                [str(bin_bgzf), "--format", "bgzf", "--compression-level", "6", str(verify_bgzf_src)],
+                cwd=REPO_ROOT,
+            )
+            if gzip.decompress(bgzf_check) != verify_bgzf_src.read_bytes():
+                raise RuntimeError("moonwater-bgzf-compress BGZF round-trip verification failed")
+            gzip_check = subprocess.check_output(
+                [str(bin_bgzf), "--format", "gzip", "--compression-level", "6", str(verify_gzip_src)],
+                cwd=REPO_ROOT,
+            )
+            if gzip.decompress(gzip_check) != verify_gzip_src.read_bytes():
+                raise RuntimeError("moonwater-bgzf-compress gzip round-trip verification failed")
+
+            native_results.append(
+                bench_native(
+                    "bgzf-compress FASTQ -> BGZF (level 6)",
+                    "moonwater.bgzf-compress",
+                    [
+                        str(bin_bgzf),
+                        "--format",
+                        "bgzf",
+                        "--compression-level",
+                        "6",
+                        str(fastq_path),
+                    ],
+                    fastq_meta,
+                    bin_bgzf,
+                    warmup,
+                    reps,
+                    note="SAMv1 BGZF (65,280 B blocks + 28 B EOF marker, level 6); throughput reported on uncompressed input bytes.",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "bgzf-compress FASTA -> gzip (level 6)",
+                    "moonwater.bgzf-compress",
+                    [
+                        str(bin_bgzf),
+                        "--format",
+                        "gzip",
+                        "--compression-level",
+                        "6",
+                        str(fasta_path),
+                    ],
+                    fasta_meta,
+                    bin_bgzf,
+                    warmup,
+                    reps,
+                    note="Single-member deterministic RFC 1952 gzip (MTIME=0, OS=255, level 6); throughput reported on uncompressed input bytes.",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bgzf = wasm_dir / "moonwater_bgzf_compress_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "bgzf-compress FASTQ -> BGZF (level 6)",
+                        "moonwater.bgzf-compress",
+                        wasm_bgzf,
+                        wasm_fastq_path,
+                        wasm_fastq_meta,
+                        {"compressionLevel": 6, "format": "bgzf"},
+                        wasm_warmup,
+                        reps,
+                        note="SAMv1 BGZF (65,280 B blocks + 28 B EOF marker, level 6, moonwater-abi-v1); throughput reported on uncompressed input bytes.",
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bgzf-compress FASTA -> gzip (level 6)",
+                        "moonwater.bgzf-compress",
+                        wasm_bgzf,
+                        wasm_fasta_path,
+                        wasm_fasta_meta,
+                        {"compressionLevel": 6, "format": "gzip"},
+                        wasm_warmup,
+                        reps,
+                        note="Single-member deterministic RFC 1952 gzip (level 6, moonwater-abi-v1); throughput reported on uncompressed input bytes.",
+                    )
+                )
+
+        # --- moonwater.bam-stats ---
+        if "bam-stats" in selected:
+            bin_bam_stats = native_dir / "moonwater-bam-stats"
+            # Verify valid canonical JSON and exact record count before timing.
+            bam_check_raw = subprocess.check_output(
+                [str(bin_bam_stats), str(bam_path)],
+                cwd=REPO_ROOT,
+            )
+            bam_check_obj = json.loads(bam_check_raw.decode("utf-8"))
+            checked_total = bam_check_obj["qcPass"]["total"] + bam_check_obj["qcFail"]["total"]
+            if (
+                not bam_check_obj["header"]["bgzfEofPresent"]
+                or bam_check_obj["header"]["referenceCount"] != 4
+                or checked_total != bam_meta["records"]
+            ):
+                raise RuntimeError(
+                    f"moonwater-bam-stats verification mismatch: total={checked_total} expected={bam_meta['records']}"
+                )
+
+            bam_stats_note = (
+                f"BGZF SAMv1 BAM ({bam_meta['records']:,} alignments across chr1..chr4, "
+                f"{bam_meta['bytes'] / 1e6:.2f} MB compressed / {bam_meta['decompressedBytes'] / 1e6:.2f} MB decompressed); "
+                "throughput reported on compressed input bytes."
+            )
+            native_results.append(
+                bench_native(
+                    "bam-stats BGZF BAM (4-chrom alignments)",
+                    "moonwater.bam-stats",
+                    [str(bin_bam_stats), str(bam_path)],
+                    bam_meta,
+                    bin_bam_stats,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note=bam_stats_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bam_stats = wasm_dir / "moonwater_bam_stats_wasm.wasm"
+                wasm_bam_stats_note = (
+                    f"BGZF SAMv1 BAM ({wasm_bam_meta['records']:,} alignments across chr1..chr4, "
+                    f"{wasm_bam_meta['bytes'] / 1e6:.2f} MB compressed / {wasm_bam_meta['decompressedBytes'] / 1e6:.2f} MB decompressed, "
+                    "moonwater-abi-v1); throughput reported on compressed input bytes."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-stats BGZF BAM (4-chrom alignments)",
+                        "moonwater.bam-stats",
+                        wasm_bam_stats,
+                        wasm_bam_path,
+                        wasm_bam_meta,
+                        {"requireBgzfEof": False},
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bam_stats_note,
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         fanout_comparison: list[dict[str, Any]] = []
@@ -5978,6 +6418,8 @@ def main() -> int:
                 vcf_conc_meta=vcf_conc_meta,
                 gff_path=gff_path,
                 gff_meta=gff_meta,
+                bam_path=bam_path,
+                bam_meta=bam_meta,
             )
 
     report = {

@@ -1,6 +1,6 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 22 shipped microtools against the canonical repository fixtures
+Exercises all 24 shipped microtools against the canonical repository fixtures
 and goldens, all 8 pinned recipes (linear, ADR-0009 fan-out bundles, and
 ADR-0011 multi-port DAGs), discovery/vendoring commands, binary resolution
 precedence, explicit ``None`` preservation on empty inputs, provenance
@@ -22,6 +22,13 @@ from moonwater import (
     EXIT_INPUT,
     EXIT_IO,
     EXIT_LIMIT,
+    BamCigarOps,
+    BamFlagCounts,
+    BamHeaderInfo,
+    BamMapqStats,
+    BamReadLengthStats,
+    BamReferenceStat,
+    BamStatsResult,
     BedStatsResult,
     ExecLimits,
     FastqFirstMismatch,
@@ -3182,6 +3189,129 @@ class GffToBedTests(unittest.TestCase):
         self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
         self.assertEqual(lim_ctx.exception.tool, "moonwater.gff-to-bed")
         self.assertIsNotNone(lim_ctx.exception.hint)
+
+
+class BamStatsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bam-stats" / "fixtures"
+
+    def test_sdk_version_is_0_5_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "0.5.0")
+
+    def test_bam_stats_sample_empty_and_no_eof(self) -> None:
+        sample_path = self.fx / "sample.bam"
+        expected_sample = _load_json(self.fx / "expected-sample.json")
+
+        res_path = moonwater.bam_stats(sample_path)
+        res_bytes = self.client.bam_stats(sample_path.read_bytes())
+        self.assertIsInstance(res_path, BamStatsResult)
+        self.assertEqual(res_path, res_bytes)
+        self.assertEqual(res_path.to_dict(), expected_sample)
+        self.assertIsInstance(res_path.header, BamHeaderInfo)
+        self.assertIsInstance(res_path.qc_pass, BamFlagCounts)
+        self.assertIsInstance(res_path.qc_fail, BamFlagCounts)
+        self.assertIsInstance(res_path.read_length, BamReadLengthStats)
+        self.assertIsInstance(res_path.mapq, BamMapqStats)
+        self.assertIsInstance(res_path.cigar_ops, BamCigarOps)
+        self.assertEqual(len(res_path.references), 3)
+        self.assertIsInstance(res_path.references[0], BamReferenceStat)
+        self.assertTrue(res_path.header.bgzf_eof_present)
+        self.assertEqual(res_path.header.reference_count, 3)
+        self.assertEqual(res_path.header.sort_order, "coordinate")
+        self.assertEqual(res_path.qc_pass.total, 12)
+        self.assertEqual(res_path.qc_fail.total, 2)
+        self.assertEqual(res_path.read_length.min, 4)
+        self.assertEqual(res_path.read_length.max, 12)
+        self.assertEqual(res_path.read_length.total_bases, 94)
+        self.assertEqual(res_path.mapq.mapped_count, 11)
+        self.assertEqual(res_path.cigar_ops.m, 74)
+        self.assertEqual(res_path.cigar_ops.eq, 2)
+        self.assertEqual(res_path.unplaced_unmapped, 2)
+
+        # Header-only empty.bam preserves explicit None for read_length and mapq bounds
+        empty_res = moonwater.bam_stats(self.fx / "empty.bam")
+        self.assertEqual(empty_res.to_dict(), _load_json(self.fx / "expected-empty.json"))
+        self.assertTrue(empty_res.header.bgzf_eof_present)
+        self.assertEqual(empty_res.header.reference_count, 2)
+        self.assertEqual(empty_res.qc_pass.total, 0)
+        self.assertEqual(empty_res.qc_fail.total, 0)
+        self.assertIsNone(empty_res.read_length.min)
+        self.assertIsNone(empty_res.read_length.max)
+        self.assertIsNone(empty_res.mapq.min)
+        self.assertIsNone(empty_res.mapq.max)
+
+        # no-eof.bam succeeds when require_bgzf_eof=False and reports bgzf_eof_present=False
+        no_eof_res = moonwater.bam_stats(self.fx / "no-eof.bam")
+        self.assertEqual(no_eof_res.to_dict(), _load_json(self.fx / "expected-no-eof.json"))
+        self.assertFalse(no_eof_res.header.bgzf_eof_present)
+
+    def test_bam_stats_errors_limits_and_receipt(self) -> None:
+        sample_path = self.fx / "sample.bam"
+        no_eof_path = self.fx / "no-eof.bam"
+
+        # require_bgzf_eof=True fails closed on no-eof.bam with exit 2 (missing_bgzf_eof)
+        with self.assertRaises(MoonwaterInputError) as eof_ctx:
+            moonwater.bam_stats(no_eof_path, require_bgzf_eof=True)
+        self.assertEqual(eof_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(eof_ctx.exception.kind, "missing_bgzf_eof")
+        self.assertEqual(eof_ctx.exception.tool, "moonwater.bam-stats")
+
+        # Plain-text SAM and truncated BAM fail closed with exit 2
+        with self.assertRaises(MoonwaterInputError) as sam_ctx:
+            moonwater.bam_stats(self.fx / "not-a-bam.sam")
+        self.assertEqual(sam_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(sam_ctx.exception.kind, "invalid_bam_magic")
+
+        with self.assertRaises(MoonwaterInputError) as trunc_ctx:
+            moonwater.bam_stats(self.fx / "truncated.bam")
+        self.assertEqual(trunc_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(trunc_ctx.exception.kind, "truncated_bam_record")
+
+        # max_decompressed_bytes=32 fails closed with exit 4 (decompressed_too_large)
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bam_stats(sample_path, max_decompressed_bytes=32)
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "decompressed_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bam-stats")
+
+        # ExecLimits(max_decompressed_bytes=32) also triggers exit 4
+        with self.assertRaises(MoonwaterLimitError) as lim2_ctx:
+            moonwater.bam_stats(sample_path, limits=ExecLimits(max_decompressed_bytes=32))
+        self.assertEqual(lim2_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim2_ctx.exception.kind, "decompressed_too_large")
+
+        # Conflicting max_decompressed_bytes or bool type rejected cleanly
+        with self.assertRaises(MoonwaterConfigError):
+            moonwater.bam_stats(
+                sample_path,
+                max_decompressed_bytes=32,
+                limits=ExecLimits(max_decompressed_bytes=64),
+            )
+        with self.assertRaises(TypeError):
+            moonwater.bam_stats(sample_path, max_decompressed_bytes=True)  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip via both `receipt=` and `receipt_path=`
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-stats.receipt.json"
+            res = moonwater.bam_stats(
+                sample_path,
+                require_bgzf_eof=True,
+                receipt=receipt_file,
+            )
+            self.assertEqual(res.to_dict(), _load_json(self.fx / "expected-sample.json"))
+            verified = moonwater.verify_receipt(receipt_file, input_path=sample_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-stats")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertTrue(verified.input_match)
+            self.assertTrue(verified.recomputed_match)
+
+            receipt_file2 = Path(tmp) / "bam-stats-alt.receipt.json"
+            res2 = self.client.bam_stats(sample_path, receipt_path=receipt_file2)
+            self.assertEqual(res2, res)
+            verified2 = moonwater.verify_receipt(receipt_file2, input_path=sample_path)
+            self.assertTrue(verified2.verified)
 
 
 if __name__ == "__main__":

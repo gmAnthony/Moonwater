@@ -118,6 +118,7 @@ class ExecLimits:
     max_distinct_kmers: int | None = None
     max_leading_empty_lines: int | None = None
     max_output_bytes: int | None = None
+    max_decompressed_bytes: int | None = None
     threads: int | None = None
 
     def __post_init__(self) -> None:
@@ -128,6 +129,7 @@ class ExecLimits:
             "max_distinct_kmers",
             "max_leading_empty_lines",
             "max_output_bytes",
+            "max_decompressed_bytes",
             "threads",
         ):
             val = getattr(self, field_name)
@@ -146,6 +148,7 @@ class ExecLimits:
             ("--max-distinct-kmers", self.max_distinct_kmers),
             ("--max-leading-empty-lines", self.max_leading_empty_lines),
             ("--max-output-bytes", self.max_output_bytes),
+            ("--max-decompressed-bytes", self.max_decompressed_bytes),
             ("--threads", self.threads),
         )
         for flag, value in flag_map:
@@ -977,6 +980,287 @@ class GffStatsResult:
 
 
 @dataclass(frozen=True)
+class BamHeaderInfo:
+    """Exact BAM header and BGZF EOF metadata in :class:`BamStatsResult`."""
+
+    bgzf_eof_present: bool
+    header_text_bytes: int
+    reference_count: int
+    sort_order: str | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamHeaderInfo:
+        return cls(
+            bgzf_eof_present=_require_bool(data, "bgzfEofPresent"),
+            header_text_bytes=_require_int(data, "headerTextBytes"),
+            reference_count=_require_int(data, "referenceCount"),
+            sort_order=_optional_str(data, "sortOrder"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bgzfEofPresent": self.bgzf_eof_present,
+            "headerTextBytes": self.header_text_bytes,
+            "referenceCount": self.reference_count,
+            "sortOrder": self.sort_order,
+        }
+
+
+@dataclass(frozen=True)
+class BamFlagCounts:
+    """Exact ``samtools flagstat``-compatible counters for QC-pass or QC-fail records."""
+
+    duplicates: int
+    mapped: int
+    paired: int
+    primary: int
+    primary_duplicates: int
+    primary_mapped: int
+    properly_paired: int
+    read1: int
+    read2: int
+    secondary: int
+    singletons: int
+    supplementary: int
+    total: int
+    with_itself_and_mate_mapped: int
+    with_mate_mapped_to_different_chr: int
+    with_mate_mapped_to_different_chr_mapq_ge5: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamFlagCounts:
+        return cls(
+            duplicates=_require_int(data, "duplicates"),
+            mapped=_require_int(data, "mapped"),
+            paired=_require_int(data, "paired"),
+            primary=_require_int(data, "primary"),
+            primary_duplicates=_require_int(data, "primaryDuplicates"),
+            primary_mapped=_require_int(data, "primaryMapped"),
+            properly_paired=_require_int(data, "properlyPaired"),
+            read1=_require_int(data, "read1"),
+            read2=_require_int(data, "read2"),
+            secondary=_require_int(data, "secondary"),
+            singletons=_require_int(data, "singletons"),
+            supplementary=_require_int(data, "supplementary"),
+            total=_require_int(data, "total"),
+            with_itself_and_mate_mapped=_require_int(data, "withItselfAndMateMapped"),
+            with_mate_mapped_to_different_chr=_require_int(data, "withMateMappedToDifferentChr"),
+            with_mate_mapped_to_different_chr_mapq_ge5=_require_int(
+                data, "withMateMappedToDifferentChrMapqGe5"
+            ),
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "duplicates": self.duplicates,
+            "mapped": self.mapped,
+            "paired": self.paired,
+            "primary": self.primary,
+            "primaryDuplicates": self.primary_duplicates,
+            "primaryMapped": self.primary_mapped,
+            "properlyPaired": self.properly_paired,
+            "read1": self.read1,
+            "read2": self.read2,
+            "secondary": self.secondary,
+            "singletons": self.singletons,
+            "supplementary": self.supplementary,
+            "total": self.total,
+            "withItselfAndMateMapped": self.with_itself_and_mate_mapped,
+            "withMateMappedToDifferentChr": self.with_mate_mapped_to_different_chr,
+            "withMateMappedToDifferentChrMapqGe5": self.with_mate_mapped_to_different_chr_mapq_ge5,
+        }
+
+
+@dataclass(frozen=True)
+class BamReadLengthStats:
+    """Exact read-length summary across all BAM records in :class:`BamStatsResult`."""
+
+    max: int | None
+    min: int | None
+    total_bases: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamReadLengthStats:
+        return cls(
+            max=_optional_int(data, "max"),
+            min=_optional_int(data, "min"),
+            total_bases=_require_int(data, "totalBases"),
+        )
+
+    def to_dict(self) -> dict[str, int | None]:
+        return {
+            "max": self.max,
+            "min": self.min,
+            "totalBases": self.total_bases,
+        }
+
+
+@dataclass(frozen=True)
+class BamMapqStats:
+    """Exact mapping-quality summary across all mapped BAM records in :class:`BamStatsResult`."""
+
+    mapped_count: int
+    mapq0_count: int
+    mapq255_unavailable_count: int
+    mapq_ge20_count: int
+    mapq_ge30_count: int
+    max: int | None
+    min: int | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamMapqStats:
+        return cls(
+            mapped_count=_require_int(data, "mappedCount"),
+            mapq0_count=_require_int(data, "mapq0Count"),
+            mapq255_unavailable_count=_require_int(data, "mapq255UnavailableCount"),
+            mapq_ge20_count=_require_int(data, "mapqGe20Count"),
+            mapq_ge30_count=_require_int(data, "mapqGe30Count"),
+            max=_optional_int(data, "max"),
+            min=_optional_int(data, "min"),
+        )
+
+    def to_dict(self) -> dict[str, int | None]:
+        return {
+            "mappedCount": self.mapped_count,
+            "mapq0Count": self.mapq0_count,
+            "mapq255UnavailableCount": self.mapq255_unavailable_count,
+            "mapqGe20Count": self.mapq_ge20_count,
+            "mapqGe30Count": self.mapq_ge30_count,
+            "max": self.max,
+            "min": self.min,
+        }
+
+
+@dataclass(frozen=True)
+class BamCigarOps:
+    """Exact CIGAR operation base-length totals across all nine SAMv1 operations."""
+
+    d: int
+    h: int
+    i: int
+    m: int
+    n: int
+    p: int
+    s: int
+    x: int
+    eq: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamCigarOps:
+        return cls(
+            d=_require_int(data, "D"),
+            h=_require_int(data, "H"),
+            i=_require_int(data, "I"),
+            m=_require_int(data, "M"),
+            n=_require_int(data, "N"),
+            p=_require_int(data, "P"),
+            s=_require_int(data, "S"),
+            x=_require_int(data, "X"),
+            eq=_require_int(data, "eq"),
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "D": self.d,
+            "H": self.h,
+            "I": self.i,
+            "M": self.m,
+            "N": self.n,
+            "P": self.p,
+            "S": self.s,
+            "X": self.x,
+            "eq": self.eq,
+        }
+
+
+@dataclass(frozen=True)
+class BamReferenceStat:
+    """Per-reference exact mapped/unmapped alignment counts (``samtools idxstats`` parity)."""
+
+    length: int
+    mapped: int
+    name: str
+    unmapped: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamReferenceStat:
+        return cls(
+            length=_require_int(data, "length"),
+            mapped=_require_int(data, "mapped"),
+            name=_require_str(data, "name"),
+            unmapped=_require_int(data, "unmapped"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "length": self.length,
+            "mapped": self.mapped,
+            "name": self.name,
+            "unmapped": self.unmapped,
+        }
+
+
+@dataclass(frozen=True)
+class BamStatsResult:
+    """Exact result of ``moonwater.bam-stats`` v0.1.0."""
+
+    cigar_ops: BamCigarOps
+    header: BamHeaderInfo
+    mapq: BamMapqStats
+    qc_fail: BamFlagCounts
+    qc_pass: BamFlagCounts
+    read_length: BamReadLengthStats
+    references: tuple[BamReferenceStat, ...]
+    unplaced_unmapped: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamStatsResult:
+        raw_cigar = data["cigarOps"]
+        if not isinstance(raw_cigar, Mapping):
+            raise TypeError(f"expected mapping for 'cigarOps', got {type(raw_cigar).__name__}")
+        raw_header = data["header"]
+        if not isinstance(raw_header, Mapping):
+            raise TypeError(f"expected mapping for 'header', got {type(raw_header).__name__}")
+        raw_mapq = data["mapq"]
+        if not isinstance(raw_mapq, Mapping):
+            raise TypeError(f"expected mapping for 'mapq', got {type(raw_mapq).__name__}")
+        raw_qc_fail = data["qcFail"]
+        if not isinstance(raw_qc_fail, Mapping):
+            raise TypeError(f"expected mapping for 'qcFail', got {type(raw_qc_fail).__name__}")
+        raw_qc_pass = data["qcPass"]
+        if not isinstance(raw_qc_pass, Mapping):
+            raise TypeError(f"expected mapping for 'qcPass', got {type(raw_qc_pass).__name__}")
+        raw_read_len = data["readLength"]
+        if not isinstance(raw_read_len, Mapping):
+            raise TypeError(f"expected mapping for 'readLength', got {type(raw_read_len).__name__}")
+        raw_refs = data["references"]
+        if not isinstance(raw_refs, list):
+            raise TypeError(f"expected list for 'references', got {type(raw_refs).__name__}")
+        return cls(
+            cigar_ops=BamCigarOps.from_dict(raw_cigar),
+            header=BamHeaderInfo.from_dict(raw_header),
+            mapq=BamMapqStats.from_dict(raw_mapq),
+            qc_fail=BamFlagCounts.from_dict(raw_qc_fail),
+            qc_pass=BamFlagCounts.from_dict(raw_qc_pass),
+            read_length=BamReadLengthStats.from_dict(raw_read_len),
+            references=tuple(BamReferenceStat.from_dict(item) for item in raw_refs),
+            unplaced_unmapped=_require_int(data, "unplacedUnmapped"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cigarOps": self.cigar_ops.to_dict(),
+            "header": self.header.to_dict(),
+            "mapq": self.mapq.to_dict(),
+            "qcFail": self.qc_fail.to_dict(),
+            "qcPass": self.qc_pass.to_dict(),
+            "readLength": self.read_length.to_dict(),
+            "references": [entry.to_dict() for entry in self.references],
+            "unplacedUnmapped": self.unplaced_unmapped,
+        }
+
+
+@dataclass(frozen=True)
 class StreamDigest:
     """Content-addressed SHA-256 digest and exact byte length of a stream (ADR-0008)."""
 
@@ -1150,6 +1434,13 @@ class VendorResult(TypedDict):
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
+    "BamCigarOps",
+    "BamFlagCounts",
+    "BamHeaderInfo",
+    "BamMapqStats",
+    "BamReadLengthStats",
+    "BamReferenceStat",
+    "BamStatsResult",
     "BaseCounts",
     "BedIntersectMode",
     "BedStatsResult",

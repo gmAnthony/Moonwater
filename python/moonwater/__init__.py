@@ -28,6 +28,13 @@ from .errors import (
 from .types import (
     Alphabet,
     AmbiguousBasePolicy,
+    BamCigarOps,
+    BamFlagCounts,
+    BamHeaderInfo,
+    BamMapqStats,
+    BamReadLengthStats,
+    BamReferenceStat,
+    BamStatsResult,
     BaseCounts,
     BedIntersectMode,
     BedStatsResult,
@@ -87,7 +94,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -708,9 +715,36 @@ def gff_to_bed(
     )
 
 
+def bam_stats(
+    input_data: DataInput,
+    *,
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> BamStatsResult:
+    """Compute exact streaming SAMv1 §4.2 BAM alignment statistics (flagstat, idxstats, MAPQ, CIGAR)."""
+    return _DEFAULT_CLIENT.bam_stats(
+        input_data,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
+    "BamCigarOps",
+    "BamFlagCounts",
+    "BamHeaderInfo",
+    "BamMapqStats",
+    "BamReadLengthStats",
+    "BamReferenceStat",
+    "BamStatsResult",
     "BaseCounts",
     "BedIntersectMode",
     "BedStatsResult",
@@ -783,6 +817,7 @@ __all__ = [
     "VendorListEntry",
     "VendorResult",
     "__version__",
+    "bam_stats",
     "bed_complement",
     "bed_intersect",
     "bed_merge",
