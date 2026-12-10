@@ -17,11 +17,11 @@ Any unexpected divergence or uncharacterized behavior causes the suite to fail w
 | **Recorded Date (UTC)** | `2026-12-10` |
 | **Host Platform** | `Linux-6.18.65-x86_64-with-glibc2.39` (`x86_64`) |
 | **Python Runner** | Python `3.12.16` (zero external dependencies; stdlib only) |
-| **Moonwater Binary** | `target/debug/moonwater` (`moonwater-cli v0.3.0`, 15 tools characterized) |
+| **Moonwater Binary** | `target/debug/moonwater` (`moonwater-cli v0.4.0`, 15 tools in stress-fixture suite; 17 tools + 1 multi-port DAG recipe in real-corpus suite) |
 | **Reference — Sequence** | `seqkit v2.3.0` (`/usr/bin/seqkit`) |
 | **Reference — Intervals & Annotations** | `bedtools v2.31.1` (`/usr/bin/bedtools`) |
 | **Reference — Variants** | `bcftools 1.19 / Using htslib 1.19` (`/usr/bin/bcftools`) |
-| **Suite Result** | **42 / 42 passed** (`26 EXACT_AGREEMENT`, `16 DELIBERATE_DIVERGENCE`, `0 failed`) |
+| **Stress-Fixture Suite Result** | **42 / 42 passed** (`26 EXACT_AGREEMENT`, `16 DELIBERATE_DIVERGENCE`, `0 failed`) |
 
 ### Characterized Tool Coverage
 
@@ -120,22 +120,113 @@ Moonwater microtools are intentionally narrow, zero-dependency, `#![forbid(unsaf
 - **FASTQ quality & adapter trimming:** `moonwater.seq-trim` implements deterministic fixed cropping, exact 3' adapter removal, tail-threshold, and Cutadapt-style global 3' Mott quality trimming (verified against an independent Python oracle in `validation/seq-trim/verify_reference.py`), while fuzzy/mismatch-tolerant adapter alignment, paired-end overlap consensus trimming, and poly-G/poly-X auto-detection remain out of scope (`cutadapt`/`fastp` are not installed in this suite yet).
 - **Non-cryptographic redaction scope (`moonwater.redact`):** `moonwater.redact` is a deterministic structural scrambler for safe bug reproducers, **not** cryptographic encryption and **not** a legal HIPAA Safe Harbor or GDPR anonymization certification; callers remain responsible for reviewing redacted files before sharing.
 
+## Public Real-Data Differential Corpus (`v0.5.0`)
+
+> **Tier 2 Component Differential Characterization — NOT Tier 3 Clinical Validation.**
+> To evaluate Moonwater microtools beyond small hand-crafted stress fixtures while upholding strict offline privacy boundaries ([Constitution Article 3](../CONSTITUTION.md#article-3-privacy-and-execution-boundaries)), Project Moonwater distinguishes explicitly between three characterization data tiers:
+>
+> 1. **Deterministic synthetic stress fixtures** (`validation/differential/fixtures/`, 42 checks above) — tiny, curated adversarial edge cases committed directly to git.
+> 2. **Deterministic offline real-world-scale stress corpus** (`fetch_public_corpus.py --generate-scale-corpus` / `run_real_corpus.py --mode scale`) — zero-PHI, seeded (`--seed 20261210`), multi-thousand-record files (7.56 MiB / 7,926,582 bytes across 10 files) generated offline with deterministic `MANIFEST.sha256` digests so CI and air-gapped LMIC laboratories can run large-scale differential checks with zero network access.
+> 3. **Opt-in real public genomics benchmark datasets** (`validation/differential/public_corpus.json`, schema `moonwater.differential-corpus/v1`) — authoritative, openly licensed, zero-PHI public datasets fetched **only when the user explicitly opts in** via `fetch_public_corpus.py --download`. Core tools never download anything automatically.
+
+### Pinned Public Benchmark Manifest (`validation/differential/public_corpus.json`)
+
+| Dataset ID | Source & License | PHI Status | Domain / Format | Recommended Slice | Covered Moonwater Tools |
+| --- | --- | --- | --- | --- | --- |
+| `giab-hg002-cmrg-vcf` | NIST GIAB HG002 GRCh38 CMRG v1.00 (Public Domain) | `public-open-consent-benchmark` | Variants / VCF | Full CMRG v1.00 small-variant benchmark (~231 KiB `.vcf.gz`, 273 medically relevant genes) | `vcf-stats`, `vcf-filter`, `vcf-bed-intersect`, `vcf-normalize`, `redact` |
+| `giab-hg002-cmrg-bed` | NIST GIAB HG002 GRCh38 CMRG v1.00 (Public Domain) | `public-open-consent-benchmark` | Intervals / BED | Full CMRG v1.00 high-confidence BED (2,614 intervals + `grch38_primary.chrom.sizes`) | `bed-merge`, `bed-stats`, `bed-intersect`, `bed-complement`, `bed-slop`, `vcf-bed-intersect`, `redact` |
+| `clinvar-grch38-vcf` | NCBI ClinVar GRCh38 Public Release (Public Domain) | `public-reference-annotation` | Variants / VCF | `chr1:1-5000000` or first 5,000 streamed records (Ensembl `1`..`22`, `X`, `Y`, `MT`) | `vcf-stats`, `vcf-filter`, `vcf-bed-intersect`, `redact` |
+| `gencode-grch38-gff3` | GENCODE GRCh38 Release 50 Basic (CC0 1.0) | `public-reference-annotation` | Annotations / GFF3 | `chr1:1-5000000` or first 10,000 streamed GFF3 lines | `gff-stats`, `gff-to-bed`, `bed-merge`, `gff-exon-panel-vcf-stats` |
+| `giab-hg002-illumina-fastq` | NIST GIAB HG002 Illumina 2x250bp PE (Public Domain) | `public-open-consent-benchmark` | Sequence / Paired FASTQ | First 5,000 paired reads streamed from R1 + R2 with byte/record guardrails | `seq-stats`, `seq-filter`, `seq-revcomp`, `seq-qual`, `fastq-pair-check`, `redact` |
+| `giab-hg002-ont-fastq` | NIST GIAB HG002 UCSC Ultralong ONT PromethION (Public Domain) | `public-open-consent-benchmark` | Sequence / Long FASTQ | First 250 long reads streamed from `GM24385_1.fastq.gz` with byte/record guardrails | `seq-stats`, `seq-filter`, `seq-revcomp`, `seq-qual`, `redact` |
+
+### Live Offline Real-World-Scale Corpus Run (`--mode scale`, `seed=20261210`)
+
+Executed live in this VM (`moonwater-cli v0.4.0` vs `seqkit v2.3.0`, `bedtools v2.31.1`, `bcftools 1.19`) via `python3 validation/differential/run_real_corpus.py --mode scale --require-all-refs` across **10 deterministic zero-PHI synthetic files (7.56 MiB total; 82,621 cumulative checked records)**:
+
+- **Result:** **41 / 41 passed** (`28 EXACT_AGREEMENT`, `13 DELIBERATE_DIVERGENCE`, `0 failed`).
+- **FASTQ (`5,000` Illumina 150-bp read pairs + `250` ONT 1–15 kbp reads):** `11 / 11 EXACT_AGREEMENT` across `seq-stats`, `seq-filter`, `seq-revcomp`, `seq-qual`, `fastq-pair-check` (`5,000/5,000` synchronized pairs), and `redact` FASTQ grammar parity vs `seqkit`.
+- **BED (`1,269` unsorted overlapping BED6 regions + `800` secondary BED3 regions + 4-contig `.chrom.sizes`):** `6 / 6 EXACT_AGREEMENT` across `bed-merge` (`d=0` and `d=10`), `bed-stats` (`224,868` merged bases across `646` merged intervals), `bed-intersect` (`keep-a`/`exclude-a`/canonical merged intersection), `bed-complement` (`650` complement intervals), `bed-slop` (strand-aware BED6), and `redact` BED geometry parity vs `bedtools`.
+- **VCF (`2,000` GIAB-CMRG-shaped multi-sample phased records anchored to `480 kb` `scale_ref.fa` + `2,500` ClinVar-shaped INFO-rich records):**
+  - `EXACT_AGREEMENT` across `vcf-stats` core counters (`records`, `samples`, `multiallelic`, `ts`, `tv`), `vcf-filter` (`PASS`, biallelic, `CHROM`), `vcf-bed-intersect` on all non-symbolic variants (`1,900` GIAB-like + `2,400` ClinVar-like), `vcf-normalize` across all `1,900` nucleotide sites (`600` realigned/trimmed, 100% coordinate & uppercase-allele match vs `bcftools norm -f -c e`), and `redact` VCF 4.2 structure + length-class parity.
+  - `DELIBERATE_DIVERGENCE` verified live on exact decimal `QUAL=29.9999999999999999 < 30` vs htslib `float32`, per-ALT-allele vs per-site `vcf-stats`, `18 + 3` boundary-spanning deletions dropped by default `bcftools view -T` (`--targets-overlap 0`), `14 + 9` symbolic `<DEL>` `INFO/END`-only overlaps in `vcf-bed-intersect`, `100` symbolic `<DEL>` records preserved verbatim by `vcf-normalize`, `48` unshifted lowercase SNPs canonicalized to uppercase by `vcf-normalize`, and `bcftools stats` anchor-base indel/MNP reclassification on independently randomized `redact` alleles.
+- **GFF3 & Multi-Port DAG Recipe (`3,458` GENCODE-shaped features, `1,314` exons, `##FASTA` tail):** `EXACT_AGREEMENT` on `gff-stats` and `gff-to-bed -> bed-merge` (`585` merged exon intervals, exact byte match to `bedtools merge`), plus verified `gff-exon-panel-vcf-stats` 4-step DAG recipe parity across all non-symbolic exonic variants (`985` exonic records, `ts=421`, `tv=267`, excluding only symbolic `<DEL>` `INFO/END`-only spans).
+
+### Live Opt-In Public Benchmark Slice Run (`--corpus-dir`, NIST GIAB / NCBI ClinVar / GENCODE)
+
+Because outbound HTTPS to NIST, NCBI, and EMBL-EBI was available in this test environment, we also exercised the opt-in fetcher (`fetch_public_corpus.py --download --max-download-mb 25`), verified `8 / 8` SHA-256 digests and format headers (`--verify`), and ran `run_real_corpus.py --corpus-dir <tmp> --verify-manifest --require-all-refs` live against **real human public benchmark slices** (fetched ephemerally into `/tmp`, never committed to git):
+
+- **Result:** **36 / 36 passed** (`29 EXACT_AGREEMENT`, `7 DELIBERATE_DIVERGENCE`, `0 failed`).
+
+| Public Benchmark Slice | Records Verified | Exact Agreements | Live Deliberate Divergences Observed |
+| --- | ---: | --- | --- |
+| **NIST GIAB HG002 Illumina 2x250bp PE** (`R1` + `R2`) | `5,000` pairs (`1,242,969` R1 bp) | `6 / 6` (`seq-stats`, `seq-filter`, `seq-revcomp`, `seq-qual` `Q20=95.24%`/`Q30=92.31%`, `fastq-pair-check` `5,000/5,000`, `redact`) | None |
+| **NIST GIAB HG002 UCSC Ultralong ONT** (`GM24385_1`) | `250` reads (`2,299,347` bp, max `169,507` bp, `N50=37,695`) | `5 / 5` (`seq-stats`, `seq-filter`, `seq-revcomp`, `seq-qual` `Q20=53.26%`/`Q30=36.96%`, `redact`) | None |
+| **NIST GIAB HG002 GRCh38 CMRG BED** + GRCh38 `.chrom.sizes` | `2,614` regions (`11,663,057` bp across 22 chroms) | `6 / 6` (`bed-merge`, `bed-stats`, `bed-intersect`, `bed-complement`, `bed-slop`, `redact`) | None |
+| **NIST GIAB HG002 GRCh38 CMRG VCF** | `25,000` variants (`1,201` multiallelic) | `5` (`vcf-stats` core, `vcf-filter` predicates & `QUAL`, `vcf-bed-intersect` `19,262` keep / `5,738` exclude, `redact` VCF grammar/length-class) | `4`: **24 right-padded multiallelic SNPs** (`15` Ts + `9` Tv) counted as raw MNPs vs trimmed SNPs in `bcftools stats`; per-ALT vs per-site partition; **1 real GIAB boundary-spanning deletion** silently dropped by default `bcftools view -T` (`19,261` vs `19,262`); `bcftools` anchor-base indel reclassification under `redact` |
+| **NCBI ClinVar GRCh38 VCF** | `5,000` clinical variants (`ts=3,353`, `tv=1,414`) | `4` (`vcf-stats` core, `vcf-filter` predicates & `QUAL`, `redact` VCF grammar/length-class) | `3`: per-ALT vs per-site partition (`214` vs `211` indels on 3 unanchored complex alleles); **real Ensembl (`1`) vs GIAB UCSC (`chr1`) contig mismatch** caught fail-closed (`exit=2`, `chrom_naming_mismatch`) vs silent 0-variant exit `0` in `bcftools view -T`; `bcftools` anchor-base indel reclassification under `redact` |
+| **GENCODE GRCh38 Release 50 Basic GFF3** + GIAB CMRG VCF | `10,000` features (`4,578` exons -> `528` merged BED3) | `3 / 3` (`gff-stats`, `gff-to-bed -> bed-merge` byte-identical to `bedtools merge`, and **4-step multi-port DAG recipe `gff-exon-panel-vcf-stats`** matching chained `bedtools` + `bcftools` identically: `9` exonic records, `ts=8`, `tv=0`) | None |
+
+### New Empirical Findings Surfaced by Real-Data & Scale Runs (`v0.5.0`)
+
+Scaling beyond small hand-crafted fixtures surfaced four real-world behaviors that did not appear in small synthetic unit tests:
+
+1. **Right-padded multiallelic SNPs in real NIST GIAB HG002 CMRG (`moonwater.vcf-stats` vs `bcftools stats`):** On multiallelic indel+SNP rows (e.g., `chr1:167506287 REF=CTT ALT=TTT,C`), the SNP allele carries shared right-padding (`TT`) to match the co-occurring deletion. `bcftools stats` trims shared padding internally (`TSTV=(13,286, 6,131)`, `MNPs=0`), whereas `moonwater.vcf-stats` classifies raw un-normalized alleles by length (`ts=13,271`, `tv=6,122`, `mnp=24`, where `13,271 + 15 == 13,286` and `6,122 + 9 == 6,131` with zero unexplained residual).
+2. **Real boundary-spanning deletion dropped by default `bcftools view -T` on NIST GIAB HG002 CMRG:** Across 25,000 real GIAB CMRG variants intersected against the 2,614-region CMRG BED, `moonwater.vcf-bed-intersect` and `bcftools view -T --targets-overlap 1` agree on every single record (`19,262` kept, `5,738` excluded), while unflagged `bcftools view -T` silently drops `1` real boundary-spanning deletion (`19,261` kept).
+3. **Unshifted lowercase SNPs in `bcftools norm 1.19` (`moonwater.vcf-normalize`):** Across `1,900` scale nucleotide variants (`600` realigned/trimmed), `moonwater.vcf-normalize` and `bcftools norm -f -c e` match 100% on normalized positions and uppercase alleles, while `bcftools norm` leaves `48` unshifted lowercase SNPs (`t -> c`) lowercase whereas `moonwater.vcf-normalize` canonically uppercases every nucleotide allele (`T -> C`).
+4. **Anchor-base indel/MNP heuristic in `bcftools stats` on redacted VCFs (`moonwater.redact`):** Redacting thousands of variants preserves 100% of VCF 4.2 syntax, sample counts, record counts, multiallelic counts, and `moonwater.vcf-stats` length classes (`snp`/`indel`/`mnp`/`other`), while `moonwater.redact`'s independent random base replacement intentionally removes shared `REF[0] == ALT[0]` anchor bases on indels, causing `bcftools stats` to reclassify unanchored redacted indels under `others`.
+
 ## Reproducing Locally
 
 From the repository root (with `seqkit`, `bedtools`, and `bcftools` installed on `PATH`):
 
 ```bash
-cargo build -p moonwater-cli --locked
+cargo build --bin moonwater --locked
 python3 validation/differential/run_differential.py --require-all-refs
 ```
 
-To emit machine-readable JSON or a fresh Markdown matrix:
+To run the **offline deterministic real-world-scale differential suite** (zero network access, zero PHI):
 
 ```bash
-python3 validation/differential/run_differential.py \
+python3 validation/differential/run_real_corpus.py \
+  --mode scale \
   --require-all-refs \
-  --json-out differential-report.json \
-  --markdown-out differential-matrix.md
+  --json-out scale-differential-report.json \
+  --markdown-out scale-differential-matrix.md
+```
+
+To persist the offline scale corpus with its `MANIFEST.sha256` and verify integrity:
+
+```bash
+python3 validation/differential/fetch_public_corpus.py \
+  --generate-scale-corpus /tmp/mw-scale-corpus \
+  --seed 20261210
+python3 validation/differential/fetch_public_corpus.py --verify /tmp/mw-scale-corpus
+python3 validation/differential/run_real_corpus.py \
+  --corpus-dir /tmp/mw-scale-corpus \
+  --verify-manifest \
+  --require-all-refs
+```
+
+To **explicitly opt in** to fetching real public NIST GIAB / NCBI ClinVar / GENCODE slices on a workstation with internet access:
+
+```bash
+# Inspect pinned datasets, licenses, and slice guardrails (offline)
+python3 validation/differential/fetch_public_corpus.py --list
+
+# Explicitly opt in to downloading bounded public slices + SHA-256 manifest
+python3 validation/differential/fetch_public_corpus.py \
+  --download \
+  --out-dir /tmp/mw-public-corpus \
+  --max-download-mb 25
+
+# Verify SHA-256 digests + format headers and run live differential checks
+python3 validation/differential/fetch_public_corpus.py --verify /tmp/mw-public-corpus
+python3 validation/differential/run_real_corpus.py \
+  --corpus-dir /tmp/mw-public-corpus \
+  --verify-manifest \
+  --require-all-refs
 ```
 
 Without `--require-all-refs`, any reference tool absent from `PATH` is cleanly skipped and reported as skipped rather than treated as a passing check.
+
