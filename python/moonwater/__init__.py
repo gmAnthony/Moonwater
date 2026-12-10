@@ -144,16 +144,18 @@ def run_recipe(
     *,
     input_bytes: bytes | None = None,
     input_path: str | Path | None = None,
+    input_ports: Mapping[str, PortInput] | None = None,
     output_path: str | Path | None = None,
     receipt_path: str | Path | None = None,
     decompress: DecompressCodec | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
-    """Validate and execute a linear recipe in-process."""
+    """Validate and execute a linear, fan-out, or multi-port DAG recipe in-process."""
     return _DEFAULT_CLIENT.run_recipe(
         recipe_path,
         input_bytes=input_bytes,
         input_path=input_path,
+        input_ports=input_ports,
         output_path=output_path,
         receipt_path=receipt_path,
         decompress=decompress,

@@ -474,7 +474,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 6)
+        self.assertEqual(len(recipe_files), 8)
 
         cases = [
             (
@@ -636,6 +636,89 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(verified_bundle.recipe_id, "moonwater.fastq-qc-bundle")
             self.assertIs(verified_bundle.recipe_match, True)
             self.assertIs(verified_bundle.output_match, True)
+
+        # 7th curated recipe: ADR-0011 multi-port DAG recipes/clinical-panel-vcf-qc.json
+        clinical_recipe = RECIPES_DIR / "clinical-panel-vcf-qc.json"
+        clinical_check = moonwater.check_recipe(clinical_recipe)
+        self.assertTrue(clinical_check["ok"])
+        self.assertEqual(clinical_check["composition"], "compatible")
+        self.assertEqual(clinical_check["recipe"]["id"], "moonwater.clinical-panel-vcf-qc")
+        self.assertEqual(len(clinical_check["steps"]), 4)
+        self.assertEqual(clinical_check.get("topology"), "dag")
+
+        clinical_vcf = (
+            b"##fileformat=VCFv4.2\n"
+            b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            b"chr1\t105\t.\tA\tG\t50\tPASS\t.\n"
+            b"chr1\t110\t.\tC\tT\t15\tPASS\t.\n"
+            b"chr1\t500\t.\tT\tC\t80\tPASS\t.\n"
+            b"chr2\t205\t.\tC\tG\t35\tPASS\t.\n"
+        )
+        clinical_panel = b"chr2\t200\t220\nchr1\t100\t120\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            vcf_in = tmp_dir / "variants.vcf"
+            panel_in = tmp_dir / "panel.bed"
+            out_file = tmp_dir / "clinical-stats.json"
+            receipt_file = tmp_dir / "clinical-stats.receipt.json"
+            vcf_in.write_bytes(clinical_vcf)
+            panel_in.write_bytes(clinical_panel)
+
+            clinical_bytes_out = moonwater.run_recipe(
+                clinical_recipe,
+                input_ports={"variants": clinical_vcf, "panel": clinical_panel},
+            )
+            clinical_path_stdout = moonwater.run_recipe(
+                clinical_recipe,
+                input_ports={"variants": vcf_in, "panel": panel_in},
+                output_path=out_file,
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(clinical_path_stdout, b"")
+            self.assertEqual(out_file.read_bytes(), clinical_bytes_out)
+            clinical_parsed = json.loads(clinical_bytes_out.decode("utf-8"))
+            self.assertEqual(clinical_parsed["recordCount"], 2)
+            self.assertEqual(clinical_parsed["snpCount"], 2)
+
+            verified_clinical = moonwater.verify_receipt(
+                receipt_file,
+                recipe_path=clinical_recipe,
+                input_ports={"variants": vcf_in, "panel": panel_in},
+                output_path=out_file,
+            )
+            self.assertTrue(verified_clinical.verified)
+            self.assertEqual(verified_clinical.kind, "recipe")
+            self.assertEqual(verified_clinical.recipe_id, "moonwater.clinical-panel-vcf-qc")
+            self.assertEqual(set(verified_clinical.inputs.keys()), {"panel", "variants"})
+            self.assertIs(verified_clinical.output_match, True)
+
+            # Reject combining input_ports with input_bytes or input_path.
+            with self.assertRaises(MoonwaterConfigError):
+                moonwater.run_recipe(
+                    clinical_recipe,
+                    input_bytes=clinical_vcf,
+                    input_ports={"variants": clinical_vcf, "panel": clinical_panel},
+                )
+
+        # 8th curated recipe: ADR-0011 multi-port DAG recipes/gff-exon-panel-vcf-stats.json
+        gff_recipe = RECIPES_DIR / "gff-exon-panel-vcf-stats.json"
+        gff_check = moonwater.check_recipe(gff_recipe)
+        self.assertTrue(gff_check["ok"])
+        self.assertEqual(gff_check["recipe"]["id"], "moonwater.gff-exon-panel-vcf-stats")
+        self.assertEqual(len(gff_check["steps"]), 4)
+        self.assertEqual(gff_check.get("topology"), "dag")
+
+        gff_bytes = (
+            b"##gff-version 3\n"
+            b"chr1\tsrc\texon\t101\t120\t.\t+\t.\tID=e1\n"
+            b"chr1\tsrc\tCDS\t490\t510\t.\t+\t0\tID=c1\n"
+        )
+        gff_out = moonwater.run_recipe(
+            gff_recipe,
+            input_ports={"annotations": gff_bytes, "variants": clinical_vcf},
+        )
+        gff_parsed = json.loads(gff_out.decode("utf-8"))
+        self.assertEqual(gff_parsed["recordCount"], 2)
 
         # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
         vcf_raw = vcf_path.read_bytes()
@@ -2046,11 +2129,11 @@ class ErrorContractV2Tests(unittest.TestCase):
             self.assertEqual(inc_ctx.exception.tool, "moonwater.seq-filter")
             self.assertEqual(inc_ctx.exception.port, "sequences")
 
-            diamond = Path(tmp) / "diamond.json"
-            diamond.write_text(
+            cycle_recipe = Path(tmp) / "cycle.json"
+            cycle_recipe.write_text(
                 json.dumps(
                     {
-                        "ref": {"id": "bad.diamond", "version": "0.1.0"},
+                        "ref": {"id": "bad.cycle", "version": "0.1.0"},
                         "steps": [
                             {
                                 "id": "filter",
@@ -2063,55 +2146,12 @@ class ErrorContractV2Tests(unittest.TestCase):
                                     "minLength": 1,
                                 },
                             },
-                            {
-                                "id": "left",
-                                "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"},
-                                "config": {
-                                    "alphabet": "dna",
-                                    "format": "fasta",
-                                    "lineWidth": 0,
-                                    "unknownBytePolicy": "reject",
-                                },
-                            },
-                            {
-                                "id": "right",
-                                "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"},
-                                "config": {
-                                    "alphabet": "dna",
-                                    "format": "fasta",
-                                    "lineWidth": 0,
-                                    "unknownBytePolicy": "reject",
-                                },
-                            },
-                            {
-                                "id": "join",
-                                "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"},
-                                "config": {"format": "fasta"},
-                            },
                         ],
                         "edges": [
                             {
                                 "fromStep": "filter",
                                 "fromPort": "filtered",
-                                "toStep": "left",
-                                "toPort": "sequences",
-                            },
-                            {
-                                "fromStep": "filter",
-                                "fromPort": "filtered",
-                                "toStep": "right",
-                                "toPort": "sequences",
-                            },
-                            {
-                                "fromStep": "left",
-                                "fromPort": "revcomp",
-                                "toStep": "join",
-                                "toPort": "sequences",
-                            },
-                            {
-                                "fromStep": "right",
-                                "fromPort": "revcomp",
-                                "toStep": "join",
+                                "toStep": "filter",
                                 "toPort": "sequences",
                             },
                         ],
@@ -2120,14 +2160,13 @@ class ErrorContractV2Tests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaises(MoonwaterConfigError) as topo_ctx:
-                moonwater.check_recipe(diamond)
+                moonwater.check_recipe(cycle_recipe)
             self.assertEqual(topo_ctx.exception.exit_code, EXIT_CONFIG)
             self.assertEqual(topo_ctx.exception.kind, "unsupported_topology")
-            self.assertEqual(topo_ctx.exception.step, "join")
-            self.assertEqual(topo_ctx.exception.tool, "moonwater.seq-stats")
+            self.assertEqual(topo_ctx.exception.step, "filter")
             self.assertEqual(
                 topo_ctx.exception.hint,
-                "Recipes must form a single-root directed tree (in-degree <= 1 per step).",
+                "Recipes must form a valid acyclic DAG (no cycles or self-loops; declare `inputs` for multi-input recipes).",
             )
 
 

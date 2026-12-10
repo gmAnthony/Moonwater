@@ -24,6 +24,32 @@ export type ToolReceipt = {
   };
 };
 
+export type RecipeReceipt = {
+  decompress: ReceiptDecompressCodec;
+  inputs: Record<string, StreamDigest>;
+  kind: 'recipe';
+  moonwaterVersion: string;
+  output: StreamDigest;
+  recipe: {
+    id: string;
+    sha256: string;
+    version: string;
+  };
+  schemaVersion: typeof RECEIPT_SCHEMA_VERSION;
+};
+
+export type BuildRecipeReceiptParams = {
+  recipe: {
+    id: string;
+    version: string;
+    sha256: string;
+  };
+  decompress: ReceiptDecompressCodec;
+  inputs: Record<string, StreamDigest>;
+  output: StreamDigest;
+  moonwaterVersion?: string;
+};
+
 export type BuildToolReceiptParams = {
   tool: {
     id: string;
@@ -147,6 +173,62 @@ export function buildToolReceipt(params: BuildToolReceiptParams): string {
       id: params.tool.id,
       version: params.tool.version,
     },
+  };
+
+  return `${canonicalJson(receipt)}\n`;
+}
+
+/**
+ * Construct a canonical ADR-0008 `schemaVersion: "1"` recipe provenance receipt JSON string
+ * (single-input `"input"` or multi-input named port digests, ADR-0011).
+ *
+ * Byte-for-byte compatible with `moonwater run-recipe ... --receipt` and
+ * `moonwater verify-receipt ... --recipe`.
+ */
+export function buildRecipeReceipt(params: BuildRecipeReceiptParams): string {
+  const moonwaterVersion = params.moonwaterVersion ?? MOONWATER_VERSION;
+  if (!params.recipe.id || !params.recipe.version) {
+    throw new Error('Receipt recipe `id` and `version` must be non-empty.');
+  }
+  if (!isDigest(params.recipe.sha256)) {
+    throw new Error('Receipt `recipe.sha256` must be 64 lowercase hexadecimal characters.');
+  }
+  if (!moonwaterVersion) {
+    throw new Error('Receipt `moonwaterVersion` must be non-empty.');
+  }
+  if (params.decompress !== null && params.decompress !== 'gzip') {
+    throw new Error(`Unsupported receipt decompress codec: ${String(params.decompress)}`);
+  }
+
+  const portNames = Object.keys(params.inputs).sort();
+  if (portNames.length === 0) {
+    throw new Error('Receipt `inputs` must contain at least one port digest.');
+  }
+  const normalizedInputs: Record<string, StreamDigest> = {};
+  for (const portName of portNames) {
+    if (!portName) {
+      throw new Error('Receipt input port name must be non-empty.');
+    }
+    const checked = validateStreamDigest(params.inputs[portName], `inputs.${portName}`);
+    if (!checked.ok) throw new Error(checked.error);
+    normalizedInputs[portName] = checked.digest;
+  }
+
+  const checkedOutput = validateStreamDigest(params.output, 'output');
+  if (!checkedOutput.ok) throw new Error(checkedOutput.error);
+
+  const receipt: RecipeReceipt = {
+    decompress: params.decompress,
+    inputs: normalizedInputs,
+    kind: 'recipe',
+    moonwaterVersion,
+    output: checkedOutput.digest,
+    recipe: {
+      id: params.recipe.id,
+      sha256: params.recipe.sha256,
+      version: params.recipe.version,
+    },
+    schemaVersion: RECEIPT_SCHEMA_VERSION,
   };
 
   return `${canonicalJson(receipt)}\n`;

@@ -21,6 +21,8 @@ import {
 const publicCatalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
 const fixtureCatalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalog/', import.meta.url));
 const fastqQcBundlePath = fileURLToPath(new URL('../../../recipes/fastq-qc-bundle.json', import.meta.url));
+const clinicalPanelQcPath = fileURLToPath(new URL('../../../recipes/clinical-panel-vcf-qc.json', import.meta.url));
+const gffExonVcfStatsPath = fileURLToPath(new URL('../../../recipes/gff-exon-panel-vcf-stats.json', import.meta.url));
 
 function loadCatalog(dir: string): Catalog {
   const snapshot = JSON.parse(readFileSync(join(dir, 'snapshot.json'), 'utf8')) as CatalogSnapshot;
@@ -45,6 +47,20 @@ function loadFastqQcBundleRecipe(catalog: Catalog): Recipe {
   return (
     catalog.documents.recipes.find((item) => item.ref.id === 'moonwater.fastq-qc-bundle')
     ?? (JSON.parse(readFileSync(fastqQcBundlePath, 'utf8')) as Recipe)
+  );
+}
+
+function loadClinicalPanelQcRecipe(catalog: Catalog): Recipe {
+  return (
+    catalog.documents.recipes.find((item) => item.ref.id === 'moonwater.clinical-panel-vcf-qc')
+    ?? (JSON.parse(readFileSync(clinicalPanelQcPath, 'utf8')) as Recipe)
+  );
+}
+
+function loadGffExonVcfStatsRecipe(catalog: Catalog): Recipe {
+  return (
+    catalog.documents.recipes.find((item) => item.ref.id === 'moonwater.gff-exon-panel-vcf-stats')
+    ?? (JSON.parse(readFileSync(gffExonVcfStatsPath, 'utf8')) as Recipe)
   );
 }
 
@@ -171,8 +187,8 @@ describe('resolveRecipePipeline', () => {
     expect(bytesFanoutPlan.ok).toBe(false);
     if (!bytesFanoutPlan.ok) expect(bytesFanoutPlan.reason).toContain('raw bytes');
 
-    // Diamond / fan-in DAG (2 incoming edges to stats) must be rejected.
-    const diamond: Recipe = {
+    // Duplicate binding on a single port (`stats.sequences`) must be rejected.
+    const dupPort: Recipe = {
       ...base,
       edges: [
         { fromStep: 'filter', fromPort: 'filtered', toStep: 'revcomp', toPort: 'sequences' },
@@ -180,9 +196,39 @@ describe('resolveRecipePipeline', () => {
         { fromStep: 'revcomp', fromPort: 'revcomp', toStep: 'stats', toPort: 'sequences' },
       ],
     };
-    const diamondPlan = resolveRecipePipeline(publicCatalog, diamond);
-    expect(diamondPlan.ok).toBe(false);
-    if (!diamondPlan.ok) expect(diamondPlan.reason).toContain('Fan-in / diamond');
+    const dupPortPlan = resolveRecipePipeline(publicCatalog, dupPort);
+    expect(dupPortPlan.ok).toBe(false);
+    if (!dupPortPlan.ok) expect(dupPortPlan.reason).toContain('bound multiple times');
+
+    // Valid single-root diamond DAG targeting distinct ports of bed-intersect MUST succeed (ADR-0011).
+    const validDiamond: Recipe = {
+      ref: { id: 'test.bed-diamond', version: '0.1.0' },
+      name: 'BED diamond DAG',
+      summary: 'Single-root diamond DAG reconverging at bed-intersect.',
+      maturity: 'experimental',
+      steps: [
+        { id: 'root', tool: { id: 'moonwater.bed-merge', version: '0.1.0' }, config: { distance: 0 } },
+        { id: 'branch_a', tool: { id: 'moonwater.bed-merge', version: '0.1.0' }, config: { distance: 5 } },
+        { id: 'branch_b', tool: { id: 'moonwater.bed-merge', version: '0.1.0' }, config: { distance: 25 } },
+        { id: 'join', tool: { id: 'moonwater.bed-intersect', version: '0.1.0' }, config: { mode: 'intersect' } },
+      ],
+      edges: [
+        { fromStep: 'root', fromPort: 'merged', toStep: 'branch_a', toPort: 'intervals' },
+        { fromStep: 'root', fromPort: 'merged', toStep: 'branch_b', toPort: 'intervals' },
+        { fromStep: 'branch_a', fromPort: 'merged', toStep: 'join', toPort: 'a' },
+        { fromStep: 'branch_b', fromPort: 'merged', toStep: 'join', toPort: 'b' },
+      ],
+      composition: 'compatible',
+      compositionReason: 'All edges share semantic.intervals.plain-text-bed3.',
+      scientificValidation: 'not-provided',
+    };
+    const validDiamondPlan = resolveRecipePipeline(publicCatalog, validDiamond);
+    expect(validDiamondPlan.ok).toBe(true);
+    if (validDiamondPlan.ok) {
+      expect(validDiamondPlan.topology).toBe('dag');
+      expect(validDiamondPlan.hasExplicitInputs).toBe(false);
+      expect(validDiamondPlan.steps.map((s) => s.stepId)).toEqual(['root', 'branch_a', 'branch_b', 'join']);
+    }
 
     // FASTA seq-filter wired into FASTQ-only seq-qual.reads must be rejected.
     const bundleRecipe = loadFastqQcBundleRecipe(publicCatalog);
@@ -585,6 +631,106 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
     expect(parsed.outputs.qual.recordCount).toBe(3);
     expect(parsed.outputs.kmer.k).toBe(4);
     expect(parsed.outputs.kmer.emittedKmers).toBe(2);
+  });
+
+  it('executes multi-port DAG moonwater.clinical-panel-vcf-qc across moonwater-abi-v1 and moonwater-abi-v2 steps', async () => {
+    const clinicalRecipe = loadClinicalPanelQcRecipe(publicCatalog);
+    const plan = resolveRecipePipeline(publicCatalog, clinicalRecipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    expect(plan.topology).toBe('dag');
+    expect(plan.hasExplicitInputs).toBe(true);
+    expect(plan.recipeInputs.map((i) => i.name)).toEqual(['variants', 'panel']);
+    expect(plan.steps.map((s) => s.stepId)).toEqual(['filter_vcf', 'merge_panel', 'intersect', 'stats']);
+
+    const vcfBytes = new TextEncoder().encode([
+      '##fileformat=VCFv4.2',
+      '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+      'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+      'chr1\t110\t.\tC\tT\t15\tPASS\t.',
+      'chr1\t500\t.\tT\tC\t80\tPASS\t.',
+      'chr2\t205\t.\tC\tG\t35\tPASS\t.',
+      '',
+    ].join('\n'));
+    const panelBytes = new TextEncoder().encode('chr2\t200\t220\nchr1\t100\t120\n');
+
+    const result = await runRecipePipeline(
+      plan.steps,
+      { variants: vcfBytes, panel: panelBytes },
+      {
+        loadModule: loadDiskModule(publicCatalogDir),
+        executeStep: createAdapterStepExecutor(),
+        recipeRef: plan.recipeRef,
+      },
+    );
+
+    expect(result.phase).toBe('completed');
+    expect(result.steps.map((s) => s.status)).toEqual(['ok', 'ok', 'ok', 'ok']);
+    expect(Object.keys(result.inputDigests ?? {}).sort()).toEqual(['panel', 'variants']);
+    const stats = JSON.parse(new TextDecoder().decode(result.finalOutputBytes)) as {
+      recordCount: number;
+      snpCount: number;
+      tsCount: number;
+      tvCount: number;
+    };
+    expect(stats.recordCount).toBe(2);
+    expect(stats.snpCount).toBe(2);
+    expect(stats.tsCount).toBe(1);
+    expect(stats.tvCount).toBe(1);
+
+    // Mismatched contig naming (`1` vs `chr1`) must fail cleanly on step `intersect`.
+    const mismatchPanel = new TextEncoder().encode('1\t100\t120\n');
+    const failed = await runRecipePipeline(
+      plan.steps,
+      { variants: vcfBytes, panel: mismatchPanel },
+      {
+        loadModule: loadDiskModule(publicCatalogDir),
+        executeStep: createAdapterStepExecutor(),
+        recipeRef: plan.recipeRef,
+      },
+    );
+    expect(failed.phase).toBe('failed');
+    expect(failed.failedStepId).toBe('intersect');
+    expect(failed.summary).toContain('chrom_naming_mismatch');
+  });
+
+  it('executes multi-port DAG moonwater.gff-exon-panel-vcf-stats cleanly', async () => {
+    const gffRecipe = loadGffExonVcfStatsRecipe(publicCatalog);
+    const plan = resolveRecipePipeline(publicCatalog, gffRecipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    expect(plan.topology).toBe('dag');
+    expect(plan.recipeInputs.map((i) => i.name)).toEqual(['annotations', 'variants']);
+
+    const gffBytes = new TextEncoder().encode([
+      '##gff-version 3',
+      'chr1\tsrc\texon\t101\t120\t.\t+\t.\tID=e1',
+      'chr1\tsrc\tCDS\t490\t510\t.\t+\t0\tID=c1',
+      '',
+    ].join('\n'));
+    const vcfBytes = new TextEncoder().encode([
+      '##fileformat=VCFv4.2',
+      '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+      'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+      'chr1\t500\t.\tT\tC\t80\tPASS\t.',
+      '',
+    ].join('\n'));
+
+    const result = await runRecipePipeline(
+      plan.steps,
+      { annotations: gffBytes, variants: vcfBytes },
+      {
+        loadModule: loadDiskModule(publicCatalogDir),
+        executeStep: createAdapterStepExecutor(),
+        recipeRef: plan.recipeRef,
+      },
+    );
+
+    expect(result.phase).toBe('completed');
+    const stats = JSON.parse(new TextDecoder().decode(result.finalOutputBytes)) as { recordCount: number };
+    expect(stats.recordCount).toBe(1);
   });
 });
 

@@ -1,0 +1,90 @@
+{
+  "ref": {
+    "id": "moonwater.clinical-panel-vcf-qc",
+    "version": "0.1.0"
+  },
+  "name": "Clinical panel VCF QC (filter + panel merge → intersect → stats)",
+  "summary": "Four-step multi-port DAG recipe: filter plain-text VCF 4.x variants to PASS biallelic sites with QUAL >= 30 (moonwater.vcf-filter), canonically sort and merge an unsorted BED3+ target panel (moonwater.bed-merge), intersect filtered variants against the merged panel with silent chromosome-mismatch rejection (moonwater.vcf-bed-intersect), and compute exact variant summary statistics (moonwater.vcf-stats).",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "variants",
+      "toStep": "filter_vcf",
+      "toPort": "variants"
+    },
+    {
+      "name": "panel",
+      "toStep": "merge_panel",
+      "toPort": "intervals"
+    }
+  ],
+  "steps": [
+    {
+      "id": "filter_vcf",
+      "tool": {
+        "id": "moonwater.vcf-filter",
+        "version": "0.1.0"
+      },
+      "config": {
+        "biallelicOnly": true,
+        "chrom": "",
+        "minQual": 30,
+        "missingQualPolicy": "drop",
+        "passOnly": true,
+        "variantType": "all"
+      }
+    },
+    {
+      "id": "merge_panel",
+      "tool": {
+        "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "config": {
+        "distance": 0
+      }
+    },
+    {
+      "id": "intersect",
+      "tool": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      }
+    },
+    {
+      "id": "stats",
+      "tool": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "filter_vcf",
+      "fromPort": "filtered",
+      "toStep": "intersect",
+      "toPort": "variants"
+    },
+    {
+      "fromStep": "merge_panel",
+      "fromPort": "merged",
+      "toStep": "intersect",
+      "toPort": "regions"
+    },
+    {
+      "fromStep": "intersect",
+      "fromPort": "filtered",
+      "toStep": "stats",
+      "toPort": "variants"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind variants -> filter_vcf.variants (semantic.variants.plain-text-vcf4) and panel -> merge_panel.intervals (semantic.intervals.plain-text-bed3). filter_vcf.filtered -> intersect.variants and intersect.filtered -> stats.variants share type bytes v1 with semantic.variants.plain-text-vcf4; merge_panel.merged -> intersect.regions shares type bytes v1 with semantic.intervals.plain-text-bed3. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

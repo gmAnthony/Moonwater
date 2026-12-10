@@ -444,21 +444,59 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
     }
     const steps = new Map(recipe.steps.map((step) => [step.id, step]));
     if (steps.size !== recipe.steps.length) errors.push(`recipe ${recipe.ref.id} has duplicate step ids`);
+    const toolByStepId = new Map<string, Catalog['snapshot']['tools'][number]>();
     for (const step of recipe.steps) {
       const tool = catalog.snapshot.tools.find((item) => refKey(item.ref) === refKey(step.tool));
       if (!tool) errors.push(`recipe ${recipe.ref.id} step ${step.id} tool is missing`);
+      else toolByStepId.set(step.id, tool);
     }
+
+    const boundInputPorts = new Set<string>();
+    if (recipe.inputs !== undefined) {
+      if (!Array.isArray(recipe.inputs) || recipe.inputs.length === 0) {
+        errors.push(`recipe ${recipe.ref.id} inputs must be a non-empty array when present`);
+      } else {
+        const seenInputNames = new Set<string>();
+        for (const [idx, binding] of recipe.inputs.entries()) {
+          if (typeof binding.name !== 'string' || binding.name.length === 0) {
+            errors.push(`recipe ${recipe.ref.id} inputs[${idx}].name must be a non-empty string`);
+            continue;
+          }
+          if (seenInputNames.has(binding.name)) {
+            errors.push(`recipe ${recipe.ref.id} duplicates input name ${binding.name}`);
+          }
+          seenInputNames.add(binding.name);
+          const targetTool = toolByStepId.get(binding.toStep);
+          const targetPort = targetTool?.inputs.find((port) => port.name === binding.toPort);
+          if (!targetTool || !targetPort) {
+            errors.push(`recipe ${recipe.ref.id} input ${binding.name} does not match a declared step input port (${binding.toStep}.${binding.toPort})`);
+            continue;
+          }
+          const portKey = `${binding.toStep}.${binding.toPort}`;
+          if (boundInputPorts.has(portKey)) {
+            errors.push(`recipe ${recipe.ref.id} binds ${portKey} multiple times`);
+          }
+          boundInputPorts.add(portKey);
+        }
+      }
+    }
+
     for (const edge of recipe.edges) {
       const from = steps.get(edge.fromStep);
       const to = steps.get(edge.toStep);
-      const fromTool = from && catalog.snapshot.tools.find((item) => refKey(item.ref) === refKey(from.tool));
-      const toTool = to && catalog.snapshot.tools.find((item) => refKey(item.ref) === refKey(to.tool));
+      const fromTool = from ? toolByStepId.get(from.id) : undefined;
+      const toTool = to ? toolByStepId.get(to.id) : undefined;
       const fromPort = fromTool?.outputs.find((port) => port.name === edge.fromPort);
       const toPort = toTool?.inputs.find((port) => port.name === edge.toPort);
       if (!fromPort || !toPort) {
         errors.push(`recipe ${recipe.ref.id} edge ${edge.fromStep}.${edge.fromPort} -> ${edge.toStep}.${edge.toPort} does not match declared ports`);
         continue;
       }
+      const portKey = `${edge.toStep}.${edge.toPort}`;
+      if (recipe.composition === 'compatible' && boundInputPorts.has(portKey)) {
+        errors.push(`recipe ${recipe.ref.id} binds ${portKey} multiple times`);
+      }
+      boundInputPorts.add(portKey);
       const fromConfig = from && fromTool ? { ...fromTool.resolvedDefaults, ...from.config } : {};
       const sameContract =
         refKey(fromPort.type) === refKey(toPort.type)
@@ -474,6 +512,20 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
         errors.push(`recipe ${recipe.ref.id} says compatible, but ${edge.fromPort} and ${edge.toPort} do not share type and semantic contract`);
       }
     }
+
+    if (recipe.composition === 'compatible' && Array.isArray(recipe.inputs) && recipe.inputs.length > 0) {
+      for (const step of recipe.steps) {
+        const tool = toolByStepId.get(step.id);
+        if (!tool) continue;
+        for (const port of tool.inputs) {
+          const portKey = `${step.id}.${port.name}`;
+          if (!boundInputPorts.has(portKey)) {
+            errors.push(`recipe ${recipe.ref.id} leaves input port ${portKey} unbound`);
+          }
+        }
+      }
+    }
+
     if (recipe.scientificValidation === 'provided-with-scope' && !recipe.validationScope) {
       errors.push(`recipe ${recipe.ref.id} scientific validation is missing its scope`);
     }

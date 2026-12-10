@@ -28,3 +28,9 @@ import Moonwater
 #print axioms Moonwater.ParallelMonoid.combine_comm
 #print axioms Moonwater.ParallelMonoid.reduceSerial_append
 #print axioms Moonwater.ParallelMonoid.reduceChunked_eq_reduceSerial
+
+-- RecipeDag (ADR-0011 multi-port DAG deadlock freedom & termination)
+#print axioms Moonwater.RecipeDag.topoOrder_edges_forward
+#print axioms Moonwater.RecipeDag.stagedEval_all_inputs_ready
+#print axioms Moonwater.RecipeDag.stagedEval_completes_all
+#print axioms Moonwater.RecipeDag.tree_has_no_fanin

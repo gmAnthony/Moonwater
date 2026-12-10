@@ -30,6 +30,12 @@ test('inspects all four Lean 4 proof files on /about/validation/formal with zero
   await expect(parallelSource).toBeVisible();
   await expect(parallelSource).toContainText('theorem reduceChunked_eq_reduceSerial');
 
+  // Switch to RecipeDag.lean
+  await proofTabs.getByRole('tab', { name: 'RecipeDag.lean' }).click();
+  const dagSource = page.getByLabel('Lean 4 proof source for RecipeDag.lean');
+  await expect(dagSource).toBeVisible();
+  await expect(dagSource).toContainText('theorem stagedEval_all_inputs_ready');
+
   // Switch to VerifyAxioms.lean
   await proofTabs.getByRole('tab', { name: 'VerifyAxioms.lean' }).click();
   const axiomsSource = page.getByLabel('Lean 4 proof source for VerifyAxioms.lean');

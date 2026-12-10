@@ -32,8 +32,8 @@ use moonwater_cli::receipt::{
 use moonwater_cli::sha256::{hash_reader, HashingBufReader, HashingWriter, SharedHashingBufReader};
 use moonwater_cli::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
-    run_tool, run_tool_multi, tool_input_ports, validate_tool_config, validated_recipe_json,
-    CliError, ExecLimits, EXIT_OK,
+    run_recipe_multi, run_tool, run_tool_multi, tool_input_ports, validate_tool_config,
+    validated_recipe_json, CliError, ExecLimits, EXIT_OK,
 };
 
 const USAGE: &str = "\
@@ -74,14 +74,14 @@ Commands:
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
-      Validate and execute a linear or single-root fan-out recipe in-process (no temp files or shell pipes).
-      Options: --input <FILE>, --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
+      Validate and execute a linear, single-root fan-out, or multi-port acyclic DAG recipe in-process (ADR-0005, ADR-0009, ADR-0011).
+      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
       Offline-verify a SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe (ADR-0008).
       Options:
         --input <FILE>                 Single-input file path (default: stdin, or `-`)
-        --input-port <NAME>=<FILE>     Named input port binding (repeatable; required for multi-input tools)
+        --input-port <NAME>=<FILE>     Named input port binding (repeatable; required for multi-input tools and recipes)
         --recipe <FILE>                Recipe JSON file (required when receipt kind is `recipe`)
         --output <FILE>                Optional existing output artifact to verify against receipt.output
         --threads <N>                  Explicit worker threads >= 1 (receipts verify cleanly under any thread count)
@@ -776,6 +776,7 @@ fn cmd_check_recipe(args: &[String]) -> Result<ExitCode, CliError> {
 fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut path: Option<String> = None;
     let mut input_path: Option<String> = None;
+    let mut input_ports: BTreeMap<String, String> = BTreeMap::new();
     let mut output_path: Option<String> = None;
     let mut receipt_path: Option<String> = None;
     let mut decompress: Option<DecompressCodec> = None;
@@ -791,6 +792,31 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                         .ok_or_else(|| CliError::usage("--input requires a path"))?
                         .clone(),
                 );
+            }
+            "--input-port" => {
+                i += 1;
+                let spec = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--input-port requires `<port>=<PATH>`"))?;
+                let (port_name, port_path) = spec.split_once('=').ok_or_else(|| {
+                    CliError::usage(format!(
+                        "invalid --input-port `{spec}` (expected `<port>=<PATH>`)"
+                    ))
+                })?;
+                if port_name.is_empty() || port_path.is_empty() {
+                    return Err(CliError::usage(format!(
+                        "invalid --input-port `{spec}` (port name and path must be non-empty)"
+                    )));
+                }
+                if input_ports
+                    .insert(port_name.to_string(), port_path.to_string())
+                    .is_some()
+                {
+                    return Err(
+                        CliError::usage(format!("duplicate --input-port `{port_name}`"))
+                            .with_port(port_name),
+                    );
+                }
             }
             "--output" | "-o" => {
                 i += 1;
@@ -895,6 +921,138 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let text = std::fs::read_to_string(&path)
         .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
     let validated = check_recipe(&text)?;
+
+    if validated.has_explicit_inputs() {
+        if input_path.is_some() {
+            return Err(CliError::usage(format!(
+                "recipe {}@{} declares named `inputs`; use `--input-port <name>=<PATH>` instead of `--input`",
+                validated.id, validated.version
+            )));
+        }
+        if decompress.is_some() {
+            return Err(CliError::config(format!(
+                "--decompress is not supported for multi-input recipe {}@{}",
+                validated.id, validated.version
+            )));
+        }
+        for provided in input_ports.keys() {
+            if !validated.inputs.iter().any(|b| b.name == *provided) {
+                return Err(CliError::usage(format!(
+                    "unknown input port `{provided}` for recipe {}@{}",
+                    validated.id, validated.version
+                ))
+                .with_port(provided));
+            }
+        }
+        for binding in &validated.inputs {
+            if !input_ports.contains_key(&binding.name) {
+                return Err(CliError::usage(format!(
+                    "missing required `--input-port {}=<PATH>` for recipe {}@{}",
+                    binding.name, validated.id, validated.version
+                ))
+                .with_port(&binding.name));
+            }
+        }
+        let stdin_count = input_ports.values().filter(|p| p.as_str() == "-").count();
+        if stdin_count > 1 {
+            return Err(CliError::usage(
+                "at most one `--input-port` may read from stdin (`-`)",
+            ));
+        }
+
+        if let Some(rpath) = receipt_path.as_deref() {
+            let recipe_sha256 = canonical_recipe_sha256(&text)?;
+            let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+            let mut handles = BTreeMap::new();
+            for (port_name, port_path) in &input_ports {
+                let raw_reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
+                    Box::new(BufReader::new(io::stdin()))
+                } else {
+                    let file = File::open(port_path).map_err(|e| {
+                        CliError::io(format!(
+                            "failed to open input port `{port_name}` (`{port_path}`): {e}"
+                        ))
+                        .with_port(port_name)
+                    })?;
+                    Box::new(BufReader::new(file))
+                };
+                let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
+                readers.insert(port_name.clone(), Box::new(hashing_reader));
+                handles.insert(port_name.clone(), handle);
+            }
+
+            let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+                None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+                Some(opath) => {
+                    let file = File::create(opath).map_err(|e| {
+                        CliError::io(format!("failed to create output `{opath}`: {e}"))
+                    })?;
+                    Box::new(BufWriter::new(file))
+                }
+            };
+            let mut hashing_writer = HashingWriter::new(raw_writer);
+
+            run_recipe_multi(&validated, &mut readers, &mut hashing_writer, &limits)?;
+            hashing_writer
+                .flush()
+                .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+
+            let mut input_digests = BTreeMap::new();
+            for (port_name, handle) in handles {
+                let (sha256, bytes) = handle.snapshot();
+                input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
+            }
+            let (out_sha256, out_bytes) = hashing_writer.finish();
+            let receipt = Receipt::for_recipe_multi(
+                validated.id,
+                validated.version,
+                recipe_sha256,
+                None,
+                input_digests,
+                StreamDigest::new(out_sha256, out_bytes),
+            );
+            write_receipt_file(rpath, &receipt)?;
+            return Ok(ExitCode::from(EXIT_OK));
+        }
+
+        let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+        for (port_name, port_path) in &input_ports {
+            let reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
+                Box::new(BufReader::new(io::stdin()))
+            } else {
+                let file = File::open(port_path).map_err(|e| {
+                    CliError::io(format!(
+                        "failed to open input port `{port_name}` (`{port_path}`): {e}"
+                    ))
+                    .with_port(port_name)
+                })?;
+                Box::new(BufReader::new(file))
+            };
+            readers.insert(port_name.clone(), reader);
+        }
+
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+            Some(opath) => {
+                let file = File::create(opath)
+                    .map_err(|e| CliError::io(format!("failed to create output `{opath}`: {e}")))?;
+                Box::new(BufWriter::new(file))
+            }
+        };
+
+        run_recipe_multi(&validated, &mut readers, writer.as_mut(), &limits)?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+        return Ok(ExitCode::from(EXIT_OK));
+    }
+
+    if !input_ports.is_empty() {
+        return Err(CliError::usage(format!(
+            "recipe {}@{} does not declare named `inputs`; use `--input` instead of `--input-port`",
+            validated.id, validated.version
+        )));
+    }
 
     if decompress == Some(DecompressCodec::Gzip)
         && validated
@@ -1330,11 +1488,6 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
             recipe_version,
             recipe_sha256,
         } => {
-            if !input_ports.is_empty() {
-                return Err(CliError::usage(
-                    "`--input-port` is not supported when verifying a `recipe` receipt; use `--input`",
-                ));
-            }
             let rfile = recipe_path.as_deref().ok_or_else(|| {
                 CliError::config("`--recipe <PATH>` is required when verifying a `recipe` receipt")
             })?;
@@ -1356,36 +1509,165 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     &validated.version,
                 ));
             }
-            if decompress == Some(DecompressCodec::Gzip)
-                && validated
-                    .ordered_steps
-                    .first()
-                    .is_some_and(|step| step.tool.id == "moonwater.gzip-decompress")
-            {
-                return Err(CliError::input(
-                    "invalid_receipt",
-                    "receipt cannot combine decompress=gzip with a recipe starting with moonwater.gzip-decompress",
-                    None,
-                    None,
-                ));
-            }
-            let expected_input = receipt.inputs.get("input").ok_or_else(|| {
-                CliError::input(
-                    "invalid_receipt",
-                    "recipe receipt missing `inputs.input`",
-                    None,
-                    None,
-                )
-            })?;
 
-            verify_single_io(
-                input_path.as_deref(),
-                decompress,
-                expected_input,
-                "input port `input`",
-                &limits,
-                |reader, writer| run_recipe(&validated, reader, writer, &limits),
-            )?
+            if validated.has_explicit_inputs() {
+                if input_path.is_some() {
+                    return Err(CliError::usage(format!(
+                        "recipe {}@{} declares named `inputs`; use `--input-port <name>=<PATH>` instead of `--input`",
+                        validated.id, validated.version
+                    )));
+                }
+                if decompress.is_some() {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        format!(
+                            "multi-input recipe {}@{} does not support decompress in receipt",
+                            validated.id, validated.version
+                        ),
+                        None,
+                        None,
+                    ));
+                }
+                for provided in input_ports.keys() {
+                    if !validated.inputs.iter().any(|b| b.name == *provided) {
+                        return Err(CliError::usage(format!(
+                            "unknown input port `{provided}` for recipe {}@{}",
+                            validated.id, validated.version
+                        ))
+                        .with_port(provided));
+                    }
+                }
+                for binding in &validated.inputs {
+                    if !input_ports.contains_key(&binding.name) {
+                        return Err(CliError::usage(format!(
+                            "missing required `--input-port {}=<PATH>` for recipe {}@{}",
+                            binding.name, validated.id, validated.version
+                        ))
+                        .with_port(&binding.name));
+                    }
+                }
+                let stdin_count = input_ports.values().filter(|p| p.as_str() == "-").count();
+                if stdin_count > 1 {
+                    return Err(CliError::usage(
+                        "at most one `--input-port` may read from stdin (`-`)",
+                    ));
+                }
+                if receipt.inputs.len() != validated.inputs.len()
+                    || !validated
+                        .inputs
+                        .iter()
+                        .all(|b| receipt.inputs.contains_key(&b.name))
+                {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        format!(
+                            "receipt `inputs` ports do not match declared recipe inputs for {}@{}",
+                            validated.id, validated.version
+                        ),
+                        None,
+                        None,
+                    ));
+                }
+
+                let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+                let mut handles = BTreeMap::new();
+                for (port_name, port_path) in &input_ports {
+                    let raw_reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
+                        Box::new(BufReader::new(io::stdin()))
+                    } else {
+                        let file = File::open(port_path).map_err(|e| {
+                            CliError::io(format!(
+                                "failed to open input port `{port_name}` (`{port_path}`): {e}"
+                            ))
+                            .with_port(port_name)
+                        })?;
+                        Box::new(BufReader::new(file))
+                    };
+                    let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
+                    readers.insert(port_name.clone(), Box::new(hashing_reader));
+                    handles.insert(port_name.clone(), handle);
+                }
+
+                let mut hashing_sink = HashingWriter::new(io::sink());
+                let run_res =
+                    run_recipe_multi(&validated, &mut readers, &mut hashing_sink, &limits);
+                drop(readers);
+
+                if let Err(err) = run_res {
+                    for (port_name, port_path) in &input_ports {
+                        let expected = &receipt.inputs[port_name];
+                        let observed = if port_path == "-" {
+                            let (sha256, bytes) = handles[port_name].snapshot();
+                            StreamDigest::new(sha256, bytes)
+                        } else {
+                            hash_file(port_path)?
+                        };
+                        if observed != *expected {
+                            return Err(digest_mismatch_error(
+                                &format!("input port `{port_name}`"),
+                                expected,
+                                &observed,
+                            )
+                            .with_port(port_name));
+                        }
+                    }
+                    return Err(err);
+                }
+
+                for (port_name, handle) in handles {
+                    let expected = &receipt.inputs[&port_name];
+                    let (sha256, bytes) = handle.snapshot();
+                    let observed = StreamDigest::new(sha256, bytes);
+                    if observed != *expected {
+                        return Err(digest_mismatch_error(
+                            &format!("input port `{port_name}`"),
+                            expected,
+                            &observed,
+                        )
+                        .with_port(&port_name));
+                    }
+                }
+
+                let (out_sha256, out_bytes) = hashing_sink.finish();
+                StreamDigest::new(out_sha256, out_bytes)
+            } else {
+                if !input_ports.is_empty() {
+                    return Err(CliError::usage(
+                        "`--input-port` is not supported when verifying a single-input `recipe` receipt; use `--input`",
+                    ));
+                }
+                if decompress == Some(DecompressCodec::Gzip)
+                    && validated
+                        .ordered_steps
+                        .first()
+                        .is_some_and(|step| step.tool.id == "moonwater.gzip-decompress")
+                {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        "receipt cannot combine decompress=gzip with a recipe starting with moonwater.gzip-decompress",
+                        None,
+                        None,
+                    ));
+                }
+                if receipt.inputs.len() != 1 || !receipt.inputs.contains_key("input") {
+                    return Err(CliError::input(
+                        "invalid_receipt",
+                        "single-input recipe receipt `inputs` must contain exactly the single key `input`",
+                        None,
+                        None,
+                    ));
+                }
+                let expected_input = &receipt.inputs["input"];
+
+                verify_single_io(
+                    input_path.as_deref(),
+                    decompress,
+                    expected_input,
+                    "input port `input`",
+                    &limits,
+                    |reader, writer| run_recipe(&validated, reader, writer, &limits),
+                )?
+            }
         }
     };
 

@@ -163,11 +163,18 @@ export type ComparisonPolicy = {
   summary: string;
 };
 
+export type RecipeInputBinding = {
+  name: string;
+  toStep: string;
+  toPort: string;
+};
+
 export type Recipe = {
   ref: Ref;
   name: string;
   summary: string;
   maturity: ToolVersion['maturity'];
+  inputs?: RecipeInputBinding[];
   steps: { id: string; tool: Ref; config: Record<string, unknown> }[];
   edges: { fromStep: string; fromPort: string; toStep: string; toPort: string }[];
   composition: 'not-checked' | 'compatible' | 'incompatible' | 'unknown';

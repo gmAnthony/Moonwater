@@ -379,30 +379,44 @@ class Moonwater:
         *,
         input_bytes: bytes | None = None,
         input_path: str | Path | None = None,
+        input_ports: Mapping[str, PortInput] | None = None,
         output_path: str | Path | None = None,
         receipt_path: str | Path | None = None,
         decompress: DecompressCodec | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
-        """Validate and execute a linear or 1-to-N fan-out recipe in-process via ``moonwater run-recipe``."""
+        """Validate and execute a linear, fan-out, or multi-port DAG recipe via ``moonwater run-recipe``."""
+        if input_ports is not None and (input_bytes is not None or input_path is not None):
+            raise MoonwaterConfigError(
+                "cannot combine `input_ports` with `input_bytes` or `input_path`",
+                exit_code=EXIT_CONFIG,
+            )
         if input_bytes is not None and input_path is not None:
             raise MoonwaterConfigError(
                 "specify only one of `input_bytes` or `input_path`",
                 exit_code=EXIT_CONFIG,
             )
-        args: list[str] = ["run-recipe", os.fspath(recipe_path)]
-        args.extend(_decompress_cli_args(decompress))
-        if input_path is not None:
-            args.extend(("--input", os.fspath(input_path)))
-        if output_path is not None:
-            args.extend(("--output", os.fspath(output_path)))
-        if receipt_path is not None:
-            args.extend(("--receipt", os.fspath(receipt_path)))
-        if limits is not None:
-            args.extend(limits.to_cli_args())
 
-        stdin_payload = None if input_path is not None else (input_bytes if input_bytes is not None else b"")
-        return self._exec(args, stdin_bytes=stdin_payload)
+        with contextlib.ExitStack() as stack:
+            args: list[str] = ["run-recipe", os.fspath(recipe_path)]
+            args.extend(_decompress_cli_args(decompress))
+            stdin_payload: bytes | None = None
+            if input_ports is not None:
+                port_args, stdin_payload = _prepare_input_ports(input_ports, stack)
+                args.extend(port_args)
+            elif input_path is not None:
+                args.extend(("--input", os.fspath(input_path)))
+            else:
+                stdin_payload = input_bytes if input_bytes is not None else b""
+
+            if output_path is not None:
+                args.extend(("--output", os.fspath(output_path)))
+            if receipt_path is not None:
+                args.extend(("--receipt", os.fspath(receipt_path)))
+            if limits is not None:
+                args.extend(limits.to_cli_args())
+
+            return self._exec(args, stdin_bytes=stdin_payload)
 
     def verify_receipt(
         self,

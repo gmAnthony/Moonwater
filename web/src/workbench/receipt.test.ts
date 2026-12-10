@@ -9,6 +9,7 @@ import { MoonwaterAbiV2Adapter } from './adapter.ts';
 import {
   MOONWATER_VERSION,
   RECEIPT_SCHEMA_VERSION,
+  buildRecipeReceipt,
   buildToolReceipt,
   compareReceiptVerification,
   parseReceiptJson,
@@ -266,5 +267,24 @@ describe('ADR-0008 tool provenance receipts', () => {
         rmSync(work, { recursive: true, force: true });
       }
     }
+  });
+
+  it('builds canonical ADR-0008 / ADR-0011 multi-input recipe receipts with sorted port keys', () => {
+    const json = buildRecipeReceipt({
+      recipe: {
+        id: 'moonwater.clinical-panel-vcf-qc',
+        version: '0.1.0',
+        sha256: HEX_C,
+      },
+      decompress: null,
+      inputs: {
+        variants: { bytes: 256, sha256: HEX_A },
+        panel: { bytes: 64, sha256: HEX_B },
+      },
+      output: { bytes: 128, sha256: HEX_A },
+    });
+    expect(json).toBe(
+      `{"decompress":null,"inputs":{"panel":{"bytes":64,"sha256":"${HEX_B}"},"variants":{"bytes":256,"sha256":"${HEX_A}"}},"kind":"recipe","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":128,"sha256":"${HEX_A}"},"recipe":{"id":"moonwater.clinical-panel-vcf-qc","sha256":"${HEX_C}","version":"0.1.0"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}"}\n`,
+    );
   });
 });

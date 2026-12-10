@@ -27,6 +27,7 @@ PROOF_FILES=(
   "$LEAN_DIR/Moonwater/IntervalAlgebra.lean"
   "$LEAN_DIR/Moonwater/VcfNormalize.lean"
   "$LEAN_DIR/Moonwater/ParallelMonoid.lean"
+  "$LEAN_DIR/Moonwater/RecipeDag.lean"
 )
 
 if grep -nE '\b(sorry|admit|partial)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' "${PROOF_FILES[@]}"; then
@@ -84,6 +85,10 @@ required_theorems = [
     "Moonwater.ParallelMonoid.combine_comm",
     "Moonwater.ParallelMonoid.reduceSerial_append",
     "Moonwater.ParallelMonoid.reduceChunked_eq_reduceSerial",
+    "Moonwater.RecipeDag.topoOrder_edges_forward",
+    "Moonwater.RecipeDag.stagedEval_all_inputs_ready",
+    "Moonwater.RecipeDag.stagedEval_completes_all",
+    "Moonwater.RecipeDag.tree_has_no_fanin",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:
