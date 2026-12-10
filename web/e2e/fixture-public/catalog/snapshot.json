@@ -514,6 +514,155 @@
     },
     {
       "ref": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "name": "GFF3/GTF annotation statistics",
+      "summary": "Exact genome-wide, per-seqid, and per-featureType summary statistics over plain-text GFF3 or GTF annotations as canonical JSON.",
+      "domain": "annotations",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "annotations",
+        "gff3",
+        "gtf",
+        "genes",
+        "stats",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "annotations",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.annotations.gff3-or-gtf"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "stats",
+          "type": {
+            "id": "moonwater.gff-stats.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.annotations.exact-summary-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.gff-stats.0.1.0",
+      "configSchemaRef": "schema.moonwater.gff-stats.v1",
+      "resolvedDefaults": {
+        "format": "gff3"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.gff-stats/0.1.0/lib.rs",
+          "sha256": "aac2c7e988463aba01968ae08635d3ab42ebcb243cae1b7f8ec8c0178ac6b709",
+          "bytes": 16654,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-gff-stats-gff3",
+        "ex-gff-stats-gtf",
+        "ex-gff-stats-empty",
+        "ex-gff-stats-malformed-zero-start"
+      ],
+      "evidenceIds": [
+        "ev-gff-stats-gff3",
+        "ev-gff-stats-gtf",
+        "ev-gff-stats-empty"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-gff-stats-wasm"
+      ]
+    },
+    {
+      "ref": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "name": "GFF3/GTF to BED converter",
+      "summary": "Exact streaming projection from plain-text GFF3 or GTF gene annotations to 0-based half-open BED3 or BED6 intervals.",
+      "domain": "annotations",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "annotations",
+        "gff3",
+        "gtf",
+        "bed",
+        "bed3",
+        "bed6",
+        "conversion",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "annotations",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.annotations.gff3-or-gtf"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "intervals",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "documentationRef": "doc.moonwater.gff-to-bed.0.1.0",
+      "configSchemaRef": "schema.moonwater.gff-to-bed.v1",
+      "resolvedDefaults": {
+        "bedColumns": 6,
+        "featureType": "",
+        "format": "gff3",
+        "nameAttribute": "ID"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.gff-to-bed/0.1.0/lib.rs",
+          "sha256": "1a8cda7543476b2e288f6ba64aa277ba57d2a7e9d3773072c0f060eb03bc296a",
+          "bytes": 15269,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-gff-to-bed-gff3-bed6",
+        "ex-gff-to-bed-gtf-exons-bed6",
+        "ex-gff-to-bed-gff3-exons-bed3",
+        "ex-gff-to-bed-malformed-inverted"
+      ],
+      "evidenceIds": [
+        "ev-gff-to-bed-gff3-bed6",
+        "ev-gff-to-bed-gtf-exons-bed6",
+        "ev-gff-to-bed-gff3-exons-bed3"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-gff-to-bed-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.gzip-decompress",
         "version": "0.1.0"
       },
@@ -1803,6 +1952,44 @@
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
+      "id": "art-gff-stats-wasm",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.gff-stats/0.1.0/moonwater_gff_stats_wasm.wasm",
+        "sha256": "02d09876238aecb429310cce690729ea8f912e36fa07b2affa50e521163b6290",
+        "bytes": 147250,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.gff-stats-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-gff-to-bed-wasm",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/moonwater_gff_to_bed_wasm.wasm",
+        "sha256": "0519e942b57ca0b9328b9c03e349b4184b13ac1569390ec359fa87c4cac14fb9",
+        "bytes": 104579,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.gff-to-bed-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
       "id": "art-gzip-decompress-wasm",
       "subject": {
         "id": "moonwater.gzip-decompress",
@@ -3077,6 +3264,240 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-fastq-pair-check-wasm"
+    },
+    {
+      "id": "ex-gff-stats-gff3",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "label": "Multi-seqid GFF3 with all 4 strands, percent-encoding, and ##FASTA cutoff",
+      "input": {
+        "path": "assets/moonwater.gff-stats/0.1.0/sample.gff3",
+        "sha256": "94d6478bf6362b63dcd4ea454db3c7969dcfd393291ca4318c96e639d971ce92",
+        "bytes": 531,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "gff3"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.gff-stats/0.1.0/expected-gff3.json",
+        "sha256": "e1637bba9961946aaeafec2d504af3da62c197fda0aca995ca34f64143da35e1",
+        "bytes": 492,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-gff-stats-wasm"
+    },
+    {
+      "id": "ex-gff-stats-gtf",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "label": "GTF gene/exon/CDS summary with quoted and unquoted attributes",
+      "input": {
+        "path": "assets/moonwater.gff-stats/0.1.0/sample.gtf",
+        "sha256": "981cd3e84c3cd0cff03834fce34f5a9bb210b289622071c997a69e6c0abc27e2",
+        "bytes": 511,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "gtf"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.gff-stats/0.1.0/expected-gtf.json",
+        "sha256": "5f8f2d1e46d192854fc38b9a1e12e2abb27db99b4da6945d0fb05dc9af9988d0",
+        "bytes": 404,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-gff-stats-wasm"
+    },
+    {
+      "id": "ex-gff-stats-empty",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "label": "Header-only GFF3 before ##FASTA yields explicit null lengths",
+      "input": {
+        "path": "assets/moonwater.gff-stats/0.1.0/empty.gff3",
+        "sha256": "2945aa40ea016f320d820fbc49239493e84524c7536200e5b58c6b9863e05f26",
+        "bytes": 95,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "gff3"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.gff-stats/0.1.0/expected-empty.json",
+        "sha256": "d8f3005c8c95a70cd9c638796b3016245c0f26b2a8711d9c96e9407d26773470",
+        "bytes": 203,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-gff-stats-wasm"
+    },
+    {
+      "id": "ex-gff-stats-malformed-zero-start",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "label": "Zero-based start=0 violates 1-based GFF3 contract (rejected)",
+      "input": {
+        "path": "assets/moonwater.gff-stats/0.1.0/malformed-zero-start.gff3",
+        "sha256": "b156d997dbc87af18123c882dd262d04a54668b4b6e276288c434ba885a4cf50",
+        "bytes": 63,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "gff3"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-gff-stats-wasm"
+    },
+    {
+      "id": "ex-gff-to-bed-gff3-bed6",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "label": "GFF3 to BED6 with %XX decoding, whitespace fallback, ?->. strand, and ##FASTA cutoff",
+      "input": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/sample.gff3",
+        "sha256": "0ae70b23e3a234d2108cb09d6fa6258d764b5862e6800d24ab392f4c936f3de5",
+        "bytes": 392,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "bedColumns": 6,
+        "featureType": "",
+        "format": "gff3",
+        "nameAttribute": "ID"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/expected-gff3-bed6.bed",
+        "sha256": "f532b065dcf5cd4e361f6f4c99eccaee5275dc21d6b6b4b52187534ca50eee68",
+        "bytes": 85,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-gff-to-bed-wasm"
+    },
+    {
+      "id": "ex-gff-to-bed-gtf-exons-bed6",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "label": "GTF exons to BED6 extracting quoted transcript_id",
+      "input": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/sample.gtf",
+        "sha256": "59c0da9e6edbbdfb40f48f9b6f010b65bdaeb6e665b76105146a267a1783e5b2",
+        "bytes": 519,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "bedColumns": 6,
+        "featureType": "exon",
+        "format": "gtf",
+        "nameAttribute": "transcript_id"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/expected-gtf-exons-bed6.bed",
+        "sha256": "e50d6af1332965657570428f080ac008bc4accab99c452f6343b436341ee8842",
+        "bytes": 82,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-gff-to-bed-wasm"
+    },
+    {
+      "id": "ex-gff-to-bed-gff3-exons-bed3",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "label": "GFF3 exons projected to minimal 3-column BED3",
+      "input": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/sample-bed3.gff3",
+        "sha256": "0ae70b23e3a234d2108cb09d6fa6258d764b5862e6800d24ab392f4c936f3de5",
+        "bytes": 392,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "bedColumns": 3,
+        "featureType": "exon",
+        "format": "gff3",
+        "nameAttribute": "ID"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/expected-gff3-exons-bed3.bed",
+        "sha256": "ede176339a98e496e7194c245cbc22d43b7c3f4cf6ce2669d659fd3cfc5a9525",
+        "bytes": 22,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-gff-to-bed-wasm"
+    },
+    {
+      "id": "ex-gff-to-bed-malformed-inverted",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "label": "Inverted interval start > end rejected (rejected)",
+      "input": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/malformed-inverted.gff3",
+        "sha256": "16a6196f1e6961d1976ef0000ce6e372fab1d3df67408ebcfee6a05579d69c83",
+        "bytes": 59,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "bedColumns": 6,
+        "featureType": "",
+        "format": "gff3",
+        "nameAttribute": "ID"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-gff-to-bed-wasm"
     },
     {
       "id": "ex-gzip-decompress-sample-fa",
@@ -5487,6 +5908,204 @@
         "path": "assets/moonwater.fastq-pair-check/0.1.0/evidence-truncated-report.json",
         "sha256": "46a0a789e97798b565fda9906309823f4bef87b0761b2d476e01a655f716b38c",
         "bytes": 206,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-gff-stats-gff3",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "02d09876238aecb429310cce690729ea8f912e36fa07b2affa50e521163b6290",
+      "configSha256": "a623084e1d50ec97868abfee81428cb74cc25207cdfd105cdea80be408e7c1fc",
+      "fixtureSha256": "94d6478bf6362b63dcd4ea454db3c7969dcfd393291ca4318c96e639d971ce92",
+      "expectedSha256": "e1637bba9961946aaeafec2d504af3da62c197fda0aca995ca34f64143da35e1",
+      "reference": {
+        "name": "moonwater-gff-stats-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.gff-stats-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.gff-stats-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.gff-stats/0.1.0/evidence-gff3.json",
+        "sha256": "a2fe061c915698826501ce219fcc9364b695a6b9d638bb7bee8a91ed8a189196",
+        "bytes": 205,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-gff-stats-gtf",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "02d09876238aecb429310cce690729ea8f912e36fa07b2affa50e521163b6290",
+      "configSha256": "54f0d8690149f61e3507e72281fc7903bc8bf5e8d33d9ffa26ca4fd897a4c92a",
+      "fixtureSha256": "981cd3e84c3cd0cff03834fce34f5a9bb210b289622071c997a69e6c0abc27e2",
+      "expectedSha256": "5f8f2d1e46d192854fc38b9a1e12e2abb27db99b4da6945d0fb05dc9af9988d0",
+      "reference": {
+        "name": "moonwater-gff-stats-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.gff-stats-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.gff-stats-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.gff-stats/0.1.0/evidence-gtf.json",
+        "sha256": "9dd337833c00a97f1267631c2c9fa9952c301b7eaa7ce4af2f637011583641b9",
+        "bytes": 167,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-gff-stats-empty",
+      "subject": {
+        "id": "moonwater.gff-stats",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "02d09876238aecb429310cce690729ea8f912e36fa07b2affa50e521163b6290",
+      "configSha256": "a623084e1d50ec97868abfee81428cb74cc25207cdfd105cdea80be408e7c1fc",
+      "fixtureSha256": "2945aa40ea016f320d820fbc49239493e84524c7536200e5b58c6b9863e05f26",
+      "expectedSha256": "d8f3005c8c95a70cd9c638796b3016245c0f26b2a8711d9c96e9407d26773470",
+      "reference": {
+        "name": "moonwater-gff-stats-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.gff-stats-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.gff-stats-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.gff-stats/0.1.0/evidence-empty.json",
+        "sha256": "596fe2cafd910c6f3269d28bc65183cc371ffc375aeb93602bcadc8662e4a6a5",
+        "bytes": 200,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-gff-to-bed-gff3-bed6",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "0519e942b57ca0b9328b9c03e349b4184b13ac1569390ec359fa87c4cac14fb9",
+      "configSha256": "f16fde89ad25ca83a441b853c17220e282ccaea0fa64ac178cc189e6693bf101",
+      "fixtureSha256": "0ae70b23e3a234d2108cb09d6fa6258d764b5862e6800d24ab392f4c936f3de5",
+      "expectedSha256": "f532b065dcf5cd4e361f6f4c99eccaee5275dc21d6b6b4b52187534ca50eee68",
+      "reference": {
+        "name": "moonwater-gff-to-bed-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.gff-to-bed-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.gff-to-bed-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/evidence-gff3-bed6.json",
+        "sha256": "95b1d4b1a818464db98d137ee3f445a372b874af1e4f2f95d5b36ab34f42ee28",
+        "bytes": 255,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-gff-to-bed-gtf-exons-bed6",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "0519e942b57ca0b9328b9c03e349b4184b13ac1569390ec359fa87c4cac14fb9",
+      "configSha256": "dcccd98c632d850ad9d6c14c67ceee4ae0bbf845534992fee39188fbe09deb3d",
+      "fixtureSha256": "59c0da9e6edbbdfb40f48f9b6f010b65bdaeb6e665b76105146a267a1783e5b2",
+      "expectedSha256": "e50d6af1332965657570428f080ac008bc4accab99c452f6343b436341ee8842",
+      "reference": {
+        "name": "moonwater-gff-to-bed-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.gff-to-bed-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.gff-to-bed-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/evidence-gtf-exons-bed6.json",
+        "sha256": "0429cd6210ccb375ad7a240eef13dd94ab4cb5cc039c5d0a95f34cf3a366cea3",
+        "bytes": 187,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-gff-to-bed-gff3-exons-bed3",
+      "subject": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "0519e942b57ca0b9328b9c03e349b4184b13ac1569390ec359fa87c4cac14fb9",
+      "configSha256": "d2956f814fc819f2cf4e72090e319ba8594bac5bb0cc5665853d1f0419fa0b58",
+      "fixtureSha256": "0ae70b23e3a234d2108cb09d6fa6258d764b5862e6800d24ab392f4c936f3de5",
+      "expectedSha256": "ede176339a98e496e7194c245cbc22d43b7c3f4cf6ce2669d659fd3cfc5a9525",
+      "reference": {
+        "name": "moonwater-gff-to-bed-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.gff-to-bed-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.gff-to-bed-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.gff-to-bed/0.1.0/evidence-gff3-exons-bed3.json",
+        "sha256": "1aac9585af06910ff1dbd84ebdfc0aead8290cae958420916f35eb2dbee1cd46",
+        "bytes": 158,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
