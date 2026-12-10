@@ -50,10 +50,10 @@
   "documentation": {
     "id": "doc.moonwater.bgzf-compress.0.1.0",
     "title": "BGZF / Gzip compress 0.1.0",
-    "whenToUse": "Use it at the output boundary to deterministically compress plain-text bioinformatics streams (FASTA, FASTQ, BED, VCF, GFF3/GTF, or arbitrary raw bytes) into SAMv1 §4.1 BGZF (bgzip/tabix/samtools-compatible) or single-member RFC 1952 gzip with bit-for-bit cross-platform reproducibility and self-certifying SHA-256 provenance receipts.",
+    "whenToUse": "Use it at the output boundary to deterministically compress plain-text bioinformatics streams (FASTA, FASTQ, BED, VCF, GFF3/GTF, or arbitrary raw bytes) into SAMv1 \u00a74.1 BGZF (bgzip/tabix/samtools-compatible) or single-member RFC 1952 gzip with bit-for-bit cross-platform reproducibility and self-certifying SHA-256 provenance receipts.",
     "whenNotToUse": "Do not use it when you need zstd/bzip2/xz compression or tabix/CSI index generation (index BGZF outputs downstream with tabix or samtools).",
     "assumptions": [
-      "Input is any raw byte stream (0-byte empty input is valid and emits the canonical 28-byte SAMv1 §4.1.2 BGZF EOF block in 'bgzf' mode or the canonical 20-byte empty RFC 1952 gzip member in 'gzip' mode).",
+      "Input is any raw byte stream (0-byte empty input is valid and emits the canonical 28-byte SAMv1 \u00a74.1.2 BGZF EOF block in 'bgzf' mode or the canonical 20-byte empty RFC 1952 gzip member in 'gzip' mode).",
       "In 'bgzf' mode, input is partitioned into deterministic 65,280-byte chunks (recursively halved if any incompressible chunk would exceed 65,536 compressed bytes) with fixed RFC 1952 headers (MTIME=0, XFL=0, OS=255, FEXTRA BC BSIZE) and an unconditional trailing 28-byte EOF block.",
       "In 'gzip' mode, output is a single deterministic RFC 1952 member (FLG=0, MTIME=0, XFL=0, OS=255, no FNAME/FCOMMENT) with IEEE CRC32 and ISIZE (mod 2^32).",
       "No environment variables, wall-clock timestamps, filenames, or platform defaults alter output bytes."
@@ -86,7 +86,7 @@
       ],
       "note": "Streaming CLI uses a fixed 65,280-byte input block buffer plus a bounded <= 65,536-byte per-block scratch buffer and miniz_oxide compressor state; WASM moonwater-abi-v1 linear memory materializes input and compressed output buffers."
     },
-    "markdown": "Deterministic streaming SAMv1 §4.1 BGZF and RFC 1952 gzip boundary adapter (`moonwater-bgzf-compress`).\n\n- **Zero new external crates (ADR-0012 Option 1A)**: reuses the exact [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports, `#![forbid(unsafe_code)]`) while keeping all scientific-core crates strictly zero-dependency.\n- **SAMv1 §4.1 BGZF-compliant**: fixed `65,280`-byte chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF block; passes `bgzip -t`, `bgzip -dc`, `gzip -t`, and `moonwater.gzip-decompress`.\n- **Bit-for-bit reproducible**: zero timestamps (`MTIME=0`), zero filenames, and `OS=255`, preserving end-to-end SHA-256 provenance receipts across Linux, macOS, WASI, and Chrome WASM."
+    "markdown": "Deterministic streaming SAMv1 \u00a74.1 BGZF and RFC 1952 gzip boundary adapter (`moonwater-bgzf-compress`).\n\n- **Zero new external crates (ADR-0012 Option 1A)**: reuses the exact [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports, `#![forbid(unsafe_code)]`) while keeping all scientific-core crates strictly zero-dependency.\n- **SAMv1 \u00a74.1 BGZF-compliant**: fixed `65,280`-byte chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF block; passes `bgzip -t`, `bgzip -dc`, `gzip -t`, and `moonwater.gzip-decompress`.\n- **Bit-for-bit reproducible**: zero timestamps (`MTIME=0`), zero filenames, and `OS=255`, preserving end-to-end SHA-256 provenance receipts across Linux, macOS, WASI, and Chrome WASM."
   },
   "configSchema": {
     "id": "schema.moonwater.bgzf-compress.v1",
@@ -181,7 +181,7 @@
         "provenance": "publisher-recorded",
         "outcome": "passed",
         "divergences": [],
-        "note": "Verified for exact SAMv1 §4.1 BGZF block headers, BSIZE, CRC32, trailing 28-byte EOF block, live bgzip -t/-dc, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
+        "note": "Verified for exact SAMv1 \u00a74.1 BGZF block headers, BSIZE, CRC32, trailing 28-byte EOF block, live bgzip -t/-dc, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
       }
     },
     {
@@ -231,11 +231,128 @@
         "provenance": "publisher-recorded",
         "outcome": "passed",
         "divergences": [],
-        "note": "Verified exact 28-byte SAMv1 §4.1.2 BGZF empty EOF marker on 0-byte input against bgzip -t/-dc and WASM in validation/bgzf-compress/verify_reference.py. Component conformance only."
+        "note": "Verified exact 28-byte SAMv1 \u00a74.1.2 BGZF empty EOF marker on 0-byte input against bgzip -t/-dc and WASM in validation/bgzf-compress/verify_reference.py. Component conformance only."
       }
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bgzf-compress-native-fastq-bgzf-level-6",
+      "workload": "bgzf-compress FASTQ -> BGZF (level 6) (preset=standard)",
+      "inputSize": "75.52 MB (250,000 records, 35,512,488 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 3098.11 ms, IQR 52.86 ms (min 3092.61 ms, max 3208.73 ms)",
+      "result": "3098.11 ms median (24.38 MB/s (10^6 B/s), 80,694 rec/s)",
+      "peakMemory": "2.0 MiB (2,080,768 B) median RSS (max 2.3 MiB (2,457,600 B))",
+      "artifactSize": "456.8 KiB (467,808 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. SAMv1 BGZF (65,280 B blocks + 28 B EOF marker, level 6); throughput reported on uncompressed input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTQ -> BGZF (level 6)",
+        "inputBytes": 75524976,
+        "inputRecords": 250000,
+        "medianNanoseconds": 3098108400,
+        "iqrNanoseconds": 52862600,
+        "peakMemoryBytes": 2080768,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 467808,
+        "runs": 7,
+        "throughputBytesPerSecond": 24377771
+      }
+    },
+    {
+      "id": "bench-bgzf-compress-native-fasta-gzip-level-6",
+      "workload": "bgzf-compress FASTA -> gzip (level 6) (preset=standard)",
+      "inputSize": "32.22 MB (5,000 records, 31,704,126 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 2913.67 ms, IQR 41.84 ms (min 2877.34 ms, max 2930.57 ms)",
+      "result": "2913.67 ms median (11.06 MB/s (10^6 B/s), 1,716 rec/s)",
+      "peakMemory": "1.9 MiB (2,015,232 B) median RSS (max 1.9 MiB (2,015,232 B))",
+      "artifactSize": "456.8 KiB (467,808 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. Single-member deterministic RFC 1952 gzip (MTIME=0, OS=255, level 6); throughput reported on uncompressed input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "FASTA -> gzip (level 6)",
+        "inputBytes": 32223739,
+        "inputRecords": 5000,
+        "medianNanoseconds": 2913668400,
+        "iqrNanoseconds": 41840500,
+        "peakMemoryBytes": 2015232,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 467808,
+        "runs": 7,
+        "throughputBytesPerSecond": 11059508
+      }
+    },
+    {
+      "id": "bench-bgzf-compress-wasm-fastq-bgzf-level-6",
+      "workload": "bgzf-compress FASTQ -> BGZF (level 6) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "9.06 MB (30,000 records, 4,261,440 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 479.45 ms (IQR 0.45 ms); total median 480.47 ms (IQR 0.19 ms)",
+      "result": "18.9 MB/s core; 18.86 MB/s end-to-end; compile 0.16 ms, copy-in 0.34 ms, copy-out 0.63 ms",
+      "peakMemory": "38.4 MiB (40,304,640 B) WASM linear memory",
+      "artifactSize": "129.2 KiB (132,275 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. SAMv1 BGZF (65,280 B blocks + 28 B EOF marker, level 6, moonwater-abi-v1); throughput reported on uncompressed input bytes.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTQ -> BGZF (level 6)",
+        "inputBytes": 9062880,
+        "inputRecords": 30000,
+        "medianNanoseconds": 480474500,
+        "iqrNanoseconds": 188300,
+        "peakMemoryBytes": 40304640,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 132275,
+        "runs": 7,
+        "throughputBytesPerSecond": 18862354
+      }
+    },
+    {
+      "id": "bench-bgzf-compress-wasm-fasta-gzip-level-6",
+      "workload": "bgzf-compress FASTA -> gzip (level 6) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "6.51 MB (1,000 records, 6,400,576 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 772.36 ms (IQR 1.49 ms); total median 773.06 ms (IQR 1.50 ms)",
+      "result": "8.42 MB/s core; 8.41 MB/s end-to-end; compile 0.21 ms, copy-in 0.27 ms, copy-out 0.20 ms",
+      "peakMemory": "20.1 MiB (21,037,056 B) WASM linear memory",
+      "artifactSize": "129.2 KiB (132,275 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. Single-member deterministic RFC 1952 gzip (level 6, moonwater-abi-v1); throughput reported on uncompressed input bytes.",
+      "metrics": {
+        "target": "wasm",
+        "case": "FASTA -> gzip (level 6)",
+        "inputBytes": 6505238,
+        "inputRecords": 1000,
+        "medianNanoseconds": 773064100,
+        "iqrNanoseconds": 1499000,
+        "peakMemoryBytes": 21037056,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 132275,
+        "runs": 7,
+        "throughputBytesPerSecond": 8414875
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

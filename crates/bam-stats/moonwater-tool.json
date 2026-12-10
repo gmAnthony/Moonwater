@@ -6,7 +6,7 @@
       "version": "0.1.0"
     },
     "name": "BAM alignment statistics",
-    "summary": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary (samtools flagstat, idxstats, header metadata, read lengths, MAPQ, and CIGAR op totals) reusing ADR-0004 flate2 with zero new external crates.",
+    "summary": "Exact streaming read-only SAMv1 \u00a74.2 BAM alignment summary (samtools flagstat, idxstats, header metadata, read lengths, MAPQ, and CIGAR op totals) reusing ADR-0004 flate2 with zero new external crates.",
     "domain": "alignments",
     "kind": "reducer",
     "maturity": "experimental",
@@ -51,12 +51,12 @@
   "documentation": {
     "id": "doc.moonwater.bam-stats.0.1.0",
     "title": "BAM alignment statistics 0.1.0",
-    "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 §4.2 BAM files in O(n_ref) memory (zero per-read heap retention) and compute exact samtools-1.19.2-compatible flagstat, per-reference mapped/unmapped counts (idxstats without requiring a .bai index), header metadata, read-length bounds, MAPQ counts, and CIGAR op totals—offline on native CLI, WASI, or locally in Chrome WASM with zero upload.",
+    "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 \u00a74.2 BAM files in O(n_ref) memory (zero per-read heap retention) and compute exact samtools-1.19.2-compatible flagstat, per-reference mapped/unmapped counts (idxstats without requiring a .bai index), header metadata, read-length bounds, MAPQ counts, and CIGAR op totals\u2014offline on native CLI, WASI, or locally in Chrome WASM with zero upload.",
     "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2), and do not use it for BAM sorting, indexing, duplicate marking, alignment, or BAM writing.",
     "assumptions": [
-      "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream whose decompressed bytes begin with exact 4-byte magic BAM\\x01.",
+      "Input is a BGZF-compressed (SAMv1 \u00a74.1) or RFC 1952 gzip-compressed SAMv1 \u00a74.2 binary BAM stream whose decompressed bytes begin with exact 4-byte magic BAM\\x01.",
       "Every RFC 1952 member's DEFLATE payload, CRC32 checksum, and ISIZE trailer are verified; corrupt streams, trailing non-gzip bytes, truncated headers/records, out-of-range refID/next_refID, missing NUL terminators, and unknown CIGAR op codes (>8) fail closed with exit code 2.",
-      "When requireBgzfEof is false (default), valid gzipped BAMs without the trailing 28-byte SAMv1 §4.1.2 BGZF EOF marker are accepted (matching samtools tolerance) and header.bgzfEofPresent is reported as false; when requireBgzfEof is true, absence of the 28-byte EOF marker fails closed with exit code 2 (missing_bgzf_eof).",
+      "When requireBgzfEof is false (default), valid gzipped BAMs without the trailing 28-byte SAMv1 \u00a74.1.2 BGZF EOF marker are accepted (matching samtools tolerance) and header.bgzfEofPresent is reported as false; when requireBgzfEof is true, absence of the 28-byte EOF marker fails closed with exit code 2 (missing_bgzf_eof).",
       "Flagstat partitions (qcPass/qcFail) and per-reference counts (references/unplacedUnmapped) match samtools 1.19.2 exact integer definitions, including secondary-over-supplementary precedence when both 0x100 and 0x800 are set and raw u8 mapq >= 5 comparison on mate-on-different-chr."
     ],
     "limitations": [
@@ -67,7 +67,7 @@
     "references": [
       {
         "label": "specs/tools/bam-stats-v1.md",
-        "note": "Approved contract for moonwater.bam-stats 0.1.0 (Exact numerical profile, SAMv1 §4.2 and samtools 1.19.2 parity)."
+        "note": "Approved contract for moonwater.bam-stats 0.1.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools 1.19.2 parity)."
       },
       {
         "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
@@ -89,7 +89,7 @@
       ],
       "note": "Streams compressed BGZF/gzip blocks and SAMv1 alignment records with zero per-read heap allocation (64 KiB I/O buffer, 32 KiB DEFLATE window, fixed stack scratch buffers, and 28-byte BGZF EOF tail window); only the R reference names and counters are retained in memory."
     },
-    "markdown": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
+    "markdown": "Exact streaming read-only SAMv1 \u00a74.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 \u00a74.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
   },
   "configSchema": {
     "id": "schema.moonwater.bam-stats.v1",
@@ -105,7 +105,7 @@
   "semanticContracts": [
     {
       "id": "semantic.alignments.bam-v1",
-      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+      "summary": "Binary SAMv1 \u00a74.2 BAM alignment stream wrapped in BGZF (SAMv1 \u00a74.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
     },
     {
       "id": "semantic.alignments.exact-summary-v1",
@@ -239,7 +239,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bam-stats-native-bgzf-bam-4-chrom-alignments",
+      "workload": "bam-stats BGZF BAM (4-chrom alignments) (preset=standard)",
+      "inputSize": "6.86 MB BGZF BAM (50,000 alignments, 6,625,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 74.51 ms, IQR 2.08 ms (min 73.88 ms, max 76.89 ms)",
+      "result": "74.51 ms median (92.01 MB/s (10^6 B/s), 671,090 rec/s)",
+      "peakMemory": "1.7 MiB (1,769,472 B) median RSS (max 1.7 MiB (1,769,472 B))",
+      "artifactSize": "487.6 KiB (499,344 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. BGZF SAMv1 BAM (50,000 alignments across chr1..chr4, 6.86 MB compressed / 12.71 MB decompressed); throughput reported on compressed input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "BGZF BAM (4-chrom alignments)",
+        "inputBytes": 6855257,
+        "inputRecords": 50000,
+        "medianNanoseconds": 74505700,
+        "iqrNanoseconds": 2077400,
+        "peakMemoryBytes": 1769472,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 499344,
+        "runs": 7,
+        "throughputBytesPerSecond": 92009833
+      }
+    },
+    {
+      "id": "bench-bam-stats-wasm-bgzf-bam-4-chrom-alignments",
+      "workload": "bam-stats BGZF BAM (4-chrom alignments) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "2.05 MB BGZF BAM (15,000 alignments, 1,987,500 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 33.08 ms (IQR 0.08 ms); total median 33.19 ms (IQR 0.06 ms)",
+      "result": "61.99 MB/s core; 61.8 MB/s end-to-end; compile 0.19 ms, copy-in 0.08 ms, copy-out 0.00 ms",
+      "peakMemory": "3.2 MiB (3,342,336 B) WASM linear memory",
+      "artifactSize": "144.2 KiB (147,645 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. BGZF SAMv1 BAM (15,000 alignments across chr1..chr4, 2.05 MB compressed / 3.81 MB decompressed, moonwater-abi-v1); throughput reported on compressed input bytes.",
+      "metrics": {
+        "target": "wasm",
+        "case": "BGZF BAM (4-chrom alignments)",
+        "inputBytes": 2050843,
+        "inputRecords": 15000,
+        "medianNanoseconds": 33186300,
+        "iqrNanoseconds": 61300,
+        "peakMemoryBytes": 3342336,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 147645,
+        "runs": 7,
+        "throughputBytesPerSecond": 61797880
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }
