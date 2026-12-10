@@ -1405,6 +1405,91 @@
     },
     {
       "ref": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "name": "VCF variant normalize",
+      "summary": "Exact Tan, Abecasis & Kang (2015) joint VCF 4.x variant parsimony and left-alignment against an explicit FASTA reference with REF-mismatch and contig-naming guardrails.",
+      "domain": "variants",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "variants",
+        "vcf",
+        "fasta",
+        "normalize",
+        "left-align",
+        "parsimony",
+        "indel",
+        "multi-input",
+        "guardrail",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "reference",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.sequence.plain-text-fasta"
+        },
+        {
+          "name": "variants",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.plain-text-vcf4"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "normalized",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.plain-text-vcf4"
+        }
+      ],
+      "documentationRef": "doc.moonwater.vcf-normalize.0.1.0",
+      "configSchemaRef": "schema.moonwater.vcf-normalize.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "reject"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/lib.rs",
+          "sha256": "f20b21d6ffed37d3c1e27bcc8cf4007c068bb82b7eb2064b62c271ae989752e1",
+          "bytes": 34108,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-vcf-normalize-standard",
+        "ex-vcf-normalize-ref-mismatch-skip",
+        "ex-vcf-normalize-ref-mismatch-reject",
+        "ex-vcf-normalize-chrom-mismatch",
+        "ex-vcf-normalize-oob"
+      ],
+      "evidenceIds": [
+        "ev-vcf-normalize-standard",
+        "ev-vcf-normalize-ref-mismatch-skip"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-vcf-normalize-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.vcf-stats",
         "version": "0.1.0"
       },
@@ -1800,6 +1885,25 @@
       },
       "buildManifestRef": "manifest.vcf-filter-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-vcf-normalize-wasm",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.vcf-normalize/0.1.0/moonwater_vcf_normalize_wasm.wasm",
+        "sha256": "e673d9ce6a12a31b03bb51e9babc64c23dd14d2d35a0bfc0ac41d37a0fedd052",
+        "bytes": 130358,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.vcf-normalize-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
     },
     {
       "id": "art-vcf-stats-wasm",
@@ -4265,6 +4369,184 @@
       "executableArtifactId": "art-vcf-filter-wasm"
     },
     {
+      "id": "ex-vcf-normalize-standard",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "label": "Left-align and trim SNPs, MNPs, indels, POS=1, multiallelics, and pass-through SVs",
+      "inputs": {
+        "reference": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/reference.fa",
+          "sha256": "4c6dc9ef203fb3c2a7db28d639416a3115de99134a31579c8837d5da44b60d66",
+          "bytes": 134,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/variants.vcf",
+          "sha256": "9add95ee1cf65ac4350218ffab9ecbe5b4cbe961e9076e9384c093adaefb0981",
+          "bytes": 976,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-normalize/0.1.0/expected-normalized.vcf",
+        "sha256": "35219798c3ae29cfb8a4f3d484c089a84813f01156821ae655723408a1e7ad02",
+        "bytes": 962,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-vcf-normalize-wasm"
+    },
+    {
+      "id": "ex-vcf-normalize-ref-mismatch-skip",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "label": "Drop REF-mismatched records cleanly (refMismatchPolicy=skip)",
+      "inputs": {
+        "reference": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/reference-skip.fa",
+          "sha256": "4c6dc9ef203fb3c2a7db28d639416a3115de99134a31579c8837d5da44b60d66",
+          "bytes": 134,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/variants-ref-mismatch-skip.vcf",
+          "sha256": "72e5df7b7c4bb2af96ccf5ec851377114e37f2a2955e89434918863429640133",
+          "bytes": 348,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "skip"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.vcf-normalize/0.1.0/expected-ref-mismatch-skip.vcf",
+        "sha256": "519b1abdb50e6e7ca2cda496d87915062914a9006d9d7c2bc6f7b987204d663b",
+        "bytes": 302,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-vcf-normalize-wasm"
+    },
+    {
+      "id": "ex-vcf-normalize-ref-mismatch-reject",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "label": "REF base mismatch against reference FASTA (rejected fail-closed)",
+      "inputs": {
+        "reference": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/reference-reject.fa",
+          "sha256": "4c6dc9ef203fb3c2a7db28d639416a3115de99134a31579c8837d5da44b60d66",
+          "bytes": 134,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/variants-ref-mismatch-reject.vcf",
+          "sha256": "72e5df7b7c4bb2af96ccf5ec851377114e37f2a2955e89434918863429640133",
+          "bytes": 348,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-normalize-wasm"
+    },
+    {
+      "id": "ex-vcf-normalize-chrom-mismatch",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "label": "Silent chromosome mismatch 1 vs chr1 (rejected fail-closed)",
+      "inputs": {
+        "reference": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/reference-chrom-mismatch.fa",
+          "sha256": "4c6dc9ef203fb3c2a7db28d639416a3115de99134a31579c8837d5da44b60d66",
+          "bytes": 134,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/variants-chrom-mismatch.vcf",
+          "sha256": "056005811a04574eed6f339bfb6a15a0f02c4cae4f6f8133ec3f69b67d52259d",
+          "bytes": 109,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-normalize-wasm"
+    },
+    {
+      "id": "ex-vcf-normalize-oob",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "label": "Out-of-bounds REF span exceeding contig length (rejected fail-closed)",
+      "inputs": {
+        "reference": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/reference-oob.fa",
+          "sha256": "4c6dc9ef203fb3c2a7db28d639416a3115de99134a31579c8837d5da44b60d66",
+          "bytes": 134,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "variants": {
+          "path": "assets/moonwater.vcf-normalize/0.1.0/variants-oob.vcf",
+          "sha256": "f4608a5afa90a2dafa43924566997f0aadc778acd64de5ab22e679ff74830049",
+          "bytes": 120,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-vcf-normalize-wasm"
+    },
+    {
       "id": "ex-vcf-stats-sample",
       "subject": {
         "id": "moonwater.vcf-stats",
@@ -6071,6 +6353,72 @@
         "path": "assets/moonwater.vcf-filter/0.1.0/evidence-header-only.json",
         "sha256": "1039d53ed5167995ae46220221fb3ffb17fe21e75b84bbde093c76be3a900901",
         "bytes": 184,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-normalize-standard",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e673d9ce6a12a31b03bb51e9babc64c23dd14d2d35a0bfc0ac41d37a0fedd052",
+      "configSha256": "736216621bc2abd9975ce65eba540ae4f709408855f74884c323d75686e66ffc",
+      "fixtureSha256": "f2f95038cbb99b2ddb26cec0a68967683f776dfb735575dc1e2a218ffb84c3b8",
+      "expectedSha256": "35219798c3ae29cfb8a4f3d484c089a84813f01156821ae655723408a1e7ad02",
+      "reference": {
+        "name": "moonwater-vcf-normalize-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-normalize-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-normalize-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-normalize/0.1.0/evidence-standard.json",
+        "sha256": "f18ba9d212cf352e5d9277f82a6a871f6cfce3caf66a06d36c4eb3428ed97488",
+        "bytes": 328,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-vcf-normalize-ref-mismatch-skip",
+      "subject": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e673d9ce6a12a31b03bb51e9babc64c23dd14d2d35a0bfc0ac41d37a0fedd052",
+      "configSha256": "76ffb44a7fa25333fae6c48bb20bbe7526c905c226e4aad714dacca842267327",
+      "fixtureSha256": "b60a7f2d3dd9d12c15c4ce523b5afde9ba861515c8f7206b287262d162d300e3",
+      "expectedSha256": "519b1abdb50e6e7ca2cda496d87915062914a9006d9d7c2bc6f7b987204d663b",
+      "reference": {
+        "name": "moonwater-vcf-normalize-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.vcf-normalize-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.vcf-normalize-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.vcf-normalize/0.1.0/evidence-ref-mismatch-skip.json",
+        "sha256": "9ea242effa4f6849e4bb8f63edcde8895879246392d8b07c3ae1d823cbf10f63",
+        "bytes": 239,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

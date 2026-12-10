@@ -150,6 +150,7 @@ dependencies = [
  "moonwater-seqio",
  "moonwater-vcf-bed-intersect",
  "moonwater-vcf-filter",
+ "moonwater-vcf-normalize",
  "moonwater-vcf-stats",
  "moonwater-vcfio",
 ]
@@ -347,6 +348,24 @@ name = "moonwater-vcf-filter-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-vcf-filter",
+ "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-normalize"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seqio",
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-normalize-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-seqio",
+ "moonwater-vcf-normalize",
  "moonwater-vcfio",
  "moonwater-wasm-abi",
 ]

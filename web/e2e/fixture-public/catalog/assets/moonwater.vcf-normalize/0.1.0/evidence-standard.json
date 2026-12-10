@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-normalize/verify_reference.py (and bcftools norm 1.19 on all nucleotide + * + breakend records) confirming joint parsimony, homopolymer left-alignment, POS=1 halting, wrapped FASTA boundaries, and verbatim column preservation. Component conformance only."}

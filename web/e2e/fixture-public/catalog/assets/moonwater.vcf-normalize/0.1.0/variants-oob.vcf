@@ -1,0 +1,4 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr2,length=15>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr2	15	oob_del	GG	G	50	PASS	.
