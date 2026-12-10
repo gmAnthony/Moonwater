@@ -44,6 +44,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-stats"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
+name = "moonwater-bam-stats-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-stats",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-complement"
 version = "0.1.0"
 dependencies = [
@@ -131,6 +146,7 @@ version = "0.1.0"
 name = "moonwater-cli"
 version = "0.4.0"
 dependencies = [
+ "moonwater-bam-stats",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
  "moonwater-bed-merge",

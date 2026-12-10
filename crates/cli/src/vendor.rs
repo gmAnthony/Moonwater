@@ -210,6 +210,17 @@ const GFFIO_SOURCES: &[EmbeddedSource] = &[
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
+        id: "moonwater.bam-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-stats",
+        lib_name: "moonwater_bam_stats",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../bam-stats/Cargo.toml"),
+        lib_rs: include_str!("../../bam-stats/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bed-complement",
         version: "0.1.0",
         crate_name: "moonwater-bed-complement",

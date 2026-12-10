@@ -69,13 +69,14 @@ Commands:
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
         --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress / --decompress gzip)
+        --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-stats, default: 4294967296)
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear, single-root fan-out, or multi-port acyclic DAG recipe in-process (ADR-0005, ADR-0009, ADR-0011).
-      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>
+      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
       Offline-verify a SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe (ADR-0008).
@@ -86,7 +87,7 @@ Commands:
         --output <FILE>                Optional existing output artifact to verify against receipt.output
         --threads <N>                  Explicit worker threads >= 1 (receipts verify cleanly under any thread count)
         --json                         Emit canonical JSON verification report
-        (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-output-bytes)
+        (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-output-bytes, --max-decompressed-bytes)
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-gffio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -122,6 +123,7 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--max-distinct-kmers"
             | "--max-leading-empty-lines"
             | "--max-output-bytes"
+            | "--max-decompressed-bytes"
             | "--threads"
             | "--recipe"
             | "--to"
@@ -469,6 +471,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
             }
+            "--max-decompressed-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-decompressed-bytes requires an integer")
+                })?;
+                limits.max_decompressed_bytes = raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --max-decompressed-bytes `{raw}`"))
+                })?;
+            }
             "--threads" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| {
@@ -684,11 +695,13 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         }
     }
 
-    if decompress == Some(DecompressCodec::Gzip) && tool.id == "moonwater.gzip-decompress" {
-        return Err(CliError::config(
-            "cannot combine --decompress gzip with moonwater.gzip-decompress",
-        )
-        .with_tool(tool.id));
+    if decompress == Some(DecompressCodec::Gzip)
+        && matches!(tool.id, "moonwater.gzip-decompress" | "moonwater.bam-stats")
+    {
+        return Err(
+            CliError::config(format!("cannot combine --decompress gzip with {}", tool.id))
+                .with_tool(tool.id),
+        );
     }
 
     if decompress.is_some() || receipt_path.is_some() {
@@ -887,6 +900,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_output_bytes = raw
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
+            }
+            "--max-decompressed-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-decompressed-bytes requires an integer")
+                })?;
+                limits.max_decompressed_bytes = raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --max-decompressed-bytes `{raw}`"))
+                })?;
             }
             "--threads" => {
                 i += 1;
@@ -1214,6 +1236,15 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_output_bytes = raw
                     .parse::<usize>()
                     .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
+            }
+            "--max-decompressed-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-decompressed-bytes requires an integer")
+                })?;
+                limits.max_decompressed_bytes = raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --max-decompressed-bytes `{raw}`"))
+                })?;
             }
             "--threads" => {
                 i += 1;
