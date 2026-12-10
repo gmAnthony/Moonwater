@@ -1,7 +1,8 @@
 name: Release
 
-# Builds prebuilt native `moonwater` CLI tarballs with the pinned Rust
-# toolchain on `v*` tags (publishing a GitHub Release with SHA256SUMS.txt) and
+# Builds prebuilt native `moonwater` CLI tarballs, LMIC air-gapped offline
+# bundles (CLI + static offline moonwater.dev catalog & WASM workbench),
+# Homebrew formula (`moonwater.rb`), and `SHA256SUMS.txt` on `v*` tags, and
 # supports `workflow_dispatch` dry-runs that upload build artifacts without
 # creating a release.
 
@@ -25,6 +26,35 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  build-web-dist:
+    name: Build Offline Web Catalog (web/dist)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies (lockfile only)
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix web
+
+      - name: Build static web catalog
+        run: npm run build
+
+      - name: Upload built web/dist artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: web/dist/
+          retention-days: 14
+          if-no-files-found: error
+
   build:
     name: Build CLI (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -104,7 +134,7 @@ jobs:
             fi
           done
 
-          # Smoke check the packaged binary (all 11 tools, vendoring, Layer 1 recipe, Layer 2 --threads) before archiving.
+          # Smoke check the packaged binary (tool registry, vendoring, Layer 1 recipe, Layer 2 --threads) before archiving.
           "$stage/moonwater" list
           "$stage/moonwater" vendor --list
           "$stage/moonwater" check-recipe recipes/vcf-filter-and-stats.json
@@ -125,19 +155,74 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Checksums & GitHub Release
-    needs: build
+    name: Offline Bundles, Checksums, Formula & GitHub Release
+    needs: [build, build-web-dist]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - name: Download built tarballs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" == v* ]]; then
+            version="${REF_NAME#v}"
+          else
+            version="$(awk -F'"' '/^version = "/ { print $2; exit }' crates/cli/Cargo.toml)"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${version}"
+
+      - name: Download built CLI tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: moonwater-*
           path: release-assets
           merge-multiple: true
+
+      - name: Download built web/dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: web-dist
+
+      - name: Build LMIC air-gapped offline bundles
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          tmp_bins="$(mktemp -d)"
+          trap 'rm -rf "$tmp_bins"' EXIT
+
+          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+            pkg="moonwater-${VERSION}-${target}"
+            tar -C "$tmp_bins" -xzf "release-assets/${pkg}.tar.gz"
+            node scripts/build-offline-bundle.mjs \
+              --version "$VERSION" \
+              --target "$target" \
+              --binary "${tmp_bins}/${pkg}/moonwater" \
+              --web-dist web-dist \
+              --out "release-assets/moonwater-offline-${VERSION}-${target}.tar.gz"
+          done
+
+          # End-to-end verify the Linux x86_64 offline bundle natively.
+          verify_dir="${tmp_bins}/verify-linux"
+          mkdir -p "$verify_dir"
+          tar -C "$verify_dir" -xzf "release-assets/moonwater-offline-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          "${verify_dir}/moonwater-offline-${VERSION}-x86_64-unknown-linux-gnu/verify-offline.sh"
 
       - name: Generate SHA256SUMS.txt
         shell: bash
@@ -147,7 +232,24 @@ jobs:
           LC_ALL=C sha256sum moonwater-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Upload release bundle (tarballs + SHA256SUMS.txt)
+      - name: Render Homebrew formula (moonwater.rb)
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/packaging/render-homebrew.py \
+            --version "$VERSION" \
+            --checksums release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --out release-assets/moonwater.rb
+          python3 scripts/packaging/render-homebrew.py \
+            --version "$VERSION" \
+            --checksums release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --check release-assets/moonwater.rb
+
+      - name: Upload release bundle (CLI tarballs, offline bundles, moonwater.rb, SHA256SUMS.txt)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: moonwater-release-bundle
@@ -164,6 +266,7 @@ jobs:
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" \
             release-assets/*.tar.gz \
+            release-assets/moonwater.rb \
             release-assets/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --title "Moonwater ${GITHUB_REF_NAME}" \
@@ -174,4 +277,4 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
-          echo "Dry-run completed: uploaded tarballs and SHA256SUMS.txt without creating a GitHub Release."
+          echo "Dry-run completed: uploaded CLI tarballs, offline LMIC bundles, moonwater.rb, and SHA256SUMS.txt without creating a GitHub Release."
