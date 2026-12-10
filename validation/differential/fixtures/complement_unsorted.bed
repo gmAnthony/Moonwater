@@ -1,0 +1,12 @@
+browser position chr1:1-1000
+track name="complement_panel" description="unsorted BED6 with UCSC headers"
+# comment: unsorted intervals for bed-complement differential characterization
+chr2	200	300	exon_2b	100	-
+chr10	50	150	exon_10a	50	+
+chr1	700	1000	exon_1d	80	+
+chr1	100	200	exon_1a	90	+
+chrFull	150	300	exon_f2	60	+
+chr2	0	100	exon_2a	100	+
+chr1	250	300	exon_1c	70	-
+chr1	150	250	exon_1b	95	+
+chrFull	0	150	exon_f1	60	-
