@@ -22,6 +22,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.bgzf-compress",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.fastq-pair-check",
       "defaultVersion": "0.1.0"
     },
@@ -305,6 +309,47 @@
         "note": "Reads unsorted plain-text BED3+ input, selects the exact discrete lower median in O(N) time, and sorts per-chromosome intervals in O(N log N) time for exact union coverage; bounded by max_records and max_line_bytes."
       },
       "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+    },
+    {
+      "id": "doc.moonwater.bgzf-compress.0.1.0",
+      "title": "BGZF / Gzip compress 0.1.0",
+      "whenToUse": "Use it at the output boundary to deterministically compress plain-text bioinformatics streams (FASTA, FASTQ, BED, VCF, GFF3/GTF, or arbitrary raw bytes) into SAMv1 §4.1 BGZF (bgzip/tabix/samtools-compatible) or single-member RFC 1952 gzip with bit-for-bit cross-platform reproducibility and self-certifying SHA-256 provenance receipts.",
+      "whenNotToUse": "Do not use it when you need zstd/bzip2/xz compression or tabix/CSI index generation (index BGZF outputs downstream with tabix or samtools).",
+      "assumptions": [
+        "Input is any raw byte stream (0-byte empty input is valid and emits the canonical 28-byte SAMv1 §4.1.2 BGZF EOF block in 'bgzf' mode or the canonical 20-byte empty RFC 1952 gzip member in 'gzip' mode).",
+        "In 'bgzf' mode, input is partitioned into deterministic 65,280-byte chunks (recursively halved if any incompressible chunk would exceed 65,536 compressed bytes) with fixed RFC 1952 headers (MTIME=0, XFL=0, OS=255, FEXTRA BC BSIZE) and an unconditional trailing 28-byte EOF block.",
+        "In 'gzip' mode, output is a single deterministic RFC 1952 member (FLG=0, MTIME=0, XFL=0, OS=255, no FNAME/FCOMMENT) with IEEE CRC32 and ISIZE (mod 2^32).",
+        "No environment variables, wall-clock timestamps, filenames, or platform defaults alter output bytes."
+      ],
+      "limitations": [
+        "Optional boundary adapter reusing ADR-0004 flate2 1.1.11 (rust_backend / miniz_oxide 0.9.1 + crc32fast 1.5.6; 0 new external crates in Cargo.lock) recorded under Constitution Article 10 in ADR-0012 Option 1A.",
+        "Pure-Rust miniz_oxide produces valid, deterministic DEFLATE streams whose exact compressed byte sequence may differ from C zlib/htslib bgzip while decompressing identically byte-for-byte.",
+        "Component conformance is verified against independent BGZF framing checks, live bgzip/gzip verification, and moonwater.gzip-decompress round-trips; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bgzf-compress-v1.md",
+          "note": "Approved adapter contract for moonwater.bgzf-compress 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+          "note": "ADR-0012 (Accepted) approving Option 1A moonwater.bgzf-compress reusing ADR-0004 flate2 with 0 new external crates."
+        },
+        {
+          "label": "validation/bgzf-compress/verify_reference.py",
+          "note": "Independent Python BGZF header/BSIZE/CRC32/EOF verifier, live bgzip/gzip oracle, and native-vs-WASM byte-identity check."
+        }
+      ],
+      "complexity": {
+        "summary": "Linear streaming deflation over input bytes; constant auxiliary memory",
+        "time": "O(B_in)",
+        "space": "O(1)",
+        "variables": [
+          "B_in = uncompressed input bytes"
+        ],
+        "note": "Streaming CLI uses a fixed 65,280-byte input block buffer plus a bounded <= 65,536-byte per-block scratch buffer and miniz_oxide compressor state; WASM moonwater-abi-v1 linear memory materializes input and compressed output buffers."
+      },
+      "markdown": "Deterministic streaming SAMv1 §4.1 BGZF and RFC 1952 gzip boundary adapter (`moonwater-bgzf-compress`).\n\n- **Zero new external crates (ADR-0012 Option 1A)**: reuses the exact [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports, `#![forbid(unsafe_code)]`) while keeping all scientific-core crates strictly zero-dependency.\n- **SAMv1 §4.1 BGZF-compliant**: fixed `65,280`-byte chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF block; passes `bgzip -t`, `bgzip -dc`, `gzip -t`, and `moonwater.gzip-decompress`.\n- **Bit-for-bit reproducible**: zero timestamps (`MTIME=0`), zero filenames, and `OS=255`, preserving end-to-end SHA-256 provenance receipts across Linux, macOS, WASI, and Chrome WASM."
     },
     {
       "id": "doc.moonwater.fastq-pair-check.0.1.0",
@@ -1170,6 +1215,28 @@
       "id": "schema.moonwater.bed-stats.v1",
       "version": "1",
       "fields": []
+    },
+    {
+      "id": "schema.moonwater.bgzf-compress.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "bgzf",
+            "gzip"
+          ],
+          "default": "bgzf"
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
+        }
+      ]
     },
     {
       "id": "schema.moonwater.fastq-pair-check.v1",
@@ -4332,6 +4399,12 @@
       "note": "Cross-checked byte-for-byte against validation/bed-stats/verify_reference.py and a brute-force coordinate-set oracle. Component conformance only."
     },
     {
+      "id": "suite.bgzf-compress-v1",
+      "version": "1",
+      "name": "bgzf-compress v1 independent reference suite",
+      "note": "Verified for exact BGZF framing invariants, live bgzip/gzip decompression, moonwater.gzip-decompress round-trip, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.fastq-pair-check-v1",
       "version": "1",
       "name": "fastq-pair-check v1 independent reference suite",
@@ -4468,6 +4541,10 @@
       "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bgzf-compress-wasm.0.1.0",
+      "summary": "Release build of moonwater-bgzf-compress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0012 Option 1A / ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.fastq-pair-check-wasm.0.1.0",
       "summary": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -4582,6 +4659,14 @@
       "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
     },
     {
+      "id": "semantic.io.raw-bytes",
+      "summary": "Opaque uncompressed byte stream accepted by or emitted from an I/O boundary adapter without downstream format validation."
+    },
+    {
+      "id": "semantic.io.gzip-stream",
+      "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
+    },
+    {
       "id": "semantic.sequence.plain-text-fasta-or-fastq",
       "summary": "Plain-text FASTA or four-line unwrapped FASTQ bytes conforming to moonwater-seqio (printable ASCII 0x21..=0x7E in sequence/quality lines; compressed input rejected)."
     },
@@ -4596,14 +4681,6 @@
     {
       "id": "semantic.annotations.exact-summary-v1",
       "summary": "Exact canonical JSON annotation summary from moonwater.gff-stats v0.1.0 (exact integer counts, featureTypeCounts, per-seqid spans, strandCounts, discrete lower medianLength, explicit null on empty)."
-    },
-    {
-      "id": "semantic.io.gzip-stream",
-      "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
-    },
-    {
-      "id": "semantic.io.raw-bytes",
-      "summary": "Exact uncompressed byte stream recovered from an I/O decompression adapter without downstream format validation."
     },
     {
       "id": "semantic.privacy.plain-text-genomics-record",
@@ -4766,6 +4843,10 @@
     {
       "id": "doc.command.bed-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-stats -- < intervals.bed` or `moonwater run moonwater.bed-stats --config '{}' --input intervals.bed`, or verify via `python3 validation/bed-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bgzf-compress-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bgzf-compress -- sample.fa > sample.fa.bgz` or `moonwater run moonwater.bgzf-compress --config '{\"format\":\"bgzf\",\"compressionLevel\":6}' --input sample.fa > sample.fa.bgz`, or verify via `python3 validation/bgzf-compress/verify_reference.py`."
     },
     {
       "id": "doc.command.fastq-pair-check-v1",
@@ -5465,6 +5546,13 @@
     {
       "subject": {
         "id": "moonwater.bed-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bgzf-compress",
         "version": "0.1.0"
       },
       "state": "not-provided"

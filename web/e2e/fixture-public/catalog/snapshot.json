@@ -424,6 +424,77 @@
     },
     {
       "ref": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "name": "BGZF / Gzip compress",
+      "summary": "Deterministic streaming SAMv1 BGZF and RFC 1952 gzip compression boundary adapter with zero ambient header metadata (ADR-0012 Option 1A).",
+      "domain": "compression",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "compression",
+        "bgzf",
+        "gzip",
+        "io",
+        "adapter",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "uncompressed",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.io.raw-bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "compressed",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.io.gzip-stream"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bgzf-compress.0.1.0",
+      "configSchemaRef": "schema.moonwater.bgzf-compress.v1",
+      "resolvedDefaults": {
+        "compressionLevel": 6,
+        "format": "bgzf"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bgzf-compress/0.1.0/lib.rs",
+          "sha256": "4ff49d3d4c90250db10fcd7b2d31634fe400556e180f8e469b180f9290f46ac2",
+          "bytes": 21590,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bgzf-compress-sample-fa",
+        "ex-bgzf-compress-sample-bed-gzip",
+        "ex-bgzf-compress-empty"
+      ],
+      "evidenceIds": [
+        "ev-bgzf-compress-sample-fa",
+        "ev-bgzf-compress-sample-bed-gzip",
+        "ev-bgzf-compress-empty"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bgzf-compress-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.fastq-pair-check",
         "version": "0.1.0"
       },
@@ -2124,6 +2195,25 @@
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
+      "id": "art-bgzf-compress-wasm",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/moonwater_bgzf_compress_wasm.wasm",
+        "sha256": "e7955e9cfe78d64182cceafa2e598a6120331bddc6232f807ded1577a888e162",
+        "bytes": 132232,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bgzf-compress-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
       "id": "art-fastq-pair-check-wasm",
       "subject": {
         "id": "moonwater.fastq-pair-check",
@@ -3306,6 +3396,99 @@
       "config": {},
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-bed-stats-wasm"
+    },
+    {
+      "id": "ex-bgzf-compress-sample-fa",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "label": "SAMv1 BGZF compression of FASTA (level 6)",
+      "input": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/sample.fa",
+        "sha256": "c2ead069d69506c24b118c1428b145bc641a4579ad68ef222924c46286ebf6a0",
+        "bytes": 36,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "bgzf",
+        "compressionLevel": 6
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/expected-sample-fa.bgz",
+        "sha256": "7ec23bd7a5fb1e5dbefc94752566594f5d96eb85c475e180117cb47988e7724a",
+        "bytes": 85,
+        "mediaType": "application/gzip",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bgzf-compress-wasm"
+    },
+    {
+      "id": "ex-bgzf-compress-sample-bed-gzip",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "label": "Deterministic single-member RFC 1952 gzip of BED3 (level 6)",
+      "input": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/sample.bed",
+        "sha256": "005d550a79d7c7ac65510faaab07772f23c8a8997d0e674d35615c16efdf6df6",
+        "bytes": 35,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "gzip",
+        "compressionLevel": 6
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/expected-sample-bed.gz",
+        "sha256": "35c3b6dbe8d4318c8b4d6b49de1fe9c0aa04c21c3a658392efb1243d1d316e26",
+        "bytes": 49,
+        "mediaType": "application/gzip",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bgzf-compress-wasm"
+    },
+    {
+      "id": "ex-bgzf-compress-empty",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "label": "Empty input emits canonical 28-byte BGZF EOF block",
+      "input": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/empty.txt",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "format": "bgzf",
+        "compressionLevel": 6
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/expected-empty.bgz",
+        "sha256": "d079906378251d29409f7f0f691113fd3b0049b5927b713e2704ca44ac743d48",
+        "bytes": 28,
+        "mediaType": "application/gzip",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bgzf-compress-wasm"
     },
     {
       "id": "ex-fastq-pair-check-sync",
@@ -6513,6 +6696,105 @@
         "path": "assets/moonwater.bed-stats/0.1.0/evidence-empty.json",
         "sha256": "d8c3ffaf4d566c20bf7c64f14f95532475b1060680501560d8573dcbdd1033c5",
         "bytes": 199,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bgzf-compress-sample-fa",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e7955e9cfe78d64182cceafa2e598a6120331bddc6232f807ded1577a888e162",
+      "configSha256": "727bb30971ea0e1d1c7cc6e4dd9dd7a5d4c52bdacdab144675ab0e8a79cd0033",
+      "fixtureSha256": "c2ead069d69506c24b118c1428b145bc641a4579ad68ef222924c46286ebf6a0",
+      "expectedSha256": "7ec23bd7a5fb1e5dbefc94752566594f5d96eb85c475e180117cb47988e7724a",
+      "reference": {
+        "name": "moonwater-bgzf-python-bgzip-ref",
+        "version": "1",
+        "commandRef": "doc.command.bgzf-compress-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bgzf-compress-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/evidence-sample-fa.json",
+        "sha256": "efb89b04fc67d004692d74055fca57fce3c4b329a3c2dbbfd65f0c6bc7309d22",
+        "bytes": 249,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bgzf-compress-sample-bed-gzip",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e7955e9cfe78d64182cceafa2e598a6120331bddc6232f807ded1577a888e162",
+      "configSha256": "4055445e497675b10437b089827c58f862427577ae599d9e8f45589f1077b2a1",
+      "fixtureSha256": "005d550a79d7c7ac65510faaab07772f23c8a8997d0e674d35615c16efdf6df6",
+      "expectedSha256": "35c3b6dbe8d4318c8b4d6b49de1fe9c0aa04c21c3a658392efb1243d1d316e26",
+      "reference": {
+        "name": "moonwater-bgzf-python-bgzip-ref",
+        "version": "1",
+        "commandRef": "doc.command.bgzf-compress-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bgzf-compress-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/evidence-sample-bed-gzip.json",
+        "sha256": "a8ab144535f870f2986c79c403ccaa44fcd1b245ee2cd0da600ec7d2369c314c",
+        "bytes": 245,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bgzf-compress-empty",
+      "subject": {
+        "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "e7955e9cfe78d64182cceafa2e598a6120331bddc6232f807ded1577a888e162",
+      "configSha256": "727bb30971ea0e1d1c7cc6e4dd9dd7a5d4c52bdacdab144675ab0e8a79cd0033",
+      "fixtureSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "expectedSha256": "d079906378251d29409f7f0f691113fd3b0049b5927b713e2704ca44ac743d48",
+      "reference": {
+        "name": "moonwater-bgzf-python-bgzip-ref",
+        "version": "1",
+        "commandRef": "doc.command.bgzf-compress-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bgzf-compress-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bgzf-compress/0.1.0/evidence-empty.json",
+        "sha256": "ce8dbe89ee2fcaab473e4d9232e40c35078e197592b1249be56b78f635530109",
+        "bytes": 209,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
