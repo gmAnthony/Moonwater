@@ -1,6 +1,6 @@
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, Search, Workflow, X } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { catalogDomains, catalogTargets, filterTools, refKey } from '../catalog/model.ts';
 import { KINDS, MATURITIES } from '../catalog/types.ts';
@@ -167,6 +167,22 @@ export function AppShell() {
               ) : null}
               {section === 'recipes' && catalog ? (
                 <>
+                  <div className="-mx-2">
+                    <NavLink
+                      to="/recipes/composer"
+                      className={({ isActive }) =>
+                        cn(
+                          'flex items-center gap-2 rounded-md border px-2.5 py-2 text-sm font-medium transition-colors',
+                          isActive
+                            ? 'border-foreground/20 bg-accent text-foreground'
+                            : 'border-border bg-background text-foreground hover:bg-accent',
+                        )
+                      }
+                    >
+                      <Workflow className="size-4 shrink-0 text-muted-foreground" />
+                      <span>Visual Composer</span>
+                    </NavLink>
+                  </div>
                   <p className="text-xs text-muted-foreground" aria-live="polite">
                     {catalog.documents.recipes.length === 0
                       ? 'This snapshot has no recipes.'
@@ -193,7 +209,7 @@ export function AppShell() {
           </aside>
         ) : null}
         <main id="main" className="min-w-0 px-4 py-8 lg:px-10 lg:py-10">
-          <div className="mx-auto max-w-6xl">
+          <div className={cn('mx-auto', location.pathname === '/recipes/composer' ? 'max-w-7xl' : 'max-w-6xl')}>
             {section !== 'none' ? (
               <Button type="button" variant="outline" size="sm" className="mb-6 lg:hidden" aria-expanded={navOpen} onClick={() => setNavOpen((open) => !open)}>
                 {navOpen ? <PanelLeftClose /> : <PanelLeftOpen />}

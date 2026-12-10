@@ -1,0 +1,250 @@
+import { useRef, useState } from 'react';
+import { AlertTriangle, Check, Copy, Download, FileJson, Terminal, Upload } from 'lucide-react';
+import type { Catalog, Recipe } from '../catalog/types.ts';
+import { downloadBytes } from '../components/download.ts';
+import { CodeBlock, Mono } from '../components/design.tsx';
+import { Alert, AlertDescription } from '../components/ui/alert.tsx';
+import { Badge } from '../components/ui/badge.tsx';
+import { Button } from '../components/ui/button.tsx';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
+import {
+  parseRecipeJson,
+  recipeFilename,
+  toCanonicalRecipeJson,
+  toCliCommand,
+} from './model.ts';
+import type { ComposerGraph, ComposerValidationResult } from './types.ts';
+
+export function ComposerExportPanel({
+  catalog,
+  graph,
+  recipe,
+  validation,
+}: {
+  catalog: Catalog;
+  graph: ComposerGraph;
+  recipe: Recipe;
+  validation: ComposerValidationResult;
+}) {
+  const [copiedJson, setCopiedJson] = useState(false);
+  const [copiedCli, setCopiedCli] = useState(false);
+
+  const jsonText = toCanonicalRecipeJson(catalog, graph, validation);
+  const filename = recipeFilename(recipe.ref.id);
+  const cliCommand = toCliCommand(recipe, graph, filename);
+
+  async function copyText(text: string, setCopied: (v: boolean) => void) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="gap-3 py-5">
+        <CardHeader className="px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FileJson className="size-4 text-muted-foreground" />
+              <CardTitle className="text-sm">Canonical Recipe JSON</CardTitle>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void copyText(jsonText, setCopiedJson)}
+              >
+                {copiedJson ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {copiedJson ? 'Copied JSON' : 'Copy JSON'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() =>
+                  downloadBytes(filename, new TextEncoder().encode(jsonText), 'application/json')
+                }
+              >
+                <Download className="size-3.5" /> Download .json
+              </Button>
+            </div>
+          </div>
+          <CardDescription className="text-xs">
+            Pinned Moonwater recipe manifest compatible with <Mono>moonwater check-recipe</Mono>,{' '}
+            <Mono>moonwater run-recipe</Mono>, and catalog validation.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2 px-5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={validation.composition === 'compatible' ? 'success' : 'destructive'}>
+              composition: {validation.composition}
+            </Badge>
+            <Badge variant="outline">scientificValidation: not-provided</Badge>
+            {validation.usesExplicitInputs ? (
+              <Badge variant="secondary">ADR-0011 multi-port</Badge>
+            ) : (
+              <Badge variant="secondary">single-input</Badge>
+            )}
+          </div>
+          <CodeBlock
+            aria-label="Exported recipe JSON"
+            className="max-h-96 whitespace-pre p-3 text-xs"
+          >
+            {jsonText}
+          </CodeBlock>
+        </CardContent>
+      </Card>
+
+      <Card className="gap-3 py-5">
+        <CardHeader className="px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Terminal className="size-4 text-muted-foreground" />
+              <CardTitle className="text-sm">Moonwater CLI Command</CardTitle>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void copyText(cliCommand, setCopiedCli)}
+            >
+              {copiedCli ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              {copiedCli ? 'Copied CLI' : 'Copy command'}
+            </Button>
+          </div>
+          <CardDescription className="text-xs">
+            Run this exported recipe offline on large local files with bounded streaming/DAG execution and an ADR-0008 SHA-256 provenance receipt.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 px-5">
+          <CodeBlock
+            aria-label="Exported CLI command"
+            className="whitespace-pre-wrap break-all p-3 text-xs"
+          >
+            {cliCommand}
+          </CodeBlock>
+          <div className="space-y-1.5 rounded-lg border bg-muted/25 p-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">Verify structure before running:</p>
+            <p className="font-mono text-[11px] text-foreground">
+              moonwater check-recipe {filename} --json
+            </p>
+            <p className="pt-1">
+              {validation.usesExplicitInputs
+                ? 'Multi-port recipes pass one --input-port <name>=<file> flag per external input port (ADR-0011).'
+                : 'Single-input recipes accept --input <file> (or stdin) and optional --decompress gzip.'}
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+export function ComposerImportPanel({
+  catalog,
+  onImportGraph,
+}: {
+  catalog: Catalog;
+  onImportGraph: (graph: ComposerGraph) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  function applyJson(rawText: string) {
+    const result = parseRecipeJson(catalog, rawText);
+    if (!result.ok) {
+      setError(result.error);
+      setSuccessMsg(null);
+      return;
+    }
+    setError(null);
+    setSuccessMsg(`Loaded "${result.graph.meta.name}" (${result.graph.steps.length} steps) onto the canvas.`);
+    onImportGraph(result.graph);
+  }
+
+  async function handleFileLoad(file: File | undefined) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setDraft(text);
+      applyJson(text);
+    } catch {
+      setError(`Could not read file "${file.name}".`);
+    }
+  }
+
+  return (
+    <Card className="gap-4 py-5">
+      <CardHeader className="px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="text-sm">Import Recipe JSON</CardTitle>
+            <CardDescription className="text-xs">
+              Paste any Moonwater recipe JSON or load a <Mono>.json</Mono> file from disk to visualize, inspect, and edit it offline.
+            </CardDescription>
+          </div>
+          <div>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Import recipe JSON file"
+              className="hidden"
+              onChange={(event) => {
+                void handleFileLoad(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload className="size-3.5" /> Load .json file
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3 px-5">
+        <textarea
+          aria-label="Import recipe JSON text"
+          rows={8}
+          spellCheck={false}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder='Paste a Moonwater recipe JSON object ({"ref": {"id": "...", "version": "0.1.0"}, "steps": [...], "edges": [...]})…'
+          className="w-full rounded-md border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        />
+
+        {error ? (
+          <Alert variant="destructive">
+            <AlertTriangle />
+            <AlertDescription className="text-xs">{error}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {successMsg ? (
+          <Alert variant="muted">
+            <Check />
+            <AlertDescription className="text-xs">{successMsg}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        <Button
+          type="button"
+          disabled={!draft.trim()}
+          onClick={() => applyJson(draft)}
+        >
+          Load onto canvas
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
