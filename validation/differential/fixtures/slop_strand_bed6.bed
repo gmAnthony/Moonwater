@@ -1,0 +1,6 @@
+chr1	100	200	gene_plus	100	+
+chr1	100	200	gene_minus	100	-
+chr1	10	50	plus_left_clamp	50	+
+chr1	50	90	minus_left_clamp	50	-
+chr2	440	490	plus_right_clamp	80	+
+chr2	485	495	minus_right_clamp	80	-

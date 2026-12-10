@@ -1,0 +1,5 @@
+chr1	20	80	left_clamp
+chr1	400	500	interior
+chr1	950	990	right_clamp
+chr2	10	480	both_clamp
+chrM	0	200	full_contig

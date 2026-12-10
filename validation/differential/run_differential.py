@@ -3,9 +3,9 @@
 
 Compares Moonwater microtools side-by-side against established community
 bioinformatics tools installed on the host:
-  - seqkit   (seq-stats, seq-filter, seq-revcomp, seq-qual)
-  - bedtools (bed-merge, bed-stats, bed-intersect)
-  - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect)
+  - seqkit   (seq-stats, seq-filter, seq-revcomp, seq-qual, redact FASTQ parity)
+  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, redact BED parity)
+  - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect, redact VCF parity)
 
 Every test case classifies the live comparison honestly as either:
   - EXACT_AGREEMENT       Exact numeric, canonical record-set, or byte-for-byte
@@ -808,6 +808,401 @@ def run_bedtools_cases(mw_bin: Path, bedtools_bin: str) -> list[CaseResult]:
         )
     )
 
+    genome_sizes = FIXTURES_DIR / "genome.chrom.sizes"
+    comp_sorted = FIXTURES_DIR / "complement_sorted.bed"
+    comp_unsorted = FIXTURES_DIR / "complement_unsorted.bed"
+    empty_bed = FIXTURES_DIR / "empty.bed"
+    bed_oob = FIXTURES_DIR / "bed_oob.bed"
+    bed_no_chr = FIXTURES_DIR / "bed_no_chr.bed"
+    slop_unstranded = FIXTURES_DIR / "slop_unstranded.bed"
+    slop_strand_bed6 = FIXTURES_DIR / "slop_strand_bed6.bed"
+    slop_invalid_strand = FIXTURES_DIR / "slop_invalid_strand.bed"
+
+    # 17. bed-complement sorted genome order vs bedtools complement -i ... -g ...
+    mw_cs = run_mw(
+        mw_bin,
+        "moonwater.bed-complement",
+        {"chromOrder": "genome"},
+        input_ports={"intervals": comp_sorted, "genome": genome_sizes},
+    )
+    bt_cs = run_cmd([bedtools_bin, "complement", "-i", str(comp_sorted), "-g", str(genome_sizes)])
+    assert mw_cs.returncode == 0, mw_cs.stderr.decode()
+    assert bt_cs.returncode == 0, bt_cs.stderr.decode()
+    assert mw_cs.stdout == bt_cs.stdout, "Byte mismatch on bed-complement sorted genome order"
+    cs_lines = mw_cs.stdout.decode().splitlines()
+    assert len(cs_lines) == 7
+    assert "chrM\t0\t200" in cs_lines
+    assert all(not ln.startswith("chrFull\t") for ln in cs_lines)
+    # Verify non-lexicographic genome order preserved (chr2 before chr10)
+    cs_chroms = [ln.split("\t")[0] for ln in cs_lines]
+    assert cs_chroms.index("chr2") < cs_chroms.index("chr10")
+    results.append(
+        CaseResult(
+            case_id="bed-complement-sorted-genome-order",
+            family="intervals",
+            moonwater_tool="moonwater.bed-complement",
+            reference_tool="bedtools complement -i ... -g ...",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Genome-order sorted BED complement with uncovered chrM, fully-covered chrFull, and chr2 < chr10 order",
+            moonwater_observed=(
+                f"exit=0; {len(cs_lines)} BED3 intervals in exact `.chrom.sizes` order "
+                f"(chrM 0-200 emitted, chrFull omitted), {len(mw_cs.stdout)} bytes"
+            ),
+            reference_observed=f"exit=0; identical {len(bt_cs.stdout)} bytes (exact byte-for-byte match)",
+            rationale=(
+                "Exact byte-for-byte agreement on overlapping/book-ended intervals, uncovered contig "
+                "`chrM` (`[0, 200)`), completely covered contig `chrFull` (0 lines), and exact "
+                "non-lexicographic `.chrom.sizes` chromosome insertion order (`chr1`, `chr2`, `chr10`, `chrM`)."
+            ),
+        )
+    )
+
+    # 18. bed-complement empty BED vs bedtools complement
+    mw_ce = run_mw(
+        mw_bin,
+        "moonwater.bed-complement",
+        {"chromOrder": "genome"},
+        input_ports={"intervals": empty_bed, "genome": genome_sizes},
+    )
+    bt_ce = run_cmd([bedtools_bin, "complement", "-i", str(empty_bed), "-g", str(genome_sizes)])
+    assert mw_ce.returncode == 0, mw_ce.stderr.decode()
+    assert bt_ce.returncode == 0, bt_ce.stderr.decode()
+    assert mw_ce.stdout == bt_ce.stdout, "Byte mismatch on bed-complement empty BED"
+    ce_lines = mw_ce.stdout.decode().splitlines()
+    assert len(ce_lines) == 5
+    results.append(
+        CaseResult(
+            case_id="bed-complement-empty-bed",
+            family="intervals",
+            moonwater_tool="moonwater.bed-complement",
+            reference_tool="bedtools complement -i empty.bed -g ...",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="0-byte empty BED emits full [0, L_c) spans for all 5 contigs in genome order",
+            moonwater_observed=f"exit=0; {len(ce_lines)} full-chromosome BED3 spans, {len(mw_ce.stdout)} bytes",
+            reference_observed=f"exit=0; identical {len(bt_ce.stdout)} bytes (exact byte-for-byte match)",
+            rationale=(
+                "Exact byte-for-byte agreement when `intervals` is empty: every chromosome `c` "
+                "in `genome` emits `[0, L_c)` in exact `.chrom.sizes` order."
+            ),
+        )
+    )
+
+    # 19. bed-complement unsorted BED6 + UCSC headers vs raw bedtools complement (DELIBERATE_DIVERGENCE)
+    mw_cu = run_mw(
+        mw_bin,
+        "moonwater.bed-complement",
+        {"chromOrder": "genome"},
+        input_ports={"intervals": comp_unsorted, "genome": genome_sizes},
+    )
+    bt_cu_raw = run_cmd([bedtools_bin, "complement", "-i", str(comp_unsorted), "-g", str(genome_sizes)])
+    bt_sorted = run_cmd([bedtools_bin, "sort", "-i", str(comp_unsorted), "-g", str(genome_sizes)])
+    assert bt_sorted.returncode == 0, bt_sorted.stderr.decode()
+    bt_cu_sorted = run_cmd(
+        [bedtools_bin, "complement", "-i", "-", "-g", str(genome_sizes)],
+        stdin_bytes=bt_sorted.stdout,
+    )
+    assert mw_cu.returncode == 0, mw_cu.stderr.decode()
+    assert bt_cu_raw.returncode != 0, "Expected raw bedtools complement to reject unsorted BED"
+    assert b"different sort order" in bt_cu_raw.stderr.lower()
+    assert bt_cu_sorted.returncode == 0, bt_cu_sorted.stderr.decode()
+    assert mw_cu.stdout == bt_cu_sorted.stdout == bt_cs.stdout
+    results.append(
+        CaseResult(
+            case_id="bed-complement-unsorted-and-ucsc",
+            family="intervals",
+            moonwater_tool="moonwater.bed-complement",
+            reference_tool="bedtools complement (raw unsorted) vs bedtools sort -g | bedtools complement",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="Unsorted BED6 with UCSC browser/track/# headers: in-tool deterministic sort vs sort precondition",
+            moonwater_observed=(
+                f"exit=0; strips UCSC/comments, sorts/merges in-tool, emits {len(mw_cu.stdout)} bytes "
+                "(exact byte match to `bedtools sort -g | bedtools complement`)"
+            ),
+            reference_observed=(
+                f"raw `bedtools complement`: exit={bt_cu_raw.returncode} (`different sort order than the genomeFile`); "
+                "after `bedtools sort -g`: exact byte match"
+            ),
+            rationale=(
+                "Contract `bed-complement-v1` guarantees row-permutation invariance by sorting and "
+                "merging unsorted BED3+ streams in-tool rather than requiring an external genome-order "
+                "sort pipeline step."
+            ),
+        )
+    )
+
+    # 20. bed-complement OOB (end > chrom_size) and chr1-vs-1 mismatch vs bedtools complement (DELIBERATE_DIVERGENCE)
+    mw_c_oob = run_mw(
+        mw_bin,
+        "moonwater.bed-complement",
+        {"chromOrder": "genome"},
+        input_ports={"intervals": bed_oob, "genome": genome_sizes},
+    )
+    bt_c_oob = run_cmd([bedtools_bin, "complement", "-i", str(bed_oob), "-g", str(genome_sizes)])
+    assert mw_c_oob.returncode == 2 and mw_c_oob.stdout == b""
+    mw_c_oob_err = json.loads(mw_c_oob.stderr)
+    assert mw_c_oob_err["kind"] == "coordinate_out_of_bounds"
+    assert mw_c_oob_err["port"] == "intervals"
+    assert bt_c_oob.returncode == 0
+    assert b"exceeds the length of chromosome" in bt_c_oob.stderr
+    bt_c_oob_lines = bt_c_oob.stdout.decode().splitlines()
+    assert len(bt_c_oob_lines) == 6
+
+    mw_c_mm = run_mw(
+        mw_bin,
+        "moonwater.bed-complement",
+        {"chromOrder": "genome", "chromMismatchPolicy": "reject"},
+        input_ports={"intervals": bed_no_chr, "genome": genome_sizes},
+    )
+    bt_c_mm = run_cmd([bedtools_bin, "complement", "-i", str(bed_no_chr), "-g", str(genome_sizes)])
+    assert mw_c_mm.returncode == 2 and mw_c_mm.stdout == b""
+    mw_c_mm_err = json.loads(mw_c_mm.stderr)
+    assert mw_c_mm_err["kind"] == "chrom_naming_mismatch"
+    assert bt_c_mm.returncode == 1 and bt_c_mm.stdout == b""
+    assert b"does not exist in the genome file" in bt_c_mm.stderr
+    results.append(
+        CaseResult(
+            case_id="bed-complement-oob-and-chrom-mismatch",
+            family="intervals",
+            moonwater_tool="moonwater.bed-complement",
+            reference_tool="bedtools complement -i ... -g ...",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="Out-of-bounds interval (end=1200 > 1000) and chr1-vs-1 mismatch: fail-closed vs warning+exit 0",
+            moonwater_observed=(
+                "OOB: exit=2 (`coordinate_out_of_bounds`, port=`intervals`, 0 stdout bytes); "
+                "chr1-vs-1: exit=2 (`chrom_naming_mismatch`, 0 stdout bytes)"
+            ),
+            reference_observed=(
+                f"OOB: exit=0 with stderr warning (`exceeds the length of chromosome`), silently emits "
+                f"{len(bt_c_oob_lines)} BED3 rows; chr1-vs-1: exit=1 (generic `does not exist in the genome file`)"
+            ),
+            rationale=(
+                "Contract `bed-complement-v1` never silently clamps reference-build mismatches "
+                "(`end > L_c`) and explicitly distinguishes UCSC-vs-Ensembl contig mismatches "
+                "(`chrom_naming_mismatch`) with zero leaked stdout bytes."
+            ),
+        )
+    )
+
+    # 21. bed-slop unstranded clamped (left=50, right=100) vs bedtools slop -l 50 -r 100
+    mw_su = run_mw(
+        mw_bin,
+        "moonwater.bed-slop",
+        {"left": 50, "right": 100, "strandAware": False},
+        input_ports={"intervals": slop_unstranded, "genome": genome_sizes},
+    )
+    bt_su = run_cmd(
+        [bedtools_bin, "slop", "-i", str(slop_unstranded), "-g", str(genome_sizes), "-l", "50", "-r", "100"]
+    )
+    assert mw_su.returncode == 0, mw_su.stderr.decode()
+    assert bt_su.returncode == 0, bt_su.stderr.decode()
+    assert mw_su.stdout == bt_su.stdout, "Byte mismatch on bed-slop unstranded clamped"
+    su_lines = mw_su.stdout.decode().splitlines()
+    assert len(su_lines) == 5
+    assert su_lines[0] == "chr1\t0\t180\tleft_clamp"
+    assert su_lines[2] == "chr1\t900\t1000\tright_clamp"
+    assert su_lines[3] == "chr2\t0\t500\tboth_clamp"
+    results.append(
+        CaseResult(
+            case_id="bed-slop-unstranded-clamped",
+            family="intervals",
+            moonwater_tool="moonwater.bed-slop",
+            reference_tool="bedtools slop -l 50 -r 100",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Unstranded BED4 slop (left=50, right=100) with 0 and chrom_size clamping and verbatim BED4 passthrough",
+            moonwater_observed=f"exit=0; {len(su_lines)} clamped BED4 intervals, {len(mw_su.stdout)} bytes",
+            reference_observed=f"exit=0; identical {len(bt_su.stdout)} bytes (exact byte-for-byte match)",
+            rationale=(
+                "Exact byte-for-byte agreement on left clamp to `0`, right clamp to `L_c`, "
+                "simultaneous both-end clamp, full-contig saturation, and verbatim BED4 column preservation."
+            ),
+        )
+    )
+
+    # 22. bed-slop strand-aware BED6 (left=20, right=80) vs bedtools slop -s -l 20 -r 80
+    mw_ss = run_mw(
+        mw_bin,
+        "moonwater.bed-slop",
+        {"left": 20, "right": 80, "strandAware": True},
+        input_ports={"intervals": slop_strand_bed6, "genome": genome_sizes},
+    )
+    bt_ss = run_cmd(
+        [
+            bedtools_bin,
+            "slop",
+            "-i",
+            str(slop_strand_bed6),
+            "-g",
+            str(genome_sizes),
+            "-s",
+            "-l",
+            "20",
+            "-r",
+            "80",
+        ]
+    )
+    assert mw_ss.returncode == 0, mw_ss.stderr.decode()
+    assert bt_ss.returncode == 0, bt_ss.stderr.decode()
+    assert mw_ss.stdout == bt_ss.stdout, "Byte mismatch on bed-slop strand-aware BED6"
+    ss_lines = mw_ss.stdout.decode().splitlines()
+    assert len(ss_lines) == 6
+    assert ss_lines[0] == "chr1\t80\t280\tgene_plus\t100\t+"
+    assert ss_lines[1] == "chr1\t20\t220\tgene_minus\t100\t-"
+    results.append(
+        CaseResult(
+            case_id="bed-slop-strand-aware-bed6",
+            family="intervals",
+            moonwater_tool="moonwater.bed-slop",
+            reference_tool="bedtools slop -s -l 20 -r 80",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Asymmetric strand-aware BED6 slop (+ applies left=20/right=80; - swaps to left=80/right=20)",
+            moonwater_observed=f"exit=0; {len(ss_lines)} strand-aware BED6 intervals, {len(mw_ss.stdout)} bytes",
+            reference_observed=f"exit=0; identical {len(bt_ss.stdout)} bytes (exact byte-for-byte match)",
+            rationale=(
+                "Exact byte-for-byte agreement on 5'/3' strand-swapped asymmetric extension across `+` "
+                "and `-` records, including 0 and `L_c` clamps and verbatim BED4-6 preservation."
+            ),
+        )
+    )
+
+    # 23. bed-slop invalid '.' or missing strand under strandAware=true vs bedtools slop -s (DELIBERATE_DIVERGENCE)
+    mw_sd = run_mw(
+        mw_bin,
+        "moonwater.bed-slop",
+        {"left": 20, "right": 80, "strandAware": True},
+        input_ports={"intervals": slop_invalid_strand, "genome": genome_sizes},
+    )
+    bt_sd = run_cmd(
+        [
+            bedtools_bin,
+            "slop",
+            "-i",
+            str(slop_invalid_strand),
+            "-g",
+            str(genome_sizes),
+            "-s",
+            "-l",
+            "20",
+            "-r",
+            "80",
+        ]
+    )
+    mw_sm = run_mw(
+        mw_bin,
+        "moonwater.bed-slop",
+        {"left": 20, "right": 80, "strandAware": True},
+        input_ports={"intervals": comp_sorted, "genome": genome_sizes},
+    )
+    bt_sm = run_cmd(
+        [
+            bedtools_bin,
+            "slop",
+            "-i",
+            str(comp_sorted),
+            "-g",
+            str(genome_sizes),
+            "-s",
+            "-l",
+            "20",
+            "-r",
+            "80",
+        ]
+    )
+    assert mw_sd.returncode == 2 and mw_sd.stdout == b""
+    mw_sd_err = json.loads(mw_sd.stderr)
+    assert mw_sd_err["kind"] == "invalid_strand" and mw_sd_err["port"] == "intervals"
+    assert mw_sm.returncode == 2 and mw_sm.stdout == b""
+    mw_sm_err = json.loads(mw_sm.stderr)
+    assert mw_sm_err["kind"] == "invalid_strand" and mw_sm_err["port"] == "intervals"
+    assert bt_sd.returncode == 0 and bt_sd.stderr == b""
+    assert bt_sd.stdout.decode().strip() == "chr1\t80\t280\tunstranded_peak\t100\t."
+    assert bt_sm.returncode == 0 and bt_sm.stderr == b""
+    assert bt_sm.stdout.decode().splitlines()[0] == "chr1\t80\t280"
+    results.append(
+        CaseResult(
+            case_id="bed-slop-invalid-strand-fail-closed",
+            family="intervals",
+            moonwater_tool="moonwater.bed-slop",
+            reference_tool="bedtools slop -s -l 20 -r 80",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="BED6 '.' strand and BED3 missing strand under strand-aware mode: fail-closed vs silent '+' fallback",
+            moonwater_observed=(
+                "`.` strand and BED3 missing strand: exit=2 (`invalid_strand`, port=`intervals`, "
+                "0 stdout bytes, PHI-safe message)"
+            ),
+            reference_observed=(
+                "exit=0 with 0 stderr warnings on both `.` strand (`chr1:80-280`) and BED3 "
+                "(`chr1:80-280`); silently treats missing/unstranded intervals as `+`"
+            ),
+            rationale=(
+                "Contract `bed-slop-v1` requires explicit `+` or `-` in column 6 when "
+                "`strandAware: true` so asymmetric 5'/3' promoter/exon padding never silently "
+                "misorients unstranded peaks as `+`."
+            ),
+        )
+    )
+
+    # 24. bed-slop OOB (end > chrom_size) and chr1-vs-1 mismatch vs bedtools slop (DELIBERATE_DIVERGENCE)
+    mw_s_oob = run_mw(
+        mw_bin,
+        "moonwater.bed-slop",
+        {"left": 20, "right": 50, "strandAware": False},
+        input_ports={"intervals": bed_oob, "genome": genome_sizes},
+    )
+    bt_s_oob = run_cmd(
+        [bedtools_bin, "slop", "-i", str(bed_oob), "-g", str(genome_sizes), "-l", "20", "-r", "50"]
+    )
+    assert mw_s_oob.returncode == 2 and mw_s_oob.stdout == b""
+    mw_s_oob_err = json.loads(mw_s_oob.stderr)
+    assert mw_s_oob_err["kind"] == "coordinate_out_of_bounds" and mw_s_oob_err["port"] == "intervals"
+    assert bt_s_oob.returncode == 0 and bt_s_oob.stderr == b""
+    assert bt_s_oob.stdout.decode().splitlines()[0] == "chr1\t880\t1000"
+
+    mw_s_mm = run_mw(
+        mw_bin,
+        "moonwater.bed-slop",
+        {"left": 20, "right": 50, "strandAware": False, "chromMismatchPolicy": "reject"},
+        input_ports={"intervals": bed_no_chr, "genome": genome_sizes},
+    )
+    bt_s_mm = run_cmd(
+        [bedtools_bin, "slop", "-i", str(bed_no_chr), "-g", str(genome_sizes), "-l", "20", "-r", "50"]
+    )
+    assert mw_s_mm.returncode == 2 and mw_s_mm.stdout == b""
+    mw_s_mm_err = json.loads(mw_s_mm.stderr)
+    assert mw_s_mm_err["kind"] == "chrom_naming_mismatch"
+    assert bt_s_mm.returncode == 1 and bt_s_mm.stdout == b""
+    assert b"doesn't present in the .genome file" in bt_s_mm.stderr
+    results.append(
+        CaseResult(
+            case_id="bed-slop-oob-and-chrom-mismatch",
+            family="intervals",
+            moonwater_tool="moonwater.bed-slop",
+            reference_tool="bedtools slop -l 20 -r 50",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="Out-of-bounds interval (end=1200 > 1000) and chr1-vs-1 mismatch: fail-closed vs silent clamp",
+            moonwater_observed=(
+                "OOB: exit=2 (`coordinate_out_of_bounds`, port=`intervals`, 0 stdout bytes); "
+                "chr1-vs-1: exit=2 (`chrom_naming_mismatch`, 0 stdout bytes)"
+            ),
+            reference_observed=(
+                "OOB: exit=0 with 0 stderr warnings, silently clamps `chr1:900-1200` to `chr1:880-1000`; "
+                "chr1-vs-1: exit=1 (generic `Chromosome 1 doesn't present in the .genome file`)"
+            ),
+            rationale=(
+                "Contract `bed-slop-v1` never silently clamps out-of-bounds input coordinates from "
+                "a wrong genome build and surfaces structured `chrom_naming_mismatch` diagnostics "
+                "with zero leaked stdout bytes."
+            ),
+        )
+    )
+
     return results
 
 
@@ -1170,6 +1565,233 @@ def run_bcftools_cases(mw_bin: Path, bcftools_bin: str) -> list[CaseResult]:
 
 
 # ---------------------------------------------------------------------------
+# Family 4: Privacy / Redaction Interoperability (moonwater.redact)
+# ---------------------------------------------------------------------------
+
+PHI_SENTINELS = (
+    "PATIENT_MRN_998877",
+    "HOSPITAL_CLINICAL_PATH",
+    "BRCA1_PATHOGENIC_TARGET",
+    "rs999999999",
+)
+
+
+def _assert_sentinels_scrubbed(original: bytes, redacted: bytes, context: str) -> None:
+    orig_lower = original.decode("utf-8").lower()
+    red_lower = redacted.decode("utf-8").lower()
+    for sentinel in PHI_SENTINELS:
+        needle = sentinel.lower()
+        assert needle in orig_lower, f"Fixture {context} missing expected sentinel {sentinel!r}"
+        assert needle not in red_lower, f"Sentinel {sentinel!r} leaked in redacted {context}"
+
+
+def _sort_bed3_bytes(bed_bytes: bytes) -> bytes:
+    rows: list[tuple[str, int, int]] = []
+    for line in bed_bytes.decode("utf-8").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or s.startswith("browser ") or s.startswith("browser\t") or s.startswith("track ") or s.startswith("track\t"):
+            continue
+        cols = s.split("\t")
+        rows.append((cols[0], int(cols[1]), int(cols[2])))
+    rows.sort(key=lambda r: (r[0].encode("ascii"), r[1], r[2]))
+    return "".join(f"{c}\t{start}\t{end}\n" for c, start, end in rows).encode("ascii")
+
+
+def run_redact_cases(
+    mw_bin: Path,
+    seqkit_bin: str | None,
+    bedtools_bin: str | None,
+    bcftools_bin: str | None,
+) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    fq_in = FIXTURES_DIR / "redact_phi_sentinel.fq"
+    bed_in = FIXTURES_DIR / "redact_phi_sentinel.bed"
+    vcf_in = FIXTURES_DIR / "redact_phi_sentinel.vcf"
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-redact-") as tmpdir:
+        tmp = Path(tmpdir)
+
+        # 33. redact FASTQ -> zero-PHI + seqkit stats -a -T grammar parity
+        if seqkit_bin is not None:
+            mw_fq = run_mw(
+                mw_bin,
+                "moonwater.redact",
+                {"format": "fastq", "seed": 42, "qualities": "keep"},
+                input_path=fq_in,
+            )
+            assert mw_fq.returncode == 0, mw_fq.stderr.decode()
+            _assert_sentinels_scrubbed(fq_in.read_bytes(), mw_fq.stdout, "redact_phi_sentinel.fq")
+            fq_red = tmp / "redacted.fq"
+            fq_red.write_bytes(mw_fq.stdout)
+
+            sk_orig = run_cmd([seqkit_bin, "stats", "-a", "-T", str(fq_in)])
+            sk_red = run_cmd([seqkit_bin, "stats", "-a", "-T", str(fq_red)])
+            assert sk_orig.returncode == 0, sk_orig.stderr.decode()
+            assert sk_red.returncode == 0, sk_red.stderr.decode()
+            orig_row = parse_seqkit_stats_tsv(sk_orig.stdout)
+            red_row = parse_seqkit_stats_tsv(sk_red.stdout)
+            parity_cols = ("num_seqs", "sum_len", "min_len", "avg_len", "max_len", "Q20(%)", "Q30(%)")
+            for col in parity_cols:
+                assert red_row[col] == orig_row[col], (
+                    f"seqkit stats mismatch on {col}: orig={orig_row[col]!r} vs red={red_row[col]!r}"
+                )
+            assert int(red_row["num_seqs"]) == 4 and int(red_row["sum_len"]) == 100
+            results.append(
+                CaseResult(
+                    case_id="redact-fastq-seqkit-grammar-parity",
+                    family="privacy",
+                    moonwater_tool="moonwater.redact",
+                    reference_tool="seqkit stats -a -T",
+                    classification="EXACT_AGREEMENT",
+                    passed=True,
+                    summary="FASTQ redaction (qualities='keep', seed=42): 0 PHI sentinels + exact seqkit stats parity",
+                    moonwater_observed=(
+                        f"exit=0; 0/4 PHI sentinels retained; seqkit on redacted: "
+                        f"num_seqs={red_row['num_seqs']}, sum_len={red_row['sum_len']}, "
+                        f"min={red_row['min_len']}, avg={red_row['avg_len']}, max={red_row['max_len']}, "
+                        f"Q20={red_row['Q20(%)']}%, Q30={red_row['Q30(%)']}%"
+                    ),
+                    reference_observed=(
+                        f"seqkit on original: num_seqs={orig_row['num_seqs']}, sum_len={orig_row['sum_len']}, "
+                        f"min={orig_row['min_len']}, avg={orig_row['avg_len']}, max={orig_row['max_len']}, "
+                        f"Q20={orig_row['Q20(%)']}%, Q30={orig_row['Q30(%)']}% (all 7 metrics match identically)"
+                    ),
+                    rationale=(
+                        "Contract `redact-v1` replaces FASTQ headers and nucleotide bases deterministically "
+                        "while preserving read counts, read lengths, mate suffixes, `N` positions, and "
+                        "quality bytes verbatim so downstream `seqkit` parses redacted FASTQ cleanly."
+                    ),
+                )
+            )
+
+        # 34. redact BED -> zero-PHI + bedtools merge geometry parity
+        if bedtools_bin is not None:
+            mw_bed = run_mw(
+                mw_bin,
+                "moonwater.redact",
+                {
+                    "format": "bed",
+                    "seed": 42,
+                    "coordinateShift": "random_offset",
+                    "chromPolicy": "pseudonymize",
+                },
+                input_path=bed_in,
+            )
+            assert mw_bed.returncode == 0, mw_bed.stderr.decode()
+            _assert_sentinels_scrubbed(bed_in.read_bytes(), mw_bed.stdout, "redact_phi_sentinel.bed")
+            red_text = mw_bed.stdout.decode("utf-8")
+            for orig_chrom in ("chr17\t", "chr1\t", "chr2\t"):
+                assert orig_chrom not in red_text, f"Original contig {orig_chrom!r} leaked under pseudonymize"
+            assert "contig_1\t" in red_text
+
+            orig_sorted = _sort_bed3_bytes(bed_in.read_bytes())
+            red_sorted = _sort_bed3_bytes(mw_bed.stdout)
+            bt_orig = run_cmd([bedtools_bin, "merge", "-i", "-"], stdin_bytes=orig_sorted)
+            bt_red = run_cmd([bedtools_bin, "merge", "-i", "-"], stdin_bytes=red_sorted)
+            assert bt_orig.returncode == 0, bt_orig.stderr.decode()
+            assert bt_red.returncode == 0, bt_red.stderr.decode()
+            orig_rows = [ln.split("\t") for ln in bt_orig.stdout.decode().splitlines() if ln.strip()]
+            red_rows = [ln.split("\t") for ln in bt_red.stdout.decode().splitlines() if ln.strip()]
+            orig_lengths = sorted(int(e) - int(s) for _, s, e in orig_rows)
+            red_lengths = sorted(int(e) - int(s) for _, s, e in red_rows)
+            orig_bases = sum(orig_lengths)
+            red_bases = sum(red_lengths)
+            assert len(red_rows) == len(orig_rows) == 5
+            assert red_bases == orig_bases == 920
+            assert red_lengths == orig_lengths
+            results.append(
+                CaseResult(
+                    case_id="redact-bed-bedtools-geometry-parity",
+                    family="privacy",
+                    moonwater_tool="moonwater.redact",
+                    reference_tool="bedtools merge -i -",
+                    classification="EXACT_AGREEMENT",
+                    passed=True,
+                    summary="BED redaction (random_offset + pseudonymize, seed=42): 0 PHI sentinels + exact merged geometry",
+                    moonwater_observed=(
+                        f"exit=0; 0/4 PHI sentinels retained; contigs pseudonymized (`contig_1..3`); "
+                        f"bedtools merge on redacted: {len(red_rows)} merged intervals, {red_bases} merged bases"
+                    ),
+                    reference_observed=(
+                        f"bedtools merge on original: {len(orig_rows)} merged intervals, {orig_bases} merged bases "
+                        f"(identical interval count, total bases, and length multiset {orig_lengths})"
+                    ),
+                    rationale=(
+                        "Contract `redact-v1` strips UCSC headers and BED4+ names, pseudonymizes contigs, "
+                        "and shifts each contig by a constant per-contig offset so overlaps, book-ended "
+                        "joins, merged interval counts, and total merged bases are preserved exactly."
+                    ),
+                )
+            )
+
+        # 35. redact VCF -> zero-PHI + bcftools stats grammar parity
+        if bcftools_bin is not None:
+            mw_vcf = run_mw(
+                mw_bin,
+                "moonwater.redact",
+                {"format": "vcf", "seed": 42, "infoPolicy": "clear"},
+                input_path=vcf_in,
+            )
+            assert mw_vcf.returncode == 0, mw_vcf.stderr.decode()
+            _assert_sentinels_scrubbed(vcf_in.read_bytes(), mw_vcf.stdout, "redact_phi_sentinel.vcf")
+            vcf_red = tmp / "redacted.vcf"
+            vcf_red.write_bytes(mw_vcf.stdout)
+
+            bc_orig = run_cmd([bcftools_bin, "stats", str(vcf_in)])
+            bc_red = run_cmd([bcftools_bin, "stats", str(vcf_red)])
+            assert bc_orig.returncode == 0, bc_orig.stderr.decode()
+            assert bc_red.returncode == 0, bc_red.stderr.decode()
+            orig_sn, _ = parse_bcftools_stats(bc_orig.stdout)
+            red_sn, _ = parse_bcftools_stats(bc_red.stdout)
+            vcf_parity_keys = (
+                "number of samples",
+                "number of records",
+                "number of SNPs",
+                "number of indels",
+                "number of MNPs",
+                "number of others",
+                "number of multiallelic sites",
+            )
+            for key in vcf_parity_keys:
+                assert red_sn[key] == orig_sn[key], (
+                    f"bcftools stats mismatch on {key!r}: orig={orig_sn[key]} vs red={red_sn[key]}"
+                )
+            assert red_sn["number of samples"] == 3 and red_sn["number of records"] == 8
+            assert red_sn["number of SNPs"] == 4 and red_sn["number of indels"] == 2
+            assert red_sn["number of MNPs"] == 1 and red_sn["number of others"] == 1
+            results.append(
+                CaseResult(
+                    case_id="redact-vcf-bcftools-grammar-parity",
+                    family="privacy",
+                    moonwater_tool="moonwater.redact",
+                    reference_tool="bcftools stats",
+                    classification="EXACT_AGREEMENT",
+                    passed=True,
+                    summary="Multi-sample phased VCF redaction (infoPolicy='clear', seed=42): 0 PHI sentinels + exact bcftools stats",
+                    moonwater_observed=(
+                        f"exit=0; 0/4 PHI sentinels retained; bcftools stats on redacted: exit=0, "
+                        f"samples={red_sn['number of samples']}, records={red_sn['number of records']}, "
+                        f"SNPs={red_sn['number of SNPs']}, indels={red_sn['number of indels']}, "
+                        f"MNPs={red_sn['number of MNPs']}, others={red_sn['number of others']}"
+                    ),
+                    reference_observed=(
+                        f"bcftools stats on original: exit=0, samples={orig_sn['number of samples']}, "
+                        f"records={orig_sn['number of records']}, SNPs={orig_sn['number of SNPs']}, "
+                        f"indels={orig_sn['number of indels']}, MNPs={orig_sn['number of MNPs']}, "
+                        f"others={orig_sn['number of others']} (all 7 counters match identically)"
+                    ),
+                    rationale=(
+                        "Contract `redact-v1` scrubs VCF meta-headers, sample names, variant IDs, INFO, "
+                        "alleles, and genotypes while preserving VCF 4.2 syntax, sample count, record count, "
+                        "ploidy/phasing, and variant classes (`SNP`, `indel`, `MNP`, `<DEL>`) for downstream `bcftools`."
+                    ),
+                )
+            )
+
+    return results
+
+
+# ---------------------------------------------------------------------------
 # Report rendering
 # ---------------------------------------------------------------------------
 
@@ -1263,6 +1885,15 @@ def main() -> int:
         all_cases.extend(run_bcftools_cases(mw_bin, ref_probes["bcftools"][0]))
     else:
         skipped_families.append("variants (bcftools not found)")
+
+    all_cases.extend(
+        run_redact_cases(
+            mw_bin,
+            ref_probes["seqkit"][0],
+            ref_probes["bedtools"][0],
+            ref_probes["bcftools"][0],
+        )
+    )
 
     exact_count = sum(1 for c in all_cases if c.classification == "EXACT_AGREEMENT")
     div_count = sum(1 for c in all_cases if c.classification == "DELIBERATE_DIVERGENCE")
