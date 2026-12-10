@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-concordance/verify_reference.py confirming site_pos (CHROM, POS) matching and resolved allele-string multiset genotype comparison. Component conformance only."}

@@ -44,6 +44,10 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             "Verify that the VCF and FASTA use the same reference genome assembly, or set refMismatchPolicy to \"skip\" to drop mismatched records."
                 .to_string(),
         ),
+        "missing_sample" => Some(
+            "Ensure both truth and query VCFs declare more than sampleIndex sample columns, or set compareGenotypes to false."
+                .to_string(),
+        ),
         "unknown_tool" => {
             Some("Run `moonwater list --json` to see available microtools.".to_string())
         }
@@ -583,6 +587,16 @@ const VCF_BED_INTERSECT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../vcf-bed-intersect/tests/intersect.rs"),
 }];
 
+const VCF_CONCORDANCE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_concordance.rs",
+    contents: include_str!("../../vcf-concordance/src/lib.rs"),
+}];
+
+const VCF_CONCORDANCE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/vcf_concordance_conformance.rs",
+    contents: include_str!("../../vcf-concordance/tests/concordance.rs"),
+}];
+
 const VCF_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "vcf_filter.rs",
     contents: include_str!("../../vcf-filter/src/lib.rs"),
@@ -900,6 +914,19 @@ pub const TOOLS: &[ToolEntry] = &[
         test_files: VCF_BED_INTERSECT_TESTS,
     },
     ToolEntry {
+        id: "moonwater.vcf-concordance",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-concordance",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: true,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../vcf-concordance/moonwater-tool.json"),
+        source_files: VCF_CONCORDANCE_SOURCES,
+        test_files: VCF_CONCORDANCE_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.vcf-filter",
         version: "0.1.0",
         crate_name: "moonwater-vcf-filter",
@@ -1169,6 +1196,11 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.vcf-concordance", "0.1.0") => {
+            moonwater_vcf_concordance::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.vcf-filter", "0.1.0") => moonwater_vcf_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1371,6 +1403,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.vcf-bed-intersect", "0.1.0") => Err(CliError::usage(
             "moonwater.vcf-bed-intersect requires multiple named input ports (`regions`, `variants`); pass `--input-port regions=<BED> --input-port variants=<VCF>`",
         )),
+        ("moonwater.vcf-concordance", "0.1.0") => Err(CliError::usage(
+            "moonwater.vcf-concordance requires multiple named input ports (`truth`, `query`); pass `--input-port truth=<VCF> --input-port query=<VCF>`",
+        )),
         ("moonwater.vcf-filter", "0.1.0") => {
             let config = moonwater_vcf_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1559,6 +1594,29 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_vcf_bed_intersect_err)
         }
+        ("moonwater.vcf-concordance", "0.1.0") => {
+            let config = moonwater_vcf_concordance::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let concordance_limits =
+                moonwater_vcf_concordance::Limits::new(limits.max_line_bytes, limits.max_records);
+            let truth_reader = inputs.remove("truth").ok_or_else(|| {
+                CliError::usage("missing required input port `truth`").with_port("truth")
+            })?;
+            let query_reader = inputs.remove("query").ok_or_else(|| {
+                CliError::usage("missing required input port `query`").with_port("query")
+            })?;
+            let report = moonwater_vcf_concordance::compare_vcf(
+                truth_reader,
+                query_reader,
+                &config,
+                &concordance_limits,
+            )
+            .map_err(map_vcf_concordance_err)?;
+            writer
+                .write_all(&report.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.vcf-normalize", "0.1.0") => {
             let config = moonwater_vcf_normalize::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1647,6 +1705,25 @@ fn map_vcf_bed_intersect_err(err: moonwater_vcf_bed_intersect::Error) -> CliErro
             let mut mapped = map_vcfio_err(vcf_err);
             mapped.message = format!("port `variants`: {}", mapped.message);
             mapped.with_port("variants")
+        }
+    }
+}
+
+fn map_vcf_concordance_err(err: moonwater_vcf_concordance::Error) -> CliError {
+    match err {
+        moonwater_vcf_concordance::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_vcf_concordance::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_vcf_concordance::Error::ChromNamingMismatch { .. } => {
+            CliError::input("chrom_naming_mismatch", err.to_string(), None, None)
+        }
+        moonwater_vcf_concordance::Error::MissingSample { port, .. } => {
+            CliError::input("missing_sample", err.to_string(), None, None)
+                .with_port(port.to_string())
+        }
+        moonwater_vcf_concordance::Error::VcfIo { port, source } => {
+            let mut mapped = map_vcfio_err(source);
+            mapped.message = format!("port `{port}`: {}", mapped.message);
+            mapped.with_port(port.to_string())
         }
     }
 }

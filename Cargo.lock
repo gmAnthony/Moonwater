@@ -152,6 +152,7 @@ dependencies = [
  "moonwater-seq-trim",
  "moonwater-seqio",
  "moonwater-vcf-bed-intersect",
+ "moonwater-vcf-concordance",
  "moonwater-vcf-filter",
  "moonwater-vcf-normalize",
  "moonwater-vcf-stats",
@@ -371,6 +372,22 @@ version = "0.1.0"
 dependencies = [
  "moonwater-bedio",
  "moonwater-vcf-bed-intersect",
+ "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-concordance"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-concordance-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-concordance",
  "moonwater-vcfio",
  "moonwater-wasm-abi",
 ]
