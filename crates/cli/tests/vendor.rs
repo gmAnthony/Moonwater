@@ -58,6 +58,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     );
     let stdout = String::from_utf8(human.stdout).unwrap();
     for tool_id in [
+        "moonwater.bam-stats",
         "moonwater.bed-complement",
         "moonwater.bed-intersect",
         "moonwater.bed-merge",
@@ -85,6 +86,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
     }
     assert!(stdout.contains("seq_detect.rs"));
+    assert!(stdout.contains("moonwater-bam-stats/Cargo.toml"));
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-complement/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-intersect/Cargo.toml"));
@@ -114,8 +116,12 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 23);
-    for adapter_id in ["moonwater.bgzf-compress", "moonwater.gzip-decompress"] {
+    assert_eq!(arr.len(), 24);
+    for adapter_id in [
+        "moonwater.bam-stats",
+        "moonwater.bgzf-compress",
+        "moonwater.gzip-decompress",
+    ] {
         let item = arr
             .iter()
             .find(|v| {

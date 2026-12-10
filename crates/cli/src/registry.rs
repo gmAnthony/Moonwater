@@ -58,6 +58,9 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
         ),
         "limit_exceeded"
         | "output_too_large"
+        | "decompressed_too_large"
+        | "too_many_references"
+        | "ref_name_too_long"
         | "record_too_large"
         | "reference_too_large"
         | "line_too_long"
@@ -283,6 +286,7 @@ pub struct ExecLimits {
     pub max_distinct_kmers: usize,
     pub max_leading_empty_lines: u64,
     pub max_output_bytes: usize,
+    pub max_decompressed_bytes: u64,
     /// Explicit intra-tool worker thread count (`>= 1`, default `1`; ADR-0006).
     pub threads: usize,
 }
@@ -296,6 +300,7 @@ impl Default for ExecLimits {
             max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
             max_output_bytes: moonwater_gzip_decompress::DEFAULT_MAX_OUTPUT_BYTES,
+            max_decompressed_bytes: moonwater_bam_stats::DEFAULT_MAX_DECOMPRESSED_BYTES,
             threads: moonwater_seq_kmer::Limits::DEFAULT_THREADS,
         }
     }
@@ -690,7 +695,30 @@ const GFF_TO_BED_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../gff-to-bed/tests/convert.rs"),
 }];
 
+const BAM_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_stats.rs",
+    contents: include_str!("../../bam-stats/src/lib.rs"),
+}];
+
+const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bam_stats_conformance.rs",
+    contents: include_str!("../../bam-stats/tests/stats.rs"),
+}];
+
 pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.bam-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-stats",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-stats/moonwater-tool.json"),
+        source_files: BAM_STATS_SOURCES,
+        test_files: BAM_STATS_TESTS,
+    },
     ToolEntry {
         id: "moonwater.bed-complement",
         version: "0.1.0",
@@ -1159,6 +1187,9 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
+        ("moonwater.bam-stats", "0.1.0") => moonwater_bam_stats::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-complement", "0.1.0") => {
             moonwater_bed_complement::parse_config(config_json)
                 .map(|_| ())
@@ -1269,6 +1300,18 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.bam-stats", "0.1.0") => {
+            let config = moonwater_bam_stats::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bam_limits = moonwater_bam_stats::Limits::new(limits.max_decompressed_bytes);
+            let stats = moonwater_bam_stats::analyze(reader, &config, bam_limits)
+                .map_err(map_bam_stats_err)?;
+            writer
+                .write_all(&stats.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.bed-complement", "0.1.0") => Err(CliError::usage(
             "moonwater.bed-complement requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
         )),
@@ -1946,6 +1989,23 @@ fn map_bgzf_compress_err(err: moonwater_bgzf_compress::Error) -> CliError {
     match err {
         moonwater_bgzf_compress::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bgzf_compress::Error::Io(e) => CliError::io(e.to_string()),
+    }
+}
+
+fn map_bam_stats_err(err: moonwater_bam_stats::Error) -> CliError {
+    match err {
+        moonwater_bam_stats::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bam_stats::Error::DecompressedTooLarge { .. }
+        | moonwater_bam_stats::Error::TooManyReferences { .. }
+        | moonwater_bam_stats::Error::RefNameTooLong { .. }
+        | moonwater_bam_stats::Error::Overflow => CliError::limit(err.kind_name(), err.to_string()),
+        moonwater_bam_stats::Error::Io(e) => CliError::io(e.to_string()),
+        other => CliError::input(
+            other.kind_name(),
+            other.to_string(),
+            None,
+            other.record_index(),
+        ),
     }
 }
 

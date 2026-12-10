@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified for exact SAMv1 §4.1 BGZF block headers, BSIZE, CRC32, trailing 28-byte EOF block, live bgzip -t/-dc, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."}
