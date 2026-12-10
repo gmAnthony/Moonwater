@@ -503,6 +503,10 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
         && (
           fromPort.semanticContractRef === toPort.semanticContractRef
           || (
+            refKey(toPort.type) === 'bytes@1'
+            && toPort.semanticContractRef === 'semantic.io.raw-bytes'
+          )
+          || (
             fromPort.semanticContractRef === 'semantic.sequence.plain-text-fasta-or-fastq'
             && toPort.semanticContractRef === 'semantic.sequence.plain-text-fastq'
             && fromConfig.format === 'fastq'

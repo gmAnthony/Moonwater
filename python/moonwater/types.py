@@ -47,6 +47,7 @@ RedactCoordinateShift = Literal["random_offset", "none"]
 RedactInfoPolicy = Literal["clear", "preserve_shape"]
 ReceiptKind = Literal["tool", "recipe"]
 DetectedFormat = Literal["fasta", "fastq", "compressed", "empty", "unknown"]
+BgzfFormat = Literal["bgzf", "gzip"]
 CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
 DecompressCodec = Literal["gzip"]
 VendorLayout = Literal["single-file", "path-crates"]
@@ -1152,6 +1153,7 @@ __all__ = [
     "BaseCounts",
     "BedIntersectMode",
     "BedStatsResult",
+    "BgzfFormat",
     "ChromBedStats",
     "ChromMismatchPolicy",
     "ChromOrder",

@@ -287,6 +287,18 @@ export function checkStepToStepPortCompatibility(
     };
   }
 
+  if (
+    fromPort.type.id === 'bytes'
+    && fromPort.type.version === '1'
+    && toPort.semanticContractRef === 'semantic.io.raw-bytes'
+  ) {
+    return {
+      compatible: true,
+      reason: `${fromStepId}.${fromPort.name} emits bytes@1 (${fromPort.semanticContractRef}), which upcasts cleanly to ${toStepId}.${toPort.name} (semantic.io.raw-bytes).`,
+      note: 'Any bytes@1 stream can be passed into a raw-bytes boundary adapter (e.g. bgzf-compress).',
+    };
+  }
+
   // ADR-0009 config-refined specialization:
   // `semantic.sequence.plain-text-fasta-or-fastq` with `format: "fastq"` -> `semantic.sequence.plain-text-fastq`.
   if (

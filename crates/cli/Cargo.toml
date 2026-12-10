@@ -13,8 +13,9 @@ name = "moonwater_cli"
 name = "moonwater"
 path = "src/main.rs"
 
-# Scientific-core crates have 0 external dependencies; moonwater-gzip-decompress
-# (ADR-0004) and moonwater-bam-stats (ADR-0012 Option 2A) are optional adapters.
+# Scientific-core crates have 0 external dependencies; moonwater-gzip-decompress (ADR-0004),
+# moonwater-bgzf-compress (ADR-0012 Option 1A), and moonwater-bam-stats (ADR-0012 Option 2A)
+# are optional boundary adapters (Constitution Article 10).
 [dependencies]
 moonwater-bam-stats = { path = "../bam-stats" }
 moonwater-bed-complement = { path = "../bed-complement" }
@@ -23,6 +24,7 @@ moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-slop = { path = "../bed-slop" }
 moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bedio = { path = "../bedio" }
+moonwater-bgzf-compress = { path = "../bgzf-compress" }
 moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
 moonwater-gff-stats = { path = "../gff-stats" }
 moonwater-gff-to-bed = { path = "../gff-to-bed" }

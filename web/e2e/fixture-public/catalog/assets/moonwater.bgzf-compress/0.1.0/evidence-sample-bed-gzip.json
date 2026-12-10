@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified for deterministic RFC 1952 header (MTIME=0, XFL=0, OS=255), CRC32/ISIZE trailer, live gzip -t/-dc, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."}

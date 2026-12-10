@@ -276,6 +276,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bed-stats/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bgzf-compress",
+        version: "0.1.0",
+        crate_name: "moonwater-bgzf-compress",
+        lib_name: "moonwater_bgzf_compress",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../bgzf-compress/Cargo.toml"),
+        lib_rs: include_str!("../../bgzf-compress/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.fastq-pair-check",
         version: "0.1.0",
         crate_name: "moonwater-fastq-pair-check",

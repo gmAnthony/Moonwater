@@ -1,12 +1,12 @@
 # ADR-0012: Optional Format Adapters Evaluation (BGZF/Gzip/Zstd Output & Read-Only BAM/CRAM Inspection)
 
 - **Date:** 2026-12-10
-- **Status:** Proposed (Awaiting Maintainer Decision)
+- **Status:** Accepted (2026-12-10 — Option 1A `bgzf-compress` & Option 2A `bam-stats` approved; `zstd` & `CRAM` deferred)
 - **Decision owner:** [Anthony Miller](https://github.com/gmAnthony)
-- **Scope:** Optional boundary adapters (`scripts/ci/check-deps.py`, future `crates/bgzf-compress*`, `crates/bam-stats*`, and CLI/WASM boundaries) — shipped scientific-core crates remain strictly zero-dependency
+- **Scope:** Optional boundary adapters (`scripts/ci/check-deps.py`, `crates/bgzf-compress*`, `crates/bam-stats*`, and CLI/WASM boundaries) — shipped scientific-core crates remain strictly zero-dependency
 - **Constitutional basis:** `CONSTITUTION.md` Article 10 (External Dependencies — Optional Adapter Classification), Article 3 (Offline & Privacy by Construction), Article 11 (`#![forbid(unsafe_code)]`)
 
-> **Governance note:** This document is a **Proposed** Architecture Decision Record under [Constitution Article 10](../../CONSTITUTION.md#article-10-strong-self-containment-deliberate-exceptions) and [Article 12](../../CONSTITUTION.md#article-12-versioning-human-authority-and-release). No external dependencies, new workspace crates, or `scripts/ci/check-deps.py` allowlist changes are introduced by this ADR. Implementation begins only after explicit maintainer disposition on the decision checklist in Section 4 and approval of each resulting tool contract.
+> **Governance note:** Maintainer disposition was recorded by [Anthony Miller](https://github.com/gmAnthony) on **2026-12-10** under [Constitution Article 10](../../CONSTITUTION.md#article-10-strong-self-containment-deliberate-exceptions) and [Article 12](../../CONSTITUTION.md#article-12-versioning-human-authority-and-release). **Option 1A (`moonwater.bgzf-compress`)** and **Option 2A (`moonwater.bam-stats`)** are **Approved** with **0 new external crates** added to `Cargo.lock` (reusing only the ADR-0004 pure-Rust `flate2 1.1.11` / `miniz_oxide 0.9.1` baseline); **`zstd`** and **`CRAM`** are **Deferred**; **`rust-htslib` (Option 2C)** is **Rejected**. Each adapter remains gated on its own approved tool contract (`specs/tools/<tool>-v1.md`) and strict `scripts/ci/check-deps.py` isolation.
 
 ## 1. Context & Constitutional Boundary
 
@@ -54,7 +54,7 @@ Build an optional output-boundary adapter microtool (`moonwater.bgzf-compress`, 
   - `format: "gzip"`: Standard single-member RFC 1952 gzip stream with deterministic fixed header fields (`MTIME = 0`, deterministic `XFL`, `OS = 255`, no `FNAME`/`FCOMMENT`).
 - **Explicit scientific configuration ([Article 4](../../CONSTITUTION.md#article-4-explicit-inputs-outputs-and-provenance)):**
   - `format`: `"bgzf" | "gzip"` (explicit default `"bgzf"`).
-  - `compressionLevel`: integer `1..=9` (explicit default `6`). No environment variables (such as `GZIP`), timestamps, filenames, or platform OS markers may influence output bytes.
+  - `compressionLevel`: integer `0..=9` (explicit default `6`, where `0` = stored/no compression and `1..=9` = DEFLATE compression levels). No environment variables (such as `GZIP`), timestamps, filenames, or platform OS markers may influence output bytes.
 - **Cross-target bit-for-bit reproducibility ([Article 5](../../CONSTITUTION.md#article-5-portability-and-numerical-guarantees)):** Because `miniz_oxide 0.9.1` is pure deterministic Rust (`#![forbid(unsafe_code)]`) with fixed block boundaries and zero ambient header metadata, identical inputs and configuration produce byte-for-byte identical `.gz`/`.bgz` streams across Linux `x86_64`, macOS `arm64`, `wasm32-wasip1`, and Chrome `wasm32-unknown-unknown`. This preserves end-to-end [ADR-0008](0008-self-certifying-provenance-receipts.md) SHA-256 receipt verification (`moonwater verify-receipt`) even across compressed outputs.
 - **Downstream ecosystem compatibility:** Outputs validate cleanly with `samtools`, `bgzip -t`, `tabix`, `bcftools`, `gzip -t`, and `moonwater.gzip-decompress` (round-trip identity: `gzip-decompress(bgzf-compress(x)) == x`).
 - **Targets, safety, and footprint:**
@@ -171,30 +171,28 @@ We evaluated whether read-only CRAM v3.0/v3.1 inspection should be scoped alongs
 
 ---
 
-### Maintainer Decision Checklist
+### Decision (Recorded 2026-12-10 — Anthony Miller)
 
-To unblock `v0.5.0` Pillar 3 implementation, the founding maintainer ([Anthony Miller](https://github.com/gmAnthony)) is asked to record an explicit disposition on three questions:
+On **2026-12-10**, founding maintainer [Anthony Miller](https://github.com/gmAnthony) recorded the following binding disposition under [Constitution Article 10](../../CONSTITUTION.md#article-10-strong-self-containment-deliberate-exceptions) and [Article 12](../../CONSTITUTION.md#article-12-versioning-human-authority-and-release):
 
-1. **Q1 — Compressed Output (`moonwater.bgzf-compress`):**
-   - Approve Option 1A (`moonwater.bgzf-compress` supporting explicit `format: "bgzf" | "gzip"` and explicit `compressionLevel: 1..=9`, reusing ADR-0004 `flate2 1.1.11` with **0 new crates** in `Cargo.lock`, and extending `APPROVED_ADAPTER_CRATES` in `scripts/ci/check-deps.py` to include `moonwater-bgzf-compress` and `moonwater-bgzf-compress-wasm`)?
-   - *Recommendation:* **Approve Option 1A.**
-2. **Q2 — Read-Only Alignment Inspection (`moonwater.bam-stats`):**
-   - Which path should `v0.5.0` pursue for read-only BAM alignment summaries?
-     - **Option 2A:** Zero-new-crate pure-Rust read-only SAMv1 §4.2 BAM decoder reusing ADR-0004 `flate2` (0 new crates, smallest Chrome WASM footprint, copy-pasteable source, Moonwater owns ~500–800 LOC decoder + fuzzing).
-     - **Option 2B:** Optional adapter wrapping `noodles-bam` + `noodles-bgzf` (strong ecosystem stewardship, upstream BAM parser maintenance; gated on a follow-up full transitive-closure audit, license/unsafe check, WASM size measurement, and `check-deps.py` update).
-     - **Defer** `bam-stats` until post-`v0.5.0` (optionally considering plain-text zero-dep `sam-stats` only if needed).
-   - *Recommendation:* Weigh Moonwater's zero-new-crate + tiny browser WASM advantage (**Option 2A**) against upstream ecosystem reuse (**Option 2B**); both satisfy Articles 3, 5, 10, and 11 once audited, whereas **Option 2C (`rust-htslib`)** is recommended for rejection.
-3. **Q3 — Deferred Formats (`zstd` and `CRAM`) & Rejected C FFI (`rust-htslib`):**
-   - Confirm **deferring** `zstd` output framing and `CRAM` inspection and **rejecting** `rust-htslib` C FFI for `v0.5.0`, documenting upstream `samtools` / `htslib` / `noodles` as the recommended ecosystem tools for those formats?
-   - *Recommendation:* **Confirm deferral of `zstd` & `CRAM` and rejection of `rust-htslib`.**
+1. **Q1 — Compressed Output (`moonwater.bgzf-compress`): APPROVED — Option 1A.**
+   - Implement `moonwater.bgzf-compress` (`crates/bgzf-compress` and `crates/bgzf-compress-wasm`, `moonwater-abi-v1`, `#![forbid(unsafe_code)]`) supporting explicit `format: "bgzf" | "gzip"` (default `"bgzf"`) and explicit `compressionLevel: 0..=9` (default `6`).
+   - Reuse **only** the already-approved [ADR-0004](0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2 1.1.11` (`default-features = false, features = ["rust_backend"]`) dependency — **0 new external crates** added to `Cargo.lock`.
+   - Extend `APPROVED_ADAPTER_CRATES` in `scripts/ci/check-deps.py` to allow `moonwater-bgzf-compress` and `moonwater-bgzf-compress-wasm`, while keeping `APPROVED_EXTERNAL_CRATES` unchanged (6 pure-Rust crates) and keeping every shipped scientific-core crate at **0 external dependencies**.
+2. **Q2 — Read-Only Alignment Inspection (`moonwater.bam-stats`): APPROVED — Option 2A.**
+   - Implement `moonwater.bam-stats` as a pure-Rust, `#![forbid(unsafe_code)]`, read-only SAMv1 §4.2 BAM summary adapter reusing ADR-0004 `flate2 1.1.11` with **0 new external crates** in `Cargo.lock` (Option 2B `noodles` not selected for `v0.5.0`; Option 2C `rust-htslib` rejected).
+3. **Q3 — Deferred Formats (`zstd`, `CRAM`) & Rejected C FFI (`rust-htslib`): CONFIRMED.**
+   - **`zstd` output framing** (Option 1B) and **`CRAM` inspection** are **Deferred**; recommend upstream `zstd`, `samtools`/`htslib`, and `noodles` for those formats.
+   - **`rust-htslib` C FFI** (Option 2C) is **Rejected** due to C toolchain requirements, `unsafe` FFI boundaries, and loss of `wasm32-unknown-unknown` browser parity.
+   - **Zero new external crates** are added to `Cargo.lock` by this ADR.
 
 ---
 
-### Pre-Implementation Gate (Once Approved)
+### Pre-Implementation Gate
 
-For any option approved above, implementation must satisfy all of the following before merging:
+Implementation of each approved adapter must satisfy all of the following before merging:
 
-1. **Approved tool contract first:** Publish and approve `specs/tools/<tool>-v1.md` defining exact inputs, outputs, deterministic serialization, explicit scientific config, defensive execution limits, and error codes.
-2. **Strict core isolation:** Update `scripts/ci/check-deps.py` so every shipped scientific-core crate continues asserting **0 external dependencies**, and any newly approved adapter crates are explicitly listed with their ADR reference.
-3. **Safety & malformed-input validation:** Enforce `#![forbid(unsafe_code)]` on all new Moonwater crates, include structured malformed-input and bomb-limit tests (plus fuzz targets for binary BAM/BGZF boundaries), and verify exact target parity across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`.
-4. **Differential evidence:** Verify `moonwater.bgzf-compress` outputs against `bgzip`/`gzip` round-trips and `moonwater.gzip-decompress`, and (if `bam-stats` is approved) verify exact `flagstat`/summary agreement against pinned `samtools` in `validation/` and the [Differential Characterization](../differential-characterization.md) suite.
+1. **Approved tool contract first:** Publish and approve `specs/tools/<tool>-v1.md` defining exact inputs, outputs, deterministic serialization, explicit scientific config, defensive execution limits, and error codes (`specs/tools/bgzf-compress-v1.md` for `moonwater.bgzf-compress`).
+2. **Strict core isolation:** Update `scripts/ci/check-deps.py` so every shipped scientific-core crate continues asserting **0 external dependencies**, `APPROVED_EXTERNAL_CRATES` stays at the exact 6 ADR-0004 crates, and each approved adapter crate is explicitly listed with its ADR-0012 reference.
+3. **Safety & malformed-input validation:** Enforce `#![forbid(unsafe_code)]` on all new Moonwater crates, include structured malformed-input/config and invariant tests (plus fuzz targets for binary BAM/BGZF boundaries), and verify exact target parity across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`.
+4. **Differential evidence:** Verify `moonwater.bgzf-compress` outputs against `bgzip`/`gzip` round-trips and `moonwater.gzip-decompress`, and verify `moonwater.bam-stats` exact `flagstat`/summary agreement against pinned `samtools` in `validation/` and the [Differential Characterization](../differential-characterization.md) suite.

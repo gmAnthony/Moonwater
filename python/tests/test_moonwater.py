@@ -66,7 +66,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 23)
+            self.assertEqual(len(client.list_tools()), 24)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -123,6 +123,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.bed-merge",
                 "moonwater.bed-slop",
                 "moonwater.bed-stats",
+                "moonwater.bgzf-compress",
                 "moonwater.fastq-pair-check",
                 "moonwater.gff-stats",
                 "moonwater.gff-to-bed",
@@ -150,7 +151,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 23)
+        self.assertEqual(len(entries), 24)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.seq-detect"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.seq-stats"]["layout"], "path-crates")
@@ -437,6 +438,30 @@ class MicrotoolFixtureConformanceTests(unittest.TestCase):
             moonwater.bed_stats(fx / "malformed-empty-interval.bed")
         self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
         self.assertEqual(ctx.exception.kind, "empty_or_inverted_interval")
+
+    def test_bgzf_compress_fixtures_and_roundtrip(self) -> None:
+        fx = CRATES_DIR / "bgzf-compress" / "fixtures"
+        fa_in = (fx / "sample.fa").read_bytes()
+        fa_expected = (fx / "expected-sample-fa.bgz").read_bytes()
+        bed_in = (fx / "sample.bed").read_bytes()
+        bed_expected = (fx / "expected-sample-bed.gz").read_bytes()
+        empty_expected = (fx / "expected-empty.bgz").read_bytes()
+
+        got_fa = moonwater.bgzf_compress(fx / "sample.fa", format="bgzf", compression_level=6)
+        self.assertEqual(got_fa, fa_expected)
+        self.assertEqual(moonwater.gzip_decompress(got_fa), fa_in)
+
+        got_bed = self.client.bgzf_compress(bed_in, format="gzip", compression_level=6)
+        self.assertEqual(got_bed, bed_expected)
+        self.assertEqual(moonwater.gzip_decompress(got_bed), bed_in)
+
+        got_empty = moonwater.bgzf_compress(b"")
+        self.assertEqual(got_empty, empty_expected)
+        self.assertEqual(moonwater.gzip_decompress(got_empty), b"")
+
+        with self.assertRaises(MoonwaterConfigError) as ctx:
+            moonwater.bgzf_compress(fa_in, compression_level=10)
+        self.assertEqual(ctx.exception.exit_code, EXIT_CONFIG)
 
     def test_gzip_decompress_fixtures(self) -> None:
         fx = CRATES_DIR / "gzip-decompress" / "fixtures"
