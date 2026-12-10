@@ -81,6 +81,7 @@ export function ComposerCanvas({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [wiring, setWiring] = useState<WireOrigin | null>(null);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
 
   // Accessible quick-connect form state
   const [quickSource, setQuickSource] = useState('');
@@ -435,28 +436,41 @@ export function ComposerCanvas({
               </marker>
             </defs>
 
-            {renderedEdges.map(({ edge, start, end, compatible }) => {
+            {renderedEdges.map(({ edge, start, end, label, compatible, reason }) => {
               const isSelected = selection?.kind === 'edge' && selection.id === edge.id;
+              const isHovered = hoveredEdgeId === edge.id;
+              const isActive = isSelected || isHovered;
               const d = bezierPath(start.x, start.y, end.x, end.y);
               const stroke = !compatible
                 ? 'var(--destructive)'
-                : isSelected
+                : isActive
                   ? 'var(--foreground)'
                   : 'var(--success)';
               const marker = !compatible
                 ? 'url(#mw-arrow-invalid)'
-                : isSelected
+                : isActive
                   ? 'url(#mw-arrow-selected)'
                   : 'url(#mw-arrow-valid)';
 
               return (
-                <g key={edge.id} data-testid={`composer-edge-${edge.id}`}>
-                  {/* Wide transparent hit area for easy selection */}
+                <g
+                  key={edge.id}
+                  data-testid={`composer-edge-${edge.id}`}
+                  onPointerEnter={() => setHoveredEdgeId(edge.id)}
+                  onPointerLeave={() =>
+                    setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))
+                  }
+                >
+                  <title>
+                    {label}
+                    {!compatible && reason ? ` — ${reason}` : ''}
+                  </title>
+                  {/* Wide transparent hit area for easy selection and hover */}
                   <path
                     d={d}
                     fill="none"
                     stroke="transparent"
-                    strokeWidth={14}
+                    strokeWidth={16}
                     className="pointer-events-auto cursor-pointer"
                     onClick={(event) => {
                       event.stopPropagation();
@@ -467,7 +481,7 @@ export function ComposerCanvas({
                     d={d}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={isSelected ? 2.5 : 2}
+                    strokeWidth={isSelected ? 2.75 : isHovered ? 2.5 : 2}
                     strokeDasharray={compatible ? undefined : '6 4'}
                     markerEnd={marker}
                     className="transition-colors"
@@ -488,47 +502,6 @@ export function ComposerCanvas({
               />
             ) : null}
           </svg>
-
-          {/* Edge midpoint labels & delete buttons */}
-          {renderedEdges.map(({ edge, midX, midY, label, compatible }) => {
-            const isSelected = selection?.kind === 'edge' && selection.id === edge.id;
-            return (
-              <div
-                key={`pill-${edge.id}`}
-                style={{ left: midX, top: midY }}
-                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onSelect({ kind: 'edge', id: edge.id });
-                }}
-              >
-                <div
-                  className={cn(
-                    'flex items-center gap-1 rounded-full border bg-background/95 px-2 py-0.5 font-mono text-[10px] shadow-xs transition-colors',
-                    !compatible
-                      ? 'border-destructive/60 text-destructive'
-                      : isSelected
-                        ? 'border-foreground text-foreground'
-                        : 'border-border text-muted-foreground hover:border-foreground/50 hover:text-foreground',
-                  )}
-                >
-                  <span>{label}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove edge ${label}`}
-                    title="Remove edge"
-                    className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onRemoveEdge(edge.id);
-                    }}
-                  >
-                    <X className="size-2.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
 
           {/* Input Port Nodes */}
           {graph.inputs.map((inp) => {
@@ -798,6 +771,64 @@ export function ComposerCanvas({
                     );
                   })}
                 </div>
+              </div>
+            );
+          })}
+
+          {/* Compact edge midpoint controls rendered above cards (z-20) so they never clip.
+              At rest: clean wire only for valid edges, compact 20px warning badge for mismatches.
+              On hover or selection: compact 20px circular disconnect button. */}
+          {renderedEdges.map(({ edge, midX, midY, label, compatible, reason }) => {
+            const isSelected = selection?.kind === 'edge' && selection.id === edge.id;
+            const isHovered = hoveredEdgeId === edge.id;
+            const showDisconnect = isSelected || isHovered;
+            if (!showDisconnect && compatible) return null;
+
+            return (
+              <div
+                key={`midpoint-${edge.id}`}
+                style={{ left: midX, top: midY }}
+                className="pointer-events-auto absolute z-20 -translate-x-1/2 -translate-y-1/2"
+                onPointerEnter={() => setHoveredEdgeId(edge.id)}
+                onPointerLeave={() =>
+                  setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))
+                }
+              >
+                {showDisconnect ? (
+                  <button
+                    type="button"
+                    data-testid={`composer-edge-remove-${edge.id}`}
+                    aria-label={`Remove edge ${label}`}
+                    title={`Disconnect ${label}${!compatible && reason ? ` (${reason})` : ''}`}
+                    className={cn(
+                      'flex size-5 items-center justify-center rounded-full border bg-background shadow-xs transition-colors',
+                      !compatible
+                        ? 'border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground'
+                        : 'border-foreground/70 text-foreground hover:border-destructive hover:bg-destructive hover:text-destructive-foreground',
+                    )}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setHoveredEdgeId(null);
+                      onRemoveEdge(edge.id);
+                    }}
+                  >
+                    <X className="size-3" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid={`composer-edge-warning-${edge.id}`}
+                    aria-label={`Incompatible edge ${label}`}
+                    title={`${label}: ${reason || 'Incompatible formats'}`}
+                    className="flex size-5 items-center justify-center rounded-full border border-destructive bg-background text-destructive shadow-xs transition-transform hover:scale-110"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect({ kind: 'edge', id: edge.id });
+                    }}
+                  >
+                    <AlertTriangle className="size-2.5" />
+                  </button>
+                )}
               </div>
             );
           })}
