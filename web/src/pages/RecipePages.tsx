@@ -8,12 +8,12 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FolderOpen,
   Info,
   Play,
   RotateCcw,
   ShieldCheck,
   Square,
-  Upload,
   Workflow,
 } from 'lucide-react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
@@ -776,7 +776,7 @@ function RecipeDetailPage({
                                 portFileInputRefs.current[binding.name] = el;
                               }}
                               type="file"
-                              aria-label={`Upload local file for ${binding.name}`}
+                              aria-label={`Select local file for ${binding.name}`}
                               data-testid={`recipe-port-file-${binding.name}`}
                               className="hidden"
                               accept=".vcf,.bed,.gff,.gff3,.gtf,.fa,.fasta,.fq,.fastq,.tsv,.txt,text/plain"
@@ -792,7 +792,7 @@ function RecipeDetailPage({
                               disabled={busy}
                               onClick={() => portFileInputRefs.current[binding.name]?.click()}
                             >
-                              <Upload /> Upload {binding.name}
+                              <FolderOpen /> Select {binding.name}
                             </Button>
                           </div>
                         </div>
@@ -861,7 +861,7 @@ function RecipeDetailPage({
                       <input
                         ref={fileInputRef}
                         type="file"
-                        aria-label="Upload local sequence file"
+                        aria-label="Select local sequence file"
                         className="hidden"
                         accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
                         onChange={(event) => {
@@ -876,7 +876,7 @@ function RecipeDetailPage({
                         disabled={busy}
                         onClick={() => fileInputRef.current?.click()}
                       >
-                        <Upload /> Upload file
+                        <FolderOpen /> Select file
                       </Button>
                       {presets.length > 0 ? (
                         <Button

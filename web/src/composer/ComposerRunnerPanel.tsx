@@ -6,11 +6,11 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FolderOpen,
   Info,
   Play,
   ShieldCheck,
   Square,
-  Upload,
 } from 'lucide-react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
@@ -473,7 +473,7 @@ function ComposerRunnerActive({
                           fileRefs.current[binding.name] = el;
                         }}
                         type="file"
-                        aria-label={`Upload local file for ${binding.name}`}
+                        aria-label={`Select local file for ${binding.name}`}
                         data-testid={`composer-file-${binding.name}`}
                         className="hidden"
                         onChange={(event) => {
@@ -489,7 +489,7 @@ function ComposerRunnerActive({
                         disabled={busy}
                         onClick={() => fileRefs.current[binding.name]?.click()}
                       >
-                        <Upload className="size-3.5" /> Upload file
+                        <FolderOpen className="size-3.5" /> Select file
                       </Button>
                     </div>
                   </div>

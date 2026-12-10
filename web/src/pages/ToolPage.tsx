@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, Info, Play, RotateCcw, ShieldCheck, Square, Upload } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, FolderOpen, Info, Play, RotateCcw, ShieldCheck, Square } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { configErrors } from '../catalog/config.ts';
@@ -715,7 +715,7 @@ function ExamplesPanel(props: {
               <input
                 ref={fileInputRef}
                 type="file"
-                aria-label="Upload local input file"
+                aria-label="Select local input file"
                 className="hidden"
                 accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
                 onChange={(event) => {
@@ -730,7 +730,7 @@ function ExamplesPanel(props: {
                 disabled={props.busy}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Upload /> Upload file
+                <FolderOpen /> Select file
               </Button>
               {props.localInput ? (
                 <Button
@@ -1046,7 +1046,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
           <input
             ref={fileInputRef}
             type="file"
-            aria-label="Upload receipt JSON file"
+            aria-label="Select receipt JSON file"
             className="hidden"
             accept=".json,application/json"
             onChange={(event) => {
@@ -1060,7 +1060,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
             size="sm"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload /> Load receipt file
+            <FolderOpen /> Select receipt file
           </Button>
           {receiptText.length > 0 ? (
             <Button
@@ -1174,7 +1174,7 @@ function PortInputCard(props: {
             <input
               ref={fileInputRef}
               type="file"
-              aria-label={`Upload local file for port ${props.portName}`}
+              aria-label={`Select local file for port ${props.portName}`}
               className="hidden"
               accept=".bed,.txt,.fa,.fasta,.fq,.fastq,text/plain"
               onChange={(event) => {
@@ -1189,7 +1189,7 @@ function PortInputCard(props: {
               disabled={props.busy}
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload /> Upload file ({props.portName})
+              <FolderOpen /> Select file ({props.portName})
             </Button>
             {props.localInput ? (
               <Button

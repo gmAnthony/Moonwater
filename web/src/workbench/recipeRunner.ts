@@ -608,7 +608,7 @@ export function createInitialStepTraces(steps: readonly ResolvedRecipeStep[]): R
 export function createIdleRecipeState(steps: readonly ResolvedRecipeStep[]): RecipeRunState {
   return {
     phase: 'idle',
-    summary: 'Ready. Load a sample fixture, paste input, or upload a local file to run.',
+    summary: 'Ready. Load a sample fixture, paste input, or select a local file to run.',
     steps: createInitialStepTraces(steps),
   };
 }
