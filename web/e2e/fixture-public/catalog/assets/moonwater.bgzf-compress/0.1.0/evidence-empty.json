@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact 28-byte SAMv1 §4.1.2 BGZF empty EOF marker on 0-byte input against bgzip -t/-dc and WASM in validation/bgzf-compress/verify_reference.py. Component conformance only."}
