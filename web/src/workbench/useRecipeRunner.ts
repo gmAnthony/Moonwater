@@ -55,7 +55,10 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
   }, [stopWorker]);
 
   const run = useCallback(
-    async (inputBytes: Uint8Array, options?: { timeoutMs?: number; gzipDecompressArtifact?: Artifact }) => {
+    async (
+      input: Uint8Array | Record<string, Uint8Array>,
+      options?: { timeoutMs?: number; gzipDecompressArtifact?: Artifact },
+    ) => {
       const runId = ++runSeq.current;
       stopWorker();
       const abort = new AbortController();
@@ -66,6 +69,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
         step,
         moduleBytes,
         inputBytes: stepInputBytes,
+        inputPorts,
         config,
         timeoutMs,
         signal,
@@ -80,8 +84,9 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
 
         const prepareId = ++msgSeq.current;
         const moduleCopy = moduleBytes.slice();
+        const adapterId = step.artifact.demoAdapterId ?? step.artifact.interface ?? RECIPE_RUNNER_ABI;
         activeWorker.postMessage(
-          { type: 'prepare', runId: prepareId, adapterId: RECIPE_RUNNER_ABI, moduleBytes: moduleCopy.buffer },
+          { type: 'prepare', runId: prepareId, adapterId, moduleBytes: moduleCopy.buffer },
           [moduleCopy.buffer],
         );
         const prepared = await nextMessage(
@@ -105,11 +110,25 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
         }
 
         const executeId = ++msgSeq.current;
-        const inputCopy = stepInputBytes.slice();
-        activeWorker.postMessage(
-          { type: 'execute', runId: executeId, inputBytes: inputCopy.buffer, config },
-          [inputCopy.buffer],
-        );
+        if (inputPorts) {
+          const portBuffers: Record<string, ArrayBuffer> = {};
+          const transfers: ArrayBuffer[] = [];
+          for (const [portName, bytes] of Object.entries(inputPorts)) {
+            const copy = bytes.slice();
+            portBuffers[portName] = copy.buffer;
+            transfers.push(copy.buffer);
+          }
+          activeWorker.postMessage(
+            { type: 'execute', runId: executeId, inputs: portBuffers, config },
+            transfers,
+          );
+        } else {
+          const inputCopy = stepInputBytes.slice();
+          activeWorker.postMessage(
+            { type: 'execute', runId: executeId, inputBytes: inputCopy.buffer, config },
+            [inputCopy.buffer],
+          );
+        }
         const result = await nextMessage(
           activeWorker,
           executeId,
@@ -130,7 +149,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
       };
 
       try {
-        await runRecipePipeline(steps, inputBytes, {
+        await runRecipePipeline(steps, input, {
           loadModule: (artifact, signal) => fetchCatalogAsset(artifact.asset, signal),
           executeStep: executeInWorker,
           recipeRef,

@@ -1,0 +1,88 @@
+{
+  "ref": {
+    "id": "moonwater.gff-exon-panel-vcf-stats",
+    "version": "0.1.0"
+  },
+  "name": "GFF3 exon panel VCF statistics (exons → merge → intersect → stats)",
+  "summary": "Four-step multi-port DAG recipe: project GFF3 exon annotations into 0-based half-open BED3 intervals (moonwater.gff-to-bed), sort and merge overlapping exons (moonwater.bed-merge), keep VCF 4.x variants overlapping the merged exon targets with silent chromosome-mismatch rejection (moonwater.vcf-bed-intersect), and summarize exonic variants (moonwater.vcf-stats).",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "annotations",
+      "toStep": "exons",
+      "toPort": "annotations"
+    },
+    {
+      "name": "variants",
+      "toStep": "intersect",
+      "toPort": "variants"
+    }
+  ],
+  "steps": [
+    {
+      "id": "exons",
+      "tool": {
+        "id": "moonwater.gff-to-bed",
+        "version": "0.1.0"
+      },
+      "config": {
+        "bedColumns": 3,
+        "featureType": "exon",
+        "format": "gff3",
+        "nameAttribute": "ID"
+      }
+    },
+    {
+      "id": "merge_exons",
+      "tool": {
+        "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "config": {
+        "distance": 0
+      }
+    },
+    {
+      "id": "intersect",
+      "tool": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      }
+    },
+    {
+      "id": "stats",
+      "tool": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "exons",
+      "fromPort": "intervals",
+      "toStep": "merge_exons",
+      "toPort": "intervals"
+    },
+    {
+      "fromStep": "merge_exons",
+      "fromPort": "merged",
+      "toStep": "intersect",
+      "toPort": "regions"
+    },
+    {
+      "fromStep": "intersect",
+      "fromPort": "filtered",
+      "toStep": "stats",
+      "toPort": "variants"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind annotations -> exons.annotations (semantic.annotations.gff3-or-gtf) and variants -> intersect.variants (semantic.variants.plain-text-vcf4). exons.intervals -> merge_exons.intervals -> intersect.regions share type bytes v1 with semantic.intervals.plain-text-bed3; intersect.filtered -> stats.variants shares type bytes v1 with semantic.variants.plain-text-vcf4. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

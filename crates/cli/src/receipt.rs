@@ -96,7 +96,7 @@ impl Receipt {
         }
     }
 
-    /// Construct a `schemaVersion: "1"` receipt for a linear recipe execution.
+    /// Construct a `schemaVersion: "1"` receipt for a single-input recipe execution.
     #[must_use]
     pub fn for_recipe(
         recipe_id: impl Into<String>,
@@ -108,6 +108,26 @@ impl Receipt {
     ) -> Self {
         let mut inputs = BTreeMap::new();
         inputs.insert("input".to_string(), input);
+        Self::for_recipe_multi(
+            recipe_id,
+            recipe_version,
+            recipe_sha256,
+            decompress,
+            inputs,
+            output,
+        )
+    }
+
+    /// Construct a `schemaVersion: "1"` receipt for a multi-input recipe execution (ADR-0011).
+    #[must_use]
+    pub fn for_recipe_multi(
+        recipe_id: impl Into<String>,
+        recipe_version: impl Into<String>,
+        recipe_sha256: impl Into<String>,
+        decompress: Option<&str>,
+        inputs: BTreeMap<String, StreamDigest>,
+        output: StreamDigest,
+    ) -> Self {
         Self {
             schema_version: RECEIPT_SCHEMA_VERSION.to_string(),
             moonwater_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -325,11 +345,6 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, CliError> {
             let recipe_id = require_non_empty_str(recipe_obj, "id")?.to_string();
             let recipe_version = require_non_empty_str(recipe_obj, "version")?.to_string();
             let recipe_sha256 = require_sha256(recipe_obj, "sha256", "receipt.recipe.sha256")?;
-            if inputs.len() != 1 || !inputs.contains_key("input") {
-                return Err(invalid_receipt(
-                    "recipe receipt `inputs` must contain exactly the single key `input`",
-                ));
-            }
             ReceiptKind::Recipe {
                 recipe_id,
                 recipe_version,
@@ -694,9 +709,9 @@ mod tests {
             &format!(
                 r#"{{"config":{{}},"decompress":"zstd","inputs":{{"sequences":{{"bytes":1,"sha256":"{HEX_A}"}}}},"kind":"tool","moonwaterVersion":"0.1.0","output":{{"bytes":1,"sha256":"{HEX_B}"}},"schemaVersion":"1","tool":{{"id":"t","version":"0.1.0"}}}}"#
             ),
-            // Recipe with wrong input port key
+            // Recipe with empty inputs object
             &format!(
-                r#"{{"decompress":null,"inputs":{{"sequences":{{"bytes":1,"sha256":"{HEX_A}"}}}},"kind":"recipe","moonwaterVersion":"0.1.0","output":{{"bytes":1,"sha256":"{HEX_B}"}},"recipe":{{"id":"r","sha256":"{HEX_C}","version":"0.1.0"}},"schemaVersion":"1"}}"#
+                r#"{{"decompress":null,"inputs":{{}},"kind":"recipe","moonwaterVersion":"0.1.0","output":{{"bytes":1,"sha256":"{HEX_B}"}},"recipe":{{"id":"r","sha256":"{HEX_C}","version":"0.1.0"}},"schemaVersion":"1"}}"#
             ),
         ];
 
@@ -705,5 +720,33 @@ mod tests {
             assert_eq!(err.exit_code, EXIT_INPUT, "case: {case}");
             assert_eq!(err.kind, "invalid_receipt", "case: {case}");
         }
+    }
+
+    #[test]
+    fn multi_input_recipe_receipt_round_trips_canonically() {
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            "variants".to_string(),
+            StreamDigest::new(HEX_A.to_string(), 256),
+        );
+        inputs.insert(
+            "panel".to_string(),
+            StreamDigest::new(HEX_B.to_string(), 64),
+        );
+        let receipt = Receipt::for_recipe_multi(
+            "moonwater.clinical-panel-vcf-qc",
+            "0.1.0",
+            HEX_C,
+            None,
+            inputs,
+            StreamDigest::new(HEX_A.to_string(), 128),
+        );
+        let canonical = receipt.to_canonical_json().unwrap();
+        // Keys inside `inputs` are sorted lexicographically: `panel` before `variants`.
+        let panel_idx = canonical.find("\"panel\"").unwrap();
+        let variants_idx = canonical.find("\"variants\"").unwrap();
+        assert!(panel_idx < variants_idx);
+        let parsed = parse_receipt(&canonical).unwrap();
+        assert_eq!(parsed, receipt);
     }
 }

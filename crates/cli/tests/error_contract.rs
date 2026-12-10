@@ -494,48 +494,38 @@ fn recipe_validation_and_execution_populate_step_tool_port_and_refined_kinds() {
         Some("sequences")
     );
 
-    // 4. check-recipe: diamond fan-in topology -> `unsupported_topology` with step + hint
-    let diamond_path = tmp.path().join("diamond.json");
+    // 4. check-recipe: cyclic self-loop topology -> `unsupported_topology` with step + hint
+    let cycle_path = tmp.path().join("cycle.json");
     std::fs::write(
-        &diamond_path,
+        &cycle_path,
         r#"{
-            "ref": {"id": "bad.diamond", "version": "0.1.0"},
+            "ref": {"id": "bad.cycle", "version": "0.1.0"},
             "steps": [
-                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
-                {"id": "left", "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
-                {"id": "right", "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
-                {"id": "join", "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"}, "config": {"format": "fasta"}}
+                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}}
             ],
             "edges": [
-                {"fromStep": "filter", "fromPort": "filtered", "toStep": "left", "toPort": "sequences"},
-                {"fromStep": "filter", "fromPort": "filtered", "toStep": "right", "toPort": "sequences"},
-                {"fromStep": "left", "fromPort": "revcomp", "toStep": "join", "toPort": "sequences"},
-                {"fromStep": "right", "fromPort": "revcomp", "toStep": "join", "toPort": "sequences"}
+                {"fromStep": "filter", "fromPort": "filtered", "toStep": "filter", "toPort": "sequences"}
             ]
         }"#,
     )
     .unwrap();
-    let dia_out = moonwater_bin()
-        .args(["check-recipe", diamond_path.to_str().unwrap()])
+    let cyc_out = moonwater_bin()
+        .args(["check-recipe", cycle_path.to_str().unwrap()])
         .output()
         .unwrap();
-    assert_eq!(dia_out.status.code(), Some(3));
-    let dia_err = parse_stderr_json(&dia_out.stderr);
+    assert_eq!(cyc_out.status.code(), Some(3));
+    let cyc_err = parse_stderr_json(&cyc_out.stderr);
     assert_eq!(
-        dia_err.get("kind").and_then(JsonValue::as_str),
+        cyc_err.get("kind").and_then(JsonValue::as_str),
         Some("unsupported_topology")
     );
     assert_eq!(
-        dia_err.get("step").and_then(JsonValue::as_str),
-        Some("join")
+        cyc_err.get("step").and_then(JsonValue::as_str),
+        Some("filter")
     );
     assert_eq!(
-        dia_err.get("tool").and_then(JsonValue::as_str),
-        Some("moonwater.seq-stats")
-    );
-    assert_eq!(
-        dia_err.get("hint").and_then(JsonValue::as_str),
-        Some("Recipes must form a single-root directed tree (in-degree <= 1 per step).")
+        cyc_err.get("hint").and_then(JsonValue::as_str),
+        Some("Recipes must form a valid acyclic DAG (no cycles or self-loops; declare `inputs` for multi-input recipes).")
     );
 }
 

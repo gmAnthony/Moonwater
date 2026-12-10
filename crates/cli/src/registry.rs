@@ -3,9 +3,10 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::json::{parse_json, JsonValue};
 
@@ -52,7 +53,8 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             Some("Run `moonwater list --json` to see available microtools.".to_string())
         }
         "unsupported_topology" => Some(
-            "Recipes must form a single-root directed tree (in-degree <= 1 per step).".to_string(),
+            "Recipes must form a valid acyclic DAG (no cycles or self-loops; declare `inputs` for multi-input recipes)."
+                .to_string(),
         ),
         "limit_exceeded"
         | "output_too_large"
@@ -2215,22 +2217,82 @@ pub struct ValidatedStep {
     pub config_canonical: String,
 }
 
+/// External recipe-level named input port binding (ADR-0011).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeInputBinding {
+    pub name: String,
+    pub to_step: String,
+    pub to_port: String,
+}
+
+/// Directed dataflow edge indexed by `ValidatedRecipe::ordered_steps` indices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedEdge {
+    pub from_step: usize,
+    pub from_port: String,
+    pub to_step: usize,
+    pub to_port: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ValidatedRecipe {
     pub id: String,
     pub version: String,
+    /// Declared external recipe-level inputs from `"inputs"` (ADR-0011).
+    /// Empty for legacy single-input recipes omitting `"inputs"`.
+    pub inputs: Vec<RecipeInputBinding>,
     pub ordered_steps: Vec<ValidatedStep>,
-    /// Directed parent -> child adjacency list indexed by `ordered_steps` index.
-    /// Invariant: step `0` is the unique root (`in_degree == 0`), every step has
-    /// `in_degree <= 1`, and every child index is strictly greater than its parent.
+    /// Directed parent -> unique sorted child adjacency list indexed by `ordered_steps`.
+    /// Every child index is strictly greater than its parent (valid topological order).
     pub children: Vec<Vec<usize>>,
+    /// All validated directed edges indexed by `ordered_steps` indices.
+    pub edges: Vec<ValidatedEdge>,
     pub scientific_validation: String,
 }
 
 impl ValidatedRecipe {
-    /// Returns `true` when every step has out-degree <= 1 (a linear chain).
+    /// Returns `true` when the recipe explicitly declares named `"inputs"` (ADR-0011).
+    pub fn has_explicit_inputs(&self) -> bool {
+        !self.inputs.is_empty()
+    }
+
+    /// Returns `true` when any step receives 2 or more incoming edges (fan-in / diamond DAG).
+    pub fn has_fan_in(&self) -> bool {
+        let mut in_deg = vec![0usize; self.ordered_steps.len()];
+        for edge in &self.edges {
+            in_deg[edge.to_step] += 1;
+            if in_deg[edge.to_step] >= 2 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns `true` when this recipe is a legacy single-input directed tree
+    /// (eligible for ADR-0005 `bounded_pipe` / ADR-0009 `bounded_fanout` streaming).
+    pub fn is_tree(&self) -> bool {
+        !self.has_explicit_inputs() && !self.has_fan_in()
+    }
+
+    /// Returns `true` when this recipe is a legacy single-input linear chain.
     pub fn is_linear(&self) -> bool {
-        self.children.iter().all(|kids| kids.len() <= 1)
+        self.is_tree() && self.children.iter().all(|kids| kids.len() <= 1)
+    }
+
+    /// Returns `true` when this recipe requires staged topological DAG execution (ADR-0011).
+    pub fn is_dag(&self) -> bool {
+        self.has_explicit_inputs() || self.has_fan_in()
+    }
+
+    /// Machine-readable topology classification for `check-recipe --json`.
+    pub fn topology(&self) -> &'static str {
+        if self.is_dag() {
+            "dag"
+        } else if self.is_linear() {
+            "linear"
+        } else {
+            "fanout"
+        }
     }
 
     /// Indices (into `ordered_steps`) of all terminal sink steps (out-degree == 0).
@@ -2328,8 +2390,8 @@ fn tool_ports(
 }
 
 /// Validate a recipe JSON document (pinned tool versions, step configs, port type +
-/// semantic-contract compatibility, and cycle-free single-root linear or fan-out
-/// tree topology; ADR-0005, ADR-0009, ADR-0010).
+/// semantic-contract compatibility, exact single-binding per step input port, and
+/// acyclic DAG topology; ADR-0005, ADR-0009, ADR-0010, ADR-0011).
 pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     let parsed = parse_json(recipe_text)
         .map_err(|e| CliError::incompatible_recipe(format!("invalid recipe JSON: {e}")))?;
@@ -2381,6 +2443,11 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
             .and_then(JsonValue::as_str)
             .ok_or_else(|| CliError::incompatible_recipe(format!("steps[{idx}] missing `id`")))?
             .to_string();
+        if step_id.is_empty() {
+            return Err(CliError::incompatible_recipe(format!(
+                "steps[{idx}].id must be non-empty"
+            )));
+        }
         if steps_by_id.contains_key(&step_id) {
             return Err(
                 CliError::incompatible_recipe(format!("duplicate step id `{step_id}`"))
@@ -2439,14 +2506,107 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         step_order_ids.push(step_id);
     }
 
+    // Parse optional ADR-0011 external `"inputs"` bindings.
+    let mut recipe_inputs: Vec<RecipeInputBinding> = Vec::new();
+    let mut seen_input_names: BTreeSet<String> = BTreeSet::new();
+    // Tracks every bound `(step_id, port_name)` across external inputs + edges.
+    let mut bound_input_ports: HashMap<(String, String), String> = HashMap::new();
+
+    if let Some(inputs_val) = root.get("inputs") {
+        let inputs_arr = inputs_val.as_array().ok_or_else(|| {
+            CliError::incompatible_recipe("recipe `inputs` must be a JSON array when present")
+        })?;
+        if inputs_arr.is_empty() {
+            return Err(CliError::incompatible_recipe(
+                "recipe `inputs` array must declare at least one external input binding when present",
+            ));
+        }
+        for (idx, item) in inputs_arr.iter().enumerate() {
+            let obj = item.as_object().ok_or_else(|| {
+                CliError::incompatible_recipe(format!("inputs[{idx}] must be an object"))
+            })?;
+            let name = obj.get("name").and_then(JsonValue::as_str).ok_or_else(|| {
+                CliError::incompatible_recipe(format!("inputs[{idx}] missing `name`"))
+            })?;
+            if name.is_empty() {
+                return Err(CliError::incompatible_recipe(format!(
+                    "inputs[{idx}].name must be non-empty"
+                )));
+            }
+            if !seen_input_names.insert(name.to_string()) {
+                return Err(CliError::incompatible_recipe(format!(
+                    "duplicate recipe input name `{name}`"
+                ))
+                .with_port(name));
+            }
+            let to_step = obj
+                .get("toStep")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| {
+                    CliError::incompatible_recipe(format!("inputs[{idx}] missing `toStep`"))
+                        .with_port(name)
+                })?;
+            let to_port = obj
+                .get("toPort")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| {
+                    CliError::incompatible_recipe(format!("inputs[{idx}] missing `toPort`"))
+                        .with_step(to_step)
+                        .with_port(name)
+                })?;
+            let dst = steps_by_id.get(to_step).ok_or_else(|| {
+                CliError::incompatible_recipe(format!(
+                    "recipe input `{name}` references unknown toStep `{to_step}`"
+                ))
+                .with_step(to_step)
+                .with_port(name)
+            })?;
+            let dst_ports = tool_ports(dst.tool, "inputs")?;
+            if !dst_ports.contains_key(to_port) {
+                return Err(CliError::incompatible_recipe(format!(
+                    "recipe input `{name}` targets unknown input port `{to_port}` on step `{to_step}` ({})",
+                    dst.tool.id
+                ))
+                .with_step(to_step)
+                .with_tool(dst.tool.id)
+                .with_port(to_port));
+            }
+            let key = (to_step.to_string(), to_port.to_string());
+            if let Some(prev) = bound_input_ports.insert(key, format!("input `{name}`")) {
+                return Err(CliError::incompatible_recipe(format!(
+                    "step `{to_step}` input port `{to_port}` is bound multiple times (by {prev} and input `{name}`)"
+                ))
+                .with_step(to_step)
+                .with_tool(dst.tool.id)
+                .with_port(to_port));
+            }
+            recipe_inputs.push(RecipeInputBinding {
+                name: name.to_string(),
+                to_step: to_step.to_string(),
+                to_port: to_port.to_string(),
+            });
+        }
+    }
+
     let edges_arr = root
         .get("edges")
         .and_then(JsonValue::as_array)
         .ok_or_else(|| CliError::incompatible_recipe("recipe missing `edges` array"))?;
 
+    struct RawEdge {
+        from_step: String,
+        from_port: String,
+        to_step: String,
+        to_port: String,
+    }
+
+    let mut raw_edges: Vec<RawEdge> = Vec::with_capacity(edges_arr.len());
     let mut outgoing: HashMap<String, Vec<String>> = HashMap::new();
     let mut outgoing_port: HashMap<String, String> = HashMap::new();
-    let mut incoming: HashMap<String, String> = HashMap::new();
+    let mut in_degree: HashMap<String, usize> = step_order_ids
+        .iter()
+        .map(|id| (id.clone(), 0usize))
+        .collect();
 
     for (idx, edge_val) in edges_arr.iter().enumerate() {
         let obj = edge_val.as_object().ok_or_else(|| {
@@ -2542,60 +2702,145 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
             outgoing_port.insert(from_step.to_string(), from_port.to_string());
         }
 
-        if incoming
-            .insert(to_step.to_string(), from_step.to_string())
-            .is_some()
-        {
-            return Err(CliError::unsupported_topology(format!(
-                "recipe step `{to_step}` has multiple incoming edges; fan-in / diamond DAGs are not supported yet (ADR-0009)"
+        let key = (to_step.to_string(), to_port.to_string());
+        let source_label = format!("edge `{from_step}.{from_port}`");
+        if let Some(prev) = bound_input_ports.insert(key, source_label.clone()) {
+            return Err(CliError::incompatible_recipe(format!(
+                "step `{to_step}` input port `{to_port}` is bound multiple times (by {prev} and {source_label})"
             ))
             .with_step(to_step)
-            .with_tool(dst.tool.id));
+            .with_tool(dst.tool.id)
+            .with_port(to_port));
         }
+
+        *in_degree.get_mut(to_step).expect("validated step") += 1;
         outgoing
             .entry(from_step.to_string())
             .or_default()
             .push(to_step.to_string());
+        raw_edges.push(RawEdge {
+            from_step: from_step.to_string(),
+            from_port: from_port.to_string(),
+            to_step: to_step.to_string(),
+            to_port: to_port.to_string(),
+        });
     }
 
-    // Verify cycle-free single-root tree topology covering every step.
-    let roots: Vec<&String> = step_order_ids
-        .iter()
-        .filter(|id| !incoming.contains_key(*id))
-        .collect();
-    if roots.is_empty() {
-        return Err(CliError::unsupported_topology("recipe contains a cycle"));
-    }
-    if roots.len() > 1 {
-        return Err(CliError::unsupported_topology(format!(
-            "recipe must have exactly 1 root step, found {}",
-            roots.len()
-        )));
+    // Legacy single-input recipes omitting `"inputs"` must have a unique root step
+    // (`in_degree == 0`) with exactly 1 input port.
+    if recipe_inputs.is_empty() {
+        let roots: Vec<&String> = step_order_ids
+            .iter()
+            .filter(|id| in_degree[*id] == 0)
+            .collect();
+        if roots.is_empty() {
+            return Err(CliError::unsupported_topology("recipe contains a cycle"));
+        }
+        if roots.len() > 1 {
+            return Err(CliError::unsupported_topology(format!(
+                "recipe without `inputs` must have exactly 1 root step, found {}",
+                roots.len()
+            )));
+        }
+        let root_id = roots[0];
+        let root_step = &steps_by_id[root_id];
+        let root_ports = tool_input_ports(root_step.tool)?;
+        if root_ports.len() != 1 {
+            return Err(CliError::incompatible_recipe(format!(
+                "root step `{root_id}` ({}) declares {} input ports; multi-input recipes must declare explicit `inputs` bindings (ADR-0011)",
+                root_step.tool.id,
+                root_ports.len()
+            ))
+            .with_step(root_id)
+            .with_tool(root_step.tool.id));
+        }
+        let (root_port_name, _) = &root_ports[0];
+        bound_input_ports.insert(
+            (root_id.clone(), root_port_name.clone()),
+            "implicit recipe input".to_string(),
+        );
     }
 
-    let mut ordered_steps = Vec::with_capacity(steps_by_id.len());
-    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(steps_by_id.len());
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back(roots[0].clone());
-    while let Some(step_id) = queue.pop_front() {
-        let step = steps_by_id.remove(&step_id).ok_or_else(|| {
-            CliError::unsupported_topology("recipe contains a cycle").with_step(&step_id)
-        })?;
-        let idx = ordered_steps.len();
-        index_by_id.insert(step_id.clone(), idx);
-        ordered_steps.push(step);
-        if let Some(kids) = outgoing.get(&step_id) {
-            let mut sorted_kids = kids.clone();
-            sorted_kids.sort_by_key(|kid| step_decl_order[kid]);
-            for kid in sorted_kids {
-                queue.push_back(kid);
+    // Exact single-binding invariant: every declared input port of every step
+    // must be bound across `inputs` (or implicit root) ∪ `edges`.
+    for step_id in &step_order_ids {
+        let step = &steps_by_id[step_id];
+        let declared = tool_input_ports(step.tool)?;
+        for (port_name, _) in declared {
+            if !bound_input_ports.contains_key(&(step_id.clone(), port_name.clone())) {
+                return Err(CliError::incompatible_recipe(format!(
+                    "step `{step_id}` ({}) has unbound input port `{port_name}`",
+                    step.tool.id
+                ))
+                .with_step(step_id)
+                .with_tool(step.tool.id)
+                .with_port(&port_name));
             }
         }
     }
-    if !steps_by_id.is_empty() {
-        return Err(CliError::unsupported_topology(
-            "recipe contains disconnected steps or a cycle",
-        ));
+
+    let has_fan_in = in_degree.values().any(|&deg| deg >= 2);
+    let is_legacy_tree = recipe_inputs.is_empty() && !has_fan_in;
+
+    // Topological sort and cycle detection.
+    let total_steps = step_order_ids.len();
+    let mut ordered_steps = Vec::with_capacity(total_steps);
+    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(total_steps);
+
+    if is_legacy_tree {
+        let root_id = step_order_ids
+            .iter()
+            .find(|id| in_degree[*id] == 0)
+            .expect("unique root verified");
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back(root_id.clone());
+        while let Some(step_id) = queue.pop_front() {
+            let step = steps_by_id.remove(&step_id).ok_or_else(|| {
+                CliError::unsupported_topology("recipe contains a cycle").with_step(&step_id)
+            })?;
+            let idx = ordered_steps.len();
+            index_by_id.insert(step_id.clone(), idx);
+            ordered_steps.push(step);
+            if let Some(kids) = outgoing.get(&step_id) {
+                let mut sorted_kids = kids.clone();
+                sorted_kids.sort_by_key(|kid| step_decl_order[kid]);
+                for kid in sorted_kids {
+                    queue.push_back(kid);
+                }
+            }
+        }
+        if !steps_by_id.is_empty() {
+            return Err(CliError::unsupported_topology(
+                "recipe contains disconnected steps or a cycle",
+            ));
+        }
+    } else {
+        // Kahn's topological sort with deterministic lexicographic tie-breaking by step ID (ADR-0011).
+        let mut remaining_in_deg = in_degree.clone();
+        let mut ready: BTreeSet<String> = remaining_in_deg
+            .iter()
+            .filter_map(|(id, &deg)| (deg == 0).then_some(id.clone()))
+            .collect();
+        while let Some(step_id) = ready.pop_first() {
+            let step = steps_by_id.remove(&step_id).ok_or_else(|| {
+                CliError::unsupported_topology("recipe contains a cycle").with_step(&step_id)
+            })?;
+            let idx = ordered_steps.len();
+            index_by_id.insert(step_id.clone(), idx);
+            ordered_steps.push(step);
+            if let Some(kids) = outgoing.get(&step_id) {
+                for kid in kids {
+                    let deg = remaining_in_deg.get_mut(kid).expect("validated kid");
+                    *deg -= 1;
+                    if *deg == 0 {
+                        ready.insert(kid.clone());
+                    }
+                }
+            }
+        }
+        if ordered_steps.len() != total_steps {
+            return Err(CliError::unsupported_topology("recipe contains a cycle"));
+        }
     }
 
     let mut children = vec![Vec::new(); ordered_steps.len()];
@@ -2603,11 +2848,22 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         if let Some(kids) = outgoing.get(&step.id) {
             let mut kid_indices: Vec<usize> = kids.iter().map(|kid| index_by_id[kid]).collect();
             kid_indices.sort_unstable();
+            kid_indices.dedup();
             children[idx] = kid_indices;
         }
     }
 
-    // Multi-sink fan-out trees must emit structured JSON on every terminal sink
+    let validated_edges: Vec<ValidatedEdge> = raw_edges
+        .into_iter()
+        .map(|edge| ValidatedEdge {
+            from_step: index_by_id[&edge.from_step],
+            from_port: edge.from_port,
+            to_step: index_by_id[&edge.to_step],
+            to_port: edge.to_port,
+        })
+        .collect();
+
+    // Multi-sink recipes must emit structured JSON on every terminal sink
     // so the deterministic ADR-0009 JSON bundle is guaranteed well-typed.
     let sinks: Vec<usize> = children
         .iter()
@@ -2622,7 +2878,7 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 out_ports.len() == 1 && out_ports.values().all(|port| port.type_id != "bytes");
             if !is_json_sink {
                 return Err(CliError::incompatible_recipe(format!(
-                    "fan-out terminal sink `{}` ({}) emits raw `bytes`; multi-sink fan-out recipes require JSON-output terminal sinks (ADR-0009)",
+                    "fan-out terminal sink `{}` ({}) emits raw `bytes`; multi-sink recipes require JSON-output terminal sinks (ADR-0009)",
                     step.id, step.tool.id
                 ))
                 .with_step(&step.id)
@@ -2634,8 +2890,10 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
     Ok(ValidatedRecipe {
         id: recipe_id,
         version: recipe_version,
+        inputs: recipe_inputs,
         ordered_steps,
         children,
+        edges: validated_edges,
         scientific_validation,
     })
 }
@@ -2647,6 +2905,26 @@ pub fn validated_recipe_json(recipe: &ValidatedRecipe) -> String {
         "composition".to_string(),
         JsonValue::String("compatible".to_string()),
     );
+    if !recipe.inputs.is_empty() {
+        let inputs = recipe
+            .inputs
+            .iter()
+            .map(|binding| {
+                let mut bm = BTreeMap::new();
+                bm.insert("name".to_string(), JsonValue::String(binding.name.clone()));
+                bm.insert(
+                    "toPort".to_string(),
+                    JsonValue::String(binding.to_port.clone()),
+                );
+                bm.insert(
+                    "toStep".to_string(),
+                    JsonValue::String(binding.to_step.clone()),
+                );
+                JsonValue::Object(bm)
+            })
+            .collect();
+        map.insert("inputs".to_string(), JsonValue::Array(inputs));
+    }
     map.insert("ok".to_string(), JsonValue::Bool(true));
     let mut ref_map = BTreeMap::new();
     ref_map.insert("id".to_string(), JsonValue::String(recipe.id.clone()));
@@ -2675,14 +2953,7 @@ pub fn validated_recipe_json(recipe: &ValidatedRecipe) -> String {
     map.insert("steps".to_string(), JsonValue::Array(steps));
     map.insert(
         "topology".to_string(),
-        JsonValue::String(
-            if recipe.is_linear() {
-                "linear"
-            } else {
-                "fanout"
-            }
-            .to_string(),
-        ),
+        JsonValue::String(recipe.topology().to_string()),
     );
     JsonValue::Object(map).to_canonical_string()
 }
@@ -2873,9 +3144,10 @@ pub fn run_recipe<R: BufRead + Send, W: Write>(
     )
 }
 
-/// Execute a validated linear or fan-out recipe using explicit bounded edge-pipe
-/// sizing (`chunk_bytes` × `max_chunks` max in-flight bytes per edge on native;
-/// sequential buffered execution on `wasm32`).
+/// Execute a validated linear, fan-out, or single-root diamond DAG recipe using
+/// explicit bounded edge-pipe sizing (`chunk_bytes` × `max_chunks` max in-flight
+/// bytes per edge on native for trees; provably deadlock-free staged topological
+/// evaluation for fan-in/diamond DAGs and `wasm32`).
 pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
     recipe: &ValidatedRecipe,
     reader: R,
@@ -2886,6 +3158,15 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
 ) -> Result<(), CliError> {
     if limits.threads == 0 {
         return Err(CliError::config("threads must be >= 1"));
+    }
+    if recipe.has_explicit_inputs() {
+        return Err(CliError::usage(
+            "recipe declares named `inputs`; use `--input-port <name>=<PATH>` (`run_recipe_multi`)",
+        ));
+    }
+    if recipe.has_fan_in() {
+        let _ = (chunk_bytes, max_chunks);
+        return run_recipe_dag_single_input(recipe, reader, writer, limits);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3221,6 +3502,14 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
     if limits.threads == 0 {
         return Err(CliError::config("threads must be >= 1"));
     }
+    if recipe.has_explicit_inputs() {
+        return Err(CliError::usage(
+            "recipe declares named `inputs`; use `--input-port <name>=<PATH>` (`run_recipe_multi`)",
+        ));
+    }
+    if recipe.has_fan_in() {
+        return run_recipe_dag_single_input(recipe, reader, writer, limits);
+    }
     if recipe.ordered_steps.len() == 1 {
         let step = &recipe.ordered_steps[0];
         return run_tool(
@@ -3334,6 +3623,418 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
             sink_outputs.push((idx, out_buf));
         } else {
             buffers[idx] = Some(out_buf);
+        }
+    }
+
+    write_fanout_bundle(recipe, sink_outputs, writer)
+}
+
+/// Execute a validated single-root fan-in / diamond DAG recipe (`inputs` omitted,
+/// `in-degree >= 2` on at least one step) in deterministic Kahn topological order
+/// (ADR-0011; zero wait-cycles / mathematically deadlock-free).
+fn run_recipe_dag_single_input<R: BufRead, W: Write>(
+    recipe: &ValidatedRecipe,
+    mut reader: R,
+    mut writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    let n = recipe.ordered_steps.len();
+    let sinks = recipe.sink_indices();
+    let single_sink = (sinks.len() == 1).then(|| sinks[0]);
+
+    let mut incoming_edges: Vec<Vec<(usize, &str)>> = vec![Vec::new(); n];
+    let mut remaining_consumers: Vec<usize> = vec![0; n];
+    for edge in &recipe.edges {
+        incoming_edges[edge.to_step].push((edge.from_step, edge.to_port.as_str()));
+        remaining_consumers[edge.from_step] += 1;
+    }
+
+    let mut buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
+    let mut sink_outputs: Vec<(usize, Vec<u8>)> = Vec::new();
+
+    for (idx, step) in recipe.ordered_steps.iter().enumerate() {
+        let step_in_edges = &incoming_edges[idx];
+        let is_direct_sink = single_sink == Some(idx);
+
+        if step_in_edges.is_empty() {
+            // Unique single-port root step consumes caller's `reader`.
+            if is_direct_sink {
+                return run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut reader,
+                    &mut writer,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                });
+            }
+            let mut out_buf = Vec::new();
+            run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut reader,
+                &mut out_buf,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            })?;
+            if recipe.children[idx].is_empty() {
+                sink_outputs.push((idx, out_buf));
+            } else {
+                buffers[idx] = Some(Arc::from(out_buf));
+            }
+            continue;
+        }
+
+        let declared_ports = tool_input_ports(step.tool)?;
+        if declared_ports.len() == 1 {
+            let (from_idx, _) = step_in_edges[0];
+            let parent_bytes = buffers[from_idx]
+                .as_ref()
+                .expect("upstream buffer populated in topological order");
+            if is_direct_sink {
+                let res = run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    Cursor::new(parent_bytes.as_ref()),
+                    &mut writer,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                });
+                remaining_consumers[from_idx] -= 1;
+                if remaining_consumers[from_idx] == 0 {
+                    buffers[from_idx] = None;
+                }
+                res?;
+                return Ok(());
+            }
+            let mut out_buf = Vec::new();
+            run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                Cursor::new(parent_bytes.as_ref()),
+                &mut out_buf,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            })?;
+            remaining_consumers[from_idx] -= 1;
+            if remaining_consumers[from_idx] == 0 {
+                buffers[from_idx] = None;
+            }
+            if recipe.children[idx].is_empty() {
+                sink_outputs.push((idx, out_buf));
+            } else {
+                buffers[idx] = Some(Arc::from(out_buf));
+            }
+        } else {
+            let mut step_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+            for &(from_idx, to_port) in step_in_edges {
+                let parent_arc = buffers[from_idx]
+                    .as_ref()
+                    .expect("upstream buffer populated in topological order");
+                step_readers.insert(
+                    to_port.to_string(),
+                    Box::new(Cursor::new(Arc::clone(parent_arc))),
+                );
+            }
+            if is_direct_sink {
+                let res = run_tool_multi(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut step_readers,
+                    &mut writer,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                });
+                drop(step_readers);
+                for &(from_idx, _) in step_in_edges {
+                    remaining_consumers[from_idx] -= 1;
+                    if remaining_consumers[from_idx] == 0 {
+                        buffers[from_idx] = None;
+                    }
+                }
+                res?;
+                return Ok(());
+            }
+            let mut out_buf = Vec::new();
+            let res = run_tool_multi(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut step_readers,
+                &mut out_buf,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            });
+            drop(step_readers);
+            for &(from_idx, _) in step_in_edges {
+                remaining_consumers[from_idx] -= 1;
+                if remaining_consumers[from_idx] == 0 {
+                    buffers[from_idx] = None;
+                }
+            }
+            res?;
+            if recipe.children[idx].is_empty() {
+                sink_outputs.push((idx, out_buf));
+            } else {
+                buffers[idx] = Some(Arc::from(out_buf));
+            }
+        }
+    }
+
+    write_fanout_bundle(recipe, sink_outputs, writer)
+}
+
+/// Execute a validated multi-port recipe declaring explicit `"inputs"` in
+/// deterministic Kahn topological order (ADR-0011; zero wait-cycles /
+/// mathematically deadlock-free, releasing each intermediate output buffer as
+/// soon as its last downstream consumer completes).
+pub fn run_recipe_multi<W: Write>(
+    recipe: &ValidatedRecipe,
+    input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+    mut writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1"));
+    }
+    if !recipe.has_explicit_inputs() {
+        return Err(CliError::usage(
+            "recipe does not declare named `inputs`; use `--input` (`run_recipe`)",
+        ));
+    }
+
+    // Verify exact port set match against declared recipe `inputs`.
+    for provided in input_readers.keys() {
+        if !recipe.inputs.iter().any(|b| b.name == *provided) {
+            return Err(CliError::usage(format!(
+                "unknown input port `{provided}` for recipe {}@{}",
+                recipe.id, recipe.version
+            ))
+            .with_port(provided));
+        }
+    }
+    for binding in &recipe.inputs {
+        if !input_readers.contains_key(&binding.name) {
+            return Err(CliError::usage(format!(
+                "missing required `--input-port {}=<PATH>` for recipe {}@{}",
+                binding.name, recipe.id, recipe.version
+            ))
+            .with_port(&binding.name));
+        }
+    }
+
+    let n = recipe.ordered_steps.len();
+    let sinks = recipe.sink_indices();
+    let single_sink = (sinks.len() == 1).then(|| sinks[0]);
+
+    let step_idx_by_id: HashMap<&str, usize> = recipe
+        .ordered_steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| (step.id.as_str(), idx))
+        .collect();
+
+    let mut incoming_edges: Vec<Vec<(usize, &str)>> = vec![Vec::new(); n];
+    let mut remaining_consumers: Vec<usize> = vec![0; n];
+    for edge in &recipe.edges {
+        incoming_edges[edge.to_step].push((edge.from_step, edge.to_port.as_str()));
+        remaining_consumers[edge.from_step] += 1;
+    }
+
+    let mut external_bindings: Vec<Vec<(&str, &str)>> = vec![Vec::new(); n];
+    for binding in &recipe.inputs {
+        let step_idx = step_idx_by_id[binding.to_step.as_str()];
+        external_bindings[step_idx].push((binding.name.as_str(), binding.to_port.as_str()));
+    }
+
+    let mut buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
+    let mut sink_outputs: Vec<(usize, Vec<u8>)> = Vec::new();
+
+    for (idx, step) in recipe.ordered_steps.iter().enumerate() {
+        let step_in_edges = &incoming_edges[idx];
+        let step_ext = &external_bindings[idx];
+        let is_direct_sink = single_sink == Some(idx);
+        let declared_ports = tool_input_ports(step.tool)?;
+
+        if declared_ports.len() == 1 {
+            if let Some(&(ext_name, _)) = step_ext.first() {
+                let mut ext_reader = input_readers
+                    .remove(ext_name)
+                    .expect("validated external recipe input");
+                if is_direct_sink {
+                    run_tool(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        &mut ext_reader,
+                        &mut writer,
+                        limits,
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                            .with_port_if_none(ext_name)
+                    })?;
+                    let _ = std::io::copy(&mut ext_reader, &mut std::io::sink());
+                    return Ok(());
+                }
+                let mut out_buf = Vec::new();
+                run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut ext_reader,
+                    &mut out_buf,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                        .with_port_if_none(ext_name)
+                })?;
+                let _ = std::io::copy(&mut ext_reader, &mut std::io::sink());
+                if recipe.children[idx].is_empty() {
+                    sink_outputs.push((idx, out_buf));
+                } else {
+                    buffers[idx] = Some(Arc::from(out_buf));
+                }
+            } else {
+                let (from_idx, _) = step_in_edges[0];
+                let parent_bytes = buffers[from_idx]
+                    .as_ref()
+                    .expect("upstream buffer populated in topological order");
+                if is_direct_sink {
+                    let res = run_tool(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        Cursor::new(parent_bytes.as_ref()),
+                        &mut writer,
+                        limits,
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                    });
+                    remaining_consumers[from_idx] -= 1;
+                    if remaining_consumers[from_idx] == 0 {
+                        buffers[from_idx] = None;
+                    }
+                    res?;
+                    return Ok(());
+                }
+                let mut out_buf = Vec::new();
+                run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    Cursor::new(parent_bytes.as_ref()),
+                    &mut out_buf,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                })?;
+                remaining_consumers[from_idx] -= 1;
+                if remaining_consumers[from_idx] == 0 {
+                    buffers[from_idx] = None;
+                }
+                if recipe.children[idx].is_empty() {
+                    sink_outputs.push((idx, out_buf));
+                } else {
+                    buffers[idx] = Some(Arc::from(out_buf));
+                }
+            }
+        } else {
+            let mut step_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+            for &(ext_name, to_port) in step_ext {
+                let ext_reader = input_readers
+                    .remove(ext_name)
+                    .expect("validated external recipe input");
+                step_readers.insert(to_port.to_string(), ext_reader);
+            }
+            for &(from_idx, to_port) in step_in_edges {
+                let parent_arc = buffers[from_idx]
+                    .as_ref()
+                    .expect("upstream buffer populated in topological order");
+                step_readers.insert(
+                    to_port.to_string(),
+                    Box::new(Cursor::new(Arc::clone(parent_arc))),
+                );
+            }
+
+            if is_direct_sink {
+                let res = run_tool_multi(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut step_readers,
+                    &mut writer,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                });
+                if res.is_ok() {
+                    for reader in step_readers.values_mut() {
+                        let _ = std::io::copy(reader, &mut std::io::sink());
+                    }
+                }
+                drop(step_readers);
+                for &(from_idx, _) in step_in_edges {
+                    remaining_consumers[from_idx] -= 1;
+                    if remaining_consumers[from_idx] == 0 {
+                        buffers[from_idx] = None;
+                    }
+                }
+                res?;
+                return Ok(());
+            }
+
+            let mut out_buf = Vec::new();
+            let res = run_tool_multi(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut step_readers,
+                &mut out_buf,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            });
+            if res.is_ok() {
+                for reader in step_readers.values_mut() {
+                    let _ = std::io::copy(reader, &mut std::io::sink());
+                }
+            }
+            drop(step_readers);
+            for &(from_idx, _) in step_in_edges {
+                remaining_consumers[from_idx] -= 1;
+                if remaining_consumers[from_idx] == 0 {
+                    buffers[from_idx] = None;
+                }
+            }
+            res?;
+            if recipe.children[idx].is_empty() {
+                sink_outputs.push((idx, out_buf));
+            } else {
+                buffers[idx] = Some(Arc::from(out_buf));
+            }
         }
     }
 

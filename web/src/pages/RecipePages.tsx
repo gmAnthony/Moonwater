@@ -11,13 +11,14 @@ import {
   Info,
   Play,
   RotateCcw,
+  ShieldCheck,
   Square,
   Upload,
   Workflow,
 } from 'lucide-react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { useCatalog } from '../catalog/catalog-context.ts';
-import { canonicalJson } from '../catalog/hash.ts';
+import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
 import type { Catalog, Recipe } from '../catalog/types.ts';
 import { downloadBytes, downloadJson } from '../components/download.ts';
@@ -51,14 +52,17 @@ import {
   isBinaryUpload,
 } from '../workbench/gzipBoundary.ts';
 import { sitePolicy } from '../workbench/policy.ts';
+import { buildRecipeReceipt } from '../workbench/receipt.ts';
 import {
   formatByteCount,
   formatDurationMs,
   recipeInputPresets,
+  recipeInputPresetsForPort,
   resolveRecipePipeline,
   tryFormatJson,
   type RecipeInputPreset,
   type RecipeStepTrace,
+  type ResolvedRecipeInput,
   type ResolvedRecipeStep,
   type StepStatus,
 } from '../workbench/recipeRunner.ts';
@@ -74,7 +78,7 @@ export function RecipeCatalogPage() {
     <div className="space-y-8">
       <PageHeader
         title="Recipes"
-        description="Curated compositions of Moonwater tools. Compatible linear and single-pass fan-out recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
+        description="Curated compositions of Moonwater tools. Compatible linear, fan-out, and multi-port acyclic DAG recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
       />
       {recipes.length === 0 ? (
         <Empty>
@@ -101,6 +105,9 @@ export function RecipeCatalogPage() {
                       <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
                         <span>{recipe.ref.id}</span>
                         <span>· {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}</span>
+                        {recipe.inputs && recipe.inputs.length > 1 ? (
+                          <Badge variant="outline">{recipe.inputs.length} input ports</Badge>
+                        ) : null}
                         {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
                       </CardDescription>
                     </CardHeader>
@@ -145,6 +152,18 @@ type InputSource =
   | { kind: 'file'; filename: string }
   | { kind: 'custom' };
 
+type PortInputState = {
+  bytes: Uint8Array;
+  text: string;
+  isBinary: boolean;
+  tooLargeForEditor: boolean;
+  source: InputSource;
+  selectedPresetId: string;
+  presetReloadSeq: number;
+  loadedPresetKey: string | null;
+  error: string | null;
+};
+
 function RecipeDetailPage({
   catalog,
   recipe,
@@ -156,11 +175,35 @@ function RecipeDetailPage({
 }) {
   const plan = useMemo(() => resolveRecipePipeline(catalog, recipe), [catalog, recipe]);
   const resolvedSteps = useMemo(() => (plan.ok ? plan.steps : []), [plan]);
-  const presets = useMemo(() => (plan.ok ? recipeInputPresets(catalog, plan.steps) : []), [catalog, plan]);
+  const isMultiPort = Boolean(plan.ok && plan.hasExplicitInputs);
+  const recipeInputs = useMemo<ResolvedRecipeInput[]>(
+    () => (plan.ok ? plan.recipeInputs : []),
+    [plan],
+  );
+  const presets = useMemo(
+    () => (plan.ok && !plan.hasExplicitInputs ? recipeInputPresets(catalog, plan.steps) : []),
+    [catalog, plan],
+  );
+  const presetsByPort = useMemo(() => {
+    const map = new Map<string, RecipeInputPreset[]>();
+    if (!plan.ok || !plan.hasExplicitInputs) return map;
+    const stepById = new Map(plan.steps.map((s) => [s.stepId, s]));
+    for (const binding of plan.recipeInputs) {
+      map.set(binding.name, recipeInputPresetsForPort(catalog, stepById.get(binding.toStep), binding.toPort));
+    }
+    return map;
+  }, [catalog, plan]);
+
   const gzipArtifact = useMemo(() => findGzipDecompressArtifact(catalog), [catalog]);
-  const canOptInGzip = Boolean(plan.ok && gzipArtifact && resolvedSteps[0]?.tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
+  const canOptInGzip = Boolean(
+    plan.ok
+    && !plan.hasExplicitInputs
+    && gzipArtifact
+    && resolvedSteps[0]?.tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID,
+  );
   const runner = useRecipeRunner(resolvedSteps, recipe.ref);
 
+  // Single-input state (100% backwards compatible for legacy single-input recipes).
   const [selectedPresetId, setSelectedPresetId] = useState<string>(() => presets[0]?.exampleId ?? '');
   const [presetReloadSeq, setPresetReloadSeq] = useState(0);
   const [loadedPresetKey, setLoadedPresetKey] = useState<string | null>(null);
@@ -175,16 +218,42 @@ function RecipeDetailPage({
       : { kind: 'custom' },
   );
   const [inputError, setInputError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Multi-port input state keyed by external recipe input name (ADR-0011).
+  const [portStates, setPortStates] = useState<Record<string, PortInputState>>(() => {
+    const init: Record<string, PortInputState> = {};
+    for (const binding of recipeInputs) {
+      if (binding.implicit) continue;
+      const portPresets = presetsByPort.get(binding.name) ?? [];
+      const first = portPresets[0];
+      init[binding.name] = {
+        bytes: new Uint8Array(0),
+        text: '',
+        isBinary: false,
+        tooLargeForEditor: false,
+        source: first
+          ? { kind: 'preset', label: first.asset.path.split('/').pop() ?? first.label, exampleId: first.exampleId }
+          : { kind: 'custom' },
+        selectedPresetId: first?.exampleId ?? '',
+        presetReloadSeq: 0,
+        loadedPresetKey: null,
+        error: null,
+      };
+    }
+    return init;
+  });
+  const portFileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
   const [prettyOutput, setPrettyOutput] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedPreset = useMemo<RecipeInputPreset | undefined>(
     () => presets.find((item) => item.exampleId === selectedPresetId),
     [presets, selectedPresetId],
   );
-  const activePresetKey = plan.ok && selectedPreset ? `${selectedPreset.exampleId}:${presetReloadSeq}` : null;
-  const presetLoading = activePresetKey !== null && loadedPresetKey !== activePresetKey;
+  const activePresetKey = plan.ok && !isMultiPort && selectedPreset ? `${selectedPreset.exampleId}:${presetReloadSeq}` : null;
+  const singlePresetLoading = activePresetKey !== null && loadedPresetKey !== activePresetKey;
 
   useEffect(() => {
     if (!activePresetKey || !selectedPreset) return;
@@ -216,9 +285,92 @@ function RecipeDetailPage({
     return () => controller.abort();
   }, [activePresetKey, selectedPreset]);
 
+  // Load selected presets for multi-port recipe inputs.
+  const multiPortLoadRequests = useMemo(() => {
+    if (!isMultiPort) return [];
+    const reqs: { portName: string; preset: RecipeInputPreset; key: string }[] = [];
+    for (const binding of recipeInputs) {
+      const ps = portStates[binding.name];
+      if (!ps || !ps.selectedPresetId) continue;
+      const preset = (presetsByPort.get(binding.name) ?? []).find((p) => p.exampleId === ps.selectedPresetId);
+      if (!preset) continue;
+      const key = `${preset.exampleId}:${ps.presetReloadSeq}`;
+      if (ps.loadedPresetKey !== key) {
+        reqs.push({ portName: binding.name, preset, key });
+      }
+    }
+    return reqs;
+  }, [isMultiPort, portStates, presetsByPort, recipeInputs]);
+
+  const multiPresetLoading = multiPortLoadRequests.length > 0;
+  const presetLoading = isMultiPort ? multiPresetLoading : singlePresetLoading;
+
+  useEffect(() => {
+    if (multiPortLoadRequests.length === 0) return;
+    const controller = new AbortController();
+    for (const req of multiPortLoadRequests) {
+      void fetchCatalogAsset(req.preset.asset, controller.signal)
+        .then((bytes) => {
+          if (controller.signal.aborted) return;
+          const label = req.preset.asset.path.split('/').pop() ?? req.preset.label;
+          const binary = isBinaryUpload(label, bytes);
+          const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
+          setPortStates((prev) => {
+            const existing = prev[req.portName];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [req.portName]: {
+                ...existing,
+                bytes,
+                isBinary: binary,
+                tooLargeForEditor: tooLarge,
+                text: binary || tooLarge ? '' : new TextDecoder().decode(bytes),
+                source: { kind: 'preset', label, exampleId: req.preset.exampleId },
+                error: null,
+                loadedPresetKey: req.key,
+              },
+            };
+          });
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          const message = error instanceof Error ? error.message : 'Failed to load catalog preset fixture.';
+          setPortStates((prev) => {
+            const existing = prev[req.portName];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [req.portName]: {
+                ...existing,
+                error: message,
+                loadedPresetKey: req.key,
+              },
+            };
+          });
+        });
+    }
+    return () => controller.abort();
+  }, [multiPortLoadRequests]);
+
   const buildService = configuredBuildService();
   const isFixture = recipe.ref.id.startsWith('dev.') || recipe.ref.id.startsWith('fixture.');
   const busy = runner.state.phase === 'preparing' || runner.state.phase === 'running';
+
+  const multiInputError = useMemo(() => {
+    if (!isMultiPort) return null;
+    for (const binding of recipeInputs) {
+      const err = portStates[binding.name]?.error;
+      if (err) return `Port "${binding.name}": ${err}`;
+    }
+    const totalBytes = recipeInputs.reduce((sum, b) => sum + (portStates[b.name]?.bytes.byteLength ?? 0), 0);
+    if (totalBytes > sitePolicy.maxInputBytes) {
+      return `Combined inputs (${formatByteCount(totalBytes)}) exceed the ${formatByteCount(sitePolicy.maxInputBytes)} browser policy limit.`;
+    }
+    return null;
+  }, [isMultiPort, portStates, recipeInputs]);
+
+  const effectiveInputError = isMultiPort ? multiInputError : inputError;
 
   const finalText = runner.state.finalPreview ?? '';
   const formattedFinalJson = useMemo(() => {
@@ -287,13 +439,117 @@ function RecipeDetailPage({
     }
   }
 
+  function handlePortPresetChange(portName: string, exampleId: string) {
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          selectedPresetId: exampleId,
+          presetReloadSeq: current.presetReloadSeq + 1,
+          isBinary: false,
+          error: null,
+        },
+      };
+    });
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handlePortTextChange(portName: string, nextText: string) {
+    const encoded = new TextEncoder().encode(nextText);
+    const error = encoded.byteLength > sitePolicy.maxInputBytes
+      ? `Input exceeds the ${formatByteCount(sitePolicy.maxInputBytes)} browser policy limit.`
+      : null;
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          bytes: encoded,
+          text: nextText,
+          isBinary: false,
+          tooLargeForEditor: false,
+          source: { kind: 'custom' },
+          error,
+        },
+      };
+    });
+  }
+
+  async function handlePortFileUpload(portName: string, file: File | undefined) {
+    if (!file) return;
+    if (file.size > sitePolicy.maxInputBytes) {
+      setPortStates((prev) => {
+        const current = prev[portName];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [portName]: {
+            ...current,
+            error: `File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.`,
+          },
+        };
+      });
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const binary = isBinaryUpload(file.name, bytes);
+      const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
+      setPortStates((prev) => {
+        const current = prev[portName];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [portName]: {
+            ...current,
+            bytes,
+            isBinary: binary,
+            tooLargeForEditor: tooLarge,
+            text: binary || tooLarge ? '' : new TextDecoder().decode(bytes),
+            source: { kind: 'file', filename: file.name },
+            error: null,
+          },
+        };
+      });
+      setCopyState('idle');
+      runner.reset();
+    } catch {
+      setPortStates((prev) => {
+        const current = prev[portName];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [portName]: {
+            ...current,
+            error: `Could not read local file "${file.name}".`,
+          },
+        };
+      });
+    }
+  }
+
   function handleRun() {
-    if (!plan.ok || busy || presetLoading || inputError) return;
+    if (!plan.ok || busy || presetLoading || effectiveInputError) return;
     setCopyState('idle');
     setPrettyOutput(false);
-    void runner.run(inputBytes, {
-      gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
-    });
+    if (isMultiPort) {
+      const portMap: Record<string, Uint8Array> = {};
+      for (const binding of recipeInputs) {
+        portMap[binding.name] = portStates[binding.name]?.bytes ?? new Uint8Array(0);
+      }
+      void runner.run(portMap);
+    } else {
+      void runner.run(inputBytes, {
+        gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
+      });
+    }
   }
 
   async function handleCopyFinalOutput() {
@@ -314,6 +570,36 @@ function RecipeDetailPage({
     downloadBytes(`${recipe.ref.id}-${recipe.ref.version}-output.${extension}`, runner.state.finalOutputBytes, mediaType);
   }
 
+  async function handleDownloadReceipt() {
+    if (
+      runner.state.phase !== 'completed'
+      || !runner.state.finalOutputBytes
+      || !runner.state.finalOutputSha256
+      || !runner.state.inputDigests
+    ) {
+      return;
+    }
+    const recipeSha256 = await sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
+    const receiptText = buildRecipeReceipt({
+      recipe: {
+        id: recipe.ref.id,
+        version: recipe.ref.version,
+        sha256: recipeSha256,
+      },
+      decompress: runner.state.decompression ? 'gzip' : null,
+      inputs: runner.state.inputDigests,
+      output: {
+        bytes: runner.state.finalOutputBytes.byteLength,
+        sha256: runner.state.finalOutputSha256,
+      },
+    });
+    downloadBytes(
+      `${recipe.ref.id}-${recipe.ref.version}.receipt.json`,
+      new TextEncoder().encode(receiptText),
+      'application/json',
+    );
+  }
+
   function handleDownloadRunReport() {
     downloadJson(`browser-recipe-run-${recipe.ref.id}-${recipe.ref.version}.json`, {
       provenance: 'browser-observed',
@@ -327,6 +613,7 @@ function RecipeDetailPage({
       totalElapsedMs: runner.state.totalElapsedMs ?? null,
       inputBytes: runner.state.inputBytes ?? inputBytes.byteLength,
       inputSha256: runner.state.inputSha256 ?? null,
+      inputDigests: runner.state.inputDigests ?? null,
       decompression: runner.state.decompression ?? null,
       finalOutputBytes: runner.state.finalOutputBytes?.byteLength ?? null,
       finalOutputSha256: runner.state.finalOutputSha256 ?? null,
@@ -366,6 +653,7 @@ function RecipeDetailPage({
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
           <Badge variant="outline">{recipe.ref.version}</Badge>
           <span>{pinned ? 'Pinned version' : 'Default version'} {recipe.ref.version}</span>
+          {plan.ok && plan.topology === 'dag' ? <Badge variant="outline">Multi-port DAG</Badge> : null}
           {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
           {!pinned ? (
             <Link
@@ -399,8 +687,8 @@ function RecipeDetailPage({
           <SectionHeading>Run in browser</SectionHeading>
           <p className="text-sm text-muted-foreground">
             {plan.ok
-              ? 'Executes each pinned moonwater-abi-v1 WASM step sequentially in an isolated local Web Worker (no network access during execution). Local demonstration only — does not establish whole-workflow scientific validation.'
-              : 'Live browser execution requires a compatible linear or single-root fan-out recipe whose steps all ship verified moonwater-abi-v1 browser WASM artifacts.'}
+              ? 'Executes each pinned WASM step (moonwater-abi-v1 / moonwater-abi-v2) in deterministic topological order inside an isolated local Web Worker (no network access during execution). Local demonstration only — does not establish whole-workflow scientific validation.'
+              : 'Live browser execution requires a compatible acyclic recipe whose steps all ship verified moonwater-abi-v1 or moonwater-abi-v2 browser WASM artifacts.'}
           </p>
         </div>
 
@@ -414,186 +702,300 @@ function RecipeDetailPage({
         ) : (
           <Card className="gap-4 py-5">
             <CardHeader className="px-5">
-              <CardTitle className="text-sm">Pipeline input</CardTitle>
+              <CardTitle className="text-sm">
+                {isMultiPort ? `Pipeline inputs (${recipeInputs.length} named ports)` : 'Pipeline input'}
+              </CardTitle>
               <CardDescription>
-                Choose a published fixture from the entry step (<Mono>{resolvedSteps[0].tool.name}</Mono>), paste FASTA/FASTQ text, or load a local file. Files stay on your machine.
+                {isMultiPort
+                  ? 'Provide one local file, pasted text, or sample fixture for each named recipe input port. Files stay on your machine.'
+                  : <>Choose a published fixture from the entry step (<Mono>{resolvedSteps[0].tool.name}</Mono>), paste FASTA/FASTQ text, or load a local file. Files stay on your machine.</>}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 px-5">
-              <div className="flex flex-wrap items-end gap-3">
-                {presets.length > 0 ? (
-                  <div className="min-w-[16rem] flex-1">
-                    <Field label="Sample fixture preset" htmlFor="recipe-preset-select">
-                      <NativeSelect
-                        id="recipe-preset-select"
-                        value={selectedPresetId}
-                        disabled={busy}
-                        onChange={(event) => handlePresetChange(event.target.value)}
+              {isMultiPort ? (
+                <div className="space-y-4">
+                  {recipeInputs.map((binding) => {
+                    const ps = portStates[binding.name];
+                    const portPresets = presetsByPort.get(binding.name) ?? [];
+                    const portLoading = multiPortLoadRequests.some((r) => r.portName === binding.name);
+                    return (
+                      <div
+                        key={binding.name}
+                        data-testid={`recipe-input-port-${binding.name}`}
+                        className="space-y-3 rounded-lg border bg-muted/15 p-4"
                       >
-                        {presets.map((preset) => (
-                          <option key={preset.exampleId} value={preset.exampleId}>
-                            {preset.label}
-                            {!preset.matchesFirstStepFormat && preset.exampleFormat
-                              ? ` (${preset.exampleFormat} — differs from step 1 format)`
-                              : ''}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </Field>
-                  </div>
-                ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    aria-label="Upload local sequence file"
-                    className="hidden"
-                    accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
-                    onChange={(event) => {
-                      void handleFileUpload(event.target.files?.[0]);
-                      event.target.value = '';
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Upload /> Upload file
-                  </Button>
-                  {presets.length > 0 ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || presetLoading}
-                      onClick={handleResetPreset}
-                    >
-                      <RotateCcw /> Reset preset
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <Mono className="font-semibold text-foreground">{binding.name}</Mono>
+                            <span className="text-xs text-muted-foreground">
+                              → <Mono>{binding.toStep}.{binding.toPort}</Mono> ({binding.tool.name})
+                            </span>
+                          </div>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {formatByteCount(ps?.bytes.byteLength ?? 0)} ({ps?.bytes.byteLength ?? 0} bytes)
+                          </span>
+                        </div>
 
-              {inputIsBinary ? (
-                <div
-                  data-testid="recipe-binary-file-indicator"
-                  className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground"
-                >
-                  <p className="font-medium text-foreground">
-                    Binary file loaded:{' '}
-                    <Mono>
-                      {inputSource.kind === 'file'
-                        ? inputSource.filename
-                        : inputSource.kind === 'preset'
-                          ? inputSource.label
-                          : 'binary input'}
-                    </Mono>{' '}
-                    ({formatByteCount(inputBytes.byteLength)})
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="mt-3"
-                    disabled={busy}
-                    onClick={() => handleTextChange('')}
-                  >
-                    Switch to text input
-                  </Button>
-                </div>
-              ) : inputTooLargeForEditor ? (
-                <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-                  <p>
-                    Loaded <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono> directly into memory for execution. Inline editing is disabled above 1 MiB to keep the browser responsive.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="mt-3"
-                    disabled={busy}
-                    onClick={() => handleTextChange('')}
-                  >
-                    Switch to text input
-                  </Button>
+                        <div className="flex flex-wrap items-end gap-3">
+                          {portPresets.length > 0 ? (
+                            <div className="min-w-[14rem] flex-1">
+                              <Field label={`Sample fixture (${binding.name})`} htmlFor={`recipe-preset-${binding.name}`}>
+                                <NativeSelect
+                                  id={`recipe-preset-${binding.name}`}
+                                  value={ps?.selectedPresetId ?? ''}
+                                  disabled={busy}
+                                  onChange={(event) => handlePortPresetChange(binding.name, event.target.value)}
+                                >
+                                  {portPresets.map((preset) => (
+                                    <option key={preset.exampleId} value={preset.exampleId}>
+                                      {preset.label}
+                                    </option>
+                                  ))}
+                                </NativeSelect>
+                              </Field>
+                            </div>
+                          ) : null}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              ref={(el) => {
+                                portFileInputRefs.current[binding.name] = el;
+                              }}
+                              type="file"
+                              aria-label={`Upload local file for ${binding.name}`}
+                              data-testid={`recipe-port-file-${binding.name}`}
+                              className="hidden"
+                              accept=".vcf,.bed,.gff,.gff3,.gtf,.fa,.fasta,.fq,.fastq,.tsv,.txt,text/plain"
+                              onChange={(event) => {
+                                void handlePortFileUpload(binding.name, event.target.files?.[0]);
+                                event.target.value = '';
+                              }}
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => portFileInputRefs.current[binding.name]?.click()}
+                            >
+                              <Upload /> Upload {binding.name}
+                            </Button>
+                          </div>
+                        </div>
+
+                        {ps?.isBinary ? (
+                          <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+                            Binary file loaded ({formatByteCount(ps.bytes.byteLength)}).
+                          </div>
+                        ) : ps?.tooLargeForEditor ? (
+                          <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+                            Loaded {formatByteCount(ps.bytes.byteLength)} directly into memory (inline editing disabled above 1 MiB).
+                          </div>
+                        ) : (
+                          <textarea
+                            id={`recipe-input-${binding.name}`}
+                            aria-label={`Recipe input ${binding.name}`}
+                            rows={5}
+                            spellCheck={false}
+                            disabled={busy || portLoading}
+                            value={portLoading ? 'Loading verified catalog fixture…' : (ps?.text ?? '')}
+                            onChange={(event) => handlePortTextChange(binding.name, event.target.value)}
+                            placeholder={`Paste plain-text input for port "${binding.name}"…`}
+                            className="w-full rounded-md border border-input bg-background p-3 font-mono text-[0.8125rem] leading-relaxed text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
+                          />
+                        )}
+
+                        <p className="text-xs text-muted-foreground">
+                          Source:{' '}
+                          <Mono className="text-foreground">
+                            {ps?.source.kind === 'preset'
+                              ? `Catalog fixture (${ps.source.label})`
+                              : ps?.source.kind === 'file'
+                                ? `Local file (${ps.source.filename})`
+                                : 'Custom text'}
+                          </Mono>
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
-                <div className="grid gap-1.5">
-                  <label htmlFor="recipe-input-textarea" className="text-xs font-medium text-muted-foreground">
-                    Input bytes (UTF-8)
-                  </label>
-                  <textarea
-                    id="recipe-input-textarea"
-                    aria-label="Recipe input"
-                    rows={7}
-                    spellCheck={false}
-                    disabled={busy || presetLoading}
-                    value={presetLoading ? 'Loading verified catalog fixture…' : inputText}
-                    onChange={(event) => handleTextChange(event.target.value)}
-                    placeholder="Paste plain-text FASTA, FASTQ, or BED records here…"
-                    className="w-full rounded-md border border-input bg-background p-3 font-mono text-[0.8125rem] leading-relaxed text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
-                  />
-                </div>
+                <>
+                  <div className="flex flex-wrap items-end gap-3">
+                    {presets.length > 0 ? (
+                      <div className="min-w-[16rem] flex-1">
+                        <Field label="Sample fixture preset" htmlFor="recipe-preset-select">
+                          <NativeSelect
+                            id="recipe-preset-select"
+                            value={selectedPresetId}
+                            disabled={busy}
+                            onChange={(event) => handlePresetChange(event.target.value)}
+                          >
+                            {presets.map((preset) => (
+                              <option key={preset.exampleId} value={preset.exampleId}>
+                                {preset.label}
+                                {!preset.matchesFirstStepFormat && preset.exampleFormat
+                                  ? ` (${preset.exampleFormat} — differs from step 1 format)`
+                                  : ''}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </Field>
+                      </div>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        aria-label="Upload local sequence file"
+                        className="hidden"
+                        accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
+                        onChange={(event) => {
+                          void handleFileUpload(event.target.files?.[0]);
+                          event.target.value = '';
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload /> Upload file
+                      </Button>
+                      {presets.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || presetLoading}
+                          onClick={handleResetPreset}
+                        >
+                          <RotateCcw /> Reset preset
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {inputIsBinary ? (
+                    <div
+                      data-testid="recipe-binary-file-indicator"
+                      className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground"
+                    >
+                      <p className="font-medium text-foreground">
+                        Binary file loaded:{' '}
+                        <Mono>
+                          {inputSource.kind === 'file'
+                            ? inputSource.filename
+                            : inputSource.kind === 'preset'
+                              ? inputSource.label
+                              : 'binary input'}
+                        </Mono>{' '}
+                        ({formatByteCount(inputBytes.byteLength)})
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-3"
+                        disabled={busy}
+                        onClick={() => handleTextChange('')}
+                      >
+                        Switch to text input
+                      </Button>
+                    </div>
+                  ) : inputTooLargeForEditor ? (
+                    <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
+                      <p>
+                        Loaded <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono> directly into memory for execution. Inline editing is disabled above 1 MiB to keep the browser responsive.
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-3"
+                        disabled={busy}
+                        onClick={() => handleTextChange('')}
+                      >
+                        Switch to text input
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="grid gap-1.5">
+                      <label htmlFor="recipe-input-textarea" className="text-xs font-medium text-muted-foreground">
+                        Input bytes (UTF-8)
+                      </label>
+                      <textarea
+                        id="recipe-input-textarea"
+                        aria-label="Recipe input"
+                        rows={7}
+                        spellCheck={false}
+                        disabled={busy || presetLoading}
+                        value={presetLoading ? 'Loading verified catalog fixture…' : inputText}
+                        onChange={(event) => handleTextChange(event.target.value)}
+                        placeholder="Paste plain-text FASTA, FASTQ, or BED records here…"
+                        className="w-full rounded-md border border-input bg-background p-3 font-mono text-[0.8125rem] leading-relaxed text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
+                      />
+                    </div>
+                  )}
+
+                  {canOptInGzip ? (
+                    <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
+                      <Checkbox
+                        id="recipe-decompress-gzip"
+                        checked={decompressGzip}
+                        disabled={busy}
+                        onCheckedChange={(checked) => setDecompressGzip(checked === true)}
+                      />
+                      <div className="space-y-1 text-sm leading-snug">
+                        <label htmlFor="recipe-decompress-gzip" className="cursor-pointer font-medium">
+                          Input is gzip / BGZF (decompress first with <Mono>moonwater.gzip-decompress</Mono>)
+                        </label>
+                        <p className="text-xs text-muted-foreground">
+                          Explicit opt-in only. Runs the verified <Mono>moonwater.gzip-decompress</Mono> WASM module in the isolated worker before step 1.
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {showGzipHint && inputSource.kind === 'file' ? (
+                    <p data-testid="recipe-gzip-hint" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                      This file appears to be gzip/BGZF-compressed (<Mono>{inputSource.filename}</Mono>). Moonwater never auto-decompresses silently — check the gzip / BGZF option above to decompress it before step 1.
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      Source:{' '}
+                      <Mono className="text-foreground">
+                        {inputSource.kind === 'preset'
+                          ? `Catalog fixture (${inputSource.label})`
+                          : inputSource.kind === 'file'
+                            ? `Local file (${inputSource.filename})`
+                            : 'Custom text'}
+                      </Mono>{' '}
+                      · Size: <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono>{' '}
+                      ({inputBytes.byteLength} bytes)
+                    </span>
+                    <span>Limits: 5 MiB input · 50 MiB total · {sitePolicy.executeTimeoutMs / 1000}s timeout</span>
+                  </div>
+                </>
               )}
 
-              {canOptInGzip ? (
-                <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
-                  <Checkbox
-                    id="recipe-decompress-gzip"
-                    checked={decompressGzip}
-                    disabled={busy}
-                    onCheckedChange={(checked) => setDecompressGzip(checked === true)}
-                  />
-                  <div className="space-y-1 text-sm leading-snug">
-                    <label htmlFor="recipe-decompress-gzip" className="cursor-pointer font-medium">
-                      Input is gzip / BGZF (decompress first with <Mono>moonwater.gzip-decompress</Mono>)
-                    </label>
-                    <p className="text-xs text-muted-foreground">
-                      Explicit opt-in only. Runs the verified <Mono>moonwater.gzip-decompress</Mono> WASM module in the isolated worker before step 1.
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-
-              {showGzipHint && inputSource.kind === 'file' ? (
-                <p data-testid="recipe-gzip-hint" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                  This file appears to be gzip/BGZF-compressed (<Mono>{inputSource.filename}</Mono>). Moonwater never auto-decompresses silently — check the gzip / BGZF option above to decompress it before step 1.
-                </p>
-              ) : null}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>
-                  Source:{' '}
-                  <Mono className="text-foreground">
-                    {inputSource.kind === 'preset'
-                      ? `Catalog fixture (${inputSource.label})`
-                      : inputSource.kind === 'file'
-                        ? `Local file (${inputSource.filename})`
-                        : 'Custom text'}
-                  </Mono>{' '}
-                  · Size: <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono>{' '}
-                  ({inputBytes.byteLength} bytes)
-                </span>
-                <span>Limits: 5 MiB input · 50 MiB total · {sitePolicy.executeTimeoutMs / 1000}s timeout</span>
-              </div>
-
-              {inputError ? (
+              {effectiveInputError ? (
                 <Alert variant="destructive">
                   <AlertTriangle />
-                  <AlertDescription>{inputError}</AlertDescription>
+                  <AlertDescription>{effectiveInputError}</AlertDescription>
                 </Alert>
               ) : null}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button
                   type="button"
-                  disabled={busy || presetLoading || Boolean(inputError)}
+                  disabled={busy || presetLoading || Boolean(effectiveInputError)}
                   onClick={handleRun}
                 >
                   <Play /> Run recipe
@@ -677,13 +1079,13 @@ function RecipeDetailPage({
             <div className="space-y-0.5">
               <SectionHeading>Final output</SectionHeading>
               <p className="text-xs text-muted-foreground">
-                {plan.topology === 'fanout' ? (
+                {plan.sinkStepIds.length >= 2 ? (
                   <>
                     Fan-out JSON bundle from <Mono className="text-foreground">{plan.sinkStepIds.join(', ')}</Mono> ·{' '}
                   </>
                 ) : (
                   <>
-                    From step <Mono className="text-foreground">{lastStep?.stepId}</Mono> ·{' '}
+                    From step <Mono className="text-foreground">{plan.sinkStepIds[0] ?? lastStep?.stepId}</Mono> ·{' '}
                   </>
                 )}
                 <Mono className="text-foreground">{formatByteCount(runner.state.finalOutputBytes.byteLength)}</Mono>{' '}
@@ -721,6 +1123,16 @@ function RecipeDetailPage({
               >
                 <Download /> Download output
               </Button>
+              {runner.state.inputDigests && runner.state.finalOutputSha256 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleDownloadReceipt()}
+                >
+                  <ShieldCheck /> Download receipt (.json)
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"
@@ -753,6 +1165,17 @@ function RecipeDetailPage({
               Snapshot: <Mono className="text-foreground">{catalog.snapshot.snapshotId}</Mono>
               {runner.state.inputSha256 ? <> · Input SHA-256: <Hash value={runner.state.inputSha256} /></> : null}
             </p>
+            {isMultiPort && runner.state.inputDigests ? (
+              <p>
+                Input ports:{' '}
+                {Object.entries(runner.state.inputDigests).map(([portName, digest], idx) => (
+                  <span key={portName}>
+                    {idx > 0 ? ' · ' : ''}
+                    <Mono className="text-foreground">{portName}</Mono>: <Hash value={digest.sha256} />
+                  </span>
+                ))}
+              </p>
+            ) : null}
             {runner.state.finalOutputSha256 ? (
               <p>
                 Final output SHA-256: <Hash value={runner.state.finalOutputSha256} />
@@ -768,8 +1191,19 @@ function RecipeDetailPage({
       <section className="space-y-3">
         <SectionHeading>Connections</SectionHeading>
         <ul className="space-y-1.5">
+          {recipe.inputs?.map((binding) => (
+            <li
+              key={`input-${binding.name}`}
+              className="w-fit rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
+            >
+              input:{binding.name} → {binding.toStep}.{binding.toPort}
+            </li>
+          ))}
           {recipe.edges.map((edge) => (
-            <li key={`${edge.fromStep}-${edge.toStep}`} className="w-fit rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]">
+            <li
+              key={`${edge.fromStep}.${edge.fromPort}-${edge.toStep}.${edge.toPort}`}
+              className="w-fit rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
+            >
               {edge.fromStep}.{edge.fromPort} → {edge.toStep}.{edge.toPort}
             </li>
           ))}
@@ -893,7 +1327,7 @@ function RunnableStepItem({
         <div className="flex items-center gap-2 pl-3 font-mono text-xs text-muted-foreground" aria-hidden="true">
           <ArrowDown className="size-3.5" />
           <span>
-            {step.outgoingEdge.fromPort} → {step.outgoingEdge.toPort}
+            {step.outgoingEdge.fromPort} → {step.outgoingEdge.toStep}.{step.outgoingEdge.toPort}
           </span>
         </div>
       ) : !isLast && step.outgoingEdges && step.outgoingEdges.length > 1 ? (

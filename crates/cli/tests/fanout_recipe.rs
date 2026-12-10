@@ -518,9 +518,10 @@ fn upstream_malformed_fastq_mid_stream_takes_precedence_over_all_sinks() {
 
 #[test]
 fn check_recipe_rejects_diamond_dag_bytes_fanout_sink_and_fasta_to_qual() {
-    // 1. Diamond DAG: filter -> {a, b} -> join (2 incoming edges to `stats`).
-    let diamond = r#"{
-        "ref": {"id": "bad.diamond", "version": "0.1.0"},
+    // 1. Two edges bound to the same single input port (`join.sequences`) must be rejected
+    // (ADR-0011 allows valid diamonds targeting distinct ports, but forbids duplicate port bindings).
+    let duplicate_port_binding = r#"{
+        "ref": {"id": "bad.duplicate-port", "version": "0.1.0"},
         "steps": [
             {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
             {"id": "left", "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
@@ -534,12 +535,13 @@ fn check_recipe_rejects_diamond_dag_bytes_fanout_sink_and_fasta_to_qual() {
             {"fromStep": "right", "fromPort": "revcomp", "toStep": "join", "toPort": "sequences"}
         ]
     }"#;
-    let err = check_recipe(diamond).expect_err("diamond DAG must be rejected");
+    let err =
+        check_recipe(duplicate_port_binding).expect_err("duplicate port binding must be rejected");
     assert_eq!(err.exit_code, EXIT_CONFIG);
+    assert_eq!(err.kind, "incompatible_recipe");
     assert!(
-        err.message.contains("multiple incoming edges")
-            && err.message.contains("fan-in / diamond DAGs"),
-        "unexpected diamond error: {}",
+        err.message.contains("bound multiple times"),
+        "unexpected duplicate port error: {}",
         err.message
     );
 

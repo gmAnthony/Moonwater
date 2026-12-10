@@ -1,5 +1,6 @@
 import intervalAlgebraSource from '../../../formal/lean/Moonwater/IntervalAlgebra.lean?raw';
 import parallelMonoidSource from '../../../formal/lean/Moonwater/ParallelMonoid.lean?raw';
+import recipeDagSource from '../../../formal/lean/Moonwater/RecipeDag.lean?raw';
 import vcfNormalizeSource from '../../../formal/lean/Moonwater/VcfNormalize.lean?raw';
 import verifyAxiomsSource from '../../../formal/lean/Moonwater/VerifyAxioms.lean?raw';
 import leanToolchainRaw from '../../../formal/lean/lean-toolchain?raw';
@@ -10,7 +11,7 @@ export type FormalTheorem = {
   readonly axioms: readonly string[];
 };
 
-export type FormalModuleId = 'VcfNormalize' | 'IntervalAlgebra' | 'ParallelMonoid' | 'VerifyAxioms';
+export type FormalModuleId = 'VcfNormalize' | 'IntervalAlgebra' | 'ParallelMonoid' | 'RecipeDag' | 'VerifyAxioms';
 
 export type FormalModule = {
   readonly id: FormalModuleId;
@@ -164,12 +165,45 @@ const PARALLEL_MONOID_MODULE: FormalModule = {
   ],
 };
 
+const RECIPE_DAG_MODULE: FormalModule = {
+  id: 'RecipeDag',
+  filename: 'RecipeDag.lean',
+  repoPath: 'formal/lean/Moonwater/RecipeDag.lean',
+  summary:
+    'ADR-0011 multi-port recipe DAG execution: forward-edge topological order, staged topological evaluation readiness (zero wait-cycles -> deadlock freedom on all finite acyclic DAGs, including diamonds and fan-in joins), total termination, and ADR-0009 tree in-degree <= 1 precondition.',
+  source: recipeDagSource,
+  lineCount: countLines(recipeDagSource),
+  tools: ['moonwater.vcf-bed-intersect', 'moonwater.bed-intersect'],
+  theorems: [
+    {
+      name: 'topoOrder_edges_forward',
+      summary: 'In any valid topological ordering order, every edge (src, dst) targeting a step in order satisfies indexOf src < indexOf dst.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'stagedEval_all_inputs_ready',
+      summary: 'Walking any topologically ordered DAG via stagedEval, every step s finds all upstream edge sources already in completed prior to dispatch (deadlock freedom on all acyclic DAGs).',
+      axioms: ['propext'],
+    },
+    {
+      name: 'stagedEval_completes_all',
+      summary: 'stagedEval order completes every step in order in exactly order.length dispatch steps (total termination).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'tree_has_no_fanin',
+      summary: 'If inDegree edges v <= 1, no two distinct edges in edges can target v (formalizing the ADR-0009 streaming-tree precondition).',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+  ],
+};
+
 const VERIFY_AXIOMS_MODULE: FormalModule = {
   id: 'VerifyAxioms',
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all formal proof libraries and printing #print axioms for all 16 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all formal proof libraries and printing #print axioms for all 20 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -178,6 +212,8 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.bed-complement',
     'moonwater.bed-slop',
     'moonwater.seq-stats',
+    'moonwater.vcf-bed-intersect',
+    'moonwater.bed-intersect',
   ],
   theorems: [],
 };
@@ -186,6 +222,7 @@ export const FORMAL_MODULES: readonly FormalModule[] = [
   VCF_NORMALIZE_MODULE,
   INTERVAL_ALGEBRA_MODULE,
   PARALLEL_MONOID_MODULE,
+  RECIPE_DAG_MODULE,
   VERIFY_AXIOMS_MODULE,
 ];
 
