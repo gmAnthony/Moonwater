@@ -90,21 +90,32 @@ test('clones multi-port DAG clinical-panel-vcf-qc into composer and flags intent
   await expect(cliCommand).toContainText('--input-port panel=');
   await expect(cliCommand).toContainText('--receipt receipt.json');
 
+  // Compatible wires render cleanly at rest without midpoint pills/buttons.
+  await expect(page.getByTestId('composer-edge-warning-in:panel->merge_panel.intervals')).toHaveCount(0);
+  await expect(page.getByTestId('composer-edge-remove-in:panel->merge_panel.intervals')).toHaveCount(0);
+
   // Introduce an intentional format mismatch: change `panel` input format from BED3+ to FASTA.
   await page.getByTestId('composer-input-node-panel').click();
   await expect(page.getByTestId('inspector-input-node')).toBeVisible();
   await page.getByLabel('BED3+').click();
   await page.getByLabel('FASTA').click();
 
-  // Compatibility strip must immediately flag Incompatible + format mismatch, and block WASM execution.
+  // Compatibility strip and compact midpoint warning badge must immediately flag the mismatch, and block WASM execution.
   await expect(validationStrip).toContainText('Incompatible');
   await expect(page.getByTestId('composer-validation-issues')).toContainText(/Format mismatch/i);
+  await expect(page.getByTestId('composer-edge-warning-in:panel->merge_panel.intervals')).toBeVisible();
+
+  // Clicking the warning badge selects the edge and reveals the compact midpoint disconnect button.
+  await page.getByTestId('composer-edge-warning-in:panel->merge_panel.intervals').click();
+  await expect(page.getByTestId('composer-edge-remove-in:panel->merge_panel.intervals')).toBeVisible();
 
   await page.getByRole('tab', { name: 'Run locally (WASM)' }).click();
   await expect(page.getByTestId('composer-runner-blocked')).toBeVisible();
 
-  // Restore matching target format via inspector helper and confirm Compatible returns.
+  // Restore matching target format via inspector helper and confirm Compatible + clean wire return.
+  await page.getByTestId('composer-input-node-panel').click();
   await page.getByRole('button', { name: 'Match target' }).click();
   await expect(validationStrip).toContainText('Compatible');
   await expect(page.getByTestId('composer-validation-ok')).toBeVisible();
+  await expect(page.getByTestId('composer-edge-warning-in:panel->merge_panel.intervals')).toHaveCount(0);
 });
