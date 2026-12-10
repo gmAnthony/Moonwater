@@ -11,6 +11,7 @@ import {
   RoadmapAboutPage,
   ValidationAboutPage,
 } from './pages/AboutPages.tsx';
+import { RecipeComposerPage } from './pages/RecipeComposerPage.tsx';
 import { RecipeCatalogPage, RecipePage } from './pages/RecipePages.tsx';
 import { ToolCatalogPage } from './pages/ToolCatalogPage.tsx';
 import { ToolPage } from './pages/ToolPage.tsx';
@@ -24,6 +25,7 @@ export function App() {
         <Route path="/tools/:toolId" element={<ToolPage />} />
         <Route path="/tools/:toolId/versions/:version" element={<ToolPage />} />
         <Route path="/recipes" element={<RecipeCatalogPage />} />
+        <Route path="/recipes/composer" element={<RecipeComposerPage />} />
         <Route path="/recipes/:recipeId" element={<RecipePage />} />
         <Route path="/recipes/:recipeId/versions/:version" element={<RecipePage />} />
         <Route path="/about/roadmap" element={<RoadmapAboutPage />} />

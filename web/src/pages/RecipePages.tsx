@@ -79,7 +79,15 @@ export function RecipeCatalogPage() {
       <PageHeader
         title="Recipes"
         description="Curated compositions of Moonwater tools. Compatible linear, fan-out, and multi-port acyclic DAG recipes with browser WASM artifacts can be run locally on small fixtures; a compatible composition is not a scientifically validated workflow, and this build cannot compile a pipeline."
-      />
+      >
+        <div className="pt-2">
+          <Button asChild size="sm">
+            <Link to="/recipes/composer">
+              <Workflow /> Open Visual Composer
+            </Link>
+          </Button>
+        </div>
+      </PageHeader>
       {recipes.length === 0 ? (
         <Empty>
           <EmptyMedia><Workflow /></EmptyMedia>
@@ -663,6 +671,13 @@ function RecipeDetailPage({
               Open the pinned version
             </Link>
           ) : null}
+          <Button asChild variant="outline" size="sm" className="ml-auto">
+            <Link
+              to={`/recipes/composer?from=${encodeURIComponent(recipe.ref.id)}&version=${encodeURIComponent(recipe.ref.version)}`}
+            >
+              <Workflow /> Clone in Composer
+            </Link>
+          </Button>
         </div>
       </PageHeader>
 
