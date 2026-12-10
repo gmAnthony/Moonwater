@@ -1,12 +1,13 @@
 # Project Moonwater Roadmap
 
 > **Status note (Constitution Article 2):** This roadmap describes Project
-> Moonwater's mission, scope boundaries, shipped `v0.1.0`/`v0.2.0` foundations,
+> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.4.0` foundations,
 > and planned release horizons through `v1.0.0`. Passing component conformance
-> tests, differential characterization suites, and recipe structural checks
-> (`composition: "compatible"`) do **not** constitute biological or clinical
-> validation (`scientificValidation: "not-provided"`). Every new tool or
-> contract requires explicit maintainer approval before shipping.
+> tests, Lean 4 specification proofs, differential characterization suites, and
+> recipe structural checks (`composition: "compatible"`) do **not** constitute
+> biological or clinical validation (`scientificValidation: "not-provided"`).
+> Every new tool or contract requires explicit maintainer approval before
+> shipping.
 
 ## North Star Mission
 
@@ -84,7 +85,7 @@ distinct activities visibly separate across code, CLI output, and
 | Tier | Question Answered | Where It Lives |
 | --- | --- | --- |
 | **1. Benchmarked** | How fast and how much memory on a specific workload and machine? | `benchmarks/run_benchmarks.py` & tool **Benchmarks** tab (same-machine provenance, median + IQR, warm-cache notes) |
-| **2. Component-Verified** | Does the tool obey its explicit specification across versions, inputs, edge cases, thread counts, and native/WASM/WASI targets? | `validation/` oracles, property tests, `1T == NT` equivalence, and live [Differential Characterization](differential-characterization.md) |
+| **2. Component-Verified** | Does the tool obey its explicit specification across versions, inputs, edge cases, thread counts, and native/WASM/WASI targets? | `validation/` oracles, property tests, `1T == NT` equivalence, Lean 4 Tier 2a [Formal Verification](formal-verification.md), and live [Differential Characterization](differential-characterization.md) |
 | **3. Clinically / Scientifically Validated** | Is the full assay and workflow fit for a specific biological or medical decision on real patient samples? | Owned by the laboratory or study; Moonwater marks components `scientificValidation: "not-provided"` unless explicit scoped clinical/scientific validation exists |
 
 ### Ecosystem Stewardship
@@ -100,37 +101,38 @@ agreements and deliberate divergences.
 
 ---
 
-## Shipped Foundations (`v0.1.0` – `v0.3.0`)
+## Shipped Foundations (`v0.1.0` – `v0.4.0`)
 
-Everything below is shipped through `v0.3.0` with `#![forbid(unsafe_code)]`
+Everything below is shipped through `v0.4.0` with `#![forbid(unsafe_code)]`
 across all scientific-core crates and zero external dependencies in the shipped
 scientific core (only `flate2` + pure-Rust backend isolated to the ADR-0004
 optional gzip boundary adapter, enforced by `scripts/ci/check-deps.py`):
 
 | Layer | Shipped Capability | Reference |
 | --- | --- | --- |
-| **Shared Format Crates** | `moonwater-seqio` (FASTA/FASTQ), `moonwater-bedio` (BED3+ & `.chrom.sizes`/`.fa.fai` genome tables), `moonwater-vcfio` (VCF 4.x) — 0 external deps | `crates/{seqio,bedio,vcfio}` |
-| **18 Microtools (5 Domains)** | Sequence (`seq-detect`, `seq-filter`, `seq-kmer`, `seq-qual`, `seq-revcomp`, `seq-stats`, `seq-trim`, `fastq-pair-check`), Intervals (`bed-complement`, `bed-intersect`, `bed-merge`, `bed-slop`, `bed-stats`), Variants (`vcf-filter`, `vcf-stats`, `vcf-bed-intersect`), Privacy (`redact`), Opt-in Compression (`gzip-decompress`) | `crates/*` |
-| **6 Curated Recipes** | Linear (`filter-and-stats`, `filter-revcomp-stats`, `filter-and-kmer`, `bed-merge-and-stats`, `vcf-filter-and-stats`) and Single-Pass Fan-Out (`fastq-qc-bundle`) — all `scientificValidation: "not-provided"` | `recipes/*.json` |
-| **Layer 1 Streaming & Fan-Out** | Concurrent linear bounded edge pipes (`1 MiB`/edge) and zero-copy `Arc` 1-to-N fan-out ("tee") trees with automatic backpressure and deterministic error precedence | [ADR-0005](decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](decisions/0009-single-pass-fanout-recipes.md) |
+| **Shared Format Crates** | `moonwater-seqio` (FASTA/FASTQ), `moonwater-bedio` (BED3+ & `.chrom.sizes`/`.fa.fai` genome tables), `moonwater-vcfio` (VCF 4.x), `moonwater-gffio` (GFF3/GTF) — 0 external deps | `crates/{seqio,bedio,vcfio,gffio}` |
+| **22 Microtools (6 Domains)** | Sequence (`seq-detect`, `seq-filter`, `seq-kmer`, `seq-qual`, `seq-revcomp`, `seq-stats`, `seq-trim`, `fastq-pair-check`), Intervals (`bed-complement`, `bed-intersect`, `bed-merge`, `bed-slop`, `bed-stats`), Variants (`vcf-filter`, `vcf-stats`, `vcf-bed-intersect`, `vcf-normalize`, `vcf-concordance`), Annotations (`gff-stats`, `gff-to-bed`), Privacy (`redact`), Opt-in Compression (`gzip-decompress`) | `crates/*` |
+| **8 Curated Recipes** | Linear (`filter-and-stats`, `filter-revcomp-stats`, `filter-and-kmer`, `bed-merge-and-stats`, `vcf-filter-and-stats`), Single-Pass Fan-Out (`fastq-qc-bundle`), and Multi-Port DAGs (`clinical-panel-vcf-qc`, `gff-exon-panel-vcf-stats`) — all `scientificValidation: "not-provided"` | `recipes/*.json` |
+| **Layer 1 Streaming, Fan-Out & Multi-Port DAGs** | Concurrent linear bounded edge pipes (`1 MiB`/edge), zero-copy `Arc` 1-to-N fan-out ("tee") trees, and acyclic multi-port fan-in DAG execution with deterministic error precedence | [ADR-0005](decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](decisions/0009-single-pass-fanout-recipes.md), [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) |
 | **Layer 2 Deterministic Parallelism** | Explicit `--threads <N>` across 8 tools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-filter`, `seq-qual`, `seq-trim`, `vcf-filter`, `vcf-stats`) producing bit-for-bit identical output to `--threads 1` | [ADR-0006](decisions/0006-deterministic-intra-tool-parallelism.md) |
 | **Opt-in Boundary Decompression** | Explicit `--decompress gzip` (RFC 1952 single/multi-member gzip & BGZF) with decompression-bomb `--max-output-bytes` guard | [ADR-0004](decisions/0004-gzip-decompression-adapter-dependency.md) |
-| **Multi-Input Contracts & ABI v2** | Named `--input-port` CLI execution, multi-dep offline vendoring, and `moonwater-abi-v2` canonical multi-input WASM envelope (`bed-complement`, `bed-intersect`, `bed-slop`, `vcf-bed-intersect`, `fastq-pair-check`) | [ADR-0007](decisions/0007-multi-input-contracts-and-wasm-abi-v2.md) |
+| **Multi-Input Contracts & ABI v2** | Named `--input-port` CLI execution, multi-dep offline vendoring, and `moonwater-abi-v2` canonical multi-input WASM envelope (`bed-complement`, `bed-intersect`, `bed-slop`, `fastq-pair-check`, `vcf-bed-intersect`, `vcf-concordance`, `vcf-normalize`) | [ADR-0007](decisions/0007-multi-input-contracts-and-wasm-abi-v2.md) |
 | **Self-Certifying Provenance Receipts** | Zero-dep FIPS 180-4 SHA-256 receipts (`--receipt`, `moonwater verify-receipt`) with byte-for-byte compatible **Download Receipt** and offline **Verify Receipt** in Chrome at `moonwater.dev` | [ADR-0008](decisions/0008-self-certifying-provenance-receipts.md) |
 | **Error Contract v2 & PHI-Safe Diagnostics** | Structured `tool`/`step`/`port`/`hint` JSON stderr context, refined `EXIT_CONFIG` kinds, presentation-only `--error-format <json\|text>`, and tested PHI-safe diagnostics | [ADR-0010](decisions/0010-error-contract-v2.md) |
 | **PHI-Safe Grammar-Preserving Anonymizer** | Deterministic `SplitMix64` structural redactor (`moonwater.redact`) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers across CLI and zero-upload Chrome WASM | [redact-v1](specs/tools/redact-v1.md) |
+| **Lean 4 Formal Verification Pilot (Tier 2a)** | 20 audited zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) theorems over core interval, variant, annotation, and DAG specifications, inspectable live on `moonwater.dev` | [Formal Verification](formal-verification.md) |
 | **Real-Tool Differential Suite** | Executable differential characterization suite verified live against `seqkit`, `bedtools`, and `bcftools` documenting exact agreements and deliberate divergences | [Differential Characterization](differential-characterization.md) |
-| **Packaging, LMIC Offline Bundles & Benchmarks** | Prebuilt Linux `x86_64` + macOS `arm64` binaries with `SHA256SUMS.txt`, Homebrew formula, PyPI Trusted Publishing, self-verifying LMIC air-gapped offline bundles, typed 18-tool Python SDK (`python/moonwater`), and reproducible 18-tool benchmark harness | [distribution.md](distribution.md), `benchmarks/`, `python/` |
-| **Public Governance & Transparency** | Constitution v0.5, Roadmap, all [Architecture Decisions](decisions/), and the Differential Characterization report published directly on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) |
+| **Packaging, LMIC Offline Bundles & Benchmarks** | Prebuilt Linux `x86_64` + macOS `arm64` binaries with `SHA256SUMS.txt`, Homebrew formula, PyPI Trusted Publishing, self-verifying LMIC air-gapped offline bundles, typed 22-tool Python SDK (`python/moonwater`), and reproducible 22-tool benchmark harness | [distribution.md](distribution.md), `benchmarks/`, `python/` |
+| **Public Governance & Transparency** | Constitution v0.5, Roadmap, all 11 [Architecture Decisions](decisions/), Lean 4 [Formal Verification](formal-verification.md), and the Differential Characterization report published directly on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) |
 
 ---
 
 ## Four Leapfrog Pillars
 
-1. **Single-Pass Fan-Out ("Tee") Recipes (`ADR-0009`) — Shipped:** One streaming read (and one `--decompress gzip` pass) concurrently feeds `seq-stats`, `seq-qual`, and `seq-kmer` over zero-copy `Arc<Vec<u8>>` bounded edges (`recipes/fastq-qc-bundle.json`), eliminating redundant multi-gigabyte disk reads and fragile Bash `tee >(...)` process substitutions in both the native CLI and Chrome WASM.
+1. **Single-Pass Fan-Out & Multi-Port DAG Recipes (`ADR-0009`, `ADR-0011`) — Shipped:** One streaming read (and one `--decompress gzip` pass) concurrently feeds `seq-stats`, `seq-qual`, and `seq-kmer` over zero-copy `Arc<Vec<u8>>` bounded edges (`recipes/fastq-qc-bundle.json`), while multi-port DAGs (`recipes/clinical-panel-vcf-qc.json`, `recipes/gff-exon-panel-vcf-stats.json`) wire multi-input `moonwater-abi-v2` microtools directly inside self-certifying single-receipt pipelines in both the native CLI and Chrome WASM.
 2. **Self-Certifying Provenance Receipts (`ADR-0008`) — Shipped:** Privacy-safe, deterministic SHA-256 receipts (zero timestamps, filenames, or hostnames; thread-count invariant across `--threads 1` and `--threads 4`) emitted and verified offline in both `moonwater` CLI and `moonwater.dev`.
-3. **Pre-Flight Data & Cross-Format Concordance Gates — Shipped & Expanding:** First-class 2-input `moonwater-abi-v2` guardrails catching silent genomics bugs before downstream compute is wasted (`vcf-bed-intersect`, `bed-complement`, and `bed-slop` contig-naming & coordinate-bounds guardrails; `fastq-pair-check` mate-swap & truncation auditor).
-4. **Zero-Upload Local Clinical / PHI Workflows at `moonwater.dev` — Shipped & Expanding:** Client-side WebAssembly execution inside an isolated worker under strict CSP (`web/deploy-headers.txt`)—supporting single-input, multi-input (`moonwater-abi-v2`), opt-in local gzip/BGZF decompression, grammar-preserving bug-reproducer redaction (`moonwater.redact`), fan-out recipes, and local provenance receipt verification with zero bytes leaving the user's machine.
+3. **Pre-Flight Data & Cross-Format Concordance Gates — Shipped & Expanding:** First-class 2-input `moonwater-abi-v2` guardrails catching silent genomics bugs before downstream compute is wasted (`vcf-normalize`, `vcf-concordance`, `vcf-bed-intersect`, `bed-complement`, and `bed-slop` contig-naming, reference-allele, & coordinate-bounds guardrails; `fastq-pair-check` mate-swap & truncation auditor).
+4. **Zero-Upload Local Clinical / PHI Workflows at `moonwater.dev` — Shipped & Expanding:** Client-side WebAssembly execution inside an isolated worker under strict CSP (`web/deploy-headers.txt`)—supporting single-input, multi-input (`moonwater-abi-v2`), opt-in local gzip/BGZF decompression, grammar-preserving bug-reproducer redaction (`moonwater.redact`), fan-out & multi-port DAG recipes, inspectable Lean 4 proofs, and local provenance receipt verification with zero bytes leaving the user's machine.
 
 ---
 
@@ -144,7 +146,7 @@ Focused on making clinical bug sharing safe, agent/human error recovery airtight
    - Extended canonical CLI stderr JSON with optional structured context (`tool`, `step`, `port`, `hint`) alongside `exitCode`, `kind`, `message`, `line`, and `record`.
    - Refined `EXIT_CONFIG` (`3`) into distinct stable machine kinds (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) so agents never need to regex-parse error prose.
    - Added `--error-format <json|text>` (default `json`) as a presentation-only flag that never alters exit codes or scientific results.
-   - Enforced a tested **PHI-safe diagnostics invariant** (Constitution Article 3): error messages and hints never echo raw biological sequences, quality strings, or patient sample/genotype payloads.
+   - Enforced a tested **PHI-safe diagnostics invariant** (Constitution Article 3): error messages and hints never echo raw biological sequences, quality strings, or patient/sample payloads.
 2. **PHI-Safe Grammar-Preserving Anonymizer (`moonwater.redact`) — Shipped:**
    - *"Keep the grammar, remove the biology"*: zero-dep CLI + zero-upload browser WASM tool ([redact-v1](specs/tools/redact-v1.md)) that deterministically scrambles sequence bases, sample IDs, INFO values, and coordinates (with an explicit user-supplied `SplitMix64` seed) while preserving exact syntax, line endings, read/indel lengths, `QUAL`/`FILTER` grammar, and cross-file overlaps—enabling clinical teams to share structural bug reproducers safely without leaking raw biological sequences or obvious identifiers.
 3. **Distribution & LMIC Air-Gapped Offline Bundles ([distribution.md](distribution.md)) — Shipped:**
@@ -155,22 +157,24 @@ Focused on making clinical bug sharing safe, agent/human error recovery airtight
 
 ---
 
-### `v0.4.0` — Variant Precision, Multi-Port Recipes, & Gene Annotations (Next)
+### `v0.4.0` — Variant Precision, Multi-Port Recipes, Gene Annotations, & Formal Verification Pilot (Shipped)
 
-Focused on exact clinical-grade variant normalization/concordance and lifting recipe composition from single-input trees to multi-port workflows:
+Focused on exact clinical-grade variant normalization/concordance, lifting recipe composition from single-input trees to multi-port acyclic DAG workflows, shipping a zero-dependency GFF3/GTF annotation core, and piloting machine-checked Lean 4 specification proofs:
 
-1. **`moonwater.vcf-normalize` (Exact Tan et al. Normalization):**
-   - Deterministic parsimony and left-alignment of indels/MNPs against an explicit reference FASTA (`moonwater-abi-v2`), verified differentially against `bcftools norm` and `vt normalize`. One of the highest-leverage closed-form algorithms in variant pipelines because unnormalized indels silently break clinical annotation and panel matching.
-2. **`moonwater.vcf-concordance`:**
-   - Exact site-level and genotype-level concordance matrix between two VCFs (optionally stratified over a BED high-confidence mask), giving labs and pipeline authors a transparent, zero-dependency verification primitive without making clinical validity claims.
-3. **Multi-Port Recipe Wiring (`toPort` & Bounded Fan-In):**
-   - Extend ADR-0009 recipes so multi-input `moonwater-abi-v2` microtools can be wired directly inside recipes (for example: `vcf-filter` + `bed-merge` → `vcf-bed-intersect` → `vcf-stats` in one self-certifying recipe with a single ADR-0008 receipt).
-4. **Gene Annotation Core (`moonwater-gffio`, `gff-stats`, `gff-to-bed`):**
-   - Zero-dependency streaming GFF3/GTF parser (`crates/gffio`) with strict attribute/coordinate validation and exact projection of exons, CDS, and genes into canonical BED intervals.
+1. **`moonwater.vcf-normalize` ([vcf-normalize-v1](specs/tools/vcf-normalize-v1.md)) — Shipped:**
+   - Deterministic Tan, Abecasis & Kang (2015) Algorithm 1 joint parsimony and left-alignment of indels/MNPs against an explicit reference FASTA (`moonwater-abi-v2`), with explicit `refMismatchPolicy` (`reject`/`skip`) and `chromMismatchPolicy` guardrails, verified differentially against `bcftools norm 1.19`.
+2. **`moonwater.vcf-concordance` ([vcf-concordance-v1](specs/tools/vcf-concordance-v1.md)) — Shipped:**
+   - Exact site-level (`site_pos`) and allele-level (`exact_allele`) variant concordance (`TP`/`FP`/`FN`, exact `u128` 6-decimal round-half-to-even `precision`/`recall`/`f1`, per-chromosome `byChrom`, optional single-sample `genotypeStats` with `phaseSensitive`) plus silent contig-naming mismatch rejection—explicitly scoped as exact key comparison rather than haplotype-graph benchmarking (`hap.py`/`rtg vcfeval`).
+3. **Multi-Port Recipe Wiring & Acyclic DAG Execution ([ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md)) — Shipped:**
+   - Extended recipe execution across CLI, browser WASM, Python SDK, and ADR-0008 receipts so multi-input `moonwater-abi-v2` microtools wire directly inside recipes via `inputs[]` and `edges[].toPort`, shipping two curated multi-port DAGs (`recipes/clinical-panel-vcf-qc.json` and `recipes/gff-exon-panel-vcf-stats.json`).
+4. **Gene Annotation Core (`moonwater-gffio`, `moonwater.gff-stats`, `moonwater.gff-to-bed`) — Shipped:**
+   - Zero-dependency streaming GFF3/GTF parser (`crates/gffio`) with strict 1-based closed coordinate/attribute validation and `##FASTA` termination, exact annotation summary statistics ([gff-stats-v1](specs/tools/gff-stats-v1.md)), and exact streaming BED3/BED6 projection ([gff-to-bed-v1](specs/tools/gff-to-bed-v1.md)).
+5. **Lean 4 Formal Verification Pilot ([Formal Verification](formal-verification.md)) — Shipped:**
+   - Zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) proof suite under `formal/lean/` auditing **20 machine-checked Tier 2a theorems** across BED interval algebra, VCF normalization/concordance invariants, GFF-to-BED coordinate bijection, and ADR-0011 DAG acyclicity/determinism, published with inspectable proof sources on `moonwater.dev`.
 
 ---
 
-### `v0.5.0` — Real-World Corpus Scale, Browser Composer, & Optional Adapters
+### `v0.5.0` — Real-World Corpus Scale, Browser Composer, & Optional Adapters (Next)
 
 Focused on proving robustness against large public genomics corpora, visual offline workflow authoring, and carefully gated format boundaries:
 
@@ -187,7 +191,7 @@ Focused on proving robustness against large public genomics corpora, visual offl
 
 ### `v1.0.0` — Frozen Contracts & Formal Robustness
 
-1. **Frozen `1.0.0` Tool & ABI Contracts:** Graduate core microtools (`seq-*`, `bed-*`, `vcf-*`, `fastq-pair-check`, `redact`), `moonwater-abi-v1`/`v2`, ADR-0008 provenance receipts, and Error Contract v2 from `experimental` to `released` (`1.0.0`) with strict semantic-versioning guarantees (Constitution Article 12).
+1. **Frozen `1.0.0` Tool & ABI Contracts:** Graduate core microtools (`seq-*`, `bed-*`, `vcf-*`, `gff-*`, `fastq-pair-check`, `redact`), `moonwater-abi-v1`/`v2`, ADR-0008 provenance receipts, and Error Contract v2 from `experimental` to `released` (`1.0.0`) with strict semantic-versioning guarantees (Constitution Article 12).
 2. **Continuous Fuzzing & Mutation-Testing Gates:** Sustained `cargo-fuzz` corpora across `moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio`, `moonwater-gffio`, and receipt/recipe parsers, plus mutation-testing audits to guarantee zero panics and zero silent parser regressions on adversarial inputs.
 3. **Ecosystem Crate Publication:** Publish individual zero-dependency microtool crates and format parsers to `crates.io` (dual-licensed `MIT OR Apache-2.0`) alongside copy-paste `moonwater vendor` / `moonwater copy`, enabling upstream bioinformatics authors to embed or inspect individual primitives freely.
 
@@ -219,13 +223,15 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Paired-End `fastq-pair-check` Pre-Flight Auditor | [fastq-pair-check-v1](specs/tools/fastq-pair-check-v1.md) | **Shipped** | `v0.2.0` |
 | Single-Pass Fan-Out ("Tee") Recipes (`fastq-qc-bundle`) | [ADR-0009](decisions/0009-single-pass-fanout-recipes.md) | **Shipped** | `v0.2.0` |
 | Public Constitution, Roadmap & Decisions on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) | **Shipped** | `v0.2.0` |
-| Real-Tool Differential Characterization (`seqkit`/`bedtools`/`bcftools`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` |
+| Real-Tool Differential Characterization (`seqkit`/`bedtools`/`bcftools`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` – `v0.4.0` |
 | Error Contract v2 (`port`/`step`/`tool`/`hint`, `--error-format`, PHI-safe) | [ADR-0010](decisions/0010-error-contract-v2.md) | **Shipped** | `v0.3.0` |
 | PHI-Safe Grammar-Preserving Anonymizer (`moonwater.redact`) | [redact-v1](specs/tools/redact-v1.md) | **Shipped** | `v0.3.0` |
 | PyPI, Homebrew & LMIC Offline Air-Gapped Bundles | [distribution.md](distribution.md) | **Shipped** | `v0.3.0` |
 | `seq-trim`, `bed-complement` & `bed-slop` | [seq-trim-v1](specs/tools/seq-trim-v1.md), [bed-complement-v1](specs/tools/bed-complement-v1.md), [bed-slop-v1](specs/tools/bed-slop-v1.md) | **Shipped** | `v0.3.0` |
-| `vcf-normalize`, `vcf-concordance` & Multi-Port Recipes (`toPort`) | Spec pending | **Planned** | `v0.4.0` |
-| `moonwater-gffio` (`gff-stats`, `gff-to-bed`) | Spec pending | **Planned** | `v0.4.0` |
+| `vcf-normalize` & `vcf-concordance` | [vcf-normalize-v1](specs/tools/vcf-normalize-v1.md), [vcf-concordance-v1](specs/tools/vcf-concordance-v1.md) | **Shipped** | `v0.4.0` |
+| Multi-Port Recipes (`toPort` & Acyclic DAG Execution) | [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) | **Shipped** | `v0.4.0` |
+| `moonwater-gffio`, `gff-stats` & `gff-to-bed` | [gff-stats-v1](specs/tools/gff-stats-v1.md), [gff-to-bed-v1](specs/tools/gff-to-bed-v1.md) | **Shipped** | `v0.4.0` |
+| Lean 4 Formal Verification Pilot (20 Tier 2a Theorems + Proof UI) | [Formal Verification](formal-verification.md) | **Shipped** | `v0.4.0` |
 | Public Real-Data Differential Corpus & Offline Visual Recipe Composer | Spec pending | **Planned** | `v0.5.0` |
 | Optional Format Adapters (BGZF/Zstd output, BAM read-only evaluation) | Article 10 ADR pending | **Exploratory** | `v0.5.0` |
 | Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |

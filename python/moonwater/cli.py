@@ -37,11 +37,15 @@ from .types import (
     BedStatsResult,
     ChromMismatchPolicy,
     ChromOrder,
+    ConcordanceMatchMode,
     DecompressCodec,
     ExecLimits,
     FastqIdMatching,
     FastqMismatchPolicy,
     FastqPairCheckResult,
+    GffBedColumns,
+    GffFormat,
+    GffStatsResult,
     MissingQualPolicy,
     PhredEncoding,
     PhredOffset,
@@ -53,6 +57,7 @@ from .types import (
     RedactFormat,
     RedactInfoPolicy,
     RedactQualities,
+    RefMismatchPolicy,
     SeqDetectResult,
     SeqFormat,
     SeqKmerResult,
@@ -60,6 +65,7 @@ from .types import (
     SeqStatsResult,
     UnknownBytePolicy,
     VcfBedIntersectMode,
+    VcfConcordanceResult,
     VcfStatsResult,
     VcfVariantType,
     VendorListEntry,
@@ -507,7 +513,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 18 shipped microtools
+    # Typed high-level helpers for all 22 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -991,6 +997,112 @@ class Moonwater:
                 "chromMismatchPolicy": chrom_mismatch_policy,
             },
             input_ports={"intervals": intervals, "genome": genome},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+
+    def vcf_normalize(
+        self,
+        variants: DataInput,
+        reference: DataInput,
+        *,
+        ref_mismatch_policy: RefMismatchPolicy = "reject",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> bytes:
+        """Left-align and parsimoniously normalize plain-text VCF 4.x ``variants`` against a FASTA ``reference``."""
+        _split_data_input(variants)
+        _split_data_input(reference)
+        return self.run_multi(
+            "moonwater.vcf-normalize",
+            {
+                "refMismatchPolicy": ref_mismatch_policy,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"variants": variants, "reference": reference},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+
+    def vcf_concordance(
+        self,
+        truth: DataInput,
+        query: DataInput,
+        *,
+        match_mode: ConcordanceMatchMode = "exact_allele",
+        pass_only: bool = False,
+        compare_genotypes: bool = True,
+        sample_index: int = 0,
+        phase_sensitive: bool = False,
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> VcfConcordanceResult:
+        """Compute exact site/allele and single-sample genotype concordance between ``truth`` and ``query`` VCFs."""
+        _split_data_input(truth)
+        _split_data_input(query)
+        raw = self.run_multi(
+            "moonwater.vcf-concordance",
+            {
+                "matchMode": match_mode,
+                "passOnly": pass_only,
+                "compareGenotypes": compare_genotypes,
+                "sampleIndex": sample_index,
+                "phaseSensitive": phase_sensitive,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"truth": truth, "query": query},
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.vcf-concordance")
+        return VcfConcordanceResult.from_dict(payload)
+
+    def gff_stats(
+        self,
+        source: DataInput,
+        *,
+        format: GffFormat,
+        decompress: DecompressCodec | None = None,
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> GffStatsResult:
+        """Compute exact GFF3/GTF annotation summary statistics (explicit ``format`` required)."""
+        raw = self._run_data(
+            "moonwater.gff-stats",
+            {"format": format},
+            source,
+            decompress=decompress,
+            receipt_path=receipt_path,
+            limits=limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.gff-stats")
+        return GffStatsResult.from_dict(payload)
+
+    def gff_to_bed(
+        self,
+        source: DataInput,
+        *,
+        format: GffFormat,
+        feature_type: str = "",
+        bed_columns: GffBedColumns = 6,
+        name_attribute: str = "ID",
+        decompress: DecompressCodec | None = None,
+        limits: ExecLimits | None = None,
+        receipt_path: str | Path | None = None,
+    ) -> bytes:
+        """Stream-project plain-text GFF3 or GTF annotations into exact 0-based half-open BED3 or BED6 intervals."""
+        return self._run_data(
+            "moonwater.gff-to-bed",
+            {
+                "format": format,
+                "featureType": feature_type,
+                "bedColumns": bed_columns,
+                "nameAttribute": name_attribute,
+            },
+            source,
+            decompress=decompress,
             receipt_path=receipt_path,
             limits=limits,
         )

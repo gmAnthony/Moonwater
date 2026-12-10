@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
-Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+, VCF 4.2, and gzip/BGZF workloads across:
+Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+/BED6, VCF 4.2, GFF3, and gzip/BGZF workloads across:
   - Native release binaries (`moonwater-bed-complement`, `moonwater-bed-intersect`,
     `moonwater-bed-merge`, `moonwater-bed-slop`, `moonwater-bed-stats`,
-    `moonwater-fastq-pair-check`, `moonwater-gzip-decompress`, `moonwater-redact`,
-    `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
-    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
-    `moonwater-seq-trim`, `moonwater-vcf-bed-intersect`, `moonwater-vcf-filter`,
-    `moonwater-vcf-stats`, and `moonwater run-recipe`)
+    `moonwater-fastq-pair-check`, `moonwater-gff-stats`, `moonwater-gff-to-bed`,
+    `moonwater-gzip-decompress`, `moonwater-redact`, `moonwater-seq-detect`,
+    `moonwater-seq-filter`, `moonwater-seq-kmer`, `moonwater-seq-qual`,
+    `moonwater-seq-revcomp`, `moonwater-seq-stats`, `moonwater-seq-trim`,
+    `moonwater-vcf-bed-intersect`, `moonwater-vcf-concordance`,
+    `moonwater-vcf-filter`, `moonwater-vcf-normalize`, `moonwater-vcf-stats`,
+    and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
   - ADR-0009 single-pass 1->3 fan-out comparison (`moonwater run-recipe recipes/fastq-qc-bundle.json`
     vs. 3 separate sequential `seq-filter | {seq-stats, seq-qual, seq-kmer}` passes)
+  - ADR-0011 multi-port DAG recipes (`recipes/clinical-panel-vcf-qc.json`,
+    `recipes/gff-exon-panel-vcf-stats.json`)
   - WebAssembly `moonwater-abi-v1` and `moonwater-abi-v2` modules via Node.js
     (`benchmarks/wasm_bench.mjs`), separating cold compilation, host-to-WASM copy,
     pure execution, and output copy
@@ -59,11 +63,13 @@ PRESETS: dict[str, dict[str, int]] = {
         "kmer_skewed_reads": 4_000,
         "bed_intervals": 50_000,
         "vcf_records": 25_000,
+        "gff_records": 25_000,
         "wasm_fastq_reads": 5_000,
         "wasm_fasta_contigs": 250,
         "wasm_kmer_skewed_reads": 2_500,
         "wasm_bed_intervals": 25_000,
         "wasm_vcf_records": 10_000,
+        "wasm_gff_records": 10_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 5,
@@ -74,11 +80,13 @@ PRESETS: dict[str, dict[str, int]] = {
         "kmer_skewed_reads": 25_000,
         "bed_intervals": 500_000,
         "vcf_records": 250_000,
+        "gff_records": 250_000,
         "wasm_fastq_reads": 30_000,
         "wasm_fasta_contigs": 1_000,
         "wasm_kmer_skewed_reads": 8_000,
         "wasm_bed_intervals": 100_000,
         "wasm_vcf_records": 50_000,
+        "wasm_gff_records": 50_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 7,
@@ -89,11 +97,13 @@ PRESETS: dict[str, dict[str, int]] = {
         "kmer_skewed_reads": 80_000,
         "bed_intervals": 2_000_000,
         "vcf_records": 1_000_000,
+        "gff_records": 1_000_000,
         "wasm_fastq_reads": 50_000,
         "wasm_fasta_contigs": 1_500,
         "wasm_kmer_skewed_reads": 10_000,
         "wasm_bed_intervals": 200_000,
         "wasm_vcf_records": 100_000,
+        "wasm_gff_records": 100_000,
         "warmup": 1,
         "wasm_warmup": 3,
         "reps": 7,
@@ -788,6 +798,302 @@ def generate_trimmable_fastq(
             fh.write(b"".join(chunks))
 
     return {"records": num_reads, "bases": total_bases, "bytes": path.stat().st_size}
+
+
+def generate_vcf_normalize_workload(
+    ref_path: Path,
+    vcf_path: Path,
+    num_records: int,
+    seed: int,
+    contig_len: int = 262_144,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Generate a deterministic 4-contig repeat-rich FASTA reference and matching VCF 4.2.
+
+    Every VCF record's REF matches `reference[CHROM][POS-1 ..]` verbatim so
+    `refMismatchPolicy="reject"` succeeds while exercising SNPs, right-padded
+    indels, homopolymer/tandem-repeat left-alignment, padded MNPs, multiallelic
+    sites, lowercase alleles, and symbolic `<DEL>` pass-through.
+    """
+    rng = random.Random(seed)
+    chroms = ("chr1", "chr2", "chr3", "chr4")
+    bases = "ACGT"
+    mutate = {"A": "G", "G": "A", "C": "T", "T": "C"}
+    repeat_motifs = ("AAAAAAAA", "TTTTTT", "CACACACACA", "TGTGTGTG", "GGGGGG", "CCCCCC")
+
+    seqs: dict[str, str] = {}
+    ref_bases = 0
+    with ref_path.open("wb", buffering=1024 * 1024) as rf:
+        for c_idx, chrom in enumerate(chroms):
+            buf = [bases[rng.randrange(4)] for _ in range(contig_len)]
+            for pos in range(32, contig_len - 32, 64):
+                motif = repeat_motifs[(pos // 64 + c_idx) % len(repeat_motifs)]
+                for k, ch in enumerate(motif):
+                    buf[pos + k] = ch
+            seq = "".join(buf)
+            seqs[chrom] = seq
+            ref_bases += contig_len
+            rf.write(f">{chrom} synthetic_ref_{c_idx + 1}\n".encode("ascii"))
+            lines = [seq[i : i + 80] for i in range(0, contig_len, 80)]
+            rf.write(("\n".join(lines) + "\n").encode("ascii"))
+
+    ref_meta = {"records": len(chroms), "bases": ref_bases, "bytes": ref_path.stat().st_size}
+
+    header = (
+        b"##fileformat=VCFv4.2\n"
+        b"##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+    )
+    total_alt_alleles = 0
+    usable_span = contig_len - 64
+    with vcf_path.open("wb", buffering=1024 * 1024) as vf:
+        vf.write(header)
+        chunks: list[bytes] = []
+        for idx in range(num_records):
+            chrom = chroms[idx % len(chroms)]
+            seq = seqs[chrom]
+            # Anchor near repeat motifs on indel cases so left-alignment actually shifts.
+            case = idx % 10
+            if case in (3, 4, 5, 6):
+                slot = ((idx * 37) % ((contig_len - 128) // 64)) * 64 + 34
+                start0 = slot
+            else:
+                start0 = 20 + ((idx * 97 + rng.randrange(13)) % usable_span)
+            pos1 = start0 + 1
+
+            if case in (0, 1):
+                ref = seq[start0]
+                alt = mutate[ref]
+                alt_count = 1
+            elif case == 2:
+                ref = seq[start0].lower()
+                alt = mutate[seq[start0]].lower()
+                alt_count = 1
+            elif case in (3, 4):
+                # Right-padded deletion anchored inside a repeat motif
+                ref = seq[start0 : start0 + 4]
+                alt = ref[0] + ref[2:]
+                alt_count = 1
+            elif case in (5, 6):
+                # Right-padded insertion anchored inside a repeat motif
+                ref = seq[start0 : start0 + 3]
+                alt = ref[0] + ref[0] + ref[1:]
+                alt_count = 1
+            elif case == 7:
+                # Left + right padded MNP
+                ref = seq[start0 : start0 + 4]
+                alt = ref[0] + mutate[ref[1]] + mutate[ref[2]] + ref[3]
+                alt_count = 1
+            elif case == 8:
+                # Multiallelic padded nucleotide site
+                ref = seq[start0 : start0 + 3]
+                alt = f"{ref[0]}{ref[2]},{ref[0]}{mutate[ref[1]]}{ref[2]}"
+                alt_count = 2
+            else:
+                # Symbolic SV pass-through
+                ref = seq[start0]
+                alt = "<DEL>"
+                alt_count = 1
+
+            total_alt_alleles += alt_count
+            gt = "0/1" if (idx & 1) == 0 else "1/1"
+            chunks.append(
+                f"{chrom}\t{pos1}\t.\t{ref}\t{alt}\t50\tPASS\tDP=35\tGT\t{gt}\n".encode("ascii")
+            )
+            if len(chunks) >= 5_000:
+                vf.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            vf.write(b"".join(chunks))
+
+    vcf_meta = {
+        "records": num_records,
+        "bases": total_alt_alleles,
+        "bytes": vcf_path.stat().st_size,
+    }
+    return ref_meta, vcf_meta
+
+
+def generate_vcf_concordance_pair(
+    truth_path: Path,
+    query_path: Path,
+    num_records: int,
+    seed: int,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Generate deterministic truth & query 24-chrom VCF 4.2 callsets for `vcf-concordance`."""
+    rng = random.Random(seed)
+    chroms = tuple(f"chr{i}" for i in range(1, 23)) + ("chrX", "chrY")
+    snps = (
+        ("A", "G"), ("G", "A"), ("C", "T"), ("T", "C"),
+        ("A", "C"), ("C", "A"), ("G", "T"), ("T", "G"),
+    )
+    alt_snps = (
+        ("A", "T"), ("G", "C"), ("C", "G"), ("T", "A"),
+        ("A", "T"), ("C", "G"), ("G", "C"), ("T", "A"),
+    )
+    indels = (("AT", "A"), ("G", "GCA"), ("CTGA", "C"), ("T", "TT"))
+    header = (
+        b"##fileformat=VCFv4.2\n"
+        b"##FILTER=<ID=LowQual,Description=\"Low quality\">\n"
+        b"##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n"
+        b"##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+    )
+
+    t_records = 0
+    q_records = 0
+    t_alts = 0
+    q_alts = 0
+    with (
+        truth_path.open("wb", buffering=1024 * 1024) as tf,
+        query_path.open("wb", buffering=1024 * 1024) as qf,
+    ):
+        tf.write(header)
+        qf.write(header)
+        t_chunks: list[bytes] = []
+        q_chunks: list[bytes] = []
+        pos_by_chrom = [1000] * len(chroms)
+        # Emit num_records sites in truth (~75% shared TP, ~25% FN) plus ~25% query-only FP.
+        total_events = (num_records * 5) // 4
+        for idx in range(total_events):
+            c_idx = idx % len(chroms)
+            chrom = chroms[c_idx]
+            pos_by_chrom[c_idx] += 25 + rng.randrange(120)
+            pos = pos_by_chrom[c_idx]
+
+            bucket = idx % 20
+            if bucket < 16:
+                ref, alt = snps[idx % len(snps)]
+            else:
+                ref, alt = indels[idx % len(indels)]
+            flt = "PASS" if (idx % 7) != 0 else "LowQual"
+
+            role = idx % 10
+            if role < 6:
+                # Shared true positive with matching allele; mix concordant/discordant/missing GT
+                t_gt = "0/1" if (idx % 3) != 0 else ("0|1" if (idx % 2) == 0 else "1/1")
+                if (idx % 10) == 0:
+                    q_gt = "1/1" if t_gt != "1/1" else "0/1"
+                elif (idx % 10) == 1:
+                    q_gt = "./."
+                elif t_gt == "0/1":
+                    q_gt = "1/0"
+                else:
+                    q_gt = t_gt
+                t_chunks.append(
+                    f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t60\t{flt}\t.\tGT:DP\t{t_gt}:40\n".encode("ascii")
+                )
+                q_chunks.append(
+                    f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t55\t{flt}\t.\tGT:DP\t{q_gt}:38\n".encode("ascii")
+                )
+                t_records += 1
+                q_records += 1
+                t_alts += 1
+                q_alts += 1
+            elif role == 6:
+                # Same site, different ALT (matches in site_pos, FN+FP in exact_allele)
+                ref2, alt2 = alt_snps[idx % len(alt_snps)]
+                t_chunks.append(
+                    f"{chrom}\t{pos}\t.\t{ref2}\t{alt2}\t60\t{flt}\t.\tGT:DP\t0/1:35\n".encode("ascii")
+                )
+                q_chunks.append(
+                    f"{chrom}\t{pos}\t.\t{ref2}\t{snps[idx % len(snps)][1]}\t50\t{flt}\t.\tGT:DP\t0/1:32\n".encode("ascii")
+                )
+                t_records += 1
+                q_records += 1
+                t_alts += 1
+                q_alts += 1
+            elif role == 7:
+                # Truth-only (FN)
+                t_chunks.append(
+                    f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t60\t{flt}\t.\tGT:DP\t0/1:42\n".encode("ascii")
+                )
+                t_records += 1
+                t_alts += 1
+            else:
+                # Query-only (FP)
+                q_chunks.append(
+                    f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t45\t{flt}\t.\tGT:DP\t0/1:28\n".encode("ascii")
+                )
+                q_records += 1
+                q_alts += 1
+
+            if len(t_chunks) >= 5_000:
+                tf.write(b"".join(t_chunks))
+                t_chunks.clear()
+            if len(q_chunks) >= 5_000:
+                qf.write(b"".join(q_chunks))
+                q_chunks.clear()
+        if t_chunks:
+            tf.write(b"".join(t_chunks))
+        if q_chunks:
+            qf.write(b"".join(q_chunks))
+
+    truth_meta = {"records": t_records, "bases": t_alts, "bytes": truth_path.stat().st_size}
+    query_meta = {"records": q_records, "bases": q_alts, "bytes": query_path.stat().st_size}
+    return truth_meta, query_meta
+
+
+def generate_gff3(path: Path, num_records: int, seed: int) -> dict[str, int]:
+    """Generate deterministic 24-chrom GFF3 gene/mRNA/exon/CDS annotations."""
+    rng = random.Random(seed)
+    chroms = tuple(f"chr{i}" for i in range(1, 23)) + ("chrX", "chrY")
+    feature_cycle = (
+        "gene",
+        "mRNA",
+        "exon",
+        "CDS",
+        "exon",
+        "CDS",
+        "exon",
+        "exon",
+        "CDS",
+        "exon",
+    )
+    strands = ("+", "+", "-", "-", ".", "?")
+    total_span_bases = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        fh.write(b"##gff-version 3\n")
+        chunks: list[bytes] = []
+        for idx in range(num_records):
+            chrom = chroms[idx % len(chroms)]
+            ftype = feature_cycle[idx % len(feature_cycle)]
+            gene_id = idx // 10
+            base_pos = 1_000 + ((gene_id * 1_777) % 19_500_000)
+            if ftype == "gene":
+                start = base_pos
+                length = 2_000 + rng.randrange(4_000)
+            elif ftype == "mRNA":
+                start = base_pos + 20
+                length = 1_800 + rng.randrange(3_500)
+            elif ftype == "exon":
+                start = base_pos + (idx % 10) * 320 + rng.randrange(40)
+                length = 80 + rng.randrange(320)
+            else:
+                start = base_pos + (idx % 10) * 320 + 10
+                length = 60 + rng.randrange(240)
+            end = start + length - 1
+            total_span_bases += length
+            score = "." if (idx % 3) == 0 else f"{(idx % 900) + 100}"
+            strand = strands[idx % len(strands)]
+            phase = str(idx % 3) if ftype == "CDS" else "."
+            if (idx % 17) == 0:
+                attrs = f"ID={ftype}_{idx:07d};Name=Region%20{idx};Parent=gene_{gene_id:06d}"
+            else:
+                attrs = f"ID={ftype}_{idx:07d};Name={ftype}_{idx:07d};Parent=gene_{gene_id:06d}"
+            chunks.append(
+                f"{chrom}\tmoonwater_sim\t{ftype}\t{start}\t{end}\t{score}\t{strand}\t{phase}\t{attrs}\n".encode("ascii")
+            )
+            if len(chunks) >= 5_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    return {
+        "records": num_records,
+        "bases": total_span_bases,
+        "bytes": path.stat().st_size,
+    }
 
 
 # Keep WASM gzip-decompress inputs safely below WASM_MAX_OUTPUT_BYTES (10 MiB).
@@ -2023,6 +2329,14 @@ def bench_python_references(
     bed_complement_meta: dict[str, int] | None = None,
     bed6_path: Path | None = None,
     bed_slop_meta: dict[str, int] | None = None,
+    vcf_norm_ref_path: Path | None = None,
+    vcf_norm_vcf_path: Path | None = None,
+    vcf_norm_meta: dict[str, int] | None = None,
+    vcf_conc_truth_path: Path | None = None,
+    vcf_conc_query_path: Path | None = None,
+    vcf_conc_meta: dict[str, int] | None = None,
+    gff_path: Path | None = None,
+    gff_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -2516,6 +2830,199 @@ def bench_python_references(
             )
         )
 
+    if (
+        vcf_norm_ref_path is not None
+        and vcf_norm_vcf_path is not None
+        and vcf_norm_meta
+    ):
+        py_vcf_norm_code = (
+            "import sys\n"
+            "ref = {}; cur = None; parts = []\n"
+            "with open(sys.argv[1], 'r') as rf:\n"
+            "    for line in rf:\n"
+            "        if line.startswith('>'):\n"
+            "            if cur is not None: ref[cur] = ''.join(parts)\n"
+            "            cur = line[1:].strip().split()[0]; parts = []\n"
+            "        else:\n"
+            "            parts.append(line.strip().upper())\n"
+            "    if cur is not None: ref[cur] = ''.join(parts)\n"
+            "nt = set('ACGTN')\n"
+            "out = sys.stdout.write\n"
+            "with open(sys.argv[2], 'r') as vf:\n"
+            "    for line in vf:\n"
+            "        if line.startswith('#'):\n"
+            "            out(line); continue\n"
+            "        cols = line.rstrip('\\r\\n').split('\\t')\n"
+            "        chrom = cols[0]; pos = int(cols[1]); r = cols[3].upper(); alts = cols[4].split(',')\n"
+            "        seq = ref[chrom]\n"
+            "        if seq[pos - 1 : pos - 1 + len(r)] != r:\n"
+            "            raise ValueError('ref mismatch')\n"
+            "        up_alts = [a.upper() for a in alts]\n"
+            "        if cols[4] == '.' or not (set(r) <= nt) or any(not (a and set(a) <= nt) for a in up_alts):\n"
+            "            out(line); continue\n"
+            "        alleles = [r] + up_alts\n"
+            "        if all(a == alleles[0] for a in alleles[1:]):\n"
+            "            out(line); continue\n"
+            "        while all(a[-1] == alleles[0][-1] for a in alleles):\n"
+            "            c = alleles[0][-1]\n"
+            "            alleles = [a[:-1] for a in alleles]\n"
+            "            if any(not a for a in alleles):\n"
+            "                if pos == 1:\n"
+            "                    alleles = [a + c for a in alleles]; break\n"
+            "                pos -= 1; b = seq[pos - 1]\n"
+            "                alleles = [b + a for a in alleles]\n"
+            "        while all(len(a) >= 2 for a in alleles) and all(a[0] == alleles[0][0] for a in alleles):\n"
+            "            alleles = [a[1:] for a in alleles]; pos += 1\n"
+            "        cols[1] = str(pos); cols[3] = alleles[0]; cols[4] = ','.join(alleles[1:])\n"
+            "        out('\\t'.join(cols) + '\\n')\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib vcf-normalize (Tan et al. VCF 4.2 x FASTA baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_vcf_norm_code,
+                    str(vcf_norm_ref_path),
+                    str(vcf_norm_vcf_path),
+                ],
+                input_meta=vcf_norm_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if (
+        vcf_conc_truth_path is not None
+        and vcf_conc_query_path is not None
+        and vcf_conc_meta
+    ):
+        py_vcf_conc_code = (
+            "import sys\n"
+            "def gt_cls(fmt, samp, aidx):\n"
+            "    flds = fmt.split(':')\n"
+            "    if 'GT' not in flds: return None\n"
+            "    gi = flds.index('GT'); sp = samp.split(':')\n"
+            "    if gi >= len(sp): return None\n"
+            "    tok = sp[gi].replace('|', '/')\n"
+            "    parts = tok.split('/')\n"
+            "    if any(not p.isdigit() for p in parts): return None\n"
+            "    roles = [0 if int(p) == 0 else (1 if int(p) == aidx else 2) for p in parts]\n"
+            "    if len(roles) == 2:\n"
+            "        s = tuple(sorted(roles))\n"
+            "        if s == (0, 0): return 0\n"
+            "        if s == (0, 1): return 1\n"
+            "        if s == (1, 1): return 2\n"
+            "    return 3\n"
+            "def load(p):\n"
+            "    d = {}\n"
+            "    with open(p, 'r') as f:\n"
+            "        for line in f:\n"
+            "            if line.startswith('#'): continue\n"
+            "            c = line.rstrip('\\r\\n').split('\\t')\n"
+            "            chrom, pos, ref = c[0], int(c[1]), c[3].upper()\n"
+            "            for i, alt in enumerate(c[4].split(','), 1):\n"
+            "                if alt == '.': continue\n"
+            "                k = (chrom, pos, ref, alt.upper())\n"
+            "                if k not in d: d[k] = gt_cls(c[8], c[9], i)\n"
+            "    return d\n"
+            "t = load(sys.argv[1]); q = load(sys.argv[2])\n"
+            "tp = conc = disc = miss = 0\n"
+            "for k, gt in t.items():\n"
+            "    if k in q:\n"
+            "        tp += 1; gq = q[k]\n"
+            "        if gt is None or gq is None: miss += 1\n"
+            "        elif gt == gq: conc += 1\n"
+            "        else: disc += 1\n"
+            "print(tp, len(q) - tp, len(t) - tp, conc, disc, miss)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib vcf-concordance (exact_allele + GT baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_vcf_conc_code,
+                    str(vcf_conc_truth_path),
+                    str(vcf_conc_query_path),
+                ],
+                input_meta=vcf_conc_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if gff_path is not None and gff_meta:
+        py_gff_stats_code = (
+            "import sys\n"
+            "from collections import Counter\n"
+            "ft = Counter(); seq_n = Counter(); seq_b = Counter(); st = Counter()\n"
+            "lens = []; total = 0\n"
+            "with open(sys.argv[1], 'r') as f:\n"
+            "    for line in f:\n"
+            "        s = line.rstrip('\\r\\n')\n"
+            "        if not s: continue\n"
+            "        if s == '##FASTA': break\n"
+            "        if s.startswith('#'): continue\n"
+            "        c = s.split('\\t')\n"
+            "        a = int(c[3]); b = int(c[4]); l = b - a + 1\n"
+            "        ft[c[2]] += 1; seq_n[c[0]] += 1; seq_b[c[0]] += l; st[c[6]] += 1\n"
+            "        lens.append(l); total += l\n"
+            "lens.sort()\n"
+            "med = lens[(len(lens) - 1) // 2] if lens else None\n"
+            "print(len(lens), len(seq_n), total, med)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib gff-stats (GFF3 summary baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_gff_stats_code, str(gff_path)],
+                input_meta=gff_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+        py_gff_to_bed_code = (
+            "import sys\n"
+            "from urllib.parse import unquote\n"
+            "out = sys.stdout.write\n"
+            "with open(sys.argv[1], 'r') as f:\n"
+            "    for line in f:\n"
+            "        s = line.rstrip('\\r\\n')\n"
+            "        if not s: continue\n"
+            "        if s == '##FASTA': break\n"
+            "        if s.startswith('#'): continue\n"
+            "        c = s.split('\\t')\n"
+            "        if c[2] != 'exon': continue\n"
+            "        name = '.'\n"
+            "        for part in c[8].split(';'):\n"
+            "            if part.startswith('ID='):\n"
+            "                v = unquote(part[3:])\n"
+            "                if v and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in v):\n"
+            "                    name = v\n"
+            "                break\n"
+            "        score = '0' if c[5] == '.' else c[5]\n"
+            "        strand = '.' if c[6] == '?' else c[6]\n"
+            "        out(f'{c[0]}\\t{int(c[3]) - 1}\\t{c[4]}\\t{name}\\t{score}\\t{strand}\\n')\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib gff-to-bed (GFF3 exons -> BED6 baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_gff_to_bed_code, str(gff_path)],
+                input_meta=gff_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
     seqkit = shutil.which("seqkit")
     if seqkit:
         seqkit_path = Path(seqkit)
@@ -2635,6 +3142,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.seq-",
     "moonwater.fastq-",
     "moonwater.bed-",
+    "moonwater.gff-",
     "moonwater.gzip-",
     "moonwater.vcf-",
     "moonwater.redact",
@@ -2644,6 +3152,8 @@ CATALOG_TOOL_PREFIXES = (
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
     if tid.startswith("moonwater.bed-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} intervals, {rec['inputBases']:,} bp span)"
+    if tid.startswith("moonwater.gff-"):
+        return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} features, {rec['inputBases']:,} bp span)"
     if tid.startswith("moonwater.fastq-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} pairs, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.gzip-"):
@@ -3003,7 +3513,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bed-complement,bed-intersect,bed-merge,bed-slop,bed-stats,fastq-pair-check,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-filter,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bed-complement,bed-intersect,bed-merge,bed-slop,bed-stats,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -3060,6 +3570,8 @@ def main() -> int:
             "bed-slop",
             "bed-stats",
             "fastq-pair-check",
+            "gff-stats",
+            "gff-to-bed",
             "gzip-decompress",
             "redact",
             "seq-detect",
@@ -3070,7 +3582,9 @@ def main() -> int:
             "seq-stats",
             "seq-trim",
             "vcf-bed-intersect",
+            "vcf-concordance",
             "vcf-filter",
+            "vcf-normalize",
             "vcf-stats",
             "recipes",
         }
@@ -3206,7 +3720,7 @@ def main() -> int:
         )
 
         vcf_panel_bed_path = tmp_dir / "vcf_panel.bed"
-        if "vcf-bed-intersect" in selected or args.compare_references:
+        if "vcf-bed-intersect" in selected or "recipes" in selected or args.compare_references:
             vcf_panel_bed_meta = generate_vcf_panel_bed(
                 vcf_panel_bed_path, cfg["vcf_records"], args.seed + 8
             )
@@ -3218,6 +3732,49 @@ def main() -> int:
         else:
             vcf_panel_bed_meta = {}
             vcf_bed_intersect_meta = {}
+
+        vcf_norm_ref_path = tmp_dir / "vcf_norm_ref.fa"
+        vcf_norm_vcf_path = tmp_dir / "vcf_norm_variants.vcf"
+        if "vcf-normalize" in selected or args.compare_references:
+            vcf_norm_ref_meta, vcf_norm_vcf_meta = generate_vcf_normalize_workload(
+                vcf_norm_ref_path, vcf_norm_vcf_path, cfg["vcf_records"], args.seed + 24
+            )
+            vcf_norm_meta = {
+                "records": vcf_norm_vcf_meta["records"],
+                "bases": vcf_norm_vcf_meta["bases"],
+                "bytes": vcf_norm_vcf_meta["bytes"] + vcf_norm_ref_meta["bytes"],
+            }
+        else:
+            vcf_norm_ref_meta, vcf_norm_vcf_meta, vcf_norm_meta = {}, {}, {}
+
+        vcf_conc_truth_path = tmp_dir / "vcf_conc_truth.vcf"
+        vcf_conc_query_path = tmp_dir / "vcf_conc_query.vcf"
+        if "vcf-concordance" in selected or args.compare_references:
+            vcf_conc_truth_meta, vcf_conc_query_meta = generate_vcf_concordance_pair(
+                vcf_conc_truth_path, vcf_conc_query_path, cfg["vcf_records"], args.seed + 25
+            )
+            vcf_conc_meta = {
+                "records": vcf_conc_truth_meta["records"] + vcf_conc_query_meta["records"],
+                "bases": vcf_conc_truth_meta["bases"] + vcf_conc_query_meta["bases"],
+                "bytes": vcf_conc_truth_meta["bytes"] + vcf_conc_query_meta["bytes"],
+            }
+        else:
+            vcf_conc_truth_meta, vcf_conc_query_meta, vcf_conc_meta = {}, {}, {}
+
+        gff_path = tmp_dir / "annotations.gff3"
+        if (selected & {"gff-stats", "gff-to-bed", "recipes"}) or args.compare_references:
+            gff_meta = generate_gff3(gff_path, cfg["gff_records"], args.seed + 26)
+        else:
+            gff_meta = {}
+
+        if "recipes" in selected:
+            gff_vcf_recipe_meta = {
+                "records": vcf_meta["records"] + gff_meta["records"],
+                "bases": vcf_meta["bases"] + gff_meta["bases"],
+                "bytes": vcf_meta["bytes"] + gff_meta["bytes"],
+            }
+        else:
+            gff_vcf_recipe_meta = {}
 
         gzip_fastq_path = tmp_dir / "short_reads.fq.gz"
         bgzf_bed_path = tmp_dir / "intervals_unsorted.bed.gz"
@@ -3255,6 +3812,11 @@ def main() -> int:
         wasm_bed6_path = tmp_dir / "wasm_intervals_bed6.bed"
         wasm_vcf_path = tmp_dir / "wasm_variants.vcf"
         wasm_vcf_panel_bed_path = tmp_dir / "wasm_vcf_panel.bed"
+        wasm_vcf_norm_ref_path = tmp_dir / "wasm_vcf_norm_ref.fa"
+        wasm_vcf_norm_vcf_path = tmp_dir / "wasm_vcf_norm_variants.vcf"
+        wasm_vcf_conc_truth_path = tmp_dir / "wasm_vcf_conc_truth.vcf"
+        wasm_vcf_conc_query_path = tmp_dir / "wasm_vcf_conc_query.vcf"
+        wasm_gff_path = tmp_dir / "wasm_annotations.gff3"
         wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
         wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
         if not args.skip_wasm:
@@ -3352,6 +3914,40 @@ def main() -> int:
             else:
                 wasm_vcf_panel_bed_meta = {}
                 wasm_vcf_bed_intersect_meta = {}
+            if "vcf-normalize" in selected:
+                wasm_vcf_norm_ref_meta, wasm_vcf_norm_vcf_meta = generate_vcf_normalize_workload(
+                    wasm_vcf_norm_ref_path,
+                    wasm_vcf_norm_vcf_path,
+                    cfg["wasm_vcf_records"],
+                    args.seed + 27,
+                )
+                wasm_vcf_norm_meta = {
+                    "records": wasm_vcf_norm_vcf_meta["records"],
+                    "bases": wasm_vcf_norm_vcf_meta["bases"],
+                    "bytes": wasm_vcf_norm_vcf_meta["bytes"] + wasm_vcf_norm_ref_meta["bytes"],
+                }
+            else:
+                wasm_vcf_norm_ref_meta, wasm_vcf_norm_vcf_meta, wasm_vcf_norm_meta = {}, {}, {}
+            if "vcf-concordance" in selected:
+                wasm_vcf_conc_truth_meta, wasm_vcf_conc_query_meta = generate_vcf_concordance_pair(
+                    wasm_vcf_conc_truth_path,
+                    wasm_vcf_conc_query_path,
+                    cfg["wasm_vcf_records"],
+                    args.seed + 28,
+                )
+                wasm_vcf_conc_meta = {
+                    "records": wasm_vcf_conc_truth_meta["records"] + wasm_vcf_conc_query_meta["records"],
+                    "bases": wasm_vcf_conc_truth_meta["bases"] + wasm_vcf_conc_query_meta["bases"],
+                    "bytes": wasm_vcf_conc_truth_meta["bytes"] + wasm_vcf_conc_query_meta["bytes"],
+                }
+            else:
+                wasm_vcf_conc_truth_meta, wasm_vcf_conc_query_meta, wasm_vcf_conc_meta = {}, {}, {}
+            if selected & {"gff-stats", "gff-to-bed"}:
+                wasm_gff_meta = generate_gff3(
+                    wasm_gff_path, cfg["wasm_gff_records"], args.seed + 29
+                )
+            else:
+                wasm_gff_meta = {}
             if "gzip-decompress" in selected:
                 wasm_fastq_raw, wasm_gz_fastq_records = _slice_complete_fastq(
                     wasm_fastq_path.read_bytes(), WASM_GZIP_MAX_RAW_BYTES
@@ -4597,6 +5193,228 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.vcf-normalize ---
+        if "vcf-normalize" in selected:
+            bin_vcf_norm = native_dir / "moonwater-vcf-normalize"
+            norm_note = (
+                f"4-contig repeat-rich FASTA ({vcf_norm_ref_meta['bytes'] / 1e6:.2f} MB) x "
+                f"VCF 4.2 ({vcf_norm_vcf_meta['records']:,} records, {vcf_norm_vcf_meta['bytes'] / 1e6:.2f} MB); "
+                "Tan et al. Algorithm 1 with refMismatchPolicy=reject, chromMismatchPolicy=reject."
+            )
+            native_results.append(
+                bench_native(
+                    "vcf-normalize VCF 4.2 x FASTA (Tan et al. left-align)",
+                    "moonwater.vcf-normalize",
+                    [
+                        str(bin_vcf_norm),
+                        "-v",
+                        str(vcf_norm_vcf_path),
+                        "-f",
+                        str(vcf_norm_ref_path),
+                        "--ref-mismatch",
+                        "reject",
+                        "--chrom-mismatch",
+                        "reject",
+                    ],
+                    vcf_norm_meta,
+                    bin_vcf_norm,
+                    warmup,
+                    reps,
+                    note=norm_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_vcf_norm = wasm_dir / "moonwater_vcf_normalize_wasm.wasm"
+                wasm_norm_note = (
+                    f"4-contig repeat-rich FASTA ({wasm_vcf_norm_ref_meta['bytes'] / 1e6:.2f} MB) x "
+                    f"VCF 4.2 ({wasm_vcf_norm_vcf_meta['records']:,} records, {wasm_vcf_norm_vcf_meta['bytes'] / 1e6:.2f} MB) "
+                    "(moonwater-abi-v2, refMismatchPolicy=reject, chromMismatchPolicy=reject)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-normalize VCF 4.2 x FASTA (Tan et al. left-align)",
+                        "moonwater.vcf-normalize",
+                        wasm_vcf_norm,
+                        None,
+                        wasm_vcf_norm_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "refMismatchPolicy": "reject",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_norm_note,
+                        input_ports={
+                            "reference": wasm_vcf_norm_ref_path,
+                            "variants": wasm_vcf_norm_vcf_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.vcf-concordance ---
+        if "vcf-concordance" in selected:
+            bin_vcf_conc = native_dir / "moonwater-vcf-concordance"
+            conc_note = (
+                f"24-chrom truth ({vcf_conc_truth_meta['records']:,} records) x "
+                f"query ({vcf_conc_query_meta['records']:,} records) VCF 4.2; "
+                "matchMode=exact_allele, compareGenotypes=true, chromMismatchPolicy=reject."
+            )
+            native_results.append(
+                bench_native(
+                    "vcf-concordance exact_allele + GT (24-chrom VCF 4.2)",
+                    "moonwater.vcf-concordance",
+                    [
+                        str(bin_vcf_conc),
+                        "-t",
+                        str(vcf_conc_truth_path),
+                        "-q",
+                        str(vcf_conc_query_path),
+                        "--match-mode",
+                        "exact_allele",
+                        "--chrom-mismatch",
+                        "reject",
+                    ],
+                    vcf_conc_meta,
+                    bin_vcf_conc,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note=conc_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_vcf_conc = wasm_dir / "moonwater_vcf_concordance_wasm.wasm"
+                wasm_conc_note = (
+                    f"24-chrom truth ({wasm_vcf_conc_truth_meta['records']:,} records) x "
+                    f"query ({wasm_vcf_conc_query_meta['records']:,} records) VCF 4.2 "
+                    "(moonwater-abi-v2, matchMode=exact_allele, compareGenotypes=true)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "vcf-concordance exact_allele + GT (24-chrom VCF 4.2)",
+                        "moonwater.vcf-concordance",
+                        wasm_vcf_conc,
+                        None,
+                        wasm_vcf_conc_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "compareGenotypes": True,
+                            "matchMode": "exact_allele",
+                            "passOnly": False,
+                            "phaseSensitive": False,
+                            "sampleIndex": 0,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_conc_note,
+                        input_ports={
+                            "query": wasm_vcf_conc_query_path,
+                            "truth": wasm_vcf_conc_truth_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.gff-stats ---
+        if "gff-stats" in selected:
+            bin_gff_stats = native_dir / "moonwater-gff-stats"
+            gff_stats_note = (
+                f"24-chrom GFF3 ({gff_meta['records']:,} gene/mRNA/exon/CDS features, "
+                f"{gff_meta['bytes'] / 1e6:.2f} MB); format=gff3."
+            )
+            native_results.append(
+                bench_native(
+                    "gff-stats GFF3 (24-chrom annotations)",
+                    "moonwater.gff-stats",
+                    [
+                        str(bin_gff_stats),
+                        "--format",
+                        "gff3",
+                        str(gff_path),
+                    ],
+                    gff_meta,
+                    bin_gff_stats,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note=gff_stats_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_gff_stats = wasm_dir / "moonwater_gff_stats_wasm.wasm"
+                wasm_gff_stats_note = (
+                    f"24-chrom GFF3 ({wasm_gff_meta['records']:,} gene/mRNA/exon/CDS features, "
+                    f"{wasm_gff_meta['bytes'] / 1e6:.2f} MB) (moonwater-abi-v1, format=gff3)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "gff-stats GFF3 (24-chrom annotations)",
+                        "moonwater.gff-stats",
+                        wasm_gff_stats,
+                        wasm_gff_path,
+                        wasm_gff_meta,
+                        {"format": "gff3"},
+                        wasm_warmup,
+                        reps,
+                        note=wasm_gff_stats_note,
+                    )
+                )
+
+        # --- moonwater.gff-to-bed ---
+        if "gff-to-bed" in selected:
+            bin_gff_to_bed = native_dir / "moonwater-gff-to-bed"
+            gff_to_bed_note = (
+                f"24-chrom GFF3 ({gff_meta['records']:,} features, {gff_meta['bytes'] / 1e6:.2f} MB) -> "
+                "BED6 exons (~50% retained, nameAttribute=ID)."
+            )
+            native_results.append(
+                bench_native(
+                    "gff-to-bed GFF3 exons -> BED6",
+                    "moonwater.gff-to-bed",
+                    [
+                        str(bin_gff_to_bed),
+                        "--format",
+                        "gff3",
+                        "--feature-type",
+                        "exon",
+                        "--bed-columns",
+                        "6",
+                        "--name-attribute",
+                        "ID",
+                        str(gff_path),
+                    ],
+                    gff_meta,
+                    bin_gff_to_bed,
+                    warmup,
+                    reps,
+                    note=gff_to_bed_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_gff_to_bed = wasm_dir / "moonwater_gff_to_bed_wasm.wasm"
+                wasm_gff_to_bed_note = (
+                    f"24-chrom GFF3 ({wasm_gff_meta['records']:,} features, "
+                    f"{wasm_gff_meta['bytes'] / 1e6:.2f} MB) -> BED6 exons "
+                    "(moonwater-abi-v1, featureType=exon, bedColumns=6, nameAttribute=ID)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "gff-to-bed GFF3 exons -> BED6",
+                        "moonwater.gff-to-bed",
+                        wasm_gff_to_bed,
+                        wasm_gff_path,
+                        wasm_gff_meta,
+                        {
+                            "bedColumns": 6,
+                            "featureType": "exon",
+                            "format": "gff3",
+                            "nameAttribute": "ID",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_gff_to_bed_note,
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         fanout_comparison: list[dict[str, Any]] = []
@@ -4714,6 +5532,48 @@ def main() -> int:
                     reps,
                     check_json_stdout=True,
                     note="In-process ADR-0005 bounded edge pipe connecting vcf-filter (PASS, biallelic, QUAL>=30) -> vcf-stats.",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "recipe clinical-panel-vcf-qc (4-step multi-port DAG)",
+                    "moonwater.clinical-panel-vcf-qc",
+                    [
+                        str(bin_cli),
+                        "run-recipe",
+                        str(REPO_ROOT / "recipes" / "clinical-panel-vcf-qc.json"),
+                        "--input-port",
+                        f"variants={vcf_path}",
+                        "--input-port",
+                        f"panel={vcf_panel_bed_path}",
+                    ],
+                    vcf_bed_intersect_meta,
+                    bin_cli,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note="In-process ADR-0011 multi-port DAG: vcf-filter + bed-merge -> vcf-bed-intersect -> vcf-stats.",
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "recipe gff-exon-panel-vcf-stats (4-step multi-port DAG)",
+                    "moonwater.gff-exon-panel-vcf-stats",
+                    [
+                        str(bin_cli),
+                        "run-recipe",
+                        str(REPO_ROOT / "recipes" / "gff-exon-panel-vcf-stats.json"),
+                        "--input-port",
+                        f"annotations={gff_path}",
+                        "--input-port",
+                        f"variants={vcf_path}",
+                    ],
+                    gff_vcf_recipe_meta,
+                    bin_cli,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note="In-process ADR-0011 multi-port DAG: gff-to-bed (exon) -> bed-merge + variants -> vcf-bed-intersect -> vcf-stats.",
                 )
             )
 
@@ -5110,6 +5970,14 @@ def main() -> int:
                 bed_complement_meta=bed_complement_meta,
                 bed6_path=bed6_path,
                 bed_slop_meta=bed_slop_meta,
+                vcf_norm_ref_path=vcf_norm_ref_path,
+                vcf_norm_vcf_path=vcf_norm_vcf_path,
+                vcf_norm_meta=vcf_norm_meta,
+                vcf_conc_truth_path=vcf_conc_truth_path,
+                vcf_conc_query_path=vcf_conc_query_path,
+                vcf_conc_meta=vcf_conc_meta,
+                gff_path=gff_path,
+                gff_meta=gff_meta,
             )
 
     report = {

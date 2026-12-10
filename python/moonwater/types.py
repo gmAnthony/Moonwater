@@ -32,6 +32,10 @@ VcfVariantType = Literal["all", "snp", "indel", "mnp", "other"]
 MissingQualPolicy = Literal["keep", "drop"]
 BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
 VcfBedIntersectMode = Literal["keep", "exclude"]
+RefMismatchPolicy = Literal["reject", "skip"]
+ConcordanceMatchMode = Literal["exact_allele", "site_pos"]
+GffFormat = Literal["gff3", "gtf"]
+GffBedColumns = Literal[3, 6]
 ChromMismatchPolicy = Literal["reject", "ignore"]
 ChromOrder = Literal["genome", "lexicographic"]
 PhredOffset = Literal[33, 64]
@@ -62,6 +66,15 @@ def _optional_int(data: Mapping[str, Any], key: str) -> int | None:
     if not isinstance(val, int) or isinstance(val, bool):
         raise TypeError(f"expected integer or None for {key!r}, got {type(val).__name__}")
     return val
+
+
+def _optional_float(data: Mapping[str, Any], key: str) -> float | None:
+    val = data[key]
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise TypeError(f"expected float or None for {key!r}, got {type(val).__name__}")
+    return float(val)
 
 
 def _require_bool(data: Mapping[str, Any], key: str) -> bool:
@@ -712,6 +725,257 @@ class VcfStatsResult:
 
 
 @dataclass(frozen=True)
+class VcfConcordanceChromStat:
+    """Per-chromosome exact concordance breakdown in :class:`VcfConcordanceResult`."""
+
+    chrom: str
+    true_positives: int
+    false_positives: int
+    false_negatives: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> VcfConcordanceChromStat:
+        return cls(
+            chrom=_require_str(data, "chrom"),
+            true_positives=_require_int(data, "truePositives"),
+            false_positives=_require_int(data, "falsePositives"),
+            false_negatives=_require_int(data, "falseNegatives"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chrom": self.chrom,
+            "falseNegatives": self.false_negatives,
+            "falsePositives": self.false_positives,
+            "truePositives": self.true_positives,
+        }
+
+
+@dataclass(frozen=True)
+class VcfConcordanceGenotypeStats:
+    """Single-sample genotype concordance breakdown in :class:`VcfConcordanceResult`."""
+
+    compared: int
+    concordant: int
+    discordant: int
+    missing: int
+    concordance_rate: float | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> VcfConcordanceGenotypeStats:
+        return cls(
+            compared=_require_int(data, "compared"),
+            concordant=_require_int(data, "concordant"),
+            discordant=_require_int(data, "discordant"),
+            missing=_require_int(data, "missing"),
+            concordance_rate=_optional_float(data, "concordanceRate"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "compared": self.compared,
+            "concordanceRate": self.concordance_rate,
+            "concordant": self.concordant,
+            "discordant": self.discordant,
+            "missing": self.missing,
+        }
+
+
+@dataclass(frozen=True)
+class VcfConcordanceResult:
+    """Exact result of ``moonwater.vcf-concordance`` v0.1.0."""
+
+    match_mode: ConcordanceMatchMode
+    truth_count: int
+    query_count: int
+    true_positives: int
+    false_positives: int
+    false_negatives: int
+    precision: float | None
+    recall: float | None
+    f1: float | None
+    by_chrom: tuple[VcfConcordanceChromStat, ...]
+    genotype_stats: VcfConcordanceGenotypeStats | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> VcfConcordanceResult:
+        raw_by_chrom = data["byChrom"]
+        if not isinstance(raw_by_chrom, list):
+            raise TypeError(f"expected list for 'byChrom', got {type(raw_by_chrom).__name__}")
+        raw_gt = data["genotypeStats"]
+        if raw_gt is None:
+            genotype_stats = None
+        elif isinstance(raw_gt, Mapping):
+            genotype_stats = VcfConcordanceGenotypeStats.from_dict(raw_gt)
+        else:
+            raise TypeError(
+                f"expected mapping or None for 'genotypeStats', got {type(raw_gt).__name__}"
+            )
+        return cls(
+            match_mode=_require_str(data, "matchMode"),  # type: ignore[arg-type]
+            truth_count=_require_int(data, "truthCount"),
+            query_count=_require_int(data, "queryCount"),
+            true_positives=_require_int(data, "truePositives"),
+            false_positives=_require_int(data, "falsePositives"),
+            false_negatives=_require_int(data, "falseNegatives"),
+            precision=_optional_float(data, "precision"),
+            recall=_optional_float(data, "recall"),
+            f1=_optional_float(data, "f1"),
+            by_chrom=tuple(VcfConcordanceChromStat.from_dict(item) for item in raw_by_chrom),
+            genotype_stats=genotype_stats,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "byChrom": [entry.to_dict() for entry in self.by_chrom],
+            "f1": self.f1,
+            "falseNegatives": self.false_negatives,
+            "falsePositives": self.false_positives,
+            "genotypeStats": (
+                self.genotype_stats.to_dict() if self.genotype_stats is not None else None
+            ),
+            "matchMode": self.match_mode,
+            "precision": self.precision,
+            "queryCount": self.query_count,
+            "recall": self.recall,
+            "truePositives": self.true_positives,
+            "truthCount": self.truth_count,
+        }
+
+
+@dataclass(frozen=True)
+class GffFeatureTypeCount:
+    """Per-feature-type record count in :class:`GffStatsResult`."""
+
+    feature_type: str
+    count: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> GffFeatureTypeCount:
+        return cls(
+            feature_type=_require_str(data, "featureType"),
+            count=_require_int(data, "count"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "count": self.count,
+            "featureType": self.feature_type,
+        }
+
+
+@dataclass(frozen=True)
+class GffSeqidStat:
+    """Per-``seqid`` exact annotation summary in :class:`GffStatsResult`."""
+
+    seqid: str
+    record_count: int
+    total_span_bases: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> GffSeqidStat:
+        return cls(
+            seqid=_require_str(data, "seqid"),
+            record_count=_require_int(data, "recordCount"),
+            total_span_bases=_require_int(data, "totalSpanBases"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "recordCount": self.record_count,
+            "seqid": self.seqid,
+            "totalSpanBases": self.total_span_bases,
+        }
+
+
+@dataclass(frozen=True)
+class GffStrandCounts:
+    """Exact strand counts (``-``, ``+``, ``?``, ``.``) in :class:`GffStatsResult`."""
+
+    minus: int
+    plus: int
+    unknown: int
+    unstranded: int
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> GffStrandCounts:
+        return cls(
+            minus=_require_int(data, "minus"),
+            plus=_require_int(data, "plus"),
+            unknown=_require_int(data, "unknown"),
+            unstranded=_require_int(data, "unstranded"),
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "minus": self.minus,
+            "plus": self.plus,
+            "unknown": self.unknown,
+            "unstranded": self.unstranded,
+        }
+
+
+@dataclass(frozen=True)
+class GffStatsResult:
+    """Exact result of ``moonwater.gff-stats`` v0.1.0."""
+
+    feature_type_counts: tuple[GffFeatureTypeCount, ...]
+    record_count: int
+    seqid_count: int
+    seqids: tuple[GffSeqidStat, ...]
+    strand_counts: GffStrandCounts
+    total_span_bases: int
+    min_length: int | None
+    median_length: int | None
+    max_length: int | None
+
+    @property
+    def mean_length(self) -> float | None:
+        """Derived ratio ``total_span_bases / record_count`` (outside canonical JSON)."""
+        if self.record_count == 0:
+            return None
+        return self.total_span_bases / self.record_count
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> GffStatsResult:
+        raw_ft = data["featureTypeCounts"]
+        if not isinstance(raw_ft, list):
+            raise TypeError(f"expected list for 'featureTypeCounts', got {type(raw_ft).__name__}")
+        raw_seqids = data["seqids"]
+        if not isinstance(raw_seqids, list):
+            raise TypeError(f"expected list for 'seqids', got {type(raw_seqids).__name__}")
+        raw_strands = data["strandCounts"]
+        if not isinstance(raw_strands, Mapping):
+            raise TypeError(
+                f"expected mapping for 'strandCounts', got {type(raw_strands).__name__}"
+            )
+        return cls(
+            feature_type_counts=tuple(GffFeatureTypeCount.from_dict(item) for item in raw_ft),
+            record_count=_require_int(data, "recordCount"),
+            seqid_count=_require_int(data, "seqidCount"),
+            seqids=tuple(GffSeqidStat.from_dict(item) for item in raw_seqids),
+            strand_counts=GffStrandCounts.from_dict(raw_strands),
+            total_span_bases=_require_int(data, "totalSpanBases"),
+            min_length=_optional_int(data, "minLength"),
+            median_length=_optional_int(data, "medianLength"),
+            max_length=_optional_int(data, "maxLength"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "featureTypeCounts": [entry.to_dict() for entry in self.feature_type_counts],
+            "maxLength": self.max_length,
+            "medianLength": self.median_length,
+            "minLength": self.min_length,
+            "recordCount": self.record_count,
+            "seqidCount": self.seqid_count,
+            "seqids": [entry.to_dict() for entry in self.seqids],
+            "strandCounts": self.strand_counts.to_dict(),
+            "totalSpanBases": self.total_span_bases,
+        }
+
+
+@dataclass(frozen=True)
 class StreamDigest:
     """Content-addressed SHA-256 digest and exact byte length of a stream (ADR-0008)."""
 
@@ -893,6 +1157,7 @@ __all__ = [
     "ChromOrder",
     "ChromVcfStats",
     "CompressionCodec",
+    "ConcordanceMatchMode",
     "DecompressCodec",
     "DetectedFormat",
     "ExecLimits",
@@ -901,6 +1166,12 @@ __all__ = [
     "FastqMismatchKind",
     "FastqMismatchPolicy",
     "FastqPairCheckResult",
+    "GffBedColumns",
+    "GffFeatureTypeCount",
+    "GffFormat",
+    "GffSeqidStat",
+    "GffStatsResult",
+    "GffStrandCounts",
     "KmerCount",
     "MissingQualPolicy",
     "PhredEncoding",
@@ -916,6 +1187,7 @@ __all__ = [
     "RedactFormat",
     "RedactInfoPolicy",
     "RedactQualities",
+    "RefMismatchPolicy",
     "SeqDetectResult",
     "SeqFormat",
     "SeqKmerResult",
@@ -925,6 +1197,9 @@ __all__ = [
     "ToolRefDict",
     "UnknownBytePolicy",
     "VcfBedIntersectMode",
+    "VcfConcordanceChromStat",
+    "VcfConcordanceGenotypeStats",
+    "VcfConcordanceResult",
     "VcfStatsResult",
     "VcfVariantType",
     "VendorLayout",

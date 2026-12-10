@@ -129,7 +129,7 @@ version = "0.1.0"
 
 [[package]]
 name = "moonwater-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
