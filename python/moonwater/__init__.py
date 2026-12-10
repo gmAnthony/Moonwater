@@ -31,6 +31,7 @@ from .types import (
     BaseCounts,
     BedIntersectMode,
     BedStatsResult,
+    BgzfFormat,
     ChromBedStats,
     ChromMismatchPolicy,
     ChromOrder,
@@ -475,6 +476,24 @@ def fastq_pair_check(
     )
 
 
+def bgzf_compress(
+    data: DataInput,
+    *,
+    format: BgzfFormat = "bgzf",
+    compression_level: int = 6,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Deterministically compress raw bytes into SAMv1 BGZF or single-member RFC 1952 gzip."""
+    return _DEFAULT_CLIENT.bgzf_compress(
+        data,
+        format=format,
+        compression_level=compression_level,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def gzip_decompress(
     data: DataInput,
     *,
@@ -695,6 +714,7 @@ __all__ = [
     "BaseCounts",
     "BedIntersectMode",
     "BedStatsResult",
+    "BgzfFormat",
     "ChromBedStats",
     "ChromMismatchPolicy",
     "ChromOrder",
@@ -768,6 +788,7 @@ __all__ = [
     "bed_merge",
     "bed_slop",
     "bed_stats",
+    "bgzf_compress",
     "check_recipe",
     "describe",
     "fastq_pair_check",

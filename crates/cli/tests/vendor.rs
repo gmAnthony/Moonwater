@@ -63,6 +63,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bed-merge",
         "moonwater.bed-slop",
         "moonwater.bed-stats",
+        "moonwater.bgzf-compress",
         "moonwater.fastq-pair-check",
         "moonwater.gff-stats",
         "moonwater.gff-to-bed",
@@ -89,6 +90,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-bed-intersect/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-slop/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bgzf-compress/Cargo.toml"));
     assert!(stdout.contains("moonwater-fastq-pair-check/Cargo.toml"));
     assert!(stdout.contains("moonwater-gffio/Cargo.toml"));
     assert!(stdout.contains("moonwater-gff-stats/Cargo.toml"));
@@ -112,22 +114,22 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 22);
-    let gz_item = arr
-        .iter()
-        .find(|v| {
-            v.as_object()
-                .and_then(|o| o.get("id"))
-                .and_then(JsonValue::as_str)
-                == Some("moonwater.gzip-decompress")
-        })
-        .expect("moonwater.gzip-decompress in vendor --list --json");
-    assert_eq!(
-        gz_item
-            .as_object()
-            .and_then(|o| o.get("externalDependencies")),
-        Some(&JsonValue::Int(1))
-    );
+    assert_eq!(arr.len(), 23);
+    for adapter_id in ["moonwater.bgzf-compress", "moonwater.gzip-decompress"] {
+        let item = arr
+            .iter()
+            .find(|v| {
+                v.as_object()
+                    .and_then(|o| o.get("id"))
+                    .and_then(JsonValue::as_str)
+                    == Some(adapter_id)
+            })
+            .unwrap_or_else(|| panic!("{adapter_id} in vendor --list --json"));
+        assert_eq!(
+            item.as_object().and_then(|o| o.get("externalDependencies")),
+            Some(&JsonValue::Int(1))
+        );
+    }
 }
 
 #[test]

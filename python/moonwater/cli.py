@@ -35,6 +35,7 @@ from .types import (
     AmbiguousBasePolicy,
     BedIntersectMode,
     BedStatsResult,
+    BgzfFormat,
     ChromMismatchPolicy,
     ChromOrder,
     ConcordanceMatchMode,
@@ -845,6 +846,27 @@ class Moonwater:
         )
         payload = _decode_json_output(raw, "moonwater.fastq-pair-check")
         return FastqPairCheckResult.from_dict(payload)
+
+    def bgzf_compress(
+        self,
+        data: DataInput,
+        *,
+        format: BgzfFormat = "bgzf",
+        compression_level: int = 6,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically compress raw bytes into SAMv1 BGZF or single-member RFC 1952 gzip."""
+        return self._run_data(
+            "moonwater.bgzf-compress",
+            {
+                "format": format,
+                "compressionLevel": compression_level,
+            },
+            data,
+            receipt_path=receipt_path,
+            limits=limits,
+        )
 
     def gzip_decompress(
         self,

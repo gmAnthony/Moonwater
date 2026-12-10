@@ -448,6 +448,16 @@ const BED_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-stats/tests/stats.rs"),
 }];
 
+const BGZF_COMPRESS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bgzf_compress.rs",
+    contents: include_str!("../../bgzf-compress/src/lib.rs"),
+}];
+
+const BGZF_COMPRESS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bgzf_compress_conformance.rs",
+    contents: include_str!("../../bgzf-compress/tests/compress.rs"),
+}];
+
 const FASTQ_PAIR_CHECK_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "fastq_pair_check.rs",
     contents: include_str!("../../fastq-pair-check/src/lib.rs"),
@@ -745,6 +755,19 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-stats/moonwater-tool.json"),
         source_files: BED_STATS_SOURCES,
         test_files: BED_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bgzf-compress",
+        version: "0.1.0",
+        crate_name: "moonwater-bgzf-compress",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bgzf-compress/moonwater-tool.json"),
+        source_files: BGZF_COMPRESS_SOURCES,
+        test_files: BGZF_COMPRESS_TESTS,
     },
     ToolEntry {
         id: "moonwater.fastq-pair-check",
@@ -1153,6 +1176,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bgzf-compress", "0.1.0") => moonwater_bgzf_compress::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.fastq-pair-check", "0.1.0") => {
             moonwater_fastq_pair_check::parse_config(config_json)
                 .map(|_| ())
@@ -1272,6 +1298,15 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .write_all(&stats.to_canonical_json())
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.bgzf-compress", "0.1.0") => {
+            let config = moonwater_bgzf_compress::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            moonwater_bgzf_compress::compress(reader, &mut writer, &config)
+                .map_err(map_bgzf_compress_err)?;
+            writer
+                .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
         ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::usage(
@@ -1907,6 +1942,13 @@ fn gffio_kind_name(kind: moonwater_gffio::ErrorKind) -> &'static str {
     }
 }
 
+fn map_bgzf_compress_err(err: moonwater_bgzf_compress::Error) -> CliError {
+    match err {
+        moonwater_bgzf_compress::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bgzf_compress::Error::Io(e) => CliError::io(e.to_string()),
+    }
+}
+
 fn map_gzip_decompress_err(err: moonwater_gzip_decompress::Error) -> CliError {
     match err {
         moonwater_gzip_decompress::Error::InvalidConfig(msg) => CliError::config(msg),
@@ -2321,6 +2363,12 @@ fn port_contracts_compatible(
         return false;
     }
     if src.semantic == dst.semantic {
+        return true;
+    }
+    // Any bytes@1 stream (FASTA/FASTQ, BED, VCF, GFF3/GTF, etc.) upcasts cleanly
+    // into an opaque `semantic.io.raw-bytes` sink (such as `moonwater.bgzf-compress`).
+    if src.type_id == "bytes" && src.type_version == "1" && dst.semantic == "semantic.io.raw-bytes"
+    {
         return true;
     }
     // Config-refined specialization (ADR-0009): a tool emitting

@@ -20,9 +20,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # Optional adapter crates explicitly permitted to depend on ADR-approved crates.
 APPROVED_ADAPTER_CRATES: dict[str, str] = {
+    "moonwater-bgzf-compress": "ADR-0012 Option 1A (SAMv1 BGZF / RFC 1952 gzip compression optional adapter reusing ADR-0004 flate2)",
+    "moonwater-bgzf-compress-wasm": "ADR-0012 Option 1A (WASM moonwater-abi-v1 wrapper for bgzf-compress reusing ADR-0004 flate2)",
     "moonwater-gzip-decompress": "ADR-0004 (RFC 1952 gzip/BGZF optional boundary adapter)",
     "moonwater-gzip-decompress-wasm": "ADR-0004 (WASM moonwater-abi-v1 wrapper for gzip-decompress)",
-    "moonwater-cli": "ADR-0004 (unified CLI wiring moonwater.gzip-decompress adapter)",
+    "moonwater-cli": "ADR-0004 / ADR-0012 (unified CLI wiring gzip-decompress & bgzf-compress adapters)",
 }
 
 # Exact external crate names approved under recorded ADRs (Constitution Article 10).

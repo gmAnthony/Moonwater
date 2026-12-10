@@ -233,7 +233,7 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | `moonwater-gffio`, `gff-stats` & `gff-to-bed` | [gff-stats-v1](specs/tools/gff-stats-v1.md), [gff-to-bed-v1](specs/tools/gff-to-bed-v1.md) | **Shipped** | `v0.4.0` |
 | Lean 4 Formal Verification Pilot (20 Tier 2a Theorems + Proof UI) | [Formal Verification](formal-verification.md) | **Shipped** | `v0.4.0` |
 | Public Real-Data Differential Corpus & Offline Visual Recipe Composer | Spec pending | **Planned** | `v0.5.0` |
-| Optional Format Adapters (BGZF/Zstd output, BAM/CRAM read-only evaluation) | [ADR-0012 (Proposed)](decisions/0012-optional-format-adapters-evaluation.md) | **Proposed** | `v0.5.0` |
+| Optional Format Adapters (BGZF/Zstd output, BAM/CRAM read-only evaluation) | [ADR-0012 (Accepted)](decisions/0012-optional-format-adapters-evaluation.md) | **In Progress** | `v0.5.0` |
 | Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---

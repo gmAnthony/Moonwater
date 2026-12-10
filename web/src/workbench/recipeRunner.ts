@@ -165,6 +165,7 @@ function compatibleSemanticContract(
   toSemantic: string,
 ): boolean {
   if (fromSemantic === toSemantic) return true;
+  if (toSemantic === 'semantic.io.raw-bytes') return true;
   if (
     fromSemantic === 'semantic.sequence.plain-text-fasta-or-fastq'
     && toSemantic === 'semantic.sequence.plain-text-fastq'

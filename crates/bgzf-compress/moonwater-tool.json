@@ -1,0 +1,242 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bgzf-compress",
+      "version": "0.1.0"
+    },
+    "name": "BGZF / Gzip compress",
+    "summary": "Deterministic streaming SAMv1 BGZF and RFC 1952 gzip compression boundary adapter with zero ambient header metadata (ADR-0012 Option 1A).",
+    "domain": "compression",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "compression",
+      "bgzf",
+      "gzip",
+      "io",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "uncompressed",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.io.raw-bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "compressed",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.io.gzip-stream"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bgzf-compress.0.1.0",
+    "configSchemaRef": "schema.moonwater.bgzf-compress.v1",
+    "resolvedDefaults": {
+      "compressionLevel": 6,
+      "format": "bgzf"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bgzf-compress.0.1.0",
+    "title": "BGZF / Gzip compress 0.1.0",
+    "whenToUse": "Use it at the output boundary to deterministically compress plain-text bioinformatics streams (FASTA, FASTQ, BED, VCF, GFF3/GTF, or arbitrary raw bytes) into SAMv1 §4.1 BGZF (bgzip/tabix/samtools-compatible) or single-member RFC 1952 gzip with bit-for-bit cross-platform reproducibility and self-certifying SHA-256 provenance receipts.",
+    "whenNotToUse": "Do not use it when you need zstd/bzip2/xz compression or tabix/CSI index generation (index BGZF outputs downstream with tabix or samtools).",
+    "assumptions": [
+      "Input is any raw byte stream (0-byte empty input is valid and emits the canonical 28-byte SAMv1 §4.1.2 BGZF EOF block in 'bgzf' mode or the canonical 20-byte empty RFC 1952 gzip member in 'gzip' mode).",
+      "In 'bgzf' mode, input is partitioned into deterministic 65,280-byte chunks (recursively halved if any incompressible chunk would exceed 65,536 compressed bytes) with fixed RFC 1952 headers (MTIME=0, XFL=0, OS=255, FEXTRA BC BSIZE) and an unconditional trailing 28-byte EOF block.",
+      "In 'gzip' mode, output is a single deterministic RFC 1952 member (FLG=0, MTIME=0, XFL=0, OS=255, no FNAME/FCOMMENT) with IEEE CRC32 and ISIZE (mod 2^32).",
+      "No environment variables, wall-clock timestamps, filenames, or platform defaults alter output bytes."
+    ],
+    "limitations": [
+      "Optional boundary adapter reusing ADR-0004 flate2 1.1.11 (rust_backend / miniz_oxide 0.9.1 + crc32fast 1.5.6; 0 new external crates in Cargo.lock) recorded under Constitution Article 10 in ADR-0012 Option 1A.",
+      "Pure-Rust miniz_oxide produces valid, deterministic DEFLATE streams whose exact compressed byte sequence may differ from C zlib/htslib bgzip while decompressing identically byte-for-byte.",
+      "Component conformance is verified against independent BGZF framing checks, live bgzip/gzip verification, and moonwater.gzip-decompress round-trips; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bgzf-compress-v1.md",
+        "note": "Approved adapter contract for moonwater.bgzf-compress 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+        "note": "ADR-0012 (Accepted) approving Option 1A moonwater.bgzf-compress reusing ADR-0004 flate2 with 0 new external crates."
+      },
+      {
+        "label": "validation/bgzf-compress/verify_reference.py",
+        "note": "Independent Python BGZF header/BSIZE/CRC32/EOF verifier, live bgzip/gzip oracle, and native-vs-WASM byte-identity check."
+      }
+    ],
+    "complexity": {
+      "summary": "Linear streaming deflation over input bytes; constant auxiliary memory",
+      "time": "O(B_in)",
+      "space": "O(1)",
+      "variables": [
+        "B_in = uncompressed input bytes"
+      ],
+      "note": "Streaming CLI uses a fixed 65,280-byte input block buffer plus a bounded <= 65,536-byte per-block scratch buffer and miniz_oxide compressor state; WASM moonwater-abi-v1 linear memory materializes input and compressed output buffers."
+    },
+    "markdown": "Deterministic streaming SAMv1 §4.1 BGZF and RFC 1952 gzip boundary adapter (`moonwater-bgzf-compress`).\n\n- **Zero new external crates (ADR-0012 Option 1A)**: reuses the exact [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports, `#![forbid(unsafe_code)]`) while keeping all scientific-core crates strictly zero-dependency.\n- **SAMv1 §4.1 BGZF-compliant**: fixed `65,280`-byte chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF block; passes `bgzip -t`, `bgzip -dc`, `gzip -t`, and `moonwater.gzip-decompress`.\n- **Bit-for-bit reproducible**: zero timestamps (`MTIME=0`), zero filenames, and `OS=255`, preserving end-to-end SHA-256 provenance receipts across Linux, macOS, WASI, and Chrome WASM."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bgzf-compress.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": [
+          "bgzf",
+          "gzip"
+        ],
+        "default": "bgzf"
+      },
+      {
+        "name": "compressionLevel",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 9,
+        "default": 6
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.io.raw-bytes",
+      "summary": "Opaque uncompressed byte stream accepted by or emitted from an I/O boundary adapter without downstream format validation."
+    },
+    {
+      "id": "semantic.io.gzip-stream",
+      "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bgzf-compress-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bgzf-compress -- sample.fa > sample.fa.bgz` or `moonwater run moonwater.bgzf-compress --config '{\"format\":\"bgzf\",\"compressionLevel\":6}' --input sample.fa > sample.fa.bgz`, or verify via `python3 validation/bgzf-compress/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bgzf-compress-v1",
+    "version": "1",
+    "name": "bgzf-compress v1 independent reference suite",
+    "note": "Verified for exact BGZF framing invariants, live bgzip/gzip decompression, moonwater.gzip-decompress round-trip, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bgzf-compress/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bgzf-compress-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bgzf_compress_wasm.wasm",
+    "assetName": "moonwater_bgzf_compress_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bgzf-compress-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bgzf-compress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0012 Option 1A / ADR-0004). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bgzf-compress-sample-fa",
+      "label": "SAMv1 BGZF compression of FASTA (level 6)",
+      "inputPath": "fixtures/sample.fa",
+      "assetName": "sample.fa",
+      "inputMediaType": "text/plain",
+      "config": {
+        "format": "bgzf",
+        "compressionLevel": 6
+      },
+      "expectedPath": "fixtures/expected-sample-fa.bgz",
+      "expectedAssetName": "expected-sample-fa.bgz",
+      "expectedMediaType": "application/gzip",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bgzf-compress-sample-fa",
+        "detailsAssetName": "evidence-sample-fa.json",
+        "referenceName": "moonwater-bgzf-python-bgzip-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified for exact SAMv1 §4.1 BGZF block headers, BSIZE, CRC32, trailing 28-byte EOF block, live bgzip -t/-dc, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bgzf-compress-sample-bed-gzip",
+      "label": "Deterministic single-member RFC 1952 gzip of BED3 (level 6)",
+      "inputPath": "fixtures/sample.bed",
+      "assetName": "sample.bed",
+      "inputMediaType": "text/plain",
+      "config": {
+        "format": "gzip",
+        "compressionLevel": 6
+      },
+      "expectedPath": "fixtures/expected-sample-bed.gz",
+      "expectedAssetName": "expected-sample-bed.gz",
+      "expectedMediaType": "application/gzip",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bgzf-compress-sample-bed-gzip",
+        "detailsAssetName": "evidence-sample-bed-gzip.json",
+        "referenceName": "moonwater-bgzf-python-bgzip-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified for deterministic RFC 1952 header (MTIME=0, XFL=0, OS=255), CRC32/ISIZE trailer, live gzip -t/-dc, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bgzf-compress-empty",
+      "label": "Empty input emits canonical 28-byte BGZF EOF block",
+      "inputPath": "fixtures/empty.txt",
+      "assetName": "empty.txt",
+      "inputMediaType": "text/plain",
+      "config": {
+        "format": "bgzf",
+        "compressionLevel": 6
+      },
+      "expectedPath": "fixtures/expected-empty.bgz",
+      "expectedAssetName": "expected-empty.bgz",
+      "expectedMediaType": "application/gzip",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bgzf-compress-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "moonwater-bgzf-python-bgzip-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact 28-byte SAMv1 §4.1.2 BGZF empty EOF marker on 0-byte input against bgzip -t/-dc and WASM in validation/bgzf-compress/verify_reference.py. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

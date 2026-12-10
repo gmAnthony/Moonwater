@@ -128,6 +128,21 @@ name = "moonwater-bedio"
 version = "0.1.0"
 
 [[package]]
+name = "moonwater-bgzf-compress"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
+name = "moonwater-bgzf-compress-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bgzf-compress",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-cli"
 version = "0.4.0"
 dependencies = [
@@ -137,6 +152,7 @@ dependencies = [
  "moonwater-bed-slop",
  "moonwater-bed-stats",
  "moonwater-bedio",
+ "moonwater-bgzf-compress",
  "moonwater-fastq-pair-check",
  "moonwater-gff-stats",
  "moonwater-gff-to-bed",
