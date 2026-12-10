@@ -6,6 +6,8 @@ bioinformatics tools installed on the host:
   - seqkit   (seq-stats, seq-filter, seq-revcomp, seq-qual, redact FASTQ parity)
   - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, gff-to-bed interop, redact BED parity)
   - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect, vcf-normalize, redact VCF parity)
+  - bgzip/gzip (bgzf-compress multi-block BGZF/gzip roundtrip interop and deterministic header framing)
+  - samtools (bam-stats flagstat/idxstats exact parity, header-only BAM, missing BGZF EOF guard)
 
 Every test case classifies the live comparison honestly as either:
   - EXACT_AGREEMENT       Exact numeric, canonical record-set, or byte-for-byte
@@ -26,10 +28,12 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import hashlib
 import json
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -39,6 +43,8 @@ from typing import Any
 SUITE_DIR = Path(__file__).resolve().parent
 FIXTURES_DIR = SUITE_DIR / "fixtures"
 REPO_ROOT = SUITE_DIR.parent.parent
+BGZF_FIXTURES_DIR = REPO_ROOT / "crates" / "bgzf-compress" / "fixtures"
+BAM_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-stats" / "fixtures"
 
 
 @dataclasses.dataclass
@@ -109,7 +115,7 @@ def probe_tool_version(name: str, args: list[str]) -> tuple[str | None, str | No
     proc = run_cmd([path, *args])
     text = (proc.stdout + proc.stderr).decode("utf-8", errors="replace").strip()
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if name == "bcftools" and len(lines) >= 2:
+    if name in ("bcftools", "samtools") and len(lines) >= 2:
         version = f"{lines[0]} / {lines[1]}"
     elif lines:
         version = lines[0]
@@ -2178,6 +2184,460 @@ def run_redact_cases(
 
 
 # ---------------------------------------------------------------------------
+# Family 6: Compression Adapters (moonwater.bgzf-compress vs bgzip & gzip)
+# ---------------------------------------------------------------------------
+
+BGZF_EOF_BLOCK = bytes.fromhex(
+    "1f8b08040000000000ff0600424302001b0003000000000000000000"
+)
+
+
+def parse_bgzf_blocks(data: bytes) -> list[tuple[int, int, int, int, int]]:
+    """Parse SAMv1 §4.1 BGZF blocks into (block_len, mtime, xfl, os_byte, isize)."""
+    blocks: list[tuple[int, int, int, int, int]] = []
+    offset = 0
+    total = len(data)
+    while offset < total:
+        assert offset + 26 <= total, f"Truncated BGZF block at offset {offset}"
+        assert data[offset : offset + 4] == b"\x1f\x8b\x08\x04", (
+            f"Unexpected BGZF header bytes at offset {offset}: {data[offset:offset+4].hex()}"
+        )
+        mtime = struct.unpack_from("<I", data, offset + 4)[0]
+        xfl = data[offset + 8]
+        os_byte = data[offset + 9]
+        xlen = struct.unpack_from("<H", data, offset + 10)[0]
+        assert xlen == 6, f"Expected BGZF XLEN=6, got {xlen}"
+        assert data[offset + 12 : offset + 14] == b"BC", "Missing BGZF BC subfield"
+        slen = struct.unpack_from("<H", data, offset + 14)[0]
+        assert slen == 2, f"Expected BGZF SLEN=2, got {slen}"
+        bsize = struct.unpack_from("<H", data, offset + 16)[0]
+        block_len = bsize + 1
+        assert 26 <= block_len <= 65_536, f"Invalid BGZF block_len={block_len}"
+        assert offset + block_len <= total, f"BGZF block overruns EOF at offset {offset}"
+        isize = struct.unpack_from("<I", data, offset + block_len - 4)[0]
+        blocks.append((block_len, mtime, xfl, os_byte, isize))
+        offset += block_len
+    assert offset == total
+    return blocks
+
+
+def _build_multiblock_fasta_payload() -> bytes:
+    """Build a deterministic 183,000-byte synthetic FASTA payload (> 2 BGZF blocks)."""
+    bases = "ACGTNACGTGCAT"
+    lines: list[str] = []
+    for idx in range(1500):
+        seq = (bases * 8)[idx % 7 : (idx % 7) + 90]
+        lines.append(f">seq_{idx:04d} synthetic_multiblock\n{seq}\n")
+    return "".join(lines).encode("ascii")
+
+
+def run_compression_cases(mw_bin: Path, bgzip_bin: str, gzip_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    empty_txt = BGZF_FIXTURES_DIR / "empty.txt"
+    payload = _build_multiblock_fasta_payload()
+    assert len(payload) == 183_000
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bgzf-") as tmpdir:
+        tmp = Path(tmpdir)
+        multi_fa = tmp / "multi.fa"
+        multi_fa.write_bytes(payload)
+        os.utime(multi_fa, (1_700_000_000, 1_700_000_000))
+
+        # 43. bgzf-compress multi-block BGZF & gzip roundtrip interop vs bgzip -t/-dc & gzip -dc
+        mw_bgz = run_mw(
+            mw_bin,
+            "moonwater.bgzf-compress",
+            {"format": "bgzf", "compressionLevel": 6},
+            input_path=multi_fa,
+        )
+        assert mw_bgz.returncode == 0, mw_bgz.stderr.decode()
+        mw_blocks = parse_bgzf_blocks(mw_bgz.stdout)
+        assert len(mw_blocks) == 4, f"Expected 3 data blocks + 1 EOF block, got {len(mw_blocks)}"
+        assert sum(b[4] for b in mw_blocks) == len(payload)
+        assert mw_blocks[-1] == (28, 0, 0, 255, 0)
+        assert mw_bgz.stdout.endswith(BGZF_EOF_BLOCK)
+        assert all(b[1] == 0 and b[2] == 0 and b[3] == 255 for b in mw_blocks)
+
+        mw_bgz_path = tmp / "moonwater.bgz"
+        mw_bgz_path.write_bytes(mw_bgz.stdout)
+
+        bgzip_test = run_cmd([bgzip_bin, "-t", str(mw_bgz_path)])
+        assert bgzip_test.returncode == 0 and bgzip_test.stderr == b"", bgzip_test.stderr.decode()
+
+        bgzip_dc = run_cmd([bgzip_bin, "-dc", str(mw_bgz_path)])
+        assert bgzip_dc.returncode == 0, bgzip_dc.stderr.decode()
+        assert bgzip_dc.stdout == payload, "bgzip -dc roundtrip mismatch on moonwater.bgzf-compress output"
+
+        gzip_dc = run_cmd([gzip_bin, "-dc", str(mw_bgz_path)])
+        assert gzip_dc.returncode == 0, gzip_dc.stderr.decode()
+        assert gzip_dc.stdout == payload, "gzip -dc roundtrip mismatch on moonwater.bgzf-compress output"
+
+        mw_dc = run_mw(mw_bin, "moonwater.gzip-decompress", {}, input_path=mw_bgz_path)
+        assert mw_dc.returncode == 0, mw_dc.stderr.decode()
+        assert mw_dc.stdout == payload, "moonwater.gzip-decompress roundtrip mismatch"
+
+        # Empty 0-byte BGZF matches bgzip -c byte-for-byte (exact 28-byte SAMv1 §4.1.2 EOF block)
+        mw_empty = run_mw(mw_bin, "moonwater.bgzf-compress", {"format": "bgzf"}, input_path=empty_txt)
+        bgzip_empty = run_cmd([bgzip_bin, "-c", str(empty_txt)])
+        assert mw_empty.returncode == 0 and bgzip_empty.returncode == 0
+        assert mw_empty.stdout == bgzip_empty.stdout == BGZF_EOF_BLOCK
+
+        results.append(
+            CaseResult(
+                case_id="bgzf-compress-bgzip-roundtrip-interop",
+                family="compression",
+                moonwater_tool="moonwater.bgzf-compress",
+                reference_tool="bgzip -t / -dc & gzip -dc",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="Multi-block BGZF (183,000 B -> 3 data blocks + 28 B EOF) & empty-file interop",
+                moonwater_observed=(
+                    f"exit=0; 183,000 B -> {len(mw_bgz.stdout)} B across {len(mw_blocks)} BGZF blocks "
+                    "(3 data + 28 B EOF, all <=65,536 B); empty.txt -> exact 28 B EOF; "
+                    "moonwater.gzip-decompress matches 183,000/183,000 B"
+                ),
+                reference_observed=(
+                    "bgzip -t: exit=0 (0 stderr); bgzip -dc & gzip -dc: exit=0, identical 183,000 B "
+                    "(exact byte-for-byte roundtrip); bgzip -c empty.txt == identical 28 B EOF"
+                ),
+                rationale=(
+                    "Contract `bgzf-compress-v1` emits strict SAMv1 §4.1 multi-block BGZF (`<=65,280` B "
+                    "uncompressed per chunk, `<=65,536` B compressed block, canonical `BC` `FEXTRA`, "
+                    "unconditional 28-byte SAMv1 §4.1.2 EOF marker) that passes `bgzip -t` and "
+                    "decompresses byte-identically under `bgzip -dc`, `gzip -dc`, and `moonwater.gzip-decompress`."
+                ),
+            )
+        )
+
+        # 44. Deterministic header & cross-target DEFLATE framing vs gzip -c / gzip -n -c & bgzip -c
+        mw_gz = run_mw(
+            mw_bin,
+            "moonwater.bgzf-compress",
+            {"format": "gzip", "compressionLevel": 6},
+            input_path=multi_fa,
+        )
+        assert mw_gz.returncode == 0, mw_gz.stderr.decode()
+        mw_gz_path = tmp / "moonwater.gz"
+        mw_gz_path.write_bytes(mw_gz.stdout)
+        gzip_t_mw = run_cmd([gzip_bin, "-t", str(mw_gz_path)])
+        gzip_dc_mw = run_cmd([gzip_bin, "-dc", str(mw_gz_path)])
+        assert gzip_t_mw.returncode == 0 and gzip_dc_mw.returncode == 0 and gzip_dc_mw.stdout == payload
+
+        # Check filename/mtime invariance on Moonwater vs gzip -c
+        renamed_fa = tmp / "renamed_other_time.fa"
+        renamed_fa.write_bytes(payload)
+        os.utime(renamed_fa, (1_750_000_000, 1_750_000_000))
+        mw_gz_renamed = run_mw(
+            mw_bin,
+            "moonwater.bgzf-compress",
+            {"format": "gzip", "compressionLevel": 6},
+            input_path=renamed_fa,
+        )
+        assert mw_gz_renamed.returncode == 0
+        assert mw_gz.stdout == mw_gz_renamed.stdout
+        assert hashlib.sha256(mw_gz.stdout).hexdigest() == hashlib.sha256(mw_gz_renamed.stdout).hexdigest()
+
+        mw_gz_flg = mw_gz.stdout[3]
+        mw_gz_mtime = struct.unpack_from("<I", mw_gz.stdout, 4)[0]
+        mw_gz_xfl = mw_gz.stdout[8]
+        mw_gz_os = mw_gz.stdout[9]
+        assert (mw_gz_flg, mw_gz_mtime, mw_gz_xfl, mw_gz_os) == (0x00, 0, 0, 255)
+
+        ref_gz = run_cmd([gzip_bin, "-c", str(multi_fa)])
+        ref_gz_renamed = run_cmd([gzip_bin, "-c", str(renamed_fa)])
+        ref_gz_n = run_cmd([gzip_bin, "-n", "-c", str(multi_fa)])
+        assert ref_gz.returncode == 0 and ref_gz_renamed.returncode == 0 and ref_gz_n.returncode == 0
+        ref_gz_flg = ref_gz.stdout[3]
+        ref_gz_mtime = struct.unpack_from("<I", ref_gz.stdout, 4)[0]
+        ref_gz_os = ref_gz.stdout[9]
+        assert ref_gz_flg == 0x08  # FNAME bit set
+        assert ref_gz_mtime == 1_700_000_000
+        assert ref_gz_os == 3  # Unix
+        assert b"multi.fa\x00" in ref_gz.stdout[:32]
+        assert ref_gz.stdout != ref_gz_renamed.stdout
+        # Even gzip -n still stamps OS=3 (Unix) rather than OS=255
+        ref_gz_n_flg = ref_gz_n.stdout[3]
+        ref_gz_n_mtime = struct.unpack_from("<I", ref_gz_n.stdout, 4)[0]
+        ref_gz_n_os = ref_gz_n.stdout[9]
+        assert (ref_gz_n_flg, ref_gz_n_mtime, ref_gz_n_os) == (0x00, 0, 3)
+
+        # Live bgzip -c also zeroes MTIME=0, OS=255 per SAMv1 §4.1, but delegates DEFLATE to host zlib
+        ref_bgz = run_cmd([bgzip_bin, "-c", str(multi_fa)])
+        assert ref_bgz.returncode == 0, ref_bgz.stderr.decode()
+        ref_bgz_blocks = parse_bgzf_blocks(ref_bgz.stdout)
+        assert len(ref_bgz_blocks) == len(mw_blocks) == 4
+        assert all(b[1] == 0 and b[2] == 0 and b[3] == 255 for b in ref_bgz_blocks)
+        assert ref_bgz.stdout != mw_bgz.stdout, "Expected host zlib vs pinned miniz_oxide DEFLATE bytes to differ"
+
+        results.append(
+            CaseResult(
+                case_id="bgzf-compress-deterministic-header-vs-bgzip",
+                family="compression",
+                moonwater_tool="moonwater.bgzf-compress",
+                reference_tool="gzip -c / gzip -n -c & bgzip -c",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Deterministic RFC 1952 header (MTIME=0, OS=255, no FNAME) & pinned miniz_oxide DEFLATE",
+                moonwater_observed=(
+                    f"format='gzip': FLG=0x{mw_gz_flg:02x}, MTIME={mw_gz_mtime}, XFL={mw_gz_xfl}, OS={mw_gz_os} "
+                    f"(identical SHA-256 across filename/mtime changes); format='bgzf': {len(mw_bgz.stdout)} B "
+                    "(4 blocks, MTIME=0, OS=255, pinned miniz_oxide 0.9.1)"
+                ),
+                reference_observed=(
+                    f"gzip -c: FLG=0x{ref_gz_flg:02x} (FNAME='multi.fa'), MTIME={ref_gz_mtime}, OS={ref_gz_os} "
+                    f"(digest changes on rename/mtime); gzip -n -c: MTIME=0 but still OS={ref_gz_n_os}; "
+                    f"bgzip -c: MTIME=0, OS=255 (4 blocks) but {len(ref_bgz.stdout)} B via host zlib"
+                ),
+                rationale=(
+                    "Contract `bgzf-compress-v1` forbids filename, timestamp, and host-OS metadata "
+                    "(`MTIME=0`, `XFL=0`, `OS=255`, zero `FNAME`/`FCOMMENT`) and pins pure-Rust "
+                    "`miniz_oxide 0.9.1` instead of platform-dependent `libz`, so ADR-0008 SHA-256 "
+                    "provenance receipts are clock-, filename-, OS-, and target-invariant across "
+                    "native and WASM builds (Constitution Articles 3 & 4)."
+                ),
+            )
+        )
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Family 7: Alignments Adapter (moonwater.bam-stats vs samtools 1.19.2)
+# ---------------------------------------------------------------------------
+
+FLAGSTAT_KEY_MAP: tuple[tuple[str, str], ...] = (
+    ("total", "total"),
+    ("primary", "primary"),
+    ("secondary", "secondary"),
+    ("supplementary", "supplementary"),
+    ("duplicates", "duplicates"),
+    ("primaryDuplicates", "primary duplicates"),
+    ("mapped", "mapped"),
+    ("primaryMapped", "primary mapped"),
+    ("paired", "paired in sequencing"),
+    ("read1", "read1"),
+    ("read2", "read2"),
+    ("properlyPaired", "properly paired"),
+    ("withItselfAndMateMapped", "with itself and mate mapped"),
+    ("singletons", "singletons"),
+    ("withMateMappedToDifferentChr", "with mate mapped to a different chr"),
+    ("withMateMappedToDifferentChrMapqGe5", "with mate mapped to a different chr (mapQ >= 5)"),
+)
+
+
+def parse_samtools_idxstats(stdout: bytes) -> tuple[list[dict[str, Any]], int, int]:
+    refs: list[dict[str, Any]] = []
+    unplaced_mapped: int | None = None
+    unplaced_unmapped: int | None = None
+    for line in stdout.decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        name, length_s, mapped_s, unmapped_s = line.split("\t")
+        if name == "*":
+            unplaced_mapped = int(mapped_s)
+            unplaced_unmapped = int(unmapped_s)
+        else:
+            refs.append(
+                {
+                    "name": name,
+                    "length": int(length_s),
+                    "mapped": int(mapped_s),
+                    "unmapped": int(unmapped_s),
+                }
+            )
+    if unplaced_mapped is None or unplaced_unmapped is None:
+        raise AssertionError("Missing trailing '*' row in samtools idxstats output")
+    return refs, unplaced_mapped, unplaced_unmapped
+
+
+def run_samtools_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    sample_bam = BAM_FIXTURES_DIR / "sample.bam"
+    empty_bam = BAM_FIXTURES_DIR / "empty.bam"
+    no_eof_bam = BAM_FIXTURES_DIR / "no-eof.bam"
+
+    # 45. bam-stats flagstat exact parity across all 16 qcPass & 16 qcFail counters
+    mw_sample = run_mw(mw_bin, "moonwater.bam-stats", {}, input_path=sample_bam)
+    st_sample = run_cmd([samtools_bin, "flagstat", "-O", "json", str(sample_bam)])
+    assert mw_sample.returncode == 0, mw_sample.stderr.decode()
+    assert st_sample.returncode == 0, st_sample.stderr.decode()
+    assert st_sample.stderr == b"", f"Unexpected samtools flagstat stderr: {st_sample.stderr.decode()!r}"
+    mw_j = json.loads(mw_sample.stdout)
+    st_j = json.loads(st_sample.stdout)
+
+    for mw_key, st_key in FLAGSTAT_KEY_MAP:
+        assert mw_j["qcPass"][mw_key] == st_j["QC-passed reads"][st_key], (
+            f"qcPass mismatch on {mw_key}: mw={mw_j['qcPass'][mw_key]} vs st={st_j['QC-passed reads'][st_key]}"
+        )
+        assert mw_j["qcFail"][mw_key] == st_j["QC-failed reads"][st_key], (
+            f"qcFail mismatch on {mw_key}: mw={mw_j['qcFail'][mw_key]} vs st={st_j['QC-failed reads'][st_key]}"
+        )
+    assert mw_j["qcPass"]["total"] == 12 and mw_j["qcFail"]["total"] == 2
+    assert mw_j["qcPass"]["mapped"] == 10 and mw_j["qcPass"]["primaryMapped"] == 7
+    assert mw_j["qcPass"]["withMateMappedToDifferentChr"] == 3
+    assert mw_j["qcPass"]["withMateMappedToDifferentChrMapqGe5"] == 2
+    results.append(
+        CaseResult(
+            case_id="bam-stats-flagstat-exact-parity",
+            family="alignments",
+            moonwater_tool="moonwater.bam-stats",
+            reference_tool="samtools flagstat -O json",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Exact 32/32 flagstat counter parity across all 16 qcPass & 16 qcFail fields",
+            moonwater_observed=(
+                f"exit=0; qcPass: total={mw_j['qcPass']['total']}, primary={mw_j['qcPass']['primary']}, "
+                f"sec={mw_j['qcPass']['secondary']}, supp={mw_j['qcPass']['supplementary']}, "
+                f"mapped={mw_j['qcPass']['mapped']}, paired={mw_j['qcPass']['paired']}, "
+                f"diffChr={mw_j['qcPass']['withMateMappedToDifferentChr']}/"
+                f"ge5={mw_j['qcPass']['withMateMappedToDifferentChrMapqGe5']}; "
+                f"qcFail: total={mw_j['qcFail']['total']}, mapped={mw_j['qcFail']['mapped']}"
+            ),
+            reference_observed=(
+                f"exit=0; QC-passed: total={st_j['QC-passed reads']['total']}, "
+                f"mapped={st_j['QC-passed reads']['mapped']}, QC-failed: total={st_j['QC-failed reads']['total']}, "
+                f"mapped={st_j['QC-failed reads']['mapped']} (all 32/32 integer counters match identically)"
+            ),
+            rationale=(
+                "Contract `bam-stats-v1` implements exact SAMv1 §1.4 & `samtools 1.19.2` `flagstat` "
+                "classification precedence (including `0x100|0x800` -> `secondary` and raw `mapq >= 5` "
+                "with unavailable `255`), matching every `qcPass` and `qcFail` integer identically "
+                "in bounded `O(n_ref)` memory without emitting rounded float percentages."
+            ),
+        )
+    )
+
+    # 46. bam-stats idxstats exact parity vs samtools index + samtools idxstats
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bam-") as tmpdir:
+        tmp_bam = Path(tmpdir) / "sample.bam"
+        shutil.copy2(sample_bam, tmp_bam)
+        st_idx = run_cmd([samtools_bin, "index", str(tmp_bam)])
+        assert st_idx.returncode == 0, st_idx.stderr.decode()
+        st_idxstats = run_cmd([samtools_bin, "idxstats", str(tmp_bam)])
+        assert st_idxstats.returncode == 0, st_idxstats.stderr.decode()
+
+    st_refs, st_unplaced_mapped, st_unplaced_unmapped = parse_samtools_idxstats(st_idxstats.stdout)
+    assert st_unplaced_mapped == 0
+    assert mw_j["references"] == st_refs, f"idxstats refs mismatch: mw={mw_j['references']} vs st={st_refs}"
+    assert mw_j["unplacedUnmapped"] == st_unplaced_unmapped == 2
+    ref_summary = ", ".join(f"{r['name']}:{r['mapped']}/{r['unmapped']}" for r in mw_j["references"])
+    results.append(
+        CaseResult(
+            case_id="bam-stats-idxstats-exact-parity",
+            family="alignments",
+            moonwater_tool="moonwater.bam-stats",
+            reference_tool="samtools index + samtools idxstats",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Per-reference mapped/unmapped & unplaced unmapped parity without requiring a .bai index",
+            moonwater_observed=(
+                f"exit=0 (no .bai required); {ref_summary}, unplacedUnmapped={mw_j['unplacedUnmapped']}"
+            ),
+            reference_observed=(
+                f"exit=0 (after samtools index); {ref_summary}, *:{st_unplaced_mapped}/{st_unplaced_unmapped} "
+                "(exact integer match across all references and '*')"
+            ),
+            rationale=(
+                "Contract `bam-stats-v1` streams alignment records once and computes exact per-reference "
+                "mapped/placed-unmapped counts plus unplaced `*` counts matching `samtools idxstats 1.19.2` "
+                "directly from an unindexed BAM stream."
+            ),
+        )
+    )
+
+    # 47. bam-stats empty header-only BAM vs samtools flagstat -O json
+    mw_empty = run_mw(mw_bin, "moonwater.bam-stats", {}, input_path=empty_bam)
+    st_empty = run_cmd([samtools_bin, "flagstat", "-O", "json", str(empty_bam)])
+    assert mw_empty.returncode == 0, mw_empty.stderr.decode()
+    assert st_empty.returncode == 0, st_empty.stderr.decode()
+    assert st_empty.stderr == b"", f"Unexpected samtools stderr on empty.bam: {st_empty.stderr.decode()!r}"
+    mw_ej = json.loads(mw_empty.stdout)
+    st_ej = json.loads(st_empty.stdout)
+    for mw_key, st_key in FLAGSTAT_KEY_MAP:
+        assert mw_ej["qcPass"][mw_key] == st_ej["QC-passed reads"][st_key] == 0
+        assert mw_ej["qcFail"][mw_key] == st_ej["QC-failed reads"][st_key] == 0
+    assert mw_ej["readLength"] == {"max": None, "min": None, "totalBases": 0}
+    assert mw_ej["mapq"]["min"] is None and mw_ej["mapq"]["max"] is None
+    assert mw_ej["header"]["bgzfEofPresent"] is True and mw_ej["header"]["referenceCount"] == 2
+    assert mw_ej["unplacedUnmapped"] == 0
+    results.append(
+        CaseResult(
+            case_id="bam-stats-empty-header-only",
+            family="alignments",
+            moonwater_tool="moonwater.bam-stats",
+            reference_tool="samtools flagstat -O json",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Header-only BGZF BAM (0 records, 2 references): all 32 counters 0 + explicit null extrema",
+            moonwater_observed=(
+                "exit=0; all 32 qcPass/qcFail counters=0, readLength.min/max=null, mapq.min/max=null, "
+                "header.bgzfEofPresent=true, referenceCount=2"
+            ),
+            reference_observed=(
+                "exit=0; all 32 QC-passed/QC-failed counters=0, derived percentages=null (exact match)"
+            ),
+            rationale=(
+                "Both tools treat a valid header-only BGZF BAM as a clean zero-record alignment file "
+                "(all 32 flagstat counters `0`); Moonwater emits explicit JSON `null` for undefined "
+                "`readLength.min/max` and `mapq.min/max` extrema."
+            ),
+        )
+    )
+
+    # 48. bam-stats missing 28-byte BGZF EOF marker: default parity + strict fail-closed guard
+    mw_noeof_default = run_mw(mw_bin, "moonwater.bam-stats", {}, input_path=no_eof_bam)
+    mw_noeof_strict = run_mw(
+        mw_bin,
+        "moonwater.bam-stats",
+        {"requireBgzfEof": True},
+        input_path=no_eof_bam,
+    )
+    st_noeof = run_cmd([samtools_bin, "flagstat", "-O", "json", str(no_eof_bam)])
+    assert mw_noeof_default.returncode == 0, mw_noeof_default.stderr.decode()
+    assert st_noeof.returncode == 0, st_noeof.stderr.decode()
+    assert b"EOF marker is absent" in st_noeof.stderr
+
+    mw_nj = json.loads(mw_noeof_default.stdout)
+    st_nj = json.loads(st_noeof.stdout)
+    for mw_key, st_key in FLAGSTAT_KEY_MAP:
+        assert mw_nj["qcPass"][mw_key] == st_nj["QC-passed reads"][st_key] == 0
+        assert mw_nj["qcFail"][mw_key] == st_nj["QC-failed reads"][st_key] == 0
+    assert mw_nj["header"]["bgzfEofPresent"] is False
+
+    assert mw_noeof_strict.returncode == 2
+    assert mw_noeof_strict.stdout == b""
+    mw_strict_err = json.loads(mw_noeof_strict.stderr)
+    assert mw_strict_err["kind"] == "missing_bgzf_eof"
+    results.append(
+        CaseResult(
+            case_id="bam-stats-missing-bgzf-eof-strict-guard",
+            family="alignments",
+            moonwater_tool="moonwater.bam-stats",
+            reference_tool="samtools flagstat -O json",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="BAM missing 28-byte SAMv1 §4.1.2 BGZF EOF marker: structured flag + strict fail-closed gate",
+            moonwater_observed=(
+                "requireBgzfEof=false (default): exit=0, all counters=0, header.bgzfEofPresent=false; "
+                "requireBgzfEof=true: exit=2 (`missing_bgzf_eof`, 0 stdout bytes)"
+            ),
+            reference_observed=(
+                "exit=0 with stderr warning (`[W::bam_hdr_read] EOF marker is absent. The input is "
+                "probably truncated`); JSON output omits EOF-marker status"
+            ),
+            rationale=(
+                "Contract `bam-stats-v1` matches `samtools` tolerance by default while surfacing "
+                "`header.bgzfEofPresent: false` directly in structured JSON, and adds an opt-in "
+                "strict `requireBgzfEof: true` gate (exit `2`, `missing_bgzf_eof`, 0 stdout bytes) "
+                "for fail-closed transfer-integrity checks without scraping stderr."
+            ),
+        )
+    )
+
+    return results
+
+
+# ---------------------------------------------------------------------------
 # Report rendering
 # ---------------------------------------------------------------------------
 
@@ -2230,7 +2690,7 @@ def main() -> int:
     parser.add_argument(
         "--require-all-refs",
         action="store_true",
-        help="Exit non-zero if any reference tool (seqkit, bedtools, bcftools) is missing",
+        help="Exit non-zero if any reference tool (seqkit, bedtools, bcftools, samtools, bgzip, gzip) is missing",
     )
     args = parser.parse_args()
 
@@ -2244,6 +2704,9 @@ def main() -> int:
         "seqkit": probe_tool_version("seqkit", ["version"]),
         "bedtools": probe_tool_version("bedtools", ["--version"]),
         "bcftools": probe_tool_version("bcftools", ["--version"]),
+        "samtools": probe_tool_version("samtools", ["--version"]),
+        "bgzip": probe_tool_version("bgzip", ["--version"]),
+        "gzip": probe_tool_version("gzip", ["--version"]),
     }
 
     missing = [name for name, (path, _) in ref_probes.items() if path is None]
@@ -2285,6 +2748,19 @@ def main() -> int:
             ref_probes["bcftools"][0],
         )
     )
+
+    if ref_probes["bgzip"][0] and ref_probes["gzip"][0]:
+        all_cases.extend(
+            run_compression_cases(mw_bin, ref_probes["bgzip"][0], ref_probes["gzip"][0])
+        )
+    else:
+        missing_comp = [n for n in ("bgzip", "gzip") if not ref_probes[n][0]]
+        skipped_families.append(f"compression ({', '.join(missing_comp)} not found)")
+
+    if ref_probes["samtools"][0]:
+        all_cases.extend(run_samtools_cases(mw_bin, ref_probes["samtools"][0]))
+    else:
+        skipped_families.append("alignments (samtools not found)")
 
     exact_count = sum(1 for c in all_cases if c.classification == "EXACT_AGREEMENT")
     div_count = sum(1 for c in all_cases if c.classification == "DELIBERATE_DIVERGENCE")
