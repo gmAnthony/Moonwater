@@ -2,11 +2,19 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.bed-complement",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bed-intersect",
       "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.bed-merge",
+      "defaultVersion": "0.1.0"
+    },
+    {
+      "id": "moonwater.bed-slop",
       "defaultVersion": "0.1.0"
     },
     {
@@ -79,6 +87,49 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.bed-complement.0.1.0",
+      "title": "BED interval complement 0.1.0",
+      "whenToUse": "Use it to deterministically compute exact uncovered genomic intervals [0, L_c) \\ union_i [s_i, e_i) from unsorted, overlapping, or duplicate plain-text BED3+ intervals against a UCSC .chrom.sizes or SAMtools .fa.fai genome table, with fail-closed reference-build guardrails.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it to subtract one BED file from another BED file rather than full chromosome lengths.",
+      "assumptions": [
+        "Input port intervals is a plain-text BED3+ stream conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC header/comment and blank lines skipped, compressed input rejected).",
+        "Input port genome is a plain-text tab-separated .chrom.sizes or .fa.fai table (<chrom>\\t<size>[\\t...]) with >= 1 unique printable ASCII chromosomes and positive u64 sizes (>= 1).",
+        "Fail-closed reference-build guardrails reject silent contig-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT under chromMismatchPolicy=reject), unknown contigs, and out-of-bounds intervals (end > chrom_size) before emitting any output.",
+        "Chromosomes with 0 input intervals emit [0, chrom_size); fully covered chromosomes emit 0 lines."
+      ],
+      "limitations": [
+        "Materializes validated intervals in O(G + N) memory to support arbitrary unsorted inputs (bounded by max_records and max_line_bytes per stream).",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference, discrete coordinate-set oracle, and bedtools complement on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-complement-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-complement 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/bed-complement/verify_reference.py",
+          "note": "Independent pure-Python reference oracle cross-checking fixtures, randomized datasets, and bedtools complement."
+        }
+      ],
+      "complexity": {
+        "summary": "Sorts and merges per-chromosome intervals and sweeps complement gaps in linear time",
+        "time": "O(B_g + B_i + N log N)",
+        "space": "O(G + N)",
+        "variables": [
+          "B_g, B_i = input bytes on ports genome and intervals",
+          "G = number of chromosomes in genome",
+          "N = number of BED intervals on port intervals"
+        ],
+        "note": "Parses and validates genome and unsorted plain-text BED3+ intervals before emitting any output, merges intervals per chromosome, and emits exact complement gaps in genome or lexicographic chromosome order; bounded per stream by max_records and max_line_bytes."
+      },
+      "markdown": "Exact 2-input genomic interval complement (`moonwater-bed-complement`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `genome` (`.chrom.sizes` or `.fa.fai`).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Fail-closed reference-build guardrails**: catches silent contig-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`), unknown chromosomes, and `end > chrom_size` coordinates before writing output.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
+    },
     {
       "id": "doc.moonwater.bed-intersect.0.1.0",
       "title": "BED interval intersect 0.1.0",
@@ -157,6 +208,49 @@
         "note": "Reads unsorted plain-text BED3+ input, interns chromosome names, sorts intervals per chromosome in O(N log N) time, and merges in a linear pass; bounded by max_records and max_line_bytes."
       },
       "markdown": "Deterministic genomic interval sorter and merger (`moonwater-bed-merge`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-stats` in the `moonwater.bed-merge-and-stats` recipe."
+    },
+    {
+      "id": "doc.moonwater.bed-slop.0.1.0",
+      "title": "BED interval slop 0.1.0",
+      "whenToUse": "Use it to deterministically extend (pad/slop) plain-text BED3+ intervals left and right by exact integer base counts, clamped strictly to [0, chrom_size] from a UCSC .chrom.sizes or SAMtools .fa.fai genome table, while streaming in O(G + L_max) memory and preserving record order and BED4+ annotation columns.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you need fractional/percentage extension (-pct) or negative interval shrinking.",
+      "assumptions": [
+        "Input port intervals is a plain-text BED3+ stream conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC header/comment and blank lines skipped, compressed input rejected).",
+        "Input port genome is a plain-text tab-separated .chrom.sizes or .fa.fai table (<chrom>\\t<size>[\\t...]) with >= 1 unique printable ASCII chromosomes and positive u64 sizes (>= 1).",
+        "When strandAware=true, every record must contain at least 6 tab-separated BED columns with column 6 equal to '+' or '-' (fail-closed invalid_strand otherwise); '+' applies (left, right) and '-' swaps to (right, left).",
+        "Fail-closed reference-build guardrails reject silent contig-naming mismatches (chr1 vs 1, chrM vs MT under chromMismatchPolicy=reject), unknown contigs, and out-of-bounds input coordinates (end > chrom_size)."
+      ],
+      "limitations": [
+        "Streams intervals in O(G + L_max) memory (only the chromosome-size table and one line buffer are resident; bounded by max_records and max_line_bytes per stream).",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent Python reference and bedtools slop (including -s -l -r) on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-slop-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-slop 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/bed-slop/verify_reference.py",
+          "note": "Independent pure-Python reference oracle cross-checking fixtures, randomized datasets, and bedtools slop."
+        }
+      ],
+      "complexity": {
+        "summary": "Streams BED3+ records with O(1) per-record memory against an O(G) genome lookup table",
+        "time": "O(B_g + B_i)",
+        "space": "O(G + L_max)",
+        "variables": [
+          "B_g, B_i = input bytes on ports genome and intervals",
+          "G = number of chromosomes in genome",
+          "L_max = largest single input line in bytes (<= max_line_bytes)"
+        ],
+        "note": "Loads genome into an O(1)-lookup chromosome-size table, then streams intervals one record at a time with exact saturating clamping and verbatim BED4+ suffix passthrough."
+      },
+      "markdown": "Exact streaming 2-input genomic interval extension (`moonwater-bed-slop`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `genome` (`.chrom.sizes` or `.fa.fai`).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Strand-aware & fail-closed**: supports exact 5'/3' asymmetric extension (`strandAware: true`), rejects missing/`.` strands, silent contig mismatches (`chr1` vs `1`), unknown contigs, and out-of-bounds inputs (`end > chrom_size`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
     },
     {
       "id": "doc.moonwater.bed-stats.0.1.0",
@@ -797,6 +891,30 @@
   ],
   "configSchemas": [
     {
+      "id": "schema.moonwater.bed-complement.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "chromOrder",
+          "kind": "enum",
+          "values": [
+            "genome",
+            "lexicographic"
+          ],
+          "default": "genome"
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bed-intersect.v1",
       "version": "1",
       "fields": [
@@ -822,6 +940,40 @@
           "minimum": 0,
           "maximum": 1000000000,
           "default": 0
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bed-slop.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "left",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "right",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "strandAware",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -3246,6 +3398,12 @@
   ],
   "suites": [
     {
+      "id": "suite.bed-complement-v1",
+      "version": "1",
+      "name": "bed-complement v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-complement/verify_reference.py, a discrete coordinate-set oracle, and bedtools complement across genome/lexicographic orderings and fail-closed guardrails. Component conformance only."
+    },
+    {
       "id": "suite.bed-intersect-v1",
       "version": "1",
       "name": "bed-intersect v1 independent reference suite",
@@ -3256,6 +3414,12 @@
       "version": "1",
       "name": "bed-merge v1 independent reference suite",
       "note": "Cross-checked byte-for-byte against validation/bed-merge/verify_reference.py and a quadratic fixed-point merge oracle. Component conformance only."
+    },
+    {
+      "id": "suite.bed-slop-v1",
+      "version": "1",
+      "name": "bed-slop v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-slop/verify_reference.py and bedtools slop (including -s -l -r) across BED3, BED6+, boundary clamping, and fail-closed guardrails. Component conformance only."
     },
     {
       "id": "suite.bed-stats-v1",
@@ -3356,12 +3520,20 @@
   ],
   "manifests": [
     {
+      "id": "manifest.bed-complement-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-complement-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bed-intersect-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-merge-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.bed-slop-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-slop-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-stats-wasm.0.1.0",
@@ -3456,6 +3628,10 @@
     {
       "id": "semantic.intervals.plain-text-bed3",
       "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.genomics.chrom-sizes",
+      "summary": "Plain-text tab-separated chromosome size table (<chrom>\\t<size>[\\t...], compatible with UCSC .chrom.sizes and SAMtools .fa.fai) with unique printable ASCII chromosome names, positive u64 sizes (>= 1), blank/# comment lines skipped, and compressed input rejected."
     },
     {
       "id": "semantic.intervals.exact-summary-v1",
@@ -3600,12 +3776,20 @@
   ],
   "commandDocs": [
     {
+      "id": "doc.command.bed-complement-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-complement -- -i intervals.bed -g genome.chrom.sizes --chrom-order genome` or `moonwater run moonwater.bed-complement --config '{\"chromMismatchPolicy\":\"reject\",\"chromOrder\":\"genome\"}' --input-port intervals=intervals.bed --input-port genome=genome.chrom.sizes`, or verify via `python3 validation/bed-complement/verify_reference.py`."
+    },
+    {
       "id": "doc.command.bed-intersect-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-intersect -- -a a.bed -b b.bed --mode intersect` or `moonwater run moonwater.bed-intersect --config '{\"mode\":\"intersect\"}' --input-port a=a.bed --input-port b=b.bed`, or verify via `python3 validation/bed-intersect/verify_reference.py`."
     },
     {
       "id": "doc.command.bed-merge-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-merge -- --distance 0 < intervals.bed` or `moonwater run moonwater.bed-merge --config '{\"distance\":0}' --input intervals.bed`, or verify via `python3 validation/bed-merge/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bed-slop-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-slop -- -i intervals.bed -g genome.chrom.sizes -l 5 -r 10 -s` or `moonwater run moonwater.bed-slop --config '{\"chromMismatchPolicy\":\"reject\",\"left\":5,\"right\":10,\"strandAware\":true}' --input-port intervals=intervals.bed --input-port genome=genome.chrom.sizes`, or verify via `python3 validation/bed-slop/verify_reference.py`."
     },
     {
       "id": "doc.command.bed-stats-v1",
@@ -4086,6 +4270,13 @@
   "scientificValidation": [
     {
       "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bed-intersect",
         "version": "0.1.0"
       },
@@ -4094,6 +4285,13 @@
     {
       "subject": {
         "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bed-slop",
         "version": "0.1.0"
       },
       "state": "not-provided"

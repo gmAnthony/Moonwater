@@ -1,0 +1,4 @@
+chr1	5	30	geneA	100	+	extra1
+chr1	0	20	geneB	200	-	extra2
+chr2	87	100	edge_right	50	+	tail
+chr2	0	13	edge_left	75	-	head

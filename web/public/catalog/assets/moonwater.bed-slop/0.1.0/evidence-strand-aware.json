@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-slop/verify_reference.py and bedtools slop -s -l 5 -r 10 confirming swapped extension on '-' strand and boundary clamping. Component conformance only."}

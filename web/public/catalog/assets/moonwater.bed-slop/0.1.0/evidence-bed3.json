@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-slop/verify_reference.py and bedtools slop on pure 3-column BED input. Component conformance only."}

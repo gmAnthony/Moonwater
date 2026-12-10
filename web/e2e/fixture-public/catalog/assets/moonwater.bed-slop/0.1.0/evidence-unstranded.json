@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-slop/verify_reference.py and bedtools slop -l 5 -r 10 confirming boundary clamping and verbatim BED6+ column passthrough. Component conformance only."}

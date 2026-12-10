@@ -1,0 +1,5 @@
+# Reference contig sizes (non-lexicographic order to exercise chromOrder)
+chr2	100
+chr1	50
+chr4	20
+chr3	30
