@@ -23,6 +23,9 @@ moonwater-bed-slop = { path = "../bed-slop" }
 moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bedio = { path = "../bedio" }
 moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
+moonwater-gff-stats = { path = "../gff-stats" }
+moonwater-gff-to-bed = { path = "../gff-to-bed" }
+moonwater-gffio = { path = "../gffio" }
 moonwater-gzip-decompress = { path = "../gzip-decompress" }
 moonwater-redact = { path = "../redact" }
 moonwater-seq-detect = { path = "../seq-detect" }

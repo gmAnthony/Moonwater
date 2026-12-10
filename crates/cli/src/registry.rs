@@ -311,6 +311,7 @@ pub struct ToolEntry {
     pub uses_seqio: bool,
     pub uses_bedio: bool,
     pub uses_vcfio: bool,
+    pub uses_gffio: bool,
     pub external_dependencies: i64,
     pub manifest_json: &'static str,
     pub source_files: &'static [EmbeddedFile],
@@ -612,6 +613,57 @@ const VCF_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../vcf-stats/tests/stats.rs"),
 }];
 
+const GFFIO_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        rel_path: "gffio/Cargo.toml",
+        contents: include_str!("../../gffio/Cargo.toml"),
+    },
+    EmbeddedFile {
+        rel_path: "gffio/README.md",
+        contents: include_str!("../../gffio/README.md"),
+    },
+    EmbeddedFile {
+        rel_path: "gffio/src/lib.rs",
+        contents: include_str!("../../gffio/src/lib.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "gffio/src/attributes.rs",
+        contents: include_str!("../../gffio/src/attributes.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "gffio/src/error.rs",
+        contents: include_str!("../../gffio/src/error.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "gffio/src/reader.rs",
+        contents: include_str!("../../gffio/src/reader.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "gffio/src/record.rs",
+        contents: include_str!("../../gffio/src/record.rs"),
+    },
+];
+
+const GFF_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "gff_stats.rs",
+    contents: include_str!("../../gff-stats/src/lib.rs"),
+}];
+
+const GFF_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/gff_stats_conformance.rs",
+    contents: include_str!("../../gff-stats/tests/stats.rs"),
+}];
+
+const GFF_TO_BED_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "gff_to_bed.rs",
+    contents: include_str!("../../gff-to-bed/src/lib.rs"),
+}];
+
+const GFF_TO_BED_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/gff_to_bed_conformance.rs",
+    contents: include_str!("../../gff-to-bed/tests/convert.rs"),
+}];
+
 pub const TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.bed-complement",
@@ -620,6 +672,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: true,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../bed-complement/moonwater-tool.json"),
         source_files: BED_COMPLEMENT_SOURCES,
@@ -632,6 +685,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: true,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../bed-intersect/moonwater-tool.json"),
         source_files: BED_INTERSECT_SOURCES,
@@ -644,6 +698,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: true,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../bed-merge/moonwater-tool.json"),
         source_files: BED_MERGE_SOURCES,
@@ -656,6 +711,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: true,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../bed-slop/moonwater-tool.json"),
         source_files: BED_SLOP_SOURCES,
@@ -668,6 +724,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: true,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../bed-stats/moonwater-tool.json"),
         source_files: BED_STATS_SOURCES,
@@ -680,10 +737,37 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../fastq-pair-check/moonwater-tool.json"),
         source_files: FASTQ_PAIR_CHECK_SOURCES,
         test_files: FASTQ_PAIR_CHECK_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.gff-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-gff-stats",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: true,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../gff-stats/moonwater-tool.json"),
+        source_files: GFF_STATS_SOURCES,
+        test_files: GFF_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.gff-to-bed",
+        version: "0.1.0",
+        crate_name: "moonwater-gff-to-bed",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: true,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../gff-to-bed/moonwater-tool.json"),
+        source_files: GFF_TO_BED_SOURCES,
+        test_files: GFF_TO_BED_TESTS,
     },
     ToolEntry {
         id: "moonwater.gzip-decompress",
@@ -692,6 +776,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 1,
         manifest_json: include_str!("../../gzip-decompress/moonwater-tool.json"),
         source_files: GZIP_DECOMPRESS_SOURCES,
@@ -704,6 +789,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: true,
         uses_vcfio: true,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../redact/moonwater-tool.json"),
         source_files: REDACT_SOURCES,
@@ -716,6 +802,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-detect/moonwater-tool.json"),
         source_files: SEQ_DETECT_SOURCES,
@@ -728,6 +815,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-filter/moonwater-tool.json"),
         source_files: SEQ_FILTER_SOURCES,
@@ -740,6 +828,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-kmer/moonwater-tool.json"),
         source_files: SEQ_KMER_SOURCES,
@@ -752,6 +841,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-qual/moonwater-tool.json"),
         source_files: SEQ_QUAL_SOURCES,
@@ -764,6 +854,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-revcomp/moonwater-tool.json"),
         source_files: SEQ_REVCOMP_SOURCES,
@@ -776,6 +867,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-stats/moonwater-tool.json"),
         source_files: SEQ_STATS_SOURCES,
@@ -788,6 +880,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: false,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../seq-trim/moonwater-tool.json"),
         source_files: SEQ_TRIM_SOURCES,
@@ -800,6 +893,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: true,
         uses_vcfio: true,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../vcf-bed-intersect/moonwater-tool.json"),
         source_files: VCF_BED_INTERSECT_SOURCES,
@@ -812,6 +906,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: false,
         uses_vcfio: true,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../vcf-filter/moonwater-tool.json"),
         source_files: VCF_FILTER_SOURCES,
@@ -824,6 +919,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: true,
         uses_bedio: false,
         uses_vcfio: true,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../vcf-normalize/moonwater-tool.json"),
         source_files: VCF_NORMALIZE_SOURCES,
@@ -836,6 +932,7 @@ pub const TOOLS: &[ToolEntry] = &[
         uses_seqio: false,
         uses_bedio: false,
         uses_vcfio: true,
+        uses_gffio: false,
         external_dependencies: 0,
         manifest_json: include_str!("../../vcf-stats/moonwater-tool.json"),
         source_files: VCF_STATS_SOURCES,
@@ -1032,6 +1129,12 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.gff-stats", "0.1.0") => moonwater_gff_stats::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.gff-to-bed", "0.1.0") => moonwater_gff_to_bed::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.gzip-decompress", "0.1.0") => {
             moonwater_gzip_decompress::parse_config(config_json)
                 .map(|_| ())
@@ -1140,6 +1243,28 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::usage(
             "moonwater.fastq-pair-check requires multiple named input ports (`r1`, `r2`); pass `--input-port r1=<R1.fq> --input-port r2=<R2.fq>`",
         )),
+        ("moonwater.gff-stats", "0.1.0") => {
+            let config = moonwater_gff_stats::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let stats_limits =
+                moonwater_gff_stats::Limits::new(limits.max_line_bytes, limits.max_records);
+            let stats = moonwater_gff_stats::compute_gff_stats(reader, &config, &stats_limits)
+                .map_err(map_gff_stats_err)?;
+            writer
+                .write_all(&stats.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.gff-to-bed", "0.1.0") => {
+            let config = moonwater_gff_to_bed::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let conv_limits =
+                moonwater_gff_to_bed::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_gff_to_bed::gff_to_bed(reader, writer, &config, &conv_limits)
+                .map(|_| ())
+                .map_err(map_gff_to_bed_err)
+        }
         ("moonwater.gzip-decompress", "0.1.0") => {
             let config = moonwater_gzip_decompress::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1640,6 +1765,61 @@ fn vcfio_kind_name(kind: moonwater_vcfio::ErrorKind) -> &'static str {
         ErrorKind::InvalidAlt => "invalid_alt",
         ErrorKind::InvalidQual => "invalid_qual",
         ErrorKind::InvalidFilter => "invalid_filter",
+        ErrorKind::LineTooLong { .. } => "line_too_long",
+        ErrorKind::TooManyRecords { .. } => "too_many_records",
+        ErrorKind::AfterError => "after_error",
+        ErrorKind::Io => "io_error",
+        _ => "input_error",
+    }
+}
+
+fn map_gff_stats_err(err: moonwater_gff_stats::Error) -> CliError {
+    match err {
+        moonwater_gff_stats::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_gff_stats::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_gff_stats::Error::GffIo(gff_err) => map_gffio_err(gff_err),
+    }
+}
+
+fn map_gff_to_bed_err(err: moonwater_gff_to_bed::Error) -> CliError {
+    match err {
+        moonwater_gff_to_bed::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_gff_to_bed::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_gff_to_bed::Error::GffIo(gff_err) => map_gffio_err(gff_err),
+    }
+}
+
+fn map_gffio_err(err: moonwater_gffio::Error) -> CliError {
+    use moonwater_gffio::ErrorKind;
+    match err.kind() {
+        ErrorKind::LineTooLong { .. } => CliError::limit("line_too_long", err.to_string()),
+        ErrorKind::TooManyRecords { .. } => CliError::limit("too_many_records", err.to_string()),
+        ErrorKind::Io => CliError::io(err.to_string()),
+        kind => CliError::input(
+            gffio_kind_name(kind),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
+}
+
+fn gffio_kind_name(kind: moonwater_gffio::ErrorKind) -> &'static str {
+    use moonwater_gffio::ErrorKind;
+    match kind {
+        ErrorKind::CompressedInput => "compressed_input",
+        ErrorKind::TooFewFields { .. } => "too_few_fields",
+        ErrorKind::TooManyFields { .. } => "too_many_fields",
+        ErrorKind::InvalidSeqid => "invalid_seqid",
+        ErrorKind::InvalidSource => "invalid_source",
+        ErrorKind::InvalidFeatureType => "invalid_feature_type",
+        ErrorKind::InvalidStart => "invalid_start",
+        ErrorKind::InvalidEnd => "invalid_end",
+        ErrorKind::InvalidInterval { .. } => "invalid_interval",
+        ErrorKind::InvalidScore => "invalid_score",
+        ErrorKind::InvalidStrand => "invalid_strand",
+        ErrorKind::InvalidPhase => "invalid_phase",
+        ErrorKind::InvalidAttributes => "invalid_attributes",
         ErrorKind::LineTooLong { .. } => "line_too_long",
         ErrorKind::TooManyRecords { .. } => "too_many_records",
         ErrorKind::AfterError => "after_error",
@@ -3084,14 +3264,16 @@ pub fn run_recipe_buffered<R: BufRead, W: Write>(
 }
 
 /// Copy a microtool's self-contained Rust source (and optional `moonwater-seqio` /
-/// `moonwater-bedio` / `moonwater-vcfio` / conformance tests) into `dest_dir`,
-/// refusing to overwrite existing files unless `force`.
+/// `moonwater-bedio` / `moonwater-vcfio` / `moonwater-gffio` / conformance tests)
+/// into `dest_dir`, refusing to overwrite existing files unless `force`.
+#[allow(clippy::too_many_arguments)]
 pub fn copy_tool_source(
     tool: &ToolEntry,
     dest_dir: &Path,
     with_seqio: bool,
     with_bedio: bool,
     with_vcfio: bool,
+    with_gffio: bool,
     with_tests: bool,
     force: bool,
 ) -> Result<Vec<PathBuf>, CliError> {
@@ -3111,6 +3293,11 @@ pub fn copy_tool_source(
     }
     if with_vcfio && tool.uses_vcfio {
         for file in VCFIO_FILES {
+            plan.push((file, dest_dir.join(file.rel_path)));
+        }
+    }
+    if with_gffio && tool.uses_gffio {
+        for file in GFFIO_FILES {
             plan.push((file, dest_dir.join(file.rel_path)));
         }
     }

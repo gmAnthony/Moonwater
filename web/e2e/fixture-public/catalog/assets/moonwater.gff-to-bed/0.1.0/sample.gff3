@@ -1,0 +1,11 @@
+##gff-version 3
+##sequence-region chr1 1 1000
+# Synthetic GFF3 fixture exercising coordinate conversion, %XX decoding, whitespace fallback, ?->. strand, and ##FASTA.
+
+chr1	RefSeq	gene	101	200	.	+	.	ID=gene%3A1;Name=Alpha
+chr1	RefSeq	exon	101	150	42.5	+	.	ID=ex1;Parent=gene%3A1
+chr1	RefSeq	CDS	121	180	1e-3	-	0	ID=has%20space;Parent=gene%3A1
+chr2	pred	exon	5	5	.	?	.	.
+##FASTA
+>chr1
+ACGTACGT

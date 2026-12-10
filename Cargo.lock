@@ -138,6 +138,9 @@ dependencies = [
  "moonwater-bed-stats",
  "moonwater-bedio",
  "moonwater-fastq-pair-check",
+ "moonwater-gff-stats",
+ "moonwater-gff-to-bed",
+ "moonwater-gffio",
  "moonwater-gzip-decompress",
  "moonwater-redact",
  "moonwater-seq-detect",
@@ -170,6 +173,42 @@ dependencies = [
  "moonwater-seqio",
  "moonwater-wasm-abi",
 ]
+
+[[package]]
+name = "moonwater-gff-stats"
+version = "0.1.0"
+dependencies = [
+ "moonwater-gffio",
+]
+
+[[package]]
+name = "moonwater-gff-stats-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-gff-stats",
+ "moonwater-gffio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-gff-to-bed"
+version = "0.1.0"
+dependencies = [
+ "moonwater-gffio",
+]
+
+[[package]]
+name = "moonwater-gff-to-bed-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-gff-to-bed",
+ "moonwater-gffio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-gffio"
+version = "0.1.0"
 
 [[package]]
 name = "moonwater-gzip-decompress"

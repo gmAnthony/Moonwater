@@ -1,0 +1,244 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.gff-stats",
+      "version": "0.1.0"
+    },
+    "name": "GFF3/GTF annotation statistics",
+    "summary": "Exact genome-wide, per-seqid, and per-featureType summary statistics over plain-text GFF3 or GTF annotations as canonical JSON.",
+    "domain": "annotations",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "annotations",
+      "gff3",
+      "gtf",
+      "genes",
+      "stats",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "annotations",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.annotations.gff3-or-gtf"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "stats",
+        "type": {
+          "id": "moonwater.gff-stats.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.annotations.exact-summary-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.gff-stats.0.1.0",
+    "configSchemaRef": "schema.moonwater.gff-stats.v1",
+    "resolvedDefaults": {
+      "format": "gff3"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.gff-stats.0.1.0",
+    "title": "GFF3/GTF annotation statistics 0.1.0",
+    "whenToUse": "Use it to compute exact integer summary statistics (featureType counts, per-seqid record counts and totalSpanBases, strand distribution across +/-/?/., and min/lower-median/max feature length) over plain-text GFF3 or GTF gene annotation streams, or copy crates/gff-stats/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, do not expect automatic GFF3/GTF format guessing, and do not interpret totalSpanBases as non-overlapping union coverage (project via moonwater.gff-to-bed into moonwater.bed-stats for union coverage).",
+    "assumptions": [
+      "Input is plain-text 9-column tab-separated GFF3 or GTF conforming to moonwater-gffio with explicit format selection ('gff3' or 'gtf') and strict 1-based closed intervals (1 <= start <= end).",
+      "Blank lines and '#' comment/directive lines are skipped deterministically; in 'gff3' mode, a '##FASTA' directive line stops feature parsing cleanly (EOF).",
+      "Canonical JSON emits exact integers and explicit null for minLength, medianLength, and maxLength when recordCount == 0; medianLength is the exact discrete lower median at ascending index (n - 1) / 2 (matching moonwater.bed-stats).",
+      "featureTypeCounts and seqids are sorted by exact ascending ASCII/UTF-8 byte order."
+    ],
+    "limitations": [
+      "Stores one u64 feature length per record plus distinct featureType and seqid tables in O(N + K + S) memory (bounded by max_records and max_line_bytes).",
+      "Shipped core has 0 external dependencies (internal moonwater-gffio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/gff-stats-v1.md",
+        "note": "Approved scientific contract for moonwater.gff-stats 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "validation/gff-stats/verify_reference.py",
+        "note": "Independent Python reference verifier for standalone gff-stats."
+      }
+    ],
+    "complexity": {
+      "summary": "Linear streaming scan plus O(N) length selection; memory scales with feature count",
+      "time": "O(B + N + K log K + S log S)",
+      "space": "O(N + K + S)",
+      "variables": [
+        "B = total input bytes",
+        "N = number of feature records",
+        "K = number of distinct feature types",
+        "S = number of distinct seqids"
+      ],
+      "note": "Validates every 9-column record in a single pass, selects the exact discrete lower median in expected O(N) time, and sorts distinct featureType and seqid tables; bounded by max_records and max_line_bytes."
+    },
+    "markdown": "Exact GFF3/GTF gene annotation summary microtool (`moonwater-gff-stats`).\n\n- **Zero external dependencies** (`moonwater-gffio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`featureTypeCounts`, `seqids`, `strandCounts`, `totalSpanBases`) and exact discrete lower `medianLength` with zero floating-point drift."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.gff-stats.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": [
+          "gff3",
+          "gtf"
+        ],
+        "default": "gff3"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.annotations.gff3-or-gtf",
+      "summary": "Plain-text 9-column tab-separated GFF3 or GTF gene annotations conforming to moonwater-gffio (1-based closed [start, end] with 1 <= start <= end, explicit format, GFF3 ##FASTA cutoff, compressed input rejected)."
+    },
+    {
+      "id": "semantic.annotations.exact-summary-v1",
+      "summary": "Exact canonical JSON annotation summary from moonwater.gff-stats v0.1.0 (exact integer counts, featureTypeCounts, per-seqid spans, strandCounts, discrete lower medianLength, explicit null on empty)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.gff-stats.summary",
+      "version": "1",
+      "name": "moonwater.gff-stats.summary",
+      "summary": "Exact canonical JSON annotation summary emitted by moonwater.gff-stats v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.gff-stats-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-gff-stats -- --format gff3 < annotations.gff3` or `moonwater run moonwater.gff-stats --config '{\"format\":\"gff3\"}' --input annotations.gff3`, or verify via `python3 validation/gff-stats/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.gff-stats-v1",
+    "version": "1",
+    "name": "gff-stats v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/gff-stats/verify_reference.py on GFF3 (including ##FASTA) and GTF fixtures. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/gff-stats/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-gff-stats-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_gff_stats_wasm.wasm",
+    "assetName": "moonwater_gff_stats_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.gff-stats-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-gff-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-gff-stats-gff3",
+      "label": "Multi-seqid GFF3 with all 4 strands, percent-encoding, and ##FASTA cutoff",
+      "inputPath": "fixtures/sample.gff3",
+      "assetName": "sample.gff3",
+      "config": {
+        "format": "gff3"
+      },
+      "expectedPath": "fixtures/expected-gff3.json",
+      "expectedAssetName": "expected-gff3.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-gff-stats-gff3",
+        "detailsAssetName": "evidence-gff3.json",
+        "referenceName": "moonwater-gff-stats-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/gff-stats/verify_reference.py on GFF3 with ##FASTA termination, ASCII seqid ordering, and all four strands. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-gff-stats-gtf",
+      "label": "GTF gene/exon/CDS summary with quoted and unquoted attributes",
+      "inputPath": "fixtures/sample.gtf",
+      "assetName": "sample.gtf",
+      "config": {
+        "format": "gtf"
+      },
+      "expectedPath": "fixtures/expected-gtf.json",
+      "expectedAssetName": "expected-gtf.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-gff-stats-gtf",
+        "detailsAssetName": "evidence-gtf.json",
+        "referenceName": "moonwater-gff-stats-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/gff-stats/verify_reference.py on GTF with quoted/unquoted attributes. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-gff-stats-empty",
+      "label": "Header-only GFF3 before ##FASTA yields explicit null lengths",
+      "inputPath": "fixtures/empty.gff3",
+      "assetName": "empty.gff3",
+      "config": {
+        "format": "gff3"
+      },
+      "expectedPath": "fixtures/expected-empty.json",
+      "expectedAssetName": "expected-empty.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-gff-stats-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "moonwater-gff-stats-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/gff-stats/verify_reference.py confirming explicit null minLength/medianLength/maxLength on empty GFF3. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-gff-stats-malformed-zero-start",
+      "label": "Zero-based start=0 violates 1-based GFF3 contract (rejected)",
+      "inputPath": "fixtures/malformed-zero-start.gff3",
+      "assetName": "malformed-zero-start.gff3",
+      "config": {
+        "format": "gff3"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

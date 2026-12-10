@@ -26,9 +26,9 @@ Moonwater microtool (MIT OR Apache-2.0) into <DIR> without network access.
 Layouts:
   single-file  Pure-std tools (moonwater.seq-detect) emit <DIR>/seq_detect.rs
                verbatim plus a short README.md showing `mod seq_detect;` usage.
-  path-crates  seqio-, bedio-, and vcfio-backed tools emit standalone Cargo path
-               crates under <DIR>/moonwater-{seqio,bedio,vcfio}/ and
-               <DIR>/<crate>/ that build with `cargo check` / `cargo test`
+  path-crates  seqio-, bedio-, vcfio-, and gffio-backed tools emit standalone
+               Cargo path crates under <DIR>/moonwater-{seqio,bedio,vcfio,gffio}/
+               and <DIR>/<crate>/ that build with `cargo check` / `cargo test`
                outside the Moonwater workspace.
 
 Options:
@@ -64,6 +64,7 @@ enum SharedDep {
     SeqIo,
     BedIo,
     VcfIo,
+    GffIo,
 }
 
 /// One embedded file relative to a vendored crate root.
@@ -181,6 +182,31 @@ const VCFIO_SOURCES: &[EmbeddedSource] = &[
     },
 ];
 
+const GFFIO_CARGO_TOML: &str = include_str!("../../gffio/Cargo.toml");
+
+const GFFIO_SOURCES: &[EmbeddedSource] = &[
+    EmbeddedSource {
+        rel_path: "src/lib.rs",
+        contents: include_str!("../../gffio/src/lib.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/attributes.rs",
+        contents: include_str!("../../gffio/src/attributes.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/error.rs",
+        contents: include_str!("../../gffio/src/error.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/reader.rs",
+        contents: include_str!("../../gffio/src/reader.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/record.rs",
+        contents: include_str!("../../gffio/src/record.rs"),
+    },
+];
+
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
@@ -248,6 +274,28 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         shared_deps: &[SharedDep::SeqIo],
         cargo_toml: include_str!("../../fastq-pair-check/Cargo.toml"),
         lib_rs: include_str!("../../fastq-pair-check/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.gff-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-gff-stats",
+        lib_name: "moonwater_gff_stats",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::GffIo],
+        cargo_toml: include_str!("../../gff-stats/Cargo.toml"),
+        lib_rs: include_str!("../../gff-stats/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.gff-to-bed",
+        version: "0.1.0",
+        crate_name: "moonwater-gff-to-bed",
+        lib_name: "moonwater_gff_to_bed",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::GffIo],
+        cargo_toml: include_str!("../../gff-to-bed/Cargo.toml"),
+        lib_rs: include_str!("../../gff-to-bed/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.gzip-decompress",
@@ -461,6 +509,9 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
             "moonwater-vcfio = { path = \"../vcfio\" }" => {
                 "moonwater-vcfio = { path = \"../moonwater-vcfio\" }".to_string()
             }
+            "moonwater-gffio = { path = \"../gffio\" }" => {
+                "moonwater-gffio = { path = \"../moonwater-gffio\" }".to_string()
+            }
             _ => line.to_string(),
         };
         out_lines.push(rewritten);
@@ -532,6 +583,7 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
                     SharedDep::SeqIo => ("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES),
                     SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
                     SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
+                    SharedDep::GffIo => ("moonwater-gffio", GFFIO_CARGO_TOML, GFFIO_SOURCES),
                 };
                 files.push(VendorFile {
                     rel_path: format!("{dep_dir}/Cargo.toml"),
@@ -832,7 +884,12 @@ mod tests {
 
     #[test]
     fn standalone_manifests_have_no_workspace_inheritance_or_bin_targets() {
-        for dep_toml in [SEQIO_CARGO_TOML, BEDIO_CARGO_TOML, VCFIO_CARGO_TOML] {
+        for dep_toml in [
+            SEQIO_CARGO_TOML,
+            BEDIO_CARGO_TOML,
+            VCFIO_CARGO_TOML,
+            GFFIO_CARGO_TOML,
+        ] {
             let manifest = standalone_cargo_toml(dep_toml);
             assert!(!manifest.contains(".workspace"));
             assert!(!manifest.contains("[[bin]]"));
@@ -873,6 +930,9 @@ mod tests {
                             SharedDep::VcfIo => assert!(tool_toml
                                 .contents
                                 .contains("moonwater-vcfio = { path = \"../moonwater-vcfio\" }")),
+                            SharedDep::GffIo => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-gffio = { path = \"../moonwater-gffio\" }")),
                         }
                     }
 
@@ -895,6 +955,11 @@ mod tests {
         assert!(human.contains("moonwater-bedio/Cargo.toml"));
         assert!(human.contains("moonwater.fastq-pair-check@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-fastq-pair-check/Cargo.toml"));
+        assert!(human.contains("moonwater.gff-stats@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-gff-stats/Cargo.toml"));
+        assert!(human.contains("moonwater.gff-to-bed@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-gff-to-bed/Cargo.toml"));
+        assert!(human.contains("moonwater-gffio/Cargo.toml"));
         assert!(human.contains("moonwater.seq-detect@0.1.0 [single-file]"));
         assert!(human.contains("seq_detect.rs"));
         assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
