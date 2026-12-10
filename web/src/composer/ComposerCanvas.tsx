@@ -776,8 +776,9 @@ export function ComposerCanvas({
           })}
 
           {/* Compact edge midpoint controls rendered above cards (z-20) so they never clip.
-              At rest: clean wire only for valid edges, compact 20px warning badge for mismatches.
-              On hover or selection: compact 20px circular disconnect button. */}
+              At rest: clean wire only for valid edges, stationary 20px warning badge for mismatches.
+              On hover or selection: compact 20px circular disconnect button (beside the warning
+              badge on incompatible edges so clicking the warning never accidentally deletes the edge). */}
           {renderedEdges.map(({ edge, midX, midY, label, compatible, reason }) => {
             const isSelected = selection?.kind === 'edge' && selection.id === edge.id;
             const isHovered = hoveredEdgeId === edge.id;
@@ -794,18 +795,48 @@ export function ComposerCanvas({
                   setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))
                 }
               >
-                {showDisconnect ? (
+                {!compatible ? (
+                  <div className="relative flex items-center">
+                    <button
+                      type="button"
+                      data-testid={`composer-edge-warning-${edge.id}`}
+                      aria-label={`Incompatible edge ${label}`}
+                      title={`${label}: ${reason || 'Incompatible formats'}`}
+                      className={cn(
+                        'flex size-5 items-center justify-center rounded-full border border-destructive bg-background text-destructive shadow-xs transition-transform hover:scale-110',
+                        isSelected && 'ring-2 ring-destructive/30',
+                      )}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onSelect({ kind: 'edge', id: edge.id });
+                      }}
+                    >
+                      <AlertTriangle className="size-2.5" />
+                    </button>
+                    {showDisconnect ? (
+                      <button
+                        type="button"
+                        data-testid={`composer-edge-remove-${edge.id}`}
+                        aria-label={`Remove edge ${label}`}
+                        title={`Disconnect ${label}${reason ? ` (${reason})` : ''}`}
+                        className="absolute top-0 left-full ml-1 flex size-5 items-center justify-center rounded-full border border-destructive bg-background text-destructive shadow-xs transition-colors hover:bg-destructive hover:text-destructive-foreground"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setHoveredEdgeId(null);
+                          onRemoveEdge(edge.id);
+                        }}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
                   <button
                     type="button"
                     data-testid={`composer-edge-remove-${edge.id}`}
                     aria-label={`Remove edge ${label}`}
-                    title={`Disconnect ${label}${!compatible && reason ? ` (${reason})` : ''}`}
-                    className={cn(
-                      'flex size-5 items-center justify-center rounded-full border bg-background shadow-xs transition-colors',
-                      !compatible
-                        ? 'border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground'
-                        : 'border-foreground/70 text-foreground hover:border-destructive hover:bg-destructive hover:text-destructive-foreground',
-                    )}
+                    title={`Disconnect ${label}`}
+                    className="flex size-5 items-center justify-center rounded-full border border-foreground/70 bg-background text-foreground shadow-xs transition-colors hover:border-destructive hover:bg-destructive hover:text-destructive-foreground"
                     onClick={(event) => {
                       event.stopPropagation();
                       setHoveredEdgeId(null);
@@ -813,20 +844,6 @@ export function ComposerCanvas({
                     }}
                   >
                     <X className="size-3" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid={`composer-edge-warning-${edge.id}`}
-                    aria-label={`Incompatible edge ${label}`}
-                    title={`${label}: ${reason || 'Incompatible formats'}`}
-                    className="flex size-5 items-center justify-center rounded-full border border-destructive bg-background text-destructive shadow-xs transition-transform hover:scale-110"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onSelect({ kind: 'edge', id: edge.id });
-                    }}
-                  >
-                    <AlertTriangle className="size-2.5" />
                   </button>
                 )}
               </div>
