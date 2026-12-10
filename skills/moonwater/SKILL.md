@@ -23,14 +23,16 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, and examples) across all 22 built-in microtools:
+`complexity`, and examples) across all 24 built-in microtools:
 
 ```bash
+moonwater describe moonwater.bam-stats --json
 moonwater describe moonwater.bed-complement --json
 moonwater describe moonwater.bed-intersect --json
 moonwater describe moonwater.bed-merge --json
 moonwater describe moonwater.bed-slop --json
 moonwater describe moonwater.bed-stats --json
+moonwater describe moonwater.bgzf-compress --json
 moonwater describe moonwater.fastq-pair-check --json
 moonwater describe moonwater.gff-stats --json
 moonwater describe moonwater.gff-to-bed --json
@@ -56,6 +58,17 @@ Never guess CLI flags—construct the exact JSON object declared in
 `configSchema` and pass it via `--config` (or `--config-file`):
 
 ```bash
+# Compute exact streaming SAMv1 BAM alignment summary (samtools flagstat/idxstats parity, ADR-0012 Option 2A)
+moonwater run moonwater.bam-stats \
+  --config '{"requireBgzfEof":false}' \
+  --input alignments.bam
+
+# Deterministically compress bytes into SAMv1 BGZF or single-member RFC 1952 gzip (ADR-0012 Option 1A)
+moonwater run moonwater.bgzf-compress \
+  --config '{"format":"bgzf","compressionLevel":6}' \
+  --input variants.vcf \
+  --output variants.vcf.bgz
+
 # Decompress RFC 1952 gzip or multi-member BGZF at the I/O boundary (ADR-0004)
 moonwater run moonwater.gzip-decompress \
   --config '{}' \
@@ -209,8 +222,9 @@ unsupported codec exits with code `3` (`invalid_config`).
 ### Execution settings & deterministic parallelism (`--threads`)
 
 - **Resource ceilings:** `--max-record-bytes`, `--max-line-bytes`,
-  `--max-records`, `--max-distinct-kmers`, `--max-leading-empty-lines`, and
-  `--max-output-bytes` bound memory and work without altering scientific results.
+  `--max-records`, `--max-distinct-kmers`, `--max-leading-empty-lines`,
+  `--max-output-bytes`, and `--max-decompressed-bytes` bound memory and work
+  without altering scientific results.
 - **Deterministic multi-threading (ADR-0006):** `--threads <N>` (`N >= 1`,
   default `1`; never auto-detects host CPU count) is strictly an execution
   setting on `moonwater run` and `moonwater run-recipe`, supported across all 8
@@ -331,7 +345,7 @@ GitHub Releases, Homebrew, and LMIC air-gapped offline bundles for
 `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
 
 ```bash
-# List all 22 vendoreable tools and exact emitted files
+# List all 24 vendoreable tools and exact emitted files
 moonwater vendor --list
 
 # seq-detect uses std only: emits seq_detect.rs (verbatim) + README.md
@@ -400,9 +414,9 @@ quality strings, patient/sample/genotype payloads, or unbounded input lines.
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `empty_input`, `empty_genome`, `empty_reference`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_interval`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `invalid_bam_magic`, `missing_bgzf_eof`, `truncated_bam_header`, `invalid_bam_header`, `truncated_bam_record`, `invalid_bam_record`, `invalid_ref_id`, `invalid_cigar_op`, `invalid_aux_data`, `empty_input`, `empty_genome`, `empty_reference`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_interval`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
 | `3` | Refined config/usage/recipe error (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) | Check `kind`, `tool`, `step`, `port`, and `hint`: run `moonwater list --json` on `unknown_tool`, `moonwater describe <tool> --json` on `invalid_config`, or fix port wiring / acyclic DAG topology on `incompatible_recipe` / `unsupported_topology` |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `reference_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` explicitly or report the bound |
+| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `reference_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `decompressed_too_large`, `too_many_references`, `ref_name_too_long`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` / `--max-decompressed-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules

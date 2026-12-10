@@ -8,7 +8,7 @@ bioinformatics CLI ([Constitution Article 11](../CONSTITUTION.md#article-11-one-
 - **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), annotation format (`"gff3"` vs `"gtf"`), Phred encoding (`"phred33"` vs `"phred64"`), compression, or mismatched chromosome naming (`chr1` vs `1`); preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
 - **Execution settings separated from scientific parameters:** memory limits, output ceilings, and deterministic thread counts are passed via `ExecLimits` and never alter scientific results of valid inputs.
 - **Self-certifying provenance receipts (ADR-0008):** emit and offline-verify canonical `schemaVersion: "1"` SHA-256 provenance receipts (`receipt_path=...` and `verify_receipt(...)`) across single-input tools, multi-input tools, recipes (linear, fan-out, and multi-port DAGs), gzip streams, and varying `--threads`.
-- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 22 built-in tools, 8 curated recipes (including ADR-0009 fan-out bundles and ADR-0011 multi-port DAGs), provenance verification, and vendoring.
+- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 24 built-in tools, 8 curated recipes (including ADR-0009 fan-out bundles and ADR-0011 multi-port DAGs), provenance verification, and vendoring.
 - **License:** `MIT OR Apache-2.0`.
 
 ## Prerequisites & Setup
@@ -201,7 +201,7 @@ report = client.verify_receipt(
 assert report.verified and report.input_match and report.recomputed_match
 ```
 
-## Available Helpers (All 22 Shipped Microtools)
+## Available Helpers (All 24 Shipped Microtools)
 
 | Helper | Tool ID | Input | Return Type |
 | --- | --- | --- | --- |
@@ -226,7 +226,9 @@ assert report.verified and report.input_match and report.recomputed_match
 | `gff_stats(source, *, format=..., decompress=None, limits=None, receipt_path=None)` | `moonwater.gff-stats` | `bytes \| Path` | `GffStatsResult` |
 | `gff_to_bed(source, *, format=..., feature_type="", bed_columns=6, name_attribute="ID", decompress=None, limits=None, receipt_path=None)` | `moonwater.gff-to-bed` | `bytes \| Path` | `bytes` |
 | `redact(source, *, format=..., seed=..., qualities="keep", preserve_mate_suffix=True, chrom_policy="keep", coordinate_shift="random_offset", info_policy="clear", decompress=None, limits=None, receipt_path=None)` | `moonwater.redact` | `bytes \| Path` | `bytes` |
+| `bgzf_compress(data, *, format="bgzf", compression_level=6, receipt_path=None, limits=None)` | `moonwater.bgzf-compress` | `bytes \| Path` | `bytes` |
 | `gzip_decompress(data, *, receipt_path=None)` | `moonwater.gzip-decompress` | `bytes \| Path` | `bytes` |
+| `bam_stats(input_data, *, require_bgzf_eof=False, max_decompressed_bytes=None, receipt=None, receipt_path=None, limits=None)` | `moonwater.bam-stats` | `bytes \| Path` | `BamStatsResult` |
 
 Low-level schema-driven methods are also available on `Moonwater` (and at module level):
 `list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, receipt_path=None, decompress=None, ...)`, `run_multi(tool_id, config, *, input_ports=..., receipt_path=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, input_bytes=None, input_path=None, input_ports=None, receipt_path=None, decompress=None, ...)`, `verify_receipt(receipt_path, *, input_bytes=None, input_path=None, input_ports=None, recipe_path=None, output_path=None, limits=None)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
@@ -246,7 +248,7 @@ Multi-input tools follow ADR-0007 named port bindings (`--input-port <name>=<PAT
 
 ## Self-Certifying Provenance Receipts (`receipt_path` & `verify_receipt`)
 
-All execution entry points (`run`, `run_multi`, `run_recipe`, and all 22 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
+All execution entry points (`run`, `run_multi`, `run_recipe`, and all 24 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
 
 - Contains zero wall-clock timestamps, hostnames, or file paths, and excludes execution settings (`--threads`, resource limits).
 - `verify_receipt(...)` invokes `moonwater verify-receipt <receipt> ... --json` offline and returns a frozen `ReceiptVerificationResult` dataclass (`verified`, `input_match`, `recomputed_match`, `output_match`, `inputs`, `output`, and tool/recipe metadata).

@@ -5,6 +5,40 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — Unreleased
+
+Expands Project Moonwater from 22 to **24 microtools** across **7 domains**
+(adding the `alignments` domain) while preserving **0 external dependencies**
+across all 47 scientific-core crates and **0 new external crates** in
+`Cargo.lock` (reusing the ADR-0004 pure-Rust `flate2` backend per
+[ADR-0012](docs/decisions/0012-optional-format-adapters-evaluation.md)), ships
+the **Offline Visual Recipe Composer** (`/recipes/composer`) on `moonwater.dev`,
+establishes a **Public Real-Data Differential Corpus** & scale harness under
+`validation/differential/`, and delivers full 24-tool parity across the
+`moonwater` CLI, typed Python SDK (`python/moonwater` v0.5.0), benchmark
+harness, and Chrome WASM E2E test suite. All individual sealed microtool
+contracts remain backwards-compatible at `0.1.0` with maturity `experimental`
+and `scientificValidation: "not-provided"`.
+
+### Added
+
+#### 2 Optional Format Adapters with Zero New External Crates (22 → 24 Tools, ADR-0012)
+- Recorded and accepted [ADR-0012](docs/decisions/0012-optional-format-adapters-evaluation.md) approving pure-Rust optional boundary adapters that reuse ADR-0004 `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports, 0 new external crates in `Cargo.lock`).
+- `moonwater.bgzf-compress` (`crates/bgzf-compress`, `crates/bgzf-compress-wasm`, `moonwater-abi-v1`, domain `compression`, ADR-0012 Option 1A): deterministic streaming SAMv1 §4.1 BGZF (`65,280`-byte block chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF marker) and single-member RFC 1952 gzip compression (`MTIME=0`, `XFL=0`, `OS=255`, configurable `compressionLevel: 0..=9`), preserving cross-platform SHA-256 provenance receipts.
+- `moonwater.bam-stats` (`crates/bam-stats`, `crates/bam-stats-wasm`, `moonwater-abi-v1`, domain `alignments`, ADR-0012 Option 2A): single-pass $O(n_{\text{ref}})$-memory streaming read-only SAMv1 §4.2 BAM alignment summary emitting exact `samtools 1.19.2`-compatible `qcPass`/`qcFail` flagstat counters, per-reference mapped/unmapped `idxstats` counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `headerTextBytes`, `referenceCount`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs), with fail-closed container/record validation, `--max-decompressed-bytes` execution limit (4 GiB native CLI default / 64 MiB browser WASM cap), and PHI-safe diagnostics.
+
+#### Offline Visual Recipe Composer on `moonwater.dev`
+- Added client-side **Visual Recipe Composer** (`/recipes/composer`, `web/src/pages/RecipeComposerPage.tsx`, `web/src/workbench/composer.ts`) enabling interactive node-graph authoring of linear, 1→N fan-out (ADR-0009), and multi-port acyclic DAG (ADR-0011) recipes with live port type and semantic-contract compatibility checks, direct execution in Chrome WASM on local files, canonical recipe JSON export, and ready-to-run `moonwater run-recipe` CLI commands (100% offline, zero accounts, zero uploads).
+
+#### Public Real-Data Differential Corpus & Scale Harness
+- Added reproducible public real-data differential download and characterization scripts (`validation/differential/fetch_real_corpus.py`, `validation/differential/run_real_corpus.py`) verifying Moonwater microtools and multi-port DAG recipes live against `seqkit`, `bedtools`, and `bcftools` across multi-megabyte deterministic scale workloads and public real genomics slices alongside documented agreements and deliberate divergences (`docs/differential-characterization.md`).
+
+#### Full 24-Tool SDK, Benchmark Harness, Chrome WASM E2E, & Release Parity
+- Python SDK (`python/moonwater` v0.5.0): added typed `bgzf_compress` and `bam_stats` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamHeaderInfo`, `BamFlagCounts`, `BamReadLengthStats`, `BamMapqStats`, `BamCigarOps`, `BamReferenceStat`, `BamStatsResult`), `ExecLimits.max_decompressed_bytes` (`--max-decompressed-bytes`), and full `unittest` conformance, limit, error, and ADR-0008 receipt round-trip coverage.
+- Benchmark harness (`benchmarks/run_benchmarks.py`): added deterministic synthetic SAMv1 BAM generation (`generate_bam`), pre-timing correctness verification, native + `moonwater-abi-v1` WASM benchmarks, pure-Python stdlib baselines, and `catalogBenchmarks` emission for both `moonwater.bgzf-compress` (`bgzf` + `gzip`) and `moonwater.bam-stats`, validated end-to-end across all 24 tools with `scripts/apply-benchmarks.py --dry-run --require-all`. (Unified 24-tool Apple M1 manifest numbers will be measured and applied on Apple Silicon separately prior to tagging `v0.5.0`.)
+- Browser Chrome WASM E2E (`web/e2e/adapters-v050.spec.ts`): added live Chrome WASM E2E coverage for `moonwater.bgzf-compress` (BGZF, gzip, empty with exact golden SHA-256 receipt verification) and `moonwater.bam-stats` (`sample.bam`, `empty.bam`, strict `no-eof.bam`, plain-text `not-a-bam.sam`, and `truncated.bam`).
+- Updated distribution version to `0.5.0` across `crates/cli`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts`), and synced `README.md`, `skills/moonwater/SKILL.md`, and `docs/roadmap.md`.
+
 ## [0.4.0] — 2026-12-10
 
 Expands Project Moonwater from 18 to **22 microtools** across **6 domains**

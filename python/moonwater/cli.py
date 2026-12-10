@@ -33,6 +33,7 @@ from .errors import (
 from .types import (
     Alphabet,
     AmbiguousBasePolicy,
+    BamStatsResult,
     BedIntersectMode,
     BedStatsResult,
     BgzfFormat,
@@ -514,7 +515,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 22 shipped microtools
+    # Typed high-level helpers for all 24 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -1128,6 +1129,61 @@ class Moonwater:
             receipt_path=receipt_path,
             limits=limits,
         )
+
+    def bam_stats(
+        self,
+        input_data: DataInput,
+        *,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> BamStatsResult:
+        """Compute exact streaming SAMv1 §4.2 BAM alignment statistics (flagstat, idxstats, MAPQ, CIGAR)."""
+        if receipt is not None and receipt_path is not None:
+            if os.fspath(receipt) != os.fspath(receipt_path):
+                raise MoonwaterConfigError(
+                    "cannot pass conflicting `receipt` and `receipt_path`",
+                    exit_code=EXIT_CONFIG,
+                )
+        effective_receipt = receipt if receipt is not None else receipt_path
+
+        effective_limits = limits
+        if max_decompressed_bytes is not None:
+            if not isinstance(max_decompressed_bytes, int) or isinstance(
+                max_decompressed_bytes, bool
+            ):
+                raise TypeError(
+                    "max_decompressed_bytes must be an int or None, got "
+                    f"{type(max_decompressed_bytes).__name__}"
+                )
+            if effective_limits is None:
+                effective_limits = ExecLimits(
+                    max_decompressed_bytes=max_decompressed_bytes
+                )
+            elif (
+                effective_limits.max_decompressed_bytes is not None
+                and effective_limits.max_decompressed_bytes != max_decompressed_bytes
+            ):
+                raise MoonwaterConfigError(
+                    "cannot pass conflicting `max_decompressed_bytes` and `limits.max_decompressed_bytes`",
+                    exit_code=EXIT_CONFIG,
+                )
+            else:
+                effective_limits = replace(
+                    effective_limits, max_decompressed_bytes=max_decompressed_bytes
+                )
+
+        raw = self._run_data(
+            "moonwater.bam-stats",
+            {"requireBgzfEof": require_bgzf_eof},
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.bam-stats")
+        return BamStatsResult.from_dict(payload)
 
 
 __all__ = [

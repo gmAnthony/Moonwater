@@ -1,6 +1,7 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import type { PreviewServer } from 'vite'
+import type { PreviewServer, ViteDevServer } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 const contentSecurityPolicy = [
@@ -17,11 +18,43 @@ const contentSecurityPolicy = [
   "form-action 'none'",
 ].join('; ')
 
+// Catalog `.gz` files are raw binary bioinformatics fixtures (e.g. gzipped FASTA/BED
+// inputs and expected outputs), not HTTP-precompressed static bundles. Vite's built-in
+// sirv middleware otherwise attaches `Content-Encoding: gzip` to any `.gz` path, causing
+// browsers to transparently gunzip the payload before SHA-256 verification.
+function preserveRawCatalogGzipBytes(req: IncomingMessage, res: ServerResponse) {
+  if (!req.url || !/\/catalog\/assets\/.+\.gz(?:\?|$)/i.test(req.url)) return
+  const origWriteHead = res.writeHead.bind(res)
+  res.writeHead = ((statusCode: number, ...args: unknown[]) => {
+    res.removeHeader('Content-Encoding')
+    for (const arg of args) {
+      if (arg && typeof arg === 'object' && !Array.isArray(arg)) {
+        const headers = arg as Record<string, unknown>
+        for (const key of Object.keys(headers)) {
+          if (key.toLowerCase() === 'content-encoding') {
+            delete headers[key]
+          }
+        }
+        headers['Content-Type'] = 'application/gzip'
+      }
+    }
+    return (origWriteHead as (...params: unknown[]) => ServerResponse)(statusCode, ...args)
+  }) as typeof res.writeHead
+}
+
+function setDevHeaders(server: ViteDevServer) {
+  server.middlewares.use((req, res, next) => {
+    preserveRawCatalogGzipBytes(req, res)
+    next()
+  })
+}
+
 function setPreviewHeaders(server: PreviewServer) {
-  server.middlewares.use((_req, res, next) => {
+  server.middlewares.use((req, res, next) => {
     res.setHeader('Content-Security-Policy', contentSecurityPolicy)
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Content-Type-Options', 'nosniff')
+    preserveRawCatalogGzipBytes(req, res)
     next()
   })
 }
@@ -45,6 +78,7 @@ export default defineConfig({
     tailwindcss(),
     {
       name: 'catalog-preview-headers',
+      configureServer: setDevHeaders,
       configurePreviewServer: setPreviewHeaders,
     },
   ],
