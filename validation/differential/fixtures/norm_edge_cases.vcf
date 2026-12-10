@@ -1,0 +1,13 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=55>
+##contig=<ID=chr2,length=30>
+##ALT=<ID=DEL,Description="Deletion">
+##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type of structural variant">
+##INFO=<ID=END,Number=1,Type=Integer,Description="End position of structural variant">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
+chr1	3	ident_alleles	AAA	AAA	40	PASS	.	GT	0/0
+chr1	34	sym_ma_del	TCGT	TCAT,<DEL>	60	PASS	SVTYPE=DEL;END=50	GT	1/2
+chr1	35	sym_del	CGTA	<DEL>	60	PASS	SVTYPE=DEL;END=50	GT	0/1
+chr1	41	mono_dot	AAT	.	50	PASS	.	GT	0/0
+chr2	19	ma_bnd	CC	C,C[chr1:10[	45	PASS	.	GT	1/2
