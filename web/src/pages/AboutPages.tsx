@@ -5,6 +5,7 @@ import differentialSource from '../../../docs/differential-characterization.md?r
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
 import { InlineCode, PageHeader } from '../components/design.tsx';
+import { FormalProofTabs } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { extractHeadings } from '../components/markdown-helpers.ts';
 import { Badge } from '../components/ui/badge.tsx';
@@ -18,8 +19,17 @@ function Prose({ children }: { children: ReactNode }) {
   return <div className="max-w-3xl space-y-4 text-[0.9375rem] leading-7 text-foreground/90">{children}</div>;
 }
 
-function DocumentToc({ source }: { source: string }) {
-  const sections = extractHeadings(source).filter((heading) => heading.level === 2);
+function DocumentToc({
+  source,
+  extraSections = [],
+}: {
+  source: string;
+  extraSections?: ReadonlyArray<{ id: string; text: string }>;
+}) {
+  const sections = [
+    ...extractHeadings(source).filter((heading) => heading.level === 2),
+    ...extraSections,
+  ];
   if (sections.length === 0) return null;
   return (
     <nav aria-label="On this page" className="max-w-3xl rounded-lg border bg-muted/30 p-4">
@@ -179,8 +189,17 @@ export function FormalVerificationAboutPage() {
           description="Machine-checked Lean 4 specification proofs (zero external dependencies, zero sorry) covering half-open interval algebra, Tan et al. VCF normalization, and ADR-0006 parallel monoid reduction."
         />
       </div>
-      <DocumentToc source={formalVerificationSource} />
+      <DocumentToc
+        source={formalVerificationSource}
+        extraSections={[{ id: 'inspectable-lean-4-proof-source', text: 'Inspectable Lean 4 Proof Source' }]}
+      />
       <Markdown source={formalVerificationSource} variant="article" docDir="docs" skipFirstH1 />
+      <section id="inspectable-lean-4-proof-source" className="scroll-mt-20 space-y-4">
+        <h2 className="max-w-3xl border-b pb-2 pt-2 text-xl font-semibold tracking-tight text-foreground">
+          Inspectable Lean 4 Proof Source
+        </h2>
+        <FormalProofTabs />
+      </section>
     </article>
   );
 }

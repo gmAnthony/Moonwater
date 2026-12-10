@@ -18,9 +18,11 @@ import {
 } from '../catalog/model.ts';
 import type { Asset, ConfigSchema, Example, Port, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { BenchmarkTable } from '../components/BenchmarkTable.tsx';
+import { ToolFormalProofCard } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
+import { formalProofForTool } from './formalProofs.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadBytes, downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
@@ -1252,39 +1254,47 @@ function ValidationPanel({ tool }: { tool: ToolVersion }) {
   const state = useCatalog();
   if (state.status !== 'ready') return null;
   const records = state.catalog.snapshot.evidence.filter((item) => tool.evidenceIds.includes(item.id));
-  if (records.length === 0) {
+  const hasFormalProof = Boolean(formalProofForTool(tool.ref.id));
+  if (records.length === 0 && !hasFormalProof) {
     return <EmptyPanel>No evidence records are published for this version. Component conformance: not tested. Scientific validation: not provided.</EmptyPanel>;
   }
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <p className="max-w-3xl text-sm text-muted-foreground">Passing a listed case is not universal correctness, clinical suitability, or scientific validation of a workflow.</p>
-      {records.map((item) => (
-        <article key={item.id} className="space-y-4 rounded-lg border p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 font-mono text-sm font-medium"><FlaskConical className="size-4 text-muted-foreground" />{item.id}</h2>
-            <p className="text-sm">Component conformance: <StatusBadge kind={outcomeKind(item.outcome)}>{item.outcome}</StatusBadge>.</p>
-          </div>
-          <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
-            <dt className="text-muted-foreground">Provenance</dt>
-            <dd>{item.provenance}. {item.provenance === 'illustrative' ? 'Illustrative timestamp, not a laboratory run.' : null}</dd>
-            <dt className="text-muted-foreground">Compiled equivalence</dt>
-            <dd>{item.artifactSha256 ? <>recorded for artifact <Hash value={item.artifactSha256} /></> : 'not tested'}</dd>
-            <dt className="text-muted-foreground">Reference</dt>
-            <dd>{item.reference.name} {item.reference.version}</dd>
-            <dt className="text-muted-foreground">Target · suite</dt>
-            <dd><Mono>{item.target}</Mono> · <Mono>{item.suite.id} {item.suite.version}</Mono></dd>
-            <dt className="text-muted-foreground">Policy</dt>
-            <dd><Mono>{item.comparisonPolicyRef}</Mono></dd>
-            <dt className="text-muted-foreground">Fixture</dt>
-            <dd><Hash value={item.fixtureSha256} /></dd>
-            <dt className="text-muted-foreground">Config</dt>
-            <dd><Hash value={item.configSha256} /></dd>
-            <dt className="text-muted-foreground">Expected</dt>
-            <dd><Hash value={item.expectedSha256} /></dd>
-          </dl>
-          <EvidenceNote asset={item.details} />
-        </article>
-      ))}
+      {hasFormalProof ? <ToolFormalProofCard toolId={tool.ref.id} /> : null}
+      {records.length === 0 ? (
+        <EmptyPanel>No component conformance evidence records are published for this version. Component conformance: not tested. Scientific validation: not provided.</EmptyPanel>
+      ) : (
+        <div className="space-y-4">
+          {records.map((item) => (
+            <article key={item.id} className="space-y-4 rounded-lg border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 font-mono text-sm font-medium"><FlaskConical className="size-4 text-muted-foreground" />{item.id}</h2>
+                <p className="text-sm">Component conformance: <StatusBadge kind={outcomeKind(item.outcome)}>{item.outcome}</StatusBadge>.</p>
+              </div>
+              <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
+                <dt className="text-muted-foreground">Provenance</dt>
+                <dd>{item.provenance}. {item.provenance === 'illustrative' ? 'Illustrative timestamp, not a laboratory run.' : null}</dd>
+                <dt className="text-muted-foreground">Compiled equivalence</dt>
+                <dd>{item.artifactSha256 ? <>recorded for artifact <Hash value={item.artifactSha256} /></> : 'not tested'}</dd>
+                <dt className="text-muted-foreground">Reference</dt>
+                <dd>{item.reference.name} {item.reference.version}</dd>
+                <dt className="text-muted-foreground">Target · suite</dt>
+                <dd><Mono>{item.target}</Mono> · <Mono>{item.suite.id} {item.suite.version}</Mono></dd>
+                <dt className="text-muted-foreground">Policy</dt>
+                <dd><Mono>{item.comparisonPolicyRef}</Mono></dd>
+                <dt className="text-muted-foreground">Fixture</dt>
+                <dd><Hash value={item.fixtureSha256} /></dd>
+                <dt className="text-muted-foreground">Config</dt>
+                <dd><Hash value={item.configSha256} /></dd>
+                <dt className="text-muted-foreground">Expected</dt>
+                <dd><Hash value={item.expectedSha256} /></dd>
+              </dl>
+              <EvidenceNote asset={item.details} />
+            </article>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
