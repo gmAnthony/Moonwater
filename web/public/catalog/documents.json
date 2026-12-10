@@ -2,6 +2,10 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.bam-stats",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bed-complement",
       "defaultVersion": "0.1.0"
     },
@@ -91,6 +95,49 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.bam-stats.0.1.0",
+      "title": "BAM alignment statistics 0.1.0",
+      "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 §4.2 BAM files in O(n_ref) memory (zero per-read heap retention) and compute exact samtools-1.19.2-compatible flagstat, per-reference mapped/unmapped counts (idxstats without requiring a .bai index), header metadata, read-length bounds, MAPQ counts, and CIGAR op totals—offline on native CLI, WASI, or locally in Chrome WASM with zero upload.",
+      "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2), and do not use it for BAM sorting, indexing, duplicate marking, alignment, or BAM writing.",
+      "assumptions": [
+        "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream whose decompressed bytes begin with exact 4-byte magic BAM\\x01.",
+        "Every RFC 1952 member's DEFLATE payload, CRC32 checksum, and ISIZE trailer are verified; corrupt streams, trailing non-gzip bytes, truncated headers/records, out-of-range refID/next_refID, missing NUL terminators, and unknown CIGAR op codes (>8) fail closed with exit code 2.",
+        "When requireBgzfEof is false (default), valid gzipped BAMs without the trailing 28-byte SAMv1 §4.1.2 BGZF EOF marker are accepted (matching samtools tolerance) and header.bgzfEofPresent is reported as false; when requireBgzfEof is true, absence of the 28-byte EOF marker fails closed with exit code 2 (missing_bgzf_eof).",
+        "Flagstat partitions (qcPass/qcFail) and per-reference counts (references/unplacedUnmapped) match samtools 1.19.2 exact integer definitions, including secondary-over-supplementary precedence when both 0x100 and 0x800 are set and raw u8 mapq >= 5 comparison on mate-on-different-chr."
+      ],
+      "limitations": [
+        "Optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 (miniz_oxide 0.9.1 + crc32fast 1.5.6; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A.",
+        "Read-only alignment summary only; does not parse CRAM or plain-text SAM and does not perform alignment, sorting, indexing, or BAM writing.",
+        "Component conformance is verified against an independent pure-Python BAM parser oracle and live samtools 1.19.2 (flagstat and idxstats) on synthetic edge-case fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-stats-v1.md",
+          "note": "Approved contract for moonwater.bam-stats 0.1.0 (Exact numerical profile, SAMv1 §4.2 and samtools 1.19.2 parity)."
+        },
+        {
+          "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+          "note": "ADR-0012 Option 2A recording zero-new-crate pure-Rust read-only BAM inspection reusing ADR-0004 flate2."
+        },
+        {
+          "label": "validation/bam-stats/verify_reference.py",
+          "note": "Independent pure-Python binary BAM parser oracle, live samtools 1.19.2 flagstat/idxstats cross-check, and WASM parity verifier."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass streaming scan over compressed BAM records; memory scales only with reference sequence count",
+        "time": "O(B_in + B_out)",
+        "space": "O(R)",
+        "variables": [
+          "B_in = compressed BAM input bytes",
+          "B_out = decompressed BAM bytes (bounded by max_decompressed_bytes)",
+          "R = reference sequences in BAM header dictionary (n_ref)"
+        ],
+        "note": "Streams compressed BGZF/gzip blocks and SAMv1 alignment records with zero per-read heap allocation (64 KiB I/O buffer, 32 KiB DEFLATE window, fixed stack scratch buffers, and 28-byte BGZF EOF tail window); only the R reference names and counters are retained in memory."
+      },
+      "markdown": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
+    },
     {
       "id": "doc.moonwater.bed-complement.0.1.0",
       "title": "BED interval complement 0.1.0",
@@ -984,6 +1031,17 @@
     }
   ],
   "configSchemas": [
+    {
+      "id": "schema.moonwater.bam-stats.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
     {
       "id": "schema.moonwater.bed-complement.v1",
       "version": "1",
@@ -4103,6 +4161,12 @@
   ],
   "suites": [
     {
+      "id": "suite.bam-stats-v1",
+      "version": "1",
+      "name": "bam-stats v1 independent reference and samtools parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python SAMv1 binary parser and live samtools 1.19.2 flagstat/idxstats in validation/bam-stats/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.bed-complement-v1",
       "version": "1",
       "name": "bed-complement v1 independent reference suite",
@@ -4237,6 +4301,10 @@
   ],
   "manifests": [
     {
+      "id": "manifest.bam-stats-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bed-complement-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-complement-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -4346,6 +4414,14 @@
   ],
   "semanticContracts": [
     {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.alignments.exact-summary-v1",
+      "summary": "Exact canonical JSON alignment summary from moonwater.bam-stats v0.1.0 (header metadata, samtools-1.19.2-compatible qcPass/qcFail flagstat, per-reference mapped/unmapped counts, unplacedUnmapped, readLength, mapq, and cigarOps)."
+    },
+    {
       "id": "semantic.intervals.plain-text-bed3",
       "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
     },
@@ -4434,6 +4510,12 @@
       "summary": "Opaque byte sequence."
     },
     {
+      "id": "moonwater.bam-stats.summary",
+      "version": "1",
+      "name": "moonwater.bam-stats.summary",
+      "summary": "Exact canonical JSON BAM alignment summary emitted by moonwater.bam-stats v0.1.0."
+    },
+    {
       "id": "moonwater.bed-stats.summary",
       "version": "1",
       "name": "moonwater.bed-stats.summary",
@@ -4489,6 +4571,10 @@
     }
   ],
   "commandDocs": [
+    {
+      "id": "doc.command.bam-stats-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-stats -- sample.bam` or `moonwater run moonwater.bam-stats --config '{\"requireBgzfEof\":false}' --input sample.bam`, or verify via `python3 validation/bam-stats/verify_reference.py`."
+    },
     {
       "id": "doc.command.bed-complement-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-complement -- -i intervals.bed -g genome.chrom.sizes --chrom-order genome` or `moonwater run moonwater.bed-complement --config '{\"chromMismatchPolicy\":\"reject\",\"chromOrder\":\"genome\"}' --input-port intervals=intervals.bed --input-port genome=genome.chrom.sizes`, or verify via `python3 validation/bed-complement/verify_reference.py`."
@@ -5108,6 +5194,13 @@
   ],
   "executionBudgets": [],
   "scientificValidation": [
+    {
+      "subject": {
+        "id": "moonwater.bam-stats",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
     {
       "subject": {
         "id": "moonwater.bed-complement",
