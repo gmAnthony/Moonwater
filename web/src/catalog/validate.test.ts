@@ -126,26 +126,29 @@ describe('test catalog with development fixtures', () => {
 
   it('validates multi-input example ports and rejects missing or undeclared ports', async () => {
     const { snapshot, documents } = await loadCatalog();
-    const multiEx = snapshot.examples.find((ex: { inputs?: unknown }) => Boolean(ex.inputs));
+    const multiEx = snapshot.examples.find((ex: { inputs?: Record<string, unknown> }) => Boolean(ex.inputs));
     if (!multiEx) return;
+    const [firstPort, secondPort] = Object.keys(multiEx.inputs).sort();
+    expect(firstPort).toBeTruthy();
+    expect(secondPort).toBeTruthy();
 
     const missingPort = structuredClone(snapshot);
     const targetMissing = missingPort.examples.find((ex: { id: string }) => ex.id === multiEx.id);
-    delete targetMissing.inputs.b;
+    delete targetMissing.inputs[secondPort];
     const missingRes = await validateCatalog(missingPort, documents);
     expect(missingRes.ok).toBe(false);
-    if (!missingRes.ok) expect(missingRes.errors.join('\n')).toContain('missing required input port b');
+    if (!missingRes.ok) expect(missingRes.errors.join('\n')).toContain(`missing required input port ${secondPort}`);
 
     const extraPort = structuredClone(snapshot);
     const targetExtra = extraPort.examples.find((ex: { id: string }) => ex.id === multiEx.id);
-    targetExtra.inputs.c = structuredClone(targetExtra.inputs.a);
+    targetExtra.inputs.__undeclared = structuredClone(targetExtra.inputs[firstPort]);
     const extraRes = await validateCatalog(extraPort, documents);
     expect(extraRes.ok).toBe(false);
-    if (!extraRes.ok) expect(extraRes.errors.join('\n')).toContain('undeclared input port c');
+    if (!extraRes.ok) expect(extraRes.errors.join('\n')).toContain('undeclared input port __undeclared');
 
     const bothInputs = structuredClone(snapshot);
     const targetBoth = bothInputs.examples.find((ex: { id: string }) => ex.id === multiEx.id);
-    targetBoth.input = structuredClone(targetBoth.inputs.a);
+    targetBoth.input = structuredClone(targetBoth.inputs[firstPort]);
     const bothRes = await validateCatalog(bothInputs, documents);
     expect(bothRes.ok).toBe(false);
     if (!bothRes.ok) expect(bothRes.errors.join('\n')).toContain('exactly one of input or inputs');

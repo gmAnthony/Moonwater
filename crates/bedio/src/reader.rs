@@ -149,6 +149,28 @@ impl<R: BufRead> BedReader<R> {
         self.line_number
     }
 
+    /// Raw bytes of the most recently read record line (excluding `\n` / `\r\n`).
+    ///
+    /// Empty before the first successful [`BedReader::read_record`] call or after EOF.
+    pub fn current_line(&self) -> &[u8] {
+        &self.line_buf
+    }
+
+    /// Verbatim BED4+ suffix bytes (everything after the 3rd tab separator) of
+    /// the most recently read record, or `None` when the line has exactly 3 fields.
+    pub fn current_extra_fields(&self) -> Option<&[u8]> {
+        let mut tabs = 0usize;
+        for (idx, &b) in self.line_buf.iter().enumerate() {
+            if b == b'\t' {
+                tabs += 1;
+                if tabs == 3 {
+                    return Some(&self.line_buf[idx + 1..]);
+                }
+            }
+        }
+        None
+    }
+
     /// Consume the reader and return the underlying stream.
     pub fn into_inner(self) -> R {
         self.inner
@@ -243,13 +265,13 @@ enum LineReadError {
     TooLong,
 }
 
-fn strip_trailing_cr(buf: &mut Vec<u8>) {
+pub(crate) fn strip_trailing_cr(buf: &mut Vec<u8>) {
     if buf.last() == Some(&b'\r') {
         buf.pop();
     }
 }
 
-fn fill<R: BufRead>(r: &mut R) -> io::Result<&[u8]> {
+pub(crate) fn fill<R: BufRead>(r: &mut R) -> io::Result<&[u8]> {
     let len = loop {
         match r.fill_buf() {
             Ok(buf) => break buf.len(),
@@ -264,7 +286,7 @@ fn fill<R: BufRead>(r: &mut R) -> io::Result<&[u8]> {
 }
 
 /// Compressed container signatures rejected at byte offset 0 (matching `moonwater-seqio`).
-fn looks_compressed(prefix: &[u8]) -> bool {
+pub(crate) fn looks_compressed(prefix: &[u8]) -> bool {
     const SIGS: [&[u8]; 4] = [
         &[0x1f, 0x8b],                         // gzip
         b"BZh",                                // bzip2
@@ -316,7 +338,7 @@ fn parse_bed3_line(line: &[u8]) -> Result<ParsedBed3<'_>, ErrorKind> {
     Ok(ParsedBed3 { chrom, start, end })
 }
 
-fn parse_u64_strict(bytes: &[u8]) -> Option<u64> {
+pub(crate) fn parse_u64_strict(bytes: &[u8]) -> Option<u64> {
     if bytes.is_empty() {
         return None;
     }

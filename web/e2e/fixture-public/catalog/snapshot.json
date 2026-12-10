@@ -5,6 +5,90 @@
   "tools": [
     {
       "ref": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "name": "BED interval complement",
+      "summary": "Exact deterministic 2-input genomic interval complement [0, L_c) \\ union(intervals_c) for unsorted plain-text BED3+ streams against a .chrom.sizes or .fa.fai genome table.",
+      "domain": "intervals",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "intervals",
+        "bed",
+        "bed3",
+        "complement",
+        "chrom-sizes",
+        "multi-input",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "intervals",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        },
+        {
+          "name": "genome",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.genomics.chrom-sizes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "complement",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bed-complement.0.1.0",
+      "configSchemaRef": "schema.moonwater.bed-complement.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "genome"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bed-complement/0.1.0/lib.rs",
+          "sha256": "02962f1fb19808932da520db780cb91afb3a3a6eab2debb696b94ec3c90519b0",
+          "bytes": 22486,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bed-complement-genome-order",
+        "ex-bed-complement-lexicographic",
+        "ex-bed-complement-empty",
+        "ex-bed-complement-chrom-mismatch",
+        "ex-bed-complement-oob"
+      ],
+      "evidenceIds": [
+        "ev-bed-complement-genome-order",
+        "ev-bed-complement-lexicographic",
+        "ev-bed-complement-empty"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bed-complement-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.bed-intersect",
         "version": "0.1.0"
       },
@@ -167,6 +251,94 @@
       ],
       "artifactIds": [
         "art-bed-merge-wasm"
+      ]
+    },
+    {
+      "ref": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "name": "BED interval slop",
+      "summary": "Exact streaming 2-input genomic interval extension (slop) clamped to chromosome sizes from a .chrom.sizes or .fa.fai table, with optional strand-aware 5'/3' padding and BED4+ passthrough.",
+      "domain": "intervals",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "intervals",
+        "bed",
+        "bed3",
+        "bed6",
+        "slop",
+        "chrom-sizes",
+        "multi-input",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "intervals",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        },
+        {
+          "name": "genome",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.genomics.chrom-sizes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "slopped",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bed-slop.0.1.0",
+      "configSchemaRef": "schema.moonwater.bed-slop.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "left": 0,
+        "right": 0,
+        "strandAware": false
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bed-slop/0.1.0/lib.rs",
+          "sha256": "d8cff98b72060a8bd9ad9343302112133ed701b949d9dea21d7489cd0fca2904",
+          "bytes": 21256,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bed-slop-unstranded",
+        "ex-bed-slop-strand-aware",
+        "ex-bed-slop-bed3",
+        "ex-bed-slop-invalid-strand",
+        "ex-bed-slop-chrom-mismatch",
+        "ex-bed-slop-oob"
+      ],
+      "evidenceIds": [
+        "ev-bed-slop-unstranded",
+        "ev-bed-slop-strand-aware",
+        "ev-bed-slop-bed3"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bed-slop-wasm"
       ]
     },
     {
@@ -1503,6 +1675,25 @@
   ],
   "artifacts": [
     {
+      "id": "art-bed-complement-wasm",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.bed-complement/0.1.0/moonwater_bed_complement_wasm.wasm",
+        "sha256": "1013f694c6c326b6951c9b7f86f4a0db553f2f055125ec640d719e85c0955e0a",
+        "bytes": 128824,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bed-complement-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
       "id": "art-bed-intersect-wasm",
       "subject": {
         "id": "moonwater.bed-intersect",
@@ -1512,8 +1703,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.bed-intersect/0.1.0/moonwater_bed_intersect_wasm.wasm",
-        "sha256": "1275429b3361e73dc1f0a7ee9daeab64930277c8b05a683b34f0c7ebc55db226",
-        "bytes": 110335,
+        "sha256": "ad72390256f5cd30ac2ea58fc380736a863bbf53660ef3344fcab56635a31881",
+        "bytes": 110630,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -1531,14 +1722,33 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bed-merge/0.1.0/moonwater_bed_merge_wasm.wasm",
-        "sha256": "5fb2aa6efae9bf270fd0f68fea7dcb24a21c4041c4d7374e93d973027c9e1a8f",
-        "bytes": 96702,
+        "sha256": "1b147d6318b5c342fa5de424c6ac9d4b92402a064f19a58f99e78c6063293359",
+        "bytes": 97404,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
       "buildManifestRef": "manifest.bed-merge-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-bed-slop-wasm",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.bed-slop/0.1.0/moonwater_bed_slop_wasm.wasm",
+        "sha256": "c51df22c8040cad4eb4c94c2893d9a32b5fd1675a5f3fa4baebeb391609a7613",
+        "bytes": 106841,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bed-slop-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
     },
     {
       "id": "art-bed-stats-wasm",
@@ -1550,8 +1760,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bed-stats/0.1.0/moonwater_bed_stats_wasm.wasm",
-        "sha256": "0fac6d0627269128f13804afaf2800bf5a8be1741eb4d69f53f16bbf4c2d8914",
-        "bytes": 104207,
+        "sha256": "c2146401cb1628863f6e34d91a04c214133f7dadf76e61614d205066316c102b",
+        "bytes": 104891,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -1607,8 +1817,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.redact/0.1.0/moonwater_redact_wasm.wasm",
-        "sha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
-        "bytes": 152199,
+        "sha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
+        "bytes": 154526,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -1759,8 +1969,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.vcf-bed-intersect/0.1.0/moonwater_vcf_bed_intersect_wasm.wasm",
-        "sha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
-        "bytes": 124240,
+        "sha256": "7de1c37a005f92d6ba691c0d454c767732c0a238abbb97481f20d7da6a74729c",
+        "bytes": 124838,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -1844,6 +2054,193 @@
     }
   ],
   "examples": [
+    {
+      "id": "ex-bed-complement-genome-order",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "label": "Exact complement in genome chromosome order (chromOrder=genome)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-complement/0.1.0/genome-order.chrom.sizes",
+          "sha256": "5368f61e21283b479405969929ab302cb3a396a786174f5629145bffbfc5b01a",
+          "bytes": 107,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-complement/0.1.0/intervals-genome.bed",
+          "sha256": "517ed38d0f7111ac586e674c759333dcb8d9979d1bab4f26c743a57235c45501",
+          "bytes": 233,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-complement/0.1.0/expected-genome-order.bed",
+        "sha256": "d051dd344147276905b96d97d81fd46509512259c0e9184b7c6d01a21d849f56",
+        "bytes": 42,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-complement-wasm"
+    },
+    {
+      "id": "ex-bed-complement-lexicographic",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "label": "Exact complement in ASCII lexicographic order (chromOrder=lexicographic)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-complement/0.1.0/genome-lex.chrom.sizes",
+          "sha256": "5368f61e21283b479405969929ab302cb3a396a786174f5629145bffbfc5b01a",
+          "bytes": 107,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-complement/0.1.0/intervals-lex.bed",
+          "sha256": "517ed38d0f7111ac586e674c759333dcb8d9979d1bab4f26c743a57235c45501",
+          "bytes": 233,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromOrder": "lexicographic",
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-complement/0.1.0/expected-lexicographic.bed",
+        "sha256": "6d3b209bb74356ec8f87e4653710e135bba52e1bb991d8b2bf28fc5d34896e79",
+        "bytes": 42,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-complement-wasm"
+    },
+    {
+      "id": "ex-bed-complement-empty",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "label": "Header-only BED emits full chromosome spans [0, L_c)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-complement/0.1.0/genome-empty.chrom.sizes",
+          "sha256": "5368f61e21283b479405969929ab302cb3a396a786174f5629145bffbfc5b01a",
+          "bytes": 107,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-complement/0.1.0/empty.bed",
+          "sha256": "b12a9fde37a75731138a71f3b9d3802b80c14a247d8b5ed739fce42996560d96",
+          "bytes": 62,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-complement/0.1.0/expected-empty-genome.bed",
+        "sha256": "008dfe71b2ce92fa54e4080675068804600deb647eda9caa099a476598b42d63",
+        "bytes": 41,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-complement-wasm"
+    },
+    {
+      "id": "ex-bed-complement-chrom-mismatch",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "label": "Contig-naming mismatch 1/2 vs chr1/chr2 (rejected fail-closed)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-complement/0.1.0/genome-mismatch.chrom.sizes",
+          "sha256": "5368f61e21283b479405969929ab302cb3a396a786174f5629145bffbfc5b01a",
+          "bytes": 107,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-complement/0.1.0/mismatch-intervals.bed",
+          "sha256": "cbb220b8ca1d386ac1d0b96300d81b0def0bd4a15ee9d589f1bc5cfb607d9db5",
+          "bytes": 44,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-complement-wasm"
+    },
+    {
+      "id": "ex-bed-complement-oob",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "label": "Out-of-bounds interval end > chrom_size (rejected fail-closed)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-complement/0.1.0/genome-oob.chrom.sizes",
+          "sha256": "5368f61e21283b479405969929ab302cb3a396a786174f5629145bffbfc5b01a",
+          "bytes": 107,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-complement/0.1.0/oob-intervals.bed",
+          "sha256": "9feb50513ef072b23a848a6ee5d94a0acca1fe6a370cb75511f8844b2fcdb57a",
+          "bytes": 32,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-complement-wasm"
+    },
     {
       "id": "ex-bed-intersect-intersect",
       "subject": {
@@ -2145,6 +2542,237 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-bed-merge-wasm"
+    },
+    {
+      "id": "ex-bed-slop-unstranded",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "label": "Asymmetric unstranded slop (left=5, right=10, BED6+ passthrough)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-slop/0.1.0/genome-unstranded.chrom.sizes",
+          "sha256": "5281011be453dd2ac5fb818a17de8c10b12b1ba4a9f23974d12413f0a7a73a33",
+          "bytes": 42,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-slop/0.1.0/intervals-unstranded.bed",
+          "sha256": "c470ed13c9e93b4e155e626b25f51687291785da95b15e6bf6fd1dd571a56513",
+          "bytes": 205,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "left": 5,
+        "right": 10,
+        "strandAware": false,
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-slop/0.1.0/expected-unstranded.bed",
+        "sha256": "226f1e9fbb70f9060c0eb92cd71b967c8543a61775ef23a60880599587157147",
+        "bytes": 121,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-slop-wasm"
+    },
+    {
+      "id": "ex-bed-slop-strand-aware",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "label": "Strand-aware 5'/3' slop (left=5, right=10, strandAware=true)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-slop/0.1.0/genome-stranded.chrom.sizes",
+          "sha256": "5281011be453dd2ac5fb818a17de8c10b12b1ba4a9f23974d12413f0a7a73a33",
+          "bytes": 42,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-slop/0.1.0/intervals-stranded.bed",
+          "sha256": "c470ed13c9e93b4e155e626b25f51687291785da95b15e6bf6fd1dd571a56513",
+          "bytes": 205,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "left": 5,
+        "right": 10,
+        "strandAware": true,
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-slop/0.1.0/expected-strand-aware.bed",
+        "sha256": "637f3881312b66f3e2f7beded6e8952f03d3d1650633c7a15de318f54dad7dc2",
+        "bytes": 121,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-slop-wasm"
+    },
+    {
+      "id": "ex-bed-slop-bed3",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "label": "Pure BED3 slop with clamping at 0 (left=15, right=10)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-slop/0.1.0/genome-bed3.chrom.sizes",
+          "sha256": "5281011be453dd2ac5fb818a17de8c10b12b1ba4a9f23974d12413f0a7a73a33",
+          "bytes": 42,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-slop/0.1.0/bed3-intervals.bed",
+          "sha256": "d9dcfd5bd7cd90af90470a0bef6ee124a8aef27eb907a075af9d04efa23f94ce",
+          "bytes": 20,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "left": 15,
+        "right": 10,
+        "strandAware": false,
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-slop/0.1.0/expected-bed3.bed",
+        "sha256": "f0aa89fc372e1d762cf0f89eb8c97b27f955f30172899cbc7d0d59bf8463554e",
+        "bytes": 20,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-slop-wasm"
+    },
+    {
+      "id": "ex-bed-slop-invalid-strand",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "label": "Invalid '.' strand under strandAware=true (rejected fail-closed)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-slop/0.1.0/genome-invalid-strand.chrom.sizes",
+          "sha256": "5281011be453dd2ac5fb818a17de8c10b12b1ba4a9f23974d12413f0a7a73a33",
+          "bytes": 42,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-slop/0.1.0/invalid-strand.bed",
+          "sha256": "b0a0fc17588bb3d104e45446f22a8abeb9dc430d53da4c5957df72940f299c05",
+          "bytes": 23,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "left": 5,
+        "right": 10,
+        "strandAware": true,
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-slop-wasm"
+    },
+    {
+      "id": "ex-bed-slop-chrom-mismatch",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "label": "Contig-naming mismatch 1 vs chr1 (rejected fail-closed)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-slop/0.1.0/genome-mismatch.chrom.sizes",
+          "sha256": "5281011be453dd2ac5fb818a17de8c10b12b1ba4a9f23974d12413f0a7a73a33",
+          "bytes": 42,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-slop/0.1.0/mismatch-intervals.bed",
+          "sha256": "b41252b859211d3b0035a1c0f98352f5212f9c2078bff96fe1325904a3fb29fe",
+          "bytes": 20,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "left": 5,
+        "right": 10,
+        "strandAware": false,
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-slop-wasm"
+    },
+    {
+      "id": "ex-bed-slop-oob",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "label": "Out-of-bounds interval end > chrom_size (rejected fail-closed)",
+      "inputs": {
+        "genome": {
+          "path": "assets/moonwater.bed-slop/0.1.0/genome-oob.chrom.sizes",
+          "sha256": "5281011be453dd2ac5fb818a17de8c10b12b1ba4a9f23974d12413f0a7a73a33",
+          "bytes": 42,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-slop/0.1.0/oob-intervals.bed",
+          "sha256": "2c16bde59d1199ff41f9e6cac82c4c0724a49eed2a14cfe270f88c4b43dbf800",
+          "bytes": 23,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "left": 5,
+        "right": 10,
+        "strandAware": false,
+        "chromMismatchPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-slop-wasm"
     },
     {
       "id": "ex-bed-stats-unsorted",
@@ -4224,12 +4852,111 @@
   ],
   "evidence": [
     {
+      "id": "ev-bed-complement-genome-order",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "1013f694c6c326b6951c9b7f86f4a0db553f2f055125ec640d719e85c0955e0a",
+      "configSha256": "2735832df77b0c3063db35707325050fda2842d4c9dcbbd6a69e4d0fb29e54b6",
+      "fixtureSha256": "496d97fdaac4656fe7eb4bc9442baeb334961e0a472212ef359f0a9a9a46f984",
+      "expectedSha256": "d051dd344147276905b96d97d81fd46509512259c0e9184b7c6d01a21d849f56",
+      "reference": {
+        "name": "moonwater-bed-complement-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-complement-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-complement-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-complement/0.1.0/evidence-genome-order.json",
+        "sha256": "ce964e0806d72549b6149bcd16ba1c005616282c49d599784210ab700b992291",
+        "bytes": 281,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-complement-lexicographic",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "1013f694c6c326b6951c9b7f86f4a0db553f2f055125ec640d719e85c0955e0a",
+      "configSha256": "aa8f6c632387497c7d33be52879f074ac1edab9b0daf16cbec92913be1419d8d",
+      "fixtureSha256": "496d97fdaac4656fe7eb4bc9442baeb334961e0a472212ef359f0a9a9a46f984",
+      "expectedSha256": "6d3b209bb74356ec8f87e4653710e135bba52e1bb991d8b2bf28fc5d34896e79",
+      "reference": {
+        "name": "moonwater-bed-complement-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-complement-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-complement-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-complement/0.1.0/evidence-lexicographic.json",
+        "sha256": "7c5087beb333212a76b007b157cc607b044852e259f704bf133d7f890e5900e0",
+        "bytes": 201,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-complement-empty",
+      "subject": {
+        "id": "moonwater.bed-complement",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "1013f694c6c326b6951c9b7f86f4a0db553f2f055125ec640d719e85c0955e0a",
+      "configSha256": "2735832df77b0c3063db35707325050fda2842d4c9dcbbd6a69e4d0fb29e54b6",
+      "fixtureSha256": "83d9c29d938c9ab45cdae7d68146682a3ff00b3a5f8fbf1e66a6ae71aa7473c0",
+      "expectedSha256": "008dfe71b2ce92fa54e4080675068804600deb647eda9caa099a476598b42d63",
+      "reference": {
+        "name": "moonwater-bed-complement-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-complement-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-complement-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-complement/0.1.0/evidence-empty.json",
+        "sha256": "bf302e64ee922b862b848522bfc73d8dabfdfb9104c896060e12f99da59c58ab",
+        "bytes": 223,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
       "id": "ev-bed-intersect-intersect",
       "subject": {
         "id": "moonwater.bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "1275429b3361e73dc1f0a7ee9daeab64930277c8b05a683b34f0c7ebc55db226",
+      "artifactSha256": "ad72390256f5cd30ac2ea58fc380736a863bbf53660ef3344fcab56635a31881",
       "configSha256": "ff1fdc9409ee40cb762320fb93da3edae1c02528c885faeded1a2eaf4c8112ce",
       "fixtureSha256": "416f62b671504fedda10c10adeefe8574a06cef9934bd25d500722d59bbc1f33",
       "expectedSha256": "524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6",
@@ -4262,7 +4989,7 @@
         "id": "moonwater.bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "1275429b3361e73dc1f0a7ee9daeab64930277c8b05a683b34f0c7ebc55db226",
+      "artifactSha256": "ad72390256f5cd30ac2ea58fc380736a863bbf53660ef3344fcab56635a31881",
       "configSha256": "323ae3f3991aebed65a349796e4ecb9503367699b91f22488f3e65f423144c6a",
       "fixtureSha256": "416f62b671504fedda10c10adeefe8574a06cef9934bd25d500722d59bbc1f33",
       "expectedSha256": "30c24a2b15ea9727c34bb474e8fe19214136413389fddb69536ab2934996c6cd",
@@ -4295,7 +5022,7 @@
         "id": "moonwater.bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "1275429b3361e73dc1f0a7ee9daeab64930277c8b05a683b34f0c7ebc55db226",
+      "artifactSha256": "ad72390256f5cd30ac2ea58fc380736a863bbf53660ef3344fcab56635a31881",
       "configSha256": "ce2a5ff99aee4c591214d63803ea4ab74fa62a7d4e43d538494029f67d29b74e",
       "fixtureSha256": "416f62b671504fedda10c10adeefe8574a06cef9934bd25d500722d59bbc1f33",
       "expectedSha256": "392f2b3c312d238fe96a9d9cbc40be84f1129ee05e0c4e9eebfc1d37ef898e30",
@@ -4328,7 +5055,7 @@
         "id": "moonwater.bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "1275429b3361e73dc1f0a7ee9daeab64930277c8b05a683b34f0c7ebc55db226",
+      "artifactSha256": "ad72390256f5cd30ac2ea58fc380736a863bbf53660ef3344fcab56635a31881",
       "configSha256": "ff1fdc9409ee40cb762320fb93da3edae1c02528c885faeded1a2eaf4c8112ce",
       "fixtureSha256": "e8a13f6610919778e3e1457ec143f58f36c77aa3b81004c60ada5665d799a3c3",
       "expectedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -4361,7 +5088,7 @@
         "id": "moonwater.bed-merge",
         "version": "0.1.0"
       },
-      "artifactSha256": "5fb2aa6efae9bf270fd0f68fea7dcb24a21c4041c4d7374e93d973027c9e1a8f",
+      "artifactSha256": "1b147d6318b5c342fa5de424c6ac9d4b92402a064f19a58f99e78c6063293359",
       "configSha256": "a4cde0e249374dbe80662b9e02029c9812f7515df09bf7a18225b8f6121593cf",
       "fixtureSha256": "640b9e5c76abfd9fc971a0fc28fee9e6311bf3b46a3eb308df09f2053a18abb0",
       "expectedSha256": "28ba820d0b48931b69227544eee4bf67018b03342855b63182b8e82a3bc87303",
@@ -4394,7 +5121,7 @@
         "id": "moonwater.bed-merge",
         "version": "0.1.0"
       },
-      "artifactSha256": "5fb2aa6efae9bf270fd0f68fea7dcb24a21c4041c4d7374e93d973027c9e1a8f",
+      "artifactSha256": "1b147d6318b5c342fa5de424c6ac9d4b92402a064f19a58f99e78c6063293359",
       "configSha256": "7810b2ca8df6de62e67d517545568271bdcc0782dcf6314c8fa9dafc1c194c73",
       "fixtureSha256": "640b9e5c76abfd9fc971a0fc28fee9e6311bf3b46a3eb308df09f2053a18abb0",
       "expectedSha256": "bd8f4dc654c366f6e78964c31a8cfdc9a6d68c7e7a43eafc36adca89fde403a0",
@@ -4427,7 +5154,7 @@
         "id": "moonwater.bed-merge",
         "version": "0.1.0"
       },
-      "artifactSha256": "5fb2aa6efae9bf270fd0f68fea7dcb24a21c4041c4d7374e93d973027c9e1a8f",
+      "artifactSha256": "1b147d6318b5c342fa5de424c6ac9d4b92402a064f19a58f99e78c6063293359",
       "configSha256": "a4cde0e249374dbe80662b9e02029c9812f7515df09bf7a18225b8f6121593cf",
       "fixtureSha256": "c4db2048091e07c872e001b9175e8e258754f4e4820fdee69ee84f63a2c06021",
       "expectedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -4455,12 +5182,111 @@
       }
     },
     {
+      "id": "ev-bed-slop-unstranded",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "c51df22c8040cad4eb4c94c2893d9a32b5fd1675a5f3fa4baebeb391609a7613",
+      "configSha256": "5681088567cfd08c17c76011c4229b1b7519c63b6191be32c494da07f98efd57",
+      "fixtureSha256": "8ceb728a1b75f4b1b70b19e280490cc605ceb6cff42cb737155b7f34f3df7c75",
+      "expectedSha256": "226f1e9fbb70f9060c0eb92cd71b967c8543a61775ef23a60880599587157147",
+      "reference": {
+        "name": "moonwater-bed-slop-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-slop-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-slop-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-slop/0.1.0/evidence-unstranded.json",
+        "sha256": "1f1f702d5ea30589510b9b7c015588e7576c0774f746f83e9bac825294f4fc93",
+        "bytes": 223,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-slop-strand-aware",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "c51df22c8040cad4eb4c94c2893d9a32b5fd1675a5f3fa4baebeb391609a7613",
+      "configSha256": "66b512d3ea8f26185b5eee66238a3111359166cba003223491669f8582de6875",
+      "fixtureSha256": "8ceb728a1b75f4b1b70b19e280490cc605ceb6cff42cb737155b7f34f3df7c75",
+      "expectedSha256": "637f3881312b66f3e2f7beded6e8952f03d3d1650633c7a15de318f54dad7dc2",
+      "reference": {
+        "name": "moonwater-bed-slop-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-slop-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-slop-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-slop/0.1.0/evidence-strand-aware.json",
+        "sha256": "3ec2cebf7740252ac067df3a5be1bb24ff47e3d33025cef5876896ae2d93d500",
+        "bytes": 224,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-slop-bed3",
+      "subject": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "c51df22c8040cad4eb4c94c2893d9a32b5fd1675a5f3fa4baebeb391609a7613",
+      "configSha256": "5afe9444b3797cc7dcf46523b9ab08754e315809c3390b82f47b1a4ad693902e",
+      "fixtureSha256": "6d0142102822a6d79b5f7f2d1ce4ed7263fdb3ee1ffc6f7d1bbdb9c0ca6e910f",
+      "expectedSha256": "f0aa89fc372e1d762cf0f89eb8c97b27f955f30172899cbc7d0d59bf8463554e",
+      "reference": {
+        "name": "moonwater-bed-slop-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-slop-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-slop-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-slop/0.1.0/evidence-bed3.json",
+        "sha256": "e3172fb9e4adae86bdb9eff8d0501c19ef24f192f74de52468243558f64cf0ee",
+        "bytes": 172,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
       "id": "ev-bed-stats-unsorted",
       "subject": {
         "id": "moonwater.bed-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "0fac6d0627269128f13804afaf2800bf5a8be1741eb4d69f53f16bbf4c2d8914",
+      "artifactSha256": "c2146401cb1628863f6e34d91a04c214133f7dadf76e61614d205066316c102b",
       "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "fixtureSha256": "df308f213ed76d4ea0c8ab1d0f84b1bb718c029d22ffb3ad23b64ba9344e6b8f",
       "expectedSha256": "d6b3cc013e42aabe6d5872ac45f0c073371fafb477dd67c090a413ab8711d8a2",
@@ -4493,7 +5319,7 @@
         "id": "moonwater.bed-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "0fac6d0627269128f13804afaf2800bf5a8be1741eb4d69f53f16bbf4c2d8914",
+      "artifactSha256": "c2146401cb1628863f6e34d91a04c214133f7dadf76e61614d205066316c102b",
       "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "fixtureSha256": "5b351df2f6bf9477eb8281193a329dce54077aee130420cc0fe3544b0d78fbfb",
       "expectedSha256": "30e2bbfe550268a986b0d24e4c9f41ad824dd7ef9a9799c2424ddbc4ba17bcd0",
@@ -4526,7 +5352,7 @@
         "id": "moonwater.bed-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "0fac6d0627269128f13804afaf2800bf5a8be1741eb4d69f53f16bbf4c2d8914",
+      "artifactSha256": "c2146401cb1628863f6e34d91a04c214133f7dadf76e61614d205066316c102b",
       "configSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "fixtureSha256": "84c1a9841bd306120dc09c2c58fd4ddcfb35b45fa2703095b3ba51fe4268746f",
       "expectedSha256": "f88a654b38c9f282ff1f80f6d5cfb8d587cfbec0a25ec703e5418754f2631ae5",
@@ -4724,7 +5550,7 @@
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
-      "artifactSha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
+      "artifactSha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
       "configSha256": "e95b3b47b608c94fc953eec65b9ef9e6b6bc261b4792e1dab1c989ca84543007",
       "fixtureSha256": "e74b478393222111edb64670227d42dd487e0edbe1696f03721c8826e3e0b71e",
       "expectedSha256": "8776f9d0a2cb602ee13034a05861caf23d9f970292ed1d3e01519bc3e272ad33",
@@ -4757,7 +5583,7 @@
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
-      "artifactSha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
+      "artifactSha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
       "configSha256": "89400621d7de708b05caac11a934270ff9bdfe3fb85cb4e4b199ff52c14bc34b",
       "fixtureSha256": "e74b478393222111edb64670227d42dd487e0edbe1696f03721c8826e3e0b71e",
       "expectedSha256": "dd5e648a564b608d3bd20bc8e3777e796093082d965329e1b9f08888d30c7e03",
@@ -4790,7 +5616,7 @@
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
-      "artifactSha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
+      "artifactSha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
       "configSha256": "98b522afad523e253eb74ac0a9d09f49b8113cc9e2fef97cc3239f1af9b97260",
       "fixtureSha256": "4b3c246b28dc94d6ba0e6c9e3b6858d3666abb426b6d822e3432c5f3bcef1b14",
       "expectedSha256": "ac3725898d8c0471fa89897e2ff4f7f9da806434431752aa10b7b6ff7f4604ef",
@@ -4823,7 +5649,7 @@
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
-      "artifactSha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
+      "artifactSha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
       "configSha256": "88a748a89d5e3c7f0d226ebcbea8d21a57caba473692928680931bb38514b1b8",
       "fixtureSha256": "6db82248f551ac5b2abcbe70978007669576c7e383dff6f2025cc87f43d04498",
       "expectedSha256": "10242f9d4422217f3bd802251d8a51d19d1a283f8fe27cdb7e0c607e843c6baa",
@@ -4856,7 +5682,7 @@
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
-      "artifactSha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
+      "artifactSha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
       "configSha256": "00ff3fa69890a3ae439904da6e5f556a05c50aa1b3366254ee165c36d5e5eea6",
       "fixtureSha256": "c039cca51e9c435c3c611d62c9eb2252505167a0e6a54c3f9e18510a2186c6eb",
       "expectedSha256": "70faf4e4fecfbf35dc89c2bff1a5c450d3b3b7ba756b93e939b9e1be28f6789b",
@@ -4889,7 +5715,7 @@
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
-      "artifactSha256": "9451f5409a6fcdabd14a2391b9fc2afea4a1d2e2a665426076665969b1162cb5",
+      "artifactSha256": "affe61b3c934638bc0749095a22c5f55a9f8f04f3d6a9261bf5d8aef6b152079",
       "configSha256": "ba15506802469c54d226eaa45c07fb3ab0a3223e50561b421bd9f0806b935076",
       "fixtureSha256": "c039cca51e9c435c3c611d62c9eb2252505167a0e6a54c3f9e18510a2186c6eb",
       "expectedSha256": "c8d6bf93dd2e2c75e6067ab15f99ea3cfff17dbdbd0ac824e21d8768254ef5e7",
@@ -5549,7 +6375,7 @@
         "id": "moonwater.vcf-bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+      "artifactSha256": "7de1c37a005f92d6ba691c0d454c767732c0a238abbb97481f20d7da6a74729c",
       "configSha256": "419593f51a943ad6a6de45a4ab4bded9956d2d860ea31f811319896d348f5949",
       "fixtureSha256": "17ab9cb6609a62381778266a40b603a42de412f6b3ccbffb6612455ef394fc2a",
       "expectedSha256": "4d3de7933e27a322906cd54e061f53948bb605ef150e2088cb8bd91fd4324c8a",
@@ -5582,7 +6408,7 @@
         "id": "moonwater.vcf-bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+      "artifactSha256": "7de1c37a005f92d6ba691c0d454c767732c0a238abbb97481f20d7da6a74729c",
       "configSha256": "130ff3bb474aa147ff84ace9b20b75a082bc31c7705dcee92965c2c37b9d32c9",
       "fixtureSha256": "17ab9cb6609a62381778266a40b603a42de412f6b3ccbffb6612455ef394fc2a",
       "expectedSha256": "0ed6db85adc2f234a84790e2b69134aa6d19da22bb18f51caa009f2273948cc8",
@@ -5615,7 +6441,7 @@
         "id": "moonwater.vcf-bed-intersect",
         "version": "0.1.0"
       },
-      "artifactSha256": "fd9f5f2ccfa83ba684cb520eed44a9a8e4817a6912c9842095244b24a948bf89",
+      "artifactSha256": "7de1c37a005f92d6ba691c0d454c767732c0a238abbb97481f20d7da6a74729c",
       "configSha256": "419593f51a943ad6a6de45a4ab4bded9956d2d860ea31f811319896d348f5949",
       "fixtureSha256": "91f240e5a0541c8b6cec9a1d9c98db1c0dccac8d95866adf7ac33f37811e8a17",
       "expectedSha256": "92462389ed683d26faba2c9b506530e7b47486613c34cd686969de76b901cabb",

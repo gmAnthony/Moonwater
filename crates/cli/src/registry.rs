@@ -330,6 +330,10 @@ const BEDIO_FILES: &[EmbeddedFile] = &[
         contents: include_str!("../../bedio/src/error.rs"),
     },
     EmbeddedFile {
+        rel_path: "bedio/src/genome.rs",
+        contents: include_str!("../../bedio/src/genome.rs"),
+    },
+    EmbeddedFile {
         rel_path: "bedio/src/reader.rs",
         contents: include_str!("../../bedio/src/reader.rs"),
     },
@@ -382,6 +386,16 @@ const SEQIO_FILES: &[EmbeddedFile] = &[
     },
 ];
 
+const BED_COMPLEMENT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_complement.rs",
+    contents: include_str!("../../bed-complement/src/lib.rs"),
+}];
+
+const BED_COMPLEMENT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_complement_conformance.rs",
+    contents: include_str!("../../bed-complement/tests/complement.rs"),
+}];
+
 const BED_INTERSECT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bed_intersect.rs",
     contents: include_str!("../../bed-intersect/src/lib.rs"),
@@ -400,6 +414,16 @@ const BED_MERGE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 const BED_MERGE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "tests/bed_merge_conformance.rs",
     contents: include_str!("../../bed-merge/tests/merge.rs"),
+}];
+
+const BED_SLOP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_slop.rs",
+    contents: include_str!("../../bed-slop/src/lib.rs"),
+}];
+
+const BED_SLOP_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_slop_conformance.rs",
+    contents: include_str!("../../bed-slop/tests/slop.rs"),
 }];
 
 const BED_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -575,6 +599,18 @@ const VCF_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 
 pub const TOOLS: &[ToolEntry] = &[
     ToolEntry {
+        id: "moonwater.bed-complement",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-complement",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-complement/moonwater-tool.json"),
+        source_files: BED_COMPLEMENT_SOURCES,
+        test_files: BED_COMPLEMENT_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.bed-intersect",
         version: "0.1.0",
         crate_name: "moonwater-bed-intersect",
@@ -597,6 +633,18 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-merge/moonwater-tool.json"),
         source_files: BED_MERGE_SOURCES,
         test_files: BED_MERGE_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-slop",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-slop",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-slop/moonwater-tool.json"),
+        source_files: BED_SLOP_SOURCES,
+        test_files: BED_SLOP_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-stats",
@@ -935,10 +983,18 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
+        ("moonwater.bed-complement", "0.1.0") => {
+            moonwater_bed_complement::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.bed-intersect", "0.1.0") => moonwater_bed_intersect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-slop", "0.1.0") => moonwater_bed_slop::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
@@ -1020,6 +1076,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.bed-complement", "0.1.0") => Err(CliError::usage(
+            "moonwater.bed-complement requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
+        )),
         ("moonwater.bed-intersect", "0.1.0") => Err(CliError::usage(
             "moonwater.bed-intersect requires multiple named input ports (`a`, `b`); pass `--input-port a=<PATH> --input-port b=<PATH>`",
         )),
@@ -1032,6 +1091,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_bed_merge_err)
         }
+        ("moonwater.bed-slop", "0.1.0") => Err(CliError::usage(
+            "moonwater.bed-slop requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
+        )),
         ("moonwater.bed-stats", "0.1.0") => {
             let config = moonwater_bed_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1229,6 +1291,27 @@ fn run_tool_multi_inner<W: Write>(
     }
 
     match (tool.id, tool.version) {
+        ("moonwater.bed-complement", "0.1.0") => {
+            let config = moonwater_bed_complement::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let comp_limits =
+                moonwater_bed_complement::Limits::new(limits.max_line_bytes, limits.max_records);
+            let intervals_reader = inputs.remove("intervals").ok_or_else(|| {
+                CliError::usage("missing required input port `intervals`").with_port("intervals")
+            })?;
+            let genome_reader = inputs.remove("genome").ok_or_else(|| {
+                CliError::usage("missing required input port `genome`").with_port("genome")
+            })?;
+            moonwater_bed_complement::complement_intervals(
+                intervals_reader,
+                genome_reader,
+                writer,
+                &config,
+                &comp_limits,
+            )
+            .map(|_| ())
+            .map_err(map_bed_complement_err)
+        }
         ("moonwater.bed-intersect", "0.1.0") => {
             let config = moonwater_bed_intersect::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1249,6 +1332,27 @@ fn run_tool_multi_inner<W: Write>(
             )
             .map(|_| ())
             .map_err(map_bed_intersect_err)
+        }
+        ("moonwater.bed-slop", "0.1.0") => {
+            let config = moonwater_bed_slop::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let slop_limits =
+                moonwater_bed_slop::Limits::new(limits.max_line_bytes, limits.max_records);
+            let intervals_reader = inputs.remove("intervals").ok_or_else(|| {
+                CliError::usage("missing required input port `intervals`").with_port("intervals")
+            })?;
+            let genome_reader = inputs.remove("genome").ok_or_else(|| {
+                CliError::usage("missing required input port `genome`").with_port("genome")
+            })?;
+            moonwater_bed_slop::slop_intervals(
+                intervals_reader,
+                genome_reader,
+                writer,
+                &config,
+                &slop_limits,
+            )
+            .map(|_| ())
+            .map_err(map_bed_slop_err)
         }
         ("moonwater.fastq-pair-check", "0.1.0") => {
             let config = moonwater_fastq_pair_check::parse_config(config_json)
@@ -1461,6 +1565,98 @@ fn map_redact_err(err: moonwater_redact::Error) -> CliError {
         moonwater_redact::Error::SeqIo(seq_err) => map_seqio_err(seq_err),
         moonwater_redact::Error::BedIo(bed_err) => map_bedio_err(bed_err),
         moonwater_redact::Error::VcfIo(vcf_err) => map_vcfio_err(vcf_err),
+    }
+}
+
+fn map_bed_complement_err(err: moonwater_bed_complement::Error) -> CliError {
+    match err {
+        moonwater_bed_complement::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_complement::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_bed_complement::Error::ChromNamingMismatch { .. } => {
+            CliError::input("chrom_naming_mismatch", err.to_string(), None, None)
+        }
+        moonwater_bed_complement::Error::UnknownChrom { line, record, .. } => {
+            CliError::input("unknown_chrom", err.to_string(), Some(line), Some(record))
+                .with_port("intervals")
+        }
+        moonwater_bed_complement::Error::CoordinateOutOfBounds { line, record, .. } => {
+            CliError::input(
+                "coordinate_out_of_bounds",
+                err.to_string(),
+                Some(line),
+                Some(record),
+            )
+            .with_port("intervals")
+        }
+        moonwater_bed_complement::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_bed_complement::Error::BedIo { port, source } => {
+            let mut mapped = map_bedio_err(source);
+            mapped.message = format!("port `{port}`: {}", mapped.message);
+            mapped.with_port(port.to_string())
+        }
+        moonwater_bed_complement::Error::Genome(source) => {
+            let mut mapped = map_genome_err(source);
+            mapped.message = format!("port `genome`: {}", mapped.message);
+            mapped.with_port("genome")
+        }
+    }
+}
+
+fn map_bed_slop_err(err: moonwater_bed_slop::Error) -> CliError {
+    match err {
+        moonwater_bed_slop::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_slop::Error::ChromNamingMismatch { .. } => {
+            CliError::input("chrom_naming_mismatch", err.to_string(), None, None)
+        }
+        moonwater_bed_slop::Error::UnknownChrom { line, record, .. } => {
+            CliError::input("unknown_chrom", err.to_string(), Some(line), Some(record))
+                .with_port("intervals")
+        }
+        moonwater_bed_slop::Error::CoordinateOutOfBounds { line, record, .. } => CliError::input(
+            "coordinate_out_of_bounds",
+            err.to_string(),
+            Some(line),
+            Some(record),
+        )
+        .with_port("intervals"),
+        moonwater_bed_slop::Error::InvalidStrand { line, record } => {
+            CliError::input("invalid_strand", err.to_string(), Some(line), Some(record))
+                .with_port("intervals")
+        }
+        moonwater_bed_slop::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_bed_slop::Error::BedIo { port, source } => {
+            let mut mapped = map_bedio_err(source);
+            mapped.message = format!("port `{port}`: {}", mapped.message);
+            mapped.with_port(port.to_string())
+        }
+        moonwater_bed_slop::Error::Genome(source) => {
+            let mut mapped = map_genome_err(source);
+            mapped.message = format!("port `genome`: {}", mapped.message);
+            mapped.with_port("genome")
+        }
+    }
+}
+
+fn map_genome_err(err: moonwater_bedio::GenomeError) -> CliError {
+    use moonwater_bedio::GenomeErrorKind;
+    match err.kind() {
+        GenomeErrorKind::LineTooLong { .. } => CliError::limit("line_too_long", err.to_string()),
+        GenomeErrorKind::TooManyRecords { .. } => {
+            CliError::limit("too_many_records", err.to_string())
+        }
+        GenomeErrorKind::Io => CliError::io(err.to_string()),
+        kind => {
+            let kind_str = match kind {
+                GenomeErrorKind::CompressedInput => "compressed_input",
+                GenomeErrorKind::EmptyGenome => "empty_genome",
+                GenomeErrorKind::TooFewFields { .. } => "too_few_fields",
+                GenomeErrorKind::InvalidChrom => "invalid_chrom",
+                GenomeErrorKind::InvalidSize => "invalid_chrom_size",
+                GenomeErrorKind::DuplicateChrom => "duplicate_chrom",
+                _ => "input_error",
+            };
+            CliError::input(kind_str, err.to_string(), err.line(), err.record_index())
+        }
     }
 }
 

@@ -139,6 +139,10 @@ const BEDIO_SOURCES: &[EmbeddedSource] = &[
         contents: include_str!("../../bedio/src/error.rs"),
     },
     EmbeddedSource {
+        rel_path: "src/genome.rs",
+        contents: include_str!("../../bedio/src/genome.rs"),
+    },
+    EmbeddedSource {
         rel_path: "src/reader.rs",
         contents: include_str!("../../bedio/src/reader.rs"),
     },
@@ -180,6 +184,17 @@ const VCFIO_SOURCES: &[EmbeddedSource] = &[
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
+        id: "moonwater.bed-complement",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-complement",
+        lib_name: "moonwater_bed_complement",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo],
+        cargo_toml: include_str!("../../bed-complement/Cargo.toml"),
+        lib_rs: include_str!("../../bed-complement/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bed-intersect",
         version: "0.1.0",
         crate_name: "moonwater-bed-intersect",
@@ -200,6 +215,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         shared_deps: &[SharedDep::BedIo],
         cargo_toml: include_str!("../../bed-merge/Cargo.toml"),
         lib_rs: include_str!("../../bed-merge/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.bed-slop",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-slop",
+        lib_name: "moonwater_bed_slop",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo],
+        cargo_toml: include_str!("../../bed-slop/Cargo.toml"),
+        lib_rs: include_str!("../../bed-slop/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.bed-stats",

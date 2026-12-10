@@ -1,0 +1,306 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bed-complement",
+      "version": "0.1.0"
+    },
+    "name": "BED interval complement",
+    "summary": "Exact deterministic 2-input genomic interval complement [0, L_c) \\ union(intervals_c) for unsorted plain-text BED3+ streams against a .chrom.sizes or .fa.fai genome table.",
+    "domain": "intervals",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "bed",
+      "bed3",
+      "complement",
+      "chrom-sizes",
+      "multi-input",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "intervals",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      },
+      {
+        "name": "genome",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.genomics.chrom-sizes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "complement",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bed-complement.0.1.0",
+    "configSchemaRef": "schema.moonwater.bed-complement.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "chromOrder": "genome"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bed-complement.0.1.0",
+    "title": "BED interval complement 0.1.0",
+    "whenToUse": "Use it to deterministically compute exact uncovered genomic intervals [0, L_c) \\ union_i [s_i, e_i) from unsorted, overlapping, or duplicate plain-text BED3+ intervals against a UCSC .chrom.sizes or SAMtools .fa.fai genome table, with fail-closed reference-build guardrails.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it to subtract one BED file from another BED file rather than full chromosome lengths.",
+    "assumptions": [
+      "Input port intervals is a plain-text BED3+ stream conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC header/comment and blank lines skipped, compressed input rejected).",
+      "Input port genome is a plain-text tab-separated .chrom.sizes or .fa.fai table (<chrom>\\t<size>[\\t...]) with >= 1 unique printable ASCII chromosomes and positive u64 sizes (>= 1).",
+      "Fail-closed reference-build guardrails reject silent contig-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT under chromMismatchPolicy=reject), unknown contigs, and out-of-bounds intervals (end > chrom_size) before emitting any output.",
+      "Chromosomes with 0 input intervals emit [0, chrom_size); fully covered chromosomes emit 0 lines."
+    ],
+    "limitations": [
+      "Materializes validated intervals in O(G + N) memory to support arbitrary unsorted inputs (bounded by max_records and max_line_bytes per stream).",
+      "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent Python reference, discrete coordinate-set oracle, and bedtools complement on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bed-complement-v1.md",
+        "note": "Approved scientific contract for moonwater.bed-complement 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "specs/types/moonwater-abi-v2.md",
+        "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+      },
+      {
+        "label": "validation/bed-complement/verify_reference.py",
+        "note": "Independent pure-Python reference oracle cross-checking fixtures, randomized datasets, and bedtools complement."
+      }
+    ],
+    "complexity": {
+      "summary": "Sorts and merges per-chromosome intervals and sweeps complement gaps in linear time",
+      "time": "O(B_g + B_i + N log N)",
+      "space": "O(G + N)",
+      "variables": [
+        "B_g, B_i = input bytes on ports genome and intervals",
+        "G = number of chromosomes in genome",
+        "N = number of BED intervals on port intervals"
+      ],
+      "note": "Parses and validates genome and unsorted plain-text BED3+ intervals before emitting any output, merges intervals per chromosome, and emits exact complement gaps in genome or lexicographic chromosome order; bounded per stream by max_records and max_line_bytes."
+    },
+    "markdown": "Exact 2-input genomic interval complement (`moonwater-bed-complement`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `genome` (`.chrom.sizes` or `.fa.fai`).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Fail-closed reference-build guardrails**: catches silent contig-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`), unknown chromosomes, and `end > chrom_size` coordinates before writing output.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bed-complement.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "chromOrder",
+        "kind": "enum",
+        "values": [
+          "genome",
+          "lexicographic"
+        ],
+        "default": "genome"
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.genomics.chrom-sizes",
+      "summary": "Plain-text tab-separated chromosome size table (<chrom>\\t<size>[\\t...], compatible with UCSC .chrom.sizes and SAMtools .fa.fai) with unique printable ASCII chromosome names, positive u64 sizes (>= 1), blank/# comment lines skipped, and compressed input rejected."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bed-complement-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bed-complement -- -i intervals.bed -g genome.chrom.sizes --chrom-order genome` or `moonwater run moonwater.bed-complement --config '{\"chromMismatchPolicy\":\"reject\",\"chromOrder\":\"genome\"}' --input-port intervals=intervals.bed --input-port genome=genome.chrom.sizes`, or verify via `python3 validation/bed-complement/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bed-complement-v1",
+    "version": "1",
+    "name": "bed-complement v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/bed-complement/verify_reference.py, a discrete coordinate-set oracle, and bedtools complement across genome/lexicographic orderings and fail-closed guardrails. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bed-complement/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bed-complement-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bed_complement_wasm.wasm",
+    "assetName": "moonwater_bed_complement_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bed-complement-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bed-complement-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bed-complement-genome-order",
+      "label": "Exact complement in genome chromosome order (chromOrder=genome)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals.bed",
+        "genome": "fixtures/genome.chrom.sizes"
+      },
+      "assetNames": {
+        "intervals": "intervals-genome.bed",
+        "genome": "genome-order.chrom.sizes"
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-genome-order.bed",
+      "expectedAssetName": "expected-genome-order.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-complement-genome-order",
+        "detailsAssetName": "evidence-genome-order.json",
+        "referenceName": "moonwater-bed-complement-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-complement/verify_reference.py and bedtools complement on unsorted multi-chromosome BED4+ with book-ended, duplicate, uncovered, and fully covered chromosomes (chromOrder=genome). Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-complement-lexicographic",
+      "label": "Exact complement in ASCII lexicographic order (chromOrder=lexicographic)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals.bed",
+        "genome": "fixtures/genome.chrom.sizes"
+      },
+      "assetNames": {
+        "intervals": "intervals-lex.bed",
+        "genome": "genome-lex.chrom.sizes"
+      },
+      "config": {
+        "chromOrder": "lexicographic",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-lexicographic.bed",
+      "expectedAssetName": "expected-lexicographic.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-complement-lexicographic",
+        "detailsAssetName": "evidence-lexicographic.json",
+        "referenceName": "moonwater-bed-complement-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-complement/verify_reference.py with ascending ASCII chromosome ordering (chromOrder=lexicographic). Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-complement-empty",
+      "label": "Header-only BED emits full chromosome spans [0, L_c)",
+      "inputPaths": {
+        "intervals": "fixtures/empty.bed",
+        "genome": "fixtures/genome.chrom.sizes"
+      },
+      "assetNames": {
+        "intervals": "empty.bed",
+        "genome": "genome-empty.chrom.sizes"
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-empty-genome.bed",
+      "expectedAssetName": "expected-empty-genome.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-complement-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "moonwater-bed-complement-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-complement/verify_reference.py confirming empty/header-only BED emits full [0, L_c) for every chromosome in genome order. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-complement-chrom-mismatch",
+      "label": "Contig-naming mismatch 1/2 vs chr1/chr2 (rejected fail-closed)",
+      "inputPaths": {
+        "intervals": "fixtures/mismatch-intervals.bed",
+        "genome": "fixtures/genome.chrom.sizes"
+      },
+      "assetNames": {
+        "intervals": "mismatch-intervals.bed",
+        "genome": "genome-mismatch.chrom.sizes"
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bed-complement-oob",
+      "label": "Out-of-bounds interval end > chrom_size (rejected fail-closed)",
+      "inputPaths": {
+        "intervals": "fixtures/oob-intervals.bed",
+        "genome": "fixtures/genome.chrom.sizes"
+      },
+      "assetNames": {
+        "intervals": "oob-intervals.bed",
+        "genome": "genome-oob.chrom.sizes"
+      },
+      "config": {
+        "chromOrder": "genome",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

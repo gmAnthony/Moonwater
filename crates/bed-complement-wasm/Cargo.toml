@@ -1,0 +1,17 @@
+[package]
+name = "moonwater-bed-complement-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v2 cdylib wrapper for moonwater-bed-complement."
+
+[lib]
+name = "moonwater_bed_complement_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bed-complement = { path = "../bed-complement" }
+moonwater-bedio = { path = "../bedio" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

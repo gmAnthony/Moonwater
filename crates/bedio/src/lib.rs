@@ -24,14 +24,16 @@
 #![forbid(unsafe_code)]
 
 mod error;
+pub mod genome;
 mod reader;
 mod record;
 mod writer;
 
 pub use error::{Error, ErrorKind};
+pub use genome::{normalize_chrom, Genome, GenomeError, GenomeErrorKind};
 pub use reader::BedReader;
 pub use record::BedRecord;
-pub use writer::{write_bed3, write_record};
+pub use writer::{write_bed3, write_bed_with_extra, write_record};
 
 /// Execution limits for [`BedReader`]. These bound memory and record count;
 /// they never silently truncate or alter valid scientific results.

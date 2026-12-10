@@ -1,0 +1,10 @@
+# Unsorted, overlapping, book-ended, duplicate, and BED4+ intervals
+track name=demo
+chr1	15	25	feat_b
+chr1	10	20	feat_a
+chr1	25	30	book_ended
+chr1	10	20	dup
+chr2	0	40	left_part
+chr2	60	100	right_part
+chr4	0	10	cov_a
+chr4	10	20	cov_b

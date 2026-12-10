@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-bed-complement"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact deterministic 2-input genomic interval complement microtool for unsorted plain-text BED3+ and .chrom.sizes/.fa.fai genomes."
+
+[lib]
+name = "moonwater_bed_complement"
+
+[[bin]]
+name = "moonwater-bed-complement"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }
