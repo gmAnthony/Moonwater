@@ -82,7 +82,10 @@
         "ev-bed-complement-lexicographic",
         "ev-bed-complement-empty"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bed-complement-native-unsorted-bed3-genome-order",
+        "bench-bed-complement-wasm-unsorted-bed3-genome-order"
+      ],
       "artifactIds": [
         "art-bed-complement-wasm"
       ]
@@ -336,7 +339,10 @@
         "ev-bed-slop-strand-aware",
         "ev-bed-slop-bed3"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bed-slop-native-bed6-strand-aware-l-100-r-250",
+        "bench-bed-slop-wasm-bed6-strand-aware-l-100-r-250"
+      ],
       "artifactIds": [
         "art-bed-slop-wasm"
       ]
@@ -661,7 +667,12 @@
         "ev-redact-vcf-clear",
         "ev-redact-vcf-shape"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-redact-native-fastq-qualities-keep",
+        "bench-redact-native-vcf-4-2-infopolicy-clear",
+        "bench-redact-wasm-fastq-qualities-keep",
+        "bench-redact-wasm-vcf-4-2-infopolicy-clear"
+      ],
       "artifactIds": [
         "art-redact-wasm"
       ]
@@ -1210,7 +1221,10 @@
         "ev-seq-trim-mott-adapter",
         "ev-seq-trim-tail-crop"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-seq-trim-native-fastq-3-adapter-mott-q20",
+        "bench-seq-trim-wasm-fastq-3-adapter-mott-q20"
+      ],
       "artifactIds": [
         "art-seq-trim-wasm"
       ]
