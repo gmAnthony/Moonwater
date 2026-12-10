@@ -44,6 +44,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-complement"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-complement-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-complement",
+ "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-intersect"
 version = "0.1.0"
 dependencies = [
@@ -76,6 +92,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-slop"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-slop-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-slop",
+ "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-stats"
 version = "0.1.0"
 dependencies = [
@@ -99,8 +131,10 @@ version = "0.1.0"
 name = "moonwater-cli"
 version = "0.2.0"
 dependencies = [
+ "moonwater-bed-complement",
  "moonwater-bed-intersect",
  "moonwater-bed-merge",
+ "moonwater-bed-slop",
  "moonwater-bed-stats",
  "moonwater-bedio",
  "moonwater-fastq-pair-check",

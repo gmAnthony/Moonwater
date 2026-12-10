@@ -1,0 +1,6 @@
+# BED6+ intervals with + and - strands and extra annotation columns
+track name=demo
+chr1	10	20	geneA	100	+	extra1
+chr1	5	15	geneB	200	-	extra2
+chr2	92	100	edge_right	50	+	tail
+chr2	0	8	edge_left	75	-	head

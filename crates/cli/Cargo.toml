@@ -16,8 +16,10 @@ path = "src/main.rs"
 # Scientific-core crates have 0 external dependencies; moonwater-gzip-decompress
 # is an ADR-0004 optional boundary adapter (Constitution Article 10).
 [dependencies]
+moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
 moonwater-bed-merge = { path = "../bed-merge" }
+moonwater-bed-slop = { path = "../bed-slop" }
 moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bedio = { path = "../bedio" }
 moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
