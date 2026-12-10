@@ -1,0 +1,8 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=30>
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
+chr1	14	good_del	AAAC	AC	80	PASS	DP=25	GT	0/1
+chr1	6	bad_ref	G	T	50	PASS	DP=10	GT	0/1
+chr1	5	good_mnp	ACG	ATG	85	PASS	DP=28	GT	0/1

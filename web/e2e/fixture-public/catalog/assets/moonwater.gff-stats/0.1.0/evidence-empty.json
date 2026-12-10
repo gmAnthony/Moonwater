@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified byte-for-byte against validation/gff-stats/verify_reference.py confirming explicit null minLength/medianLength/maxLength on empty GFF3. Component conformance only."}

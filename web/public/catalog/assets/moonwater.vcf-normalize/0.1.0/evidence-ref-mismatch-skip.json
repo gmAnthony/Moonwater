@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/vcf-normalize/verify_reference.py and bcftools norm -c x confirming REF-mismatched records are skipped cleanly while valid records normalize. Component conformance only."}

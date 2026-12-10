@@ -26,14 +26,6 @@
       "defaultVersion": "0.1.0"
     },
     {
-      "id": "moonwater.gff-stats",
-      "defaultVersion": "0.1.0"
-    },
-    {
-      "id": "moonwater.gff-to-bed",
-      "defaultVersion": "0.1.0"
-    },
-    {
       "id": "moonwater.gzip-decompress",
       "defaultVersion": "0.1.0"
     },
@@ -75,6 +67,10 @@
     },
     {
       "id": "moonwater.vcf-filter",
+      "defaultVersion": "0.1.0"
+    },
+    {
+      "id": "moonwater.vcf-normalize",
       "defaultVersion": "0.1.0"
     },
     {
@@ -327,84 +323,6 @@
         "note": "Reads one FASTQ record at a time from r1 and r2 into two reused buffers (bounded by max_record_bytes) and stores at most one firstMismatch summary; under mismatchPolicy=reject, stops immediately at the first divergence."
       },
       "markdown": "Streaming `O(L_max)`-RAM 2-input paired-end FASTQ (`R1`/`R2`) lockstep synchronization pre-flight auditor (`moonwater-fastq-pair-check`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `r1` and `r2`.\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Illumina & exact ID matching**: handles modern Casava 1.8+ (`@INST:... 1:N:0:ATCG`) and legacy `/1` & `/2` headers while actively catching swapped R1/R2 mates (`invalid_mate_suffix`).\n- **Exact conservation law**: `matchedPairs + mismatchCount == max(r1Records, r2Records)` under `mismatchPolicy=report`, or fail-fast exit code `2` (`pair_mismatch`) under `mismatchPolicy=reject`."
-    },
-    {
-      "id": "doc.moonwater.gff-stats.0.1.0",
-      "title": "GFF3/GTF annotation statistics 0.1.0",
-      "whenToUse": "Use it to compute exact integer summary statistics (featureType counts, per-seqid record counts and totalSpanBases, strand distribution across +/-/?/., and min/lower-median/max feature length) over plain-text GFF3 or GTF gene annotation streams, or copy crates/gff-stats/src/lib.rs directly into your Rust codebase.",
-      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, do not expect automatic GFF3/GTF format guessing, and do not interpret totalSpanBases as non-overlapping union coverage (project via moonwater.gff-to-bed into moonwater.bed-stats for union coverage).",
-      "assumptions": [
-        "Input is plain-text 9-column tab-separated GFF3 or GTF conforming to moonwater-gffio with explicit format selection ('gff3' or 'gtf') and strict 1-based closed intervals (1 <= start <= end).",
-        "Blank lines and '#' comment/directive lines are skipped deterministically; in 'gff3' mode, a '##FASTA' directive line stops feature parsing cleanly (EOF).",
-        "Canonical JSON emits exact integers and explicit null for minLength, medianLength, and maxLength when recordCount == 0; medianLength is the exact discrete lower median at ascending index (n - 1) / 2 (matching moonwater.bed-stats).",
-        "featureTypeCounts and seqids are sorted by exact ascending ASCII/UTF-8 byte order."
-      ],
-      "limitations": [
-        "Stores one u64 feature length per record plus distinct featureType and seqid tables in O(N + K + S) memory (bounded by max_records and max_line_bytes).",
-        "Shipped core has 0 external dependencies (internal moonwater-gffio only) and #![forbid(unsafe_code)].",
-        "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
-      ],
-      "references": [
-        {
-          "label": "specs/tools/gff-stats-v1.md",
-          "note": "Approved scientific contract for moonwater.gff-stats 0.1.0 (Exact numerical profile)."
-        },
-        {
-          "label": "validation/gff-stats/verify_reference.py",
-          "note": "Independent Python reference verifier for standalone gff-stats."
-        }
-      ],
-      "complexity": {
-        "summary": "Linear streaming scan plus O(N) length selection; memory scales with feature count",
-        "time": "O(B + N + K log K + S log S)",
-        "space": "O(N + K + S)",
-        "variables": [
-          "B = total input bytes",
-          "N = number of feature records",
-          "K = number of distinct feature types",
-          "S = number of distinct seqids"
-        ],
-        "note": "Validates every 9-column record in a single pass, selects the exact discrete lower median in expected O(N) time, and sorts distinct featureType and seqid tables; bounded by max_records and max_line_bytes."
-      },
-      "markdown": "Exact GFF3/GTF gene annotation summary microtool (`moonwater-gff-stats`).\n\n- **Zero external dependencies** (`moonwater-gffio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`featureTypeCounts`, `seqids`, `strandCounts`, `totalSpanBases`) and exact discrete lower `medianLength` with zero floating-point drift."
-    },
-    {
-      "id": "doc.moonwater.gff-to-bed.0.1.0",
-      "title": "GFF3/GTF to BED converter 0.1.0",
-      "whenToUse": "Use it to stream-project plain-text GFF3 or GTF annotations (all features or a specific column-3 featureType such as exon, CDS, or gene) into exact 0-based half-open BED3 or BED6 intervals that compose directly with moonwater.bed-merge, moonwater.bed-stats, moonwater.bed-intersect, moonwater.bed-complement, moonwater.bed-slop, and moonwater.vcf-bed-intersect.",
-      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, do not expect multi-exon BED12 block assembly, and do not expect automatic coordinate sorting or interval merging (pipe into moonwater.bed-merge when sorted/merged intervals are needed).",
-      "assumptions": [
-        "Input is plain-text 9-column tab-separated GFF3 or GTF conforming to moonwater-gffio with explicit format ('gff3' or 'gtf') and strict 1-based closed intervals (1 <= start <= end).",
-        "1-based closed [start, end] maps exactly to 0-based half-open BED [start - 1, end), preserving exact input feature order and emitting canonical LF lines.",
-        "In BED6 mode (bedColumns = 6), column 4 extracts nameAttribute (percent-decoded for GFF3; outer quotes stripped for GTF) and falls back to '.' when absent, empty, or containing ASCII whitespace/control bytes; column 5 maps '.' score to '0' else raw score verbatim; column 6 maps '?' strand to '.'.",
-        "bedColumns accepts strictly 3 or 6 (enforced by the scientific contract)."
-      ],
-      "limitations": [
-        "Truly streaming O(L_max) memory using one reused GffRecord buffer (bounded by max_line_bytes and max_records).",
-        "Shipped core has 0 external dependencies (internal moonwater-gffio only) and #![forbid(unsafe_code)].",
-        "Component conformance is verified against an independent Python reference and downstream bed-merge/bed-stats composition on synthetic fixtures; whole-workflow scientific validation is not-provided."
-      ],
-      "references": [
-        {
-          "label": "specs/tools/gff-to-bed-v1.md",
-          "note": "Approved scientific contract for moonwater.gff-to-bed 0.1.0 (Exact numerical profile)."
-        },
-        {
-          "label": "validation/gff-to-bed/verify_reference.py",
-          "note": "Independent Python reference verifier for standalone gff-to-bed and downstream BED composition."
-        }
-      ],
-      "complexity": {
-        "summary": "Single streaming pass; memory bounded by the longest input line",
-        "time": "O(B)",
-        "space": "O(L_max)",
-        "variables": [
-          "B = total input bytes",
-          "L_max = largest single input line in bytes"
-        ],
-        "note": "Truly streaming: validates and projects one 9-column record at a time with zero sorting or buffering across records; bounded by max_line_bytes and max_records."
-      },
-      "markdown": "Streaming GFF3/GTF to BED3/BED6 coordinate projection microtool (`moonwater-gff-to-bed`).\n\n- **Zero external dependencies** (`moonwater-gffio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-merge`, `moonwater.bed-stats`, `moonwater.bed-intersect`, `moonwater.bed-complement`, `moonwater.bed-slop`, and `moonwater.vcf-bed-intersect`."
     },
     {
       "id": "doc.moonwater.gzip-decompress.0.1.0",
@@ -841,6 +759,55 @@
       "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` comparison**: compares arbitrary-precision base-10 decimals and scientific notation without floating-point drift.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
     },
     {
+      "id": "doc.moonwater.vcf-normalize.0.1.0",
+      "title": "VCF variant normalize 0.1.0",
+      "whenToUse": "Use it to canonically trim and left-align plain-text VCF 4.x SNPs, MNPs, indels, and multiallelic nucleotide records against an explicit plain-text FASTA reference using exact Tan, Abecasis & Kang (2015) Algorithm 1, while verifying REF bases against the reference (refMismatchPolicy=reject or skip) and rejecting silent chromosome-naming mismatches (chr1 vs 1, chrM vs MT).",
+      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .fa.gz, .bz2, .xz, .zst) or binary BCF streams directly (decompress at the pipeline boundary first). Do not use it when you need multiallelic splitting/joining (bcftools norm -m), duplicate record merging (-d), or symbolic structural-variant INFO/END recalculation.",
+      "assumptions": [
+        "Port `reference` is a plain-text FASTA reference conforming to moonwater-seqio; contig names are the first ASCII-whitespace-delimited header token, bases are ASCII-uppercased, and empty references or duplicate contigs are rejected with exit code 2.",
+        "Port `variants` is a plain-text VCF 4.x stream conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, compressed/empty input rejected).",
+        "Every VCF record's uppercase REF is verified against reference[CHROM][POS-1 .. POS-1+REF.len()]; mismatches fail closed under refMismatchPolicy=reject (default, matching bcftools norm -c e) or are dropped cleanly under refMismatchPolicy=skip (matching bcftools norm -c x).",
+        "Pure-nucleotide records (all REF and ALT alleles over ASCII A/C/G/T/N case-insensitive, not all identical) are normalized jointly via Tan, Abecasis & Kang (2015) Algorithm 1, halting cleanly at contig start POS=1. Records with ALT='.' or any non-nucleotide ALT (*, symbolic <DEL>, breakend) pass through untouched after REF verification.",
+        "VCF headers and columns CHROM, ID, QUAL, FILTER, INFO, FORMAT, and all sample columns are preserved verbatim in exact input record order (normalized to LF)."
+      ],
+      "limitations": [
+        "Loads the full reference FASTA into memory in O(B_ref) space (bounded by max_record_bytes and max_reference_bytes) while streaming VCF records in O(H + L_max) space.",
+        "Shipped core has 0 external dependencies (internal moonwater-vcfio and moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent pure-Python Tan et al. oracle and live bcftools norm 1.19 on synthetic fixtures and randomized homopolymer/repeat trials; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "Tan, Abecasis & Kang (2015), Bioinformatics 31(13):2202-2204",
+          "note": "Unified representation of genetic variants (Algorithm 1: exact joint parsimony and left-alignment)."
+        },
+        {
+          "label": "specs/tools/vcf-normalize-v1.md",
+          "note": "Approved scientific contract for moonwater.vcf-normalize 0.1.0 (Exact numerical profile, including documented agreement and divergences vs bcftools norm 1.19)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/vcf-normalize/verify_reference.py",
+          "note": "Independent pure-Python Tan et al. oracle and live bcftools norm 1.19 differential verifier across fixtures and randomized homopolymer/repeat stress trials."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes FASTA reference contigs in RAM, then streams VCF records through O(1)-per-step VecDeque parsimony and left-alignment",
+        "time": "O(B_ref + B_v + S_shift)",
+        "space": "O(B_ref + H + L_max)",
+        "variables": [
+          "B_ref = reference FASTA sequence bytes on port reference",
+          "B_v = VCF input bytes on port variants",
+          "S_shift = total left-alignment steps summed across alleles",
+          "H = VCF header bytes; L_max = maximum VCF line length"
+        ],
+        "note": "Materializes uppercase reference contigs once, then streams VCF records one at a time in O(1) per shift step via VecDeque without reordering or buffering records. Header emission is deferred until the first accepted record so record-0 guardrails (including chrom_naming_mismatch) leak 0 bytes."
+      },
+      "markdown": "Exact 2-input VCF 4.x variant normalization (`moonwater-vcf-normalize`) implementing Tan, Abecasis & Kang (2015) Algorithm 1 against an explicit plain-text FASTA reference.\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `reference` (FASTA) and `variants` (VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` + `moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact joint parsimony & left-alignment**: handles SNPs, left/right-padded MNPs and indels, homopolymer/repeat left-shifting, `POS = 1` contig-start boundaries, and multiallelic sites while passing non-nucleotide alleles (`*`, `<DEL>`, `.`, breakends) through untouched.\n- **Explicit guardrails**: fail-closed `REF` verification (`refMismatchPolicy`: `reject` vs `skip`, matching `bcftools norm -c e` / `-c x`) and silent chromosome-naming mismatch rejection (`chromMismatchPolicy`, 0 stdout bytes on mismatch)."
+    },
+    {
       "id": "doc.moonwater.vcf-stats.0.1.0",
       "title": "VCF variant statistics 0.1.0",
       "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or copy crates/vcf-stats/src/lib.rs directly into your Rust codebase.",
@@ -994,57 +961,6 @@
             "reject"
           ],
           "default": "report"
-        }
-      ]
-    },
-    {
-      "id": "schema.moonwater.gff-stats.v1",
-      "version": "1",
-      "fields": [
-        {
-          "name": "format",
-          "kind": "enum",
-          "values": [
-            "gff3",
-            "gtf"
-          ],
-          "default": "gff3"
-        }
-      ]
-    },
-    {
-      "id": "schema.moonwater.gff-to-bed.v1",
-      "version": "1",
-      "fields": [
-        {
-          "name": "format",
-          "kind": "enum",
-          "values": [
-            "gff3",
-            "gtf"
-          ],
-          "default": "gff3"
-        },
-        {
-          "name": "featureType",
-          "kind": "string",
-          "minLength": 0,
-          "maxLength": 256,
-          "default": ""
-        },
-        {
-          "name": "bedColumns",
-          "kind": "integer",
-          "minimum": 3,
-          "maximum": 6,
-          "default": 6
-        },
-        {
-          "name": "nameAttribute",
-          "kind": "string",
-          "minLength": 0,
-          "maxLength": 256,
-          "default": "ID"
         }
       ]
     },
@@ -1431,6 +1347,30 @@
           "minLength": 0,
           "maxLength": 256,
           "default": ""
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.vcf-normalize.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "refMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "skip"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -3702,18 +3642,6 @@
       "note": "Cross-checked byte-for-byte against validation/fastq-pair-check/verify_reference.py across synchronized pairs, swapped mates, ID mismatches, truncated streams, reject mode, and randomized trials. Component conformance only."
     },
     {
-      "id": "suite.gff-stats-v1",
-      "version": "1",
-      "name": "gff-stats v1 independent reference suite",
-      "note": "Cross-checked byte-for-byte against validation/gff-stats/verify_reference.py on GFF3 (including ##FASTA) and GTF fixtures. Component conformance only."
-    },
-    {
-      "id": "suite.gff-to-bed-v1",
-      "version": "1",
-      "name": "gff-to-bed v1 independent reference suite",
-      "note": "Cross-checked byte-for-byte against validation/gff-to-bed/verify_reference.py on GFF3/GTF fixtures and composed into bed-merge and bed-stats. Component conformance only."
-    },
-    {
       "id": "suite.gzip-decompress-v1",
       "version": "1",
       "name": "gzip-decompress v1 independent reference suite",
@@ -3780,6 +3708,12 @@
       "note": "Cross-checked byte-for-byte against validation/vcf-filter/verify_reference.py (using Python decimal.Decimal) and randomized invariant tests. Component conformance only."
     },
     {
+      "id": "suite.vcf-normalize-v1",
+      "version": "1",
+      "name": "vcf-normalize v1 independent reference & bcftools norm differential suite",
+      "note": "Cross-checked byte-for-byte against validation/vcf-normalize/verify_reference.py (independent pure-Python Tan et al. oracle and live bcftools norm 1.19) across left-alignment, POS=1 boundaries, multiallelic sites, non-nucleotide pass-through, refMismatchPolicy reject/skip, chrom_naming_mismatch, and randomized trials. Component conformance only."
+    },
+    {
       "id": "suite.vcf-stats-v1",
       "version": "1",
       "name": "vcf-stats v1 independent reference suite",
@@ -3810,14 +3744,6 @@
     {
       "id": "manifest.fastq-pair-check-wasm.0.1.0",
       "summary": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
-    },
-    {
-      "id": "manifest.gff-stats-wasm.0.1.0",
-      "summary": "Release build of moonwater-gff-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
-    },
-    {
-      "id": "manifest.gff-to-bed-wasm.0.1.0",
-      "summary": "Release build of moonwater-gff-to-bed-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.gzip-decompress-wasm.0.1.0",
@@ -3862,6 +3788,10 @@
     {
       "id": "manifest.vcf-filter-wasm.0.1.0",
       "summary": "Release build of moonwater-vcf-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.vcf-normalize-wasm.0.1.0",
+      "summary": "Release build of moonwater-vcf-normalize-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-stats-wasm.0.1.0",
@@ -3909,14 +3839,6 @@
       "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report from moonwater.fastq-pair-check v0.1.0 (exact integer counts, boolean synchronized flag, conservation matchedPairs + mismatchCount == max(r1Records, r2Records), and firstMismatch object or null)."
     },
     {
-      "id": "semantic.annotations.gff3-or-gtf",
-      "summary": "Plain-text 9-column tab-separated GFF3 or GTF gene annotations conforming to moonwater-gffio (1-based closed [start, end] with 1 <= start <= end, explicit format, GFF3 ##FASTA cutoff, compressed input rejected)."
-    },
-    {
-      "id": "semantic.annotations.exact-summary-v1",
-      "summary": "Exact canonical JSON annotation summary from moonwater.gff-stats v0.1.0 (exact integer counts, featureTypeCounts, per-seqid spans, strandCounts, discrete lower medianLength, explicit null on empty)."
-    },
-    {
       "id": "semantic.io.gzip-stream",
       "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
     },
@@ -3957,6 +3879,10 @@
       "summary": "Plain-text tab-separated VCF 4.x variant records conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, printable ASCII CHROM/REF/ALT/FILTER, compressed/empty input rejected)."
     },
     {
+      "id": "semantic.sequence.plain-text-fasta",
+      "summary": "Plain-text FASTA nucleotide reference sequences conforming to moonwater-seqio (non-empty reference, printable ASCII first-token contig names, unique contig IDs, compressed input rejected)."
+    },
+    {
       "id": "semantic.variants.exact-summary-v1",
       "summary": "Exact canonical JSON variant summary from moonwater.vcf-stats v0.1.0 (exact integer counts for samples, records, PASS, SNPs, Ts/Tv, indels, MNPs, multiallelic sites, other alleles, and ASCII-sorted per-chromosome breakdown)."
     }
@@ -3979,12 +3905,6 @@
       "version": "1",
       "name": "moonwater.fastq-pair-check.report",
       "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report emitted by moonwater.fastq-pair-check v0.1.0."
-    },
-    {
-      "id": "moonwater.gff-stats.summary",
-      "version": "1",
-      "name": "moonwater.gff-stats.summary",
-      "summary": "Exact canonical JSON annotation summary emitted by moonwater.gff-stats v0.1.0."
     },
     {
       "id": "moonwater.seq-detect.result",
@@ -4043,14 +3963,6 @@
       "markdown": "Run locally with `cargo run -p moonwater-fastq-pair-check -- -1 r1.fq -2 r2.fq --id-matching illumina --mismatch-policy report` or `moonwater run moonwater.fastq-pair-check --config '{\"idMatching\":\"illumina\",\"mismatchPolicy\":\"report\"}' --input-port r1=r1.fq --input-port r2=r2.fq`, or verify via `python3 validation/fastq-pair-check/verify_reference.py`."
     },
     {
-      "id": "doc.command.gff-stats-v1",
-      "markdown": "Run locally with `cargo run -p moonwater-gff-stats -- --format gff3 < annotations.gff3` or `moonwater run moonwater.gff-stats --config '{\"format\":\"gff3\"}' --input annotations.gff3`, or verify via `python3 validation/gff-stats/verify_reference.py`."
-    },
-    {
-      "id": "doc.command.gff-to-bed-v1",
-      "markdown": "Run locally with `cargo run -p moonwater-gff-to-bed -- --format gff3 < annotations.gff3` or `moonwater run moonwater.gff-to-bed --config '{\"format\":\"gff3\",\"bedColumns\":6}' --input annotations.gff3`, or verify via `python3 validation/gff-to-bed/verify_reference.py`."
-    },
-    {
       "id": "doc.command.gzip-decompress-v1",
       "markdown": "Run locally with `cargo run -p moonwater-gzip-decompress -- sample.fa.gz` or `moonwater run moonwater.gzip-decompress --config '{}' --input sample.fa.gz`, or verify via `python3 validation/gzip-decompress/verify_reference.py`."
     },
@@ -4093,6 +4005,10 @@
     {
       "id": "doc.command.vcf-filter-v1",
       "markdown": "Run locally with `cargo run -p moonwater-vcf-filter -- --pass-only --biallelic-only --min-qual 30 --missing-qual drop < variants.vcf` or `moonwater run moonwater.vcf-filter --config '{\"biallelicOnly\":true,\"chrom\":\"\",\"minQual\":30,\"missingQualPolicy\":\"drop\",\"passOnly\":true,\"variantType\":\"all\"}' --input variants.vcf`, or verify via `python3 validation/vcf-filter/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.vcf-normalize-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-vcf-normalize -- -v variants.vcf -f reference.fa` or `moonwater run moonwater.vcf-normalize --config '{\"chromMismatchPolicy\":\"reject\",\"refMismatchPolicy\":\"reject\"}' --input-port reference=reference.fa --input-port variants=variants.vcf`, or verify via `python3 validation/vcf-normalize/verify_reference.py`."
     },
     {
       "id": "doc.command.vcf-stats-v1",
@@ -4495,20 +4411,6 @@
     },
     {
       "subject": {
-        "id": "moonwater.gff-stats",
-        "version": "0.1.0"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
-        "id": "moonwater.gff-to-bed",
-        "version": "0.1.0"
-      },
-      "state": "not-provided"
-    },
-    {
-      "subject": {
         "id": "moonwater.gzip-decompress",
         "version": "0.1.0"
       },
@@ -4580,6 +4482,13 @@
     {
       "subject": {
         "id": "moonwater.vcf-filter",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.vcf-normalize",
         "version": "0.1.0"
       },
       "state": "not-provided"

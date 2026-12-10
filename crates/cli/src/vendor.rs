@@ -419,6 +419,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../vcf-filter/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.vcf-normalize",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-normalize",
+        lib_name: "moonwater_vcf_normalize",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::SeqIo, SharedDep::VcfIo],
+        cargo_toml: include_str!("../../vcf-normalize/Cargo.toml"),
+        lib_rs: include_str!("../../vcf-normalize/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.vcf-stats",
         version: "0.1.0",
         crate_name: "moonwater-vcf-stats",

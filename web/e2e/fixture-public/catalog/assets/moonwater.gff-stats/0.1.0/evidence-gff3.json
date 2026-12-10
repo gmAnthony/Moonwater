@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified byte-for-byte against validation/gff-stats/verify_reference.py on GFF3 with ##FASTA termination, ASCII seqid ordering, and all four strands. Component conformance only."}
