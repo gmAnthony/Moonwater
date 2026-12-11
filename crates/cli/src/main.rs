@@ -68,15 +68,20 @@ Commands:
         --max-records <COUNT>          Execution limit on record/interval count
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
-        --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress / --decompress gzip)
+        --max-input-bytes <BYTES>      Execution limit on genome input bytes (bed-windows; default: 268435456)
+        --max-output-bytes <BYTES>     Execution limit on output/decompressed bytes (bed-windows, gzip-decompress / --decompress gzip)
         --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-depth, bam-mod-pileup, bam-stats; default: 4294967296)
+
+  bed-windows --window-size <N> [OPTIONS] [FILE]
+      Partition a .chrom.sizes or .fa.fai genome table into BED3/BED4 windows (moonwater.bed-windows).
+      Options: --window-size/-w <N>, --step-size/-s <N>, --min-window-size <N>, --emit-name, --input/-i <FILE>, --output/-o <FILE>, --decompress gzip, --receipt <FILE>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear, single-root fan-out, or multi-port acyclic DAG recipe in-process (ADR-0005, ADR-0009, ADR-0011).
-      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
+      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
       Offline-verify a SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe (ADR-0008).
@@ -87,7 +92,7 @@ Commands:
         --output <FILE>                Optional existing output artifact to verify against receipt.output
         --threads <N>                  Explicit worker threads >= 1 (receipts verify cleanly under any thread count)
         --json                         Emit canonical JSON verification report
-        (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-output-bytes, --max-decompressed-bytes)
+        (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-input-bytes, --max-output-bytes, --max-decompressed-bytes)
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-gffio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -122,8 +127,14 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--max-records"
             | "--max-distinct-kmers"
             | "--max-leading-empty-lines"
+            | "--max-input-bytes"
             | "--max-output-bytes"
             | "--max-decompressed-bytes"
+            | "--window-size"
+            | "-w"
+            | "--step-size"
+            | "-s"
+            | "--min-window-size"
             | "--threads"
             | "--recipe"
             | "--to"
@@ -199,6 +210,7 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
         "list" => cmd_list(&args[1..]),
         "describe" => cmd_describe(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "bed-windows" => cmd_bed_windows(&args[1..]),
         "check-recipe" => cmd_check_recipe(&args[1..]),
         "run-recipe" => cmd_run_recipe(&args[1..]),
         "verify-receipt" => cmd_verify_receipt(&args[1..]),
@@ -461,6 +473,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_leading_empty_lines = raw.parse::<u64>().map_err(|_| {
                     CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
                 })?;
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
             }
             "--max-output-bytes" => {
                 i += 1;
@@ -750,6 +771,254 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     Ok(ExitCode::from(EXIT_OK))
 }
 
+const BED_WINDOWS_USAGE: &str = "\
+Usage: moonwater bed-windows --window-size <N> [OPTIONS] [FILE]
+
+Partition a plain-text .chrom.sizes or .fa.fai genome table into exact 0-based
+half-open BED3 (or BED4 with --emit-name) windows (`moonwater.bed-windows` v0.1.0).
+
+Required scientific configuration:
+  -w, --window-size <N>          Window size in base pairs (>= 1)
+
+Optional scientific configuration:
+  -s, --step-size <N>            Step size in base pairs (>= 1; default: windowSize)
+  --min-window-size <N>          Minimum emitted window size (1..=windowSize; default: 1)
+  --emit-name                    Emit BED4 with 1-based per-contig {chrom}_{idx} names
+
+Execution and I/O options:
+  -i, --input <FILE>             Input genome file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output BED file (default: stdout, or `-`)
+  --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success
+  --max-input-bytes <BYTES>      Maximum genome input bytes (default: 268435456)
+  --max-output-bytes <BYTES>     Maximum BED/decompressed output bytes (default: 1073741824)
+  --max-line-bytes <BYTES>       Maximum bytes per genome line (default: 1048576)
+  --max-records <COUNT>          Maximum genome contigs (default: 50000000)
+  -h, --help                     Show this help message
+";
+
+fn cmd_bed_windows(args: &[String]) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.bed-windows@0.1.0")?;
+    let mut window_size: Option<u64> = None;
+    let mut step_size: Option<u64> = None;
+    let mut min_window_size: Option<u64> = None;
+    let mut emit_name = false;
+    let mut input_path: Option<String> = None;
+    let mut output_path: Option<String> = None;
+    let mut receipt_path: Option<String> = None;
+    let mut decompress: Option<DecompressCodec> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{BED_WINDOWS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "-w" | "--window-size" => {
+                if window_size.is_some() {
+                    return Err(
+                        CliError::usage("duplicate `-w`/`--window-size` option").with_tool(tool.id)
+                    );
+                }
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--window-size requires a positive integer >= 1")
+                        .with_tool(tool.id)
+                })?;
+                window_size = Some(raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --window-size `{raw}`")).with_tool(tool.id)
+                })?);
+            }
+            "-s" | "--step-size" => {
+                if step_size.is_some() {
+                    return Err(
+                        CliError::usage("duplicate `-s`/`--step-size` option").with_tool(tool.id)
+                    );
+                }
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--step-size requires a positive integer >= 1")
+                        .with_tool(tool.id)
+                })?;
+                step_size = Some(raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --step-size `{raw}`")).with_tool(tool.id)
+                })?);
+            }
+            "--min-window-size" => {
+                if min_window_size.is_some() {
+                    return Err(
+                        CliError::usage("duplicate `--min-window-size` option").with_tool(tool.id)
+                    );
+                }
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--min-window-size requires a positive integer >= 1")
+                        .with_tool(tool.id)
+                })?;
+                min_window_size = Some(raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --min-window-size `{raw}`"))
+                        .with_tool(tool.id)
+                })?);
+            }
+            "--emit-name" => {
+                emit_name = true;
+            }
+            "--input" | "-i" => {
+                if input_path.is_some() {
+                    return Err(CliError::usage("at most one input file may be provided")
+                        .with_tool(tool.id));
+                }
+                i += 1;
+                input_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| {
+                            CliError::usage("--input requires a path").with_tool(tool.id)
+                        })?
+                        .clone(),
+                );
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| {
+                            CliError::usage("--output requires a path").with_tool(tool.id)
+                        })?
+                        .clone(),
+                );
+            }
+            "--receipt" => {
+                i += 1;
+                let path = args.get(i).ok_or_else(|| {
+                    CliError::usage("--receipt requires a path").with_tool(tool.id)
+                })?;
+                if path.is_empty() {
+                    return Err(
+                        CliError::usage("--receipt path must be non-empty").with_tool(tool.id)
+                    );
+                }
+                receipt_path = Some(path.clone());
+            }
+            "--decompress" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--decompress requires a codec (gzip)").with_tool(tool.id)
+                })?;
+                decompress =
+                    Some(parse_decompress_codec(raw).map_err(|e| e.with_tool_if_none(tool.id))?);
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-input-bytes requires an integer").with_tool(tool.id)
+                })?;
+                limits.max_input_bytes = raw.parse::<usize>().map_err(|_| {
+                    CliError::config(format!("invalid --max-input-bytes `{raw}`"))
+                        .with_tool(tool.id)
+                })?;
+            }
+            "--max-output-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-output-bytes requires an integer").with_tool(tool.id)
+                })?;
+                limits.max_output_bytes = raw.parse::<usize>().map_err(|_| {
+                    CliError::config(format!("invalid --max-output-bytes `{raw}`"))
+                        .with_tool(tool.id)
+                })?;
+            }
+            "--max-line-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-line-bytes requires an integer").with_tool(tool.id)
+                })?;
+                limits.max_line_bytes = raw.parse::<usize>().map_err(|_| {
+                    CliError::config(format!("invalid --max-line-bytes `{raw}`")).with_tool(tool.id)
+                })?;
+            }
+            "--max-records" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-records requires an integer").with_tool(tool.id)
+                })?;
+                limits.max_records = raw.parse::<usize>().map_err(|_| {
+                    CliError::config(format!("invalid --max-records `{raw}`")).with_tool(tool.id)
+                })?;
+            }
+            "-" => {
+                if input_path.is_some() {
+                    return Err(CliError::usage("at most one input file may be provided")
+                        .with_tool(tool.id));
+                }
+                input_path = Some("-".to_string());
+            }
+            other if other.starts_with('-') => {
+                return Err(
+                    CliError::usage(format!("unknown option `{other}` for `bed-windows`"))
+                        .with_tool(tool.id),
+                );
+            }
+            file => {
+                if input_path.is_some() {
+                    return Err(CliError::usage("at most one input file may be provided")
+                        .with_tool(tool.id));
+                }
+                input_path = Some(file.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    let window_size = window_size.ok_or_else(|| {
+        CliError::config("missing required option `--window-size <N>`").with_tool(tool.id)
+    })?;
+    let step_size = step_size.unwrap_or(window_size);
+    let min_window_size = min_window_size.unwrap_or(1);
+
+    let config_bytes = format!(
+        "{{\"emitName\":{emit_name},\"minWindowSize\":{min_window_size},\"stepSize\":{step_size},\"windowSize\":{window_size}}}"
+    )
+    .into_bytes();
+
+    validate_tool_config(tool, &config_bytes)?;
+
+    if let Some(rpath) = receipt_path.as_deref() {
+        let (input_digest, output_digest) = with_io_hashing(
+            input_path.as_deref(),
+            output_path.as_deref(),
+            decompress,
+            &limits,
+            |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
+        )
+        .map_err(|e| e.with_tool_if_none(tool.id))?;
+        let mut inputs = BTreeMap::new();
+        inputs.insert("genome".to_string(), input_digest);
+        let config_val =
+            parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+        let receipt = Receipt::for_tool(
+            tool.id,
+            tool.version,
+            config_val,
+            decompress.map(DecompressCodec::as_str),
+            inputs,
+            output_digest,
+        );
+        write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
+    } else {
+        with_io(
+            input_path.as_deref(),
+            output_path.as_deref(),
+            decompress,
+            &limits,
+            |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
+        )
+        .map_err(|e| e.with_tool_if_none(tool.id))?;
+    }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
 fn cmd_check_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut path: Option<&str> = None;
     let mut as_json = false;
@@ -894,6 +1163,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_distinct_kmers = raw.parse::<usize>().map_err(|_| {
                     CliError::config(format!("invalid --max-distinct-kmers `{raw}`"))
                 })?;
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
             }
             "--max-output-bytes" => {
                 i += 1;
@@ -1230,6 +1508,15 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_leading_empty_lines = raw.parse::<u64>().map_err(|_| {
                     CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
                 })?;
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
             }
             "--max-output-bytes" => {
                 i += 1;

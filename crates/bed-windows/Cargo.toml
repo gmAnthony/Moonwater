@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-bed-windows"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact deterministic genomic window partitioner (tiling, sliding, and gapped BED3/BED4) from .chrom.sizes or .fa.fai genome tables."
+
+[lib]
+name = "moonwater_bed_windows"
+
+[[bin]]
+name = "moonwater-bed-windows"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }
