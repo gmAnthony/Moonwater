@@ -254,6 +254,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bed-merge/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bed-sample",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-sample",
+        lib_name: "moonwater_bed_sample",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo],
+        cargo_toml: include_str!("../../bed-sample/Cargo.toml"),
+        lib_rs: include_str!("../../bed-sample/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bed-slop",
         version: "0.1.0",
         crate_name: "moonwater-bed-slop",

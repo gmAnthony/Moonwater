@@ -107,6 +107,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-sample"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-sample-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-sample",
+ "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-slop"
 version = "0.1.0"
 dependencies = [
@@ -165,6 +181,7 @@ dependencies = [
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
  "moonwater-bed-merge",
+ "moonwater-bed-sample",
  "moonwater-bed-slop",
  "moonwater-bed-stats",
  "moonwater-bedio",

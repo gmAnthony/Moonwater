@@ -1,0 +1,3 @@
+# Header-only BED with zero intervals
+track name="empty_probes"
+
