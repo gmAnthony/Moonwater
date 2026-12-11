@@ -277,24 +277,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 105.70 ms, IQR 0.69 ms (min 104.92 ms, max 107.37 ms)",
-      "result": "105.70 ms median (238.52 MB/s (10^6 B/s), 2,365,140 rec/s)",
+      "variability": "median 102.15 ms, IQR 1.02 ms (min 101.41 ms, max 103.42 ms)",
+      "result": "102.15 ms median (246.83 MB/s (10^6 B/s), 2,447,472 rec/s)",
       "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
       "artifactSize": "417.5 KiB (427,536 B) native binary",
       "status": "measured",
-      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. 24-chrom GFF3 (250,000 features, 25.21 MB) -> BED6 exons (~50% retained, nameAttribute=ID).",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. 24-chrom GFF3 (250,000 features, 25.21 MB) -> BED6 exons (~50% retained, nameAttribute=ID).",
       "metrics": {
         "target": "native",
         "case": "GFF3 exons -> BED6",
         "inputBytes": 25212475,
         "inputRecords": 250000,
-        "medianNanoseconds": 105702000,
-        "iqrNanoseconds": 689400,
+        "medianNanoseconds": 102146200,
+        "iqrNanoseconds": 1016600,
         "peakMemoryBytes": 1589248,
         "peakMemoryKind": "rss",
         "artifactBytes": 427536,
         "runs": 7,
-        "throughputBytesPerSecond": 238524106
+        "throughputBytesPerSecond": 246827342
       }
     },
     {
@@ -306,24 +306,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 25.10 ms (IQR 0.06 ms); total median 25.39 ms (IQR 0.22 ms)",
-      "result": "198.88 MB/s core; 196.66 MB/s end-to-end; compile 0.17 ms, copy-in 0.15 ms, copy-out 0.11 ms",
+      "variability": "core median 25.07 ms (IQR 0.03 ms); total median 25.28 ms (IQR 0.07 ms)",
+      "result": "199.11 MB/s core; 197.47 MB/s end-to-end; compile 0.18 ms, copy-in 0.12 ms, copy-out 0.10 ms",
       "peakMemory": "9.0 MiB (9,437,184 B) WASM linear memory",
       "artifactSize": "102.1 KiB (104,579 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. 24-chrom GFF3 (50,000 features, 4.99 MB) -> BED6 exons (moonwater-abi-v1, featureType=exon, bedColumns=6, nameAttribute=ID).",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. 24-chrom GFF3 (50,000 features, 4.99 MB) -> BED6 exons (moonwater-abi-v1, featureType=exon, bedColumns=6, nameAttribute=ID).",
       "metrics": {
         "target": "wasm",
         "case": "GFF3 exons -> BED6",
         "inputBytes": 4992444,
         "inputRecords": 50000,
-        "medianNanoseconds": 25386800,
-        "iqrNanoseconds": 220900,
+        "medianNanoseconds": 25282000,
+        "iqrNanoseconds": 73200,
         "peakMemoryBytes": 9437184,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 104579,
         "runs": 7,
-        "throughputBytesPerSecond": 196655112
+        "throughputBytesPerSecond": 197470295
       }
     }
   ],

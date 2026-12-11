@@ -434,24 +434,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 706.63 ms, IQR 42.81 ms (min 664.77 ms, max 747.45 ms)",
-      "result": "706.63 ms median (31.68 MB/s (10^6 B/s), 751,809 rec/s)",
-      "peakMemory": "231.8 MiB (243,105,792 B) median RSS (max 231.8 MiB (243,105,792 B))",
+      "variability": "median 647.41 ms, IQR 7.60 ms (min 642.81 ms, max 673.99 ms)",
+      "result": "647.41 ms median (34.58 MB/s (10^6 B/s), 820,576 rec/s)",
+      "peakMemory": "231.8 MiB (243,105,792 B) median RSS (max 231.9 MiB (243,122,176 B))",
       "artifactSize": "498.1 KiB (510,032 B) native binary",
       "status": "measured",
-      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. 24-chrom truth (250,000 records) x query (281,250 records) VCF 4.2; matchMode=exact_allele, compareGenotypes=true, chromMismatchPolicy=reject.",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. 24-chrom truth (250,000 records) x query (281,250 records) VCF 4.2; matchMode=exact_allele, compareGenotypes=true, chromMismatchPolicy=reject.",
       "metrics": {
         "target": "native",
         "case": "exact_allele + GT (24-chrom VCF 4.2)",
         "inputBytes": 22386423,
         "inputRecords": 531250,
-        "medianNanoseconds": 706628800,
-        "iqrNanoseconds": 42810100,
+        "medianNanoseconds": 647410900,
+        "iqrNanoseconds": 7596500,
         "peakMemoryBytes": 243105792,
         "peakMemoryKind": "rss",
         "artifactBytes": 510032,
         "runs": 7,
-        "throughputBytesPerSecond": 31680598
+        "throughputBytesPerSecond": 34578384
       }
     },
     {
@@ -463,24 +463,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 94.75 ms (IQR 0.73 ms); total median 95.46 ms (IQR 0.59 ms)",
-      "result": "46.71 MB/s core; 46.37 MB/s end-to-end; compile 0.20 ms, copy-in 0.58 ms, copy-out 0.03 ms",
+      "variability": "core median 90.97 ms (IQR 0.76 ms); total median 91.58 ms (IQR 0.90 ms)",
+      "result": "48.65 MB/s core; 48.33 MB/s end-to-end; compile 0.22 ms, copy-in 0.56 ms, copy-out 0.03 ms",
       "peakMemory": "24.8 MiB (25,952,256 B) WASM linear memory",
       "artifactSize": "169.9 KiB (173,934 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git bcec9e4647a0-dirty on 2026-12-10T21:50:47Z. 24-chrom truth (50,000 records) x query (56,250 records) VCF 4.2 (moonwater-abi-v2, matchMode=exact_allele, compareGenotypes=true).",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. 24-chrom truth (50,000 records) x query (56,250 records) VCF 4.2 (moonwater-abi-v2, matchMode=exact_allele, compareGenotypes=true).",
       "metrics": {
         "target": "wasm",
         "case": "exact_allele + GT (24-chrom VCF 4.2)",
         "inputBytes": 4425863,
         "inputRecords": 106250,
-        "medianNanoseconds": 95455300,
-        "iqrNanoseconds": 591600,
+        "medianNanoseconds": 91577400,
+        "iqrNanoseconds": 903600,
         "peakMemoryBytes": 25952256,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 173934,
         "runs": 7,
-        "throughputBytesPerSecond": 46365817
+        "throughputBytesPerSecond": 48329206
       }
     }
   ],
