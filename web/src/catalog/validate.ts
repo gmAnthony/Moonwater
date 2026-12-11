@@ -467,21 +467,29 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
       if (!Array.isArray(recipe.inputs) || recipe.inputs.length === 0) {
         errors.push(`recipe ${recipe.ref.id} inputs must be a non-empty array when present`);
       } else {
-        const seenInputNames = new Set<string>();
+        const inputContracts = new Map<string, { typeKey: string; semantic: string }>();
         for (const [idx, binding] of recipe.inputs.entries()) {
           if (typeof binding.name !== 'string' || binding.name.length === 0) {
             errors.push(`recipe ${recipe.ref.id} inputs[${idx}].name must be a non-empty string`);
             continue;
           }
-          if (seenInputNames.has(binding.name)) {
-            errors.push(`recipe ${recipe.ref.id} duplicates input name ${binding.name}`);
-          }
-          seenInputNames.add(binding.name);
+          const targetStep = steps.get(binding.toStep);
           const targetTool = toolByStepId.get(binding.toStep);
           const targetPort = targetTool?.inputs.find((port) => port.name === binding.toPort);
           if (!targetTool || !targetPort) {
             errors.push(`recipe ${recipe.ref.id} input ${binding.name} does not match a declared step input port (${binding.toStep}.${binding.toPort})`);
             continue;
+          }
+          const targetConfig = targetStep ? { ...targetTool.resolvedDefaults, ...targetStep.config } : {};
+          const typeKey = refKey(targetPort.type);
+          const semantic = resolveRecipeSemantic(targetPort.semanticContractRef, targetConfig);
+          const prevContract = inputContracts.get(binding.name);
+          if (prevContract) {
+            if (prevContract.typeKey !== typeKey || prevContract.semantic !== semantic) {
+              errors.push(`recipe ${recipe.ref.id} input ${binding.name} fans out to incompatible target ports (${prevContract.typeKey}/${prevContract.semantic} vs ${typeKey}/${semantic})`);
+            }
+          } else {
+            inputContracts.set(binding.name, { typeKey, semantic });
           }
           const portKey = `${binding.toStep}.${binding.toPort}`;
           if (boundInputPorts.has(portKey)) {

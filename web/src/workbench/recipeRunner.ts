@@ -279,15 +279,11 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
         reason: 'Recipe `inputs` array must declare at least one external input binding when present.',
       };
     }
-    const seenNames = new Set<string>();
+    const inputContracts = new Map<string, { typeKey: string; semantic: string }>();
     for (const binding of recipe.inputs) {
       if (!binding.name) {
         return { ok: false, reason: 'Recipe external input name must be non-empty.' };
       }
-      if (seenNames.has(binding.name)) {
-        return { ok: false, reason: `Recipe contains duplicate external input name "${binding.name}".` };
-      }
-      seenNames.add(binding.name);
       const targetTool = toolByStepId.get(binding.toStep);
       if (!targetTool) {
         return {
@@ -302,6 +298,28 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
           reason: `Recipe input "${binding.name}" targets unknown port "${binding.toPort}" on step "${binding.toStep}".`,
         };
       }
+      const targetConfig = configByStepId.get(binding.toStep) ?? {};
+      const typeKey = refKey(targetPort.type);
+      const semantic = resolveDynamicSemantic(targetPort.semanticContractRef, targetConfig);
+      const prevContract = inputContracts.get(binding.name);
+      if (prevContract) {
+        if (prevContract.typeKey !== typeKey || prevContract.semantic !== semantic) {
+          return {
+            ok: false,
+            reason: `Recipe external input "${binding.name}" fans out to incompatible target ports (${prevContract.typeKey}/${prevContract.semantic} vs ${typeKey}/${semantic}).`,
+          };
+        }
+      } else {
+        inputContracts.set(binding.name, { typeKey, semantic });
+        resolvedInputs.push({
+          name: binding.name,
+          toStep: binding.toStep,
+          toPort: binding.toPort,
+          tool: targetTool,
+          port: targetPort,
+          implicit: false,
+        });
+      }
       const portKey = `${binding.toStep}.${binding.toPort}`;
       const existing = boundInputPorts.get(portKey);
       if (existing) {
@@ -311,14 +329,6 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
         };
       }
       boundInputPorts.set(portKey, `input "${binding.name}"`);
-      resolvedInputs.push({
-        name: binding.name,
-        toStep: binding.toStep,
-        toPort: binding.toPort,
-        tool: targetTool,
-        port: targetPort,
-        implicit: false,
-      });
       const list = externalByStep.get(binding.toStep);
       if (list) list.push({ name: binding.name, toPort: binding.toPort });
       else externalByStep.set(binding.toStep, [{ name: binding.name, toPort: binding.toPort }]);

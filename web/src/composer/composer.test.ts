@@ -90,6 +90,16 @@ describe('visual recipe composer model', () => {
         expect(validation.usesExplicitInputs).toBe(true);
         expect(graph.inputs.length).toBe(4);
         expect([...validation.sinkStepIds].sort()).toEqual(['panel_depth', 'variant_qc']);
+      } else if (curated.ref.id === 'moonwater.nanopore-multimodal-bam-prep') {
+        expect(validation.topology).toBe('dag');
+        expect(validation.usesExplicitInputs).toBe(true);
+        expect(graph.inputs.length).toBe(4);
+        expect([...validation.sinkStepIds].sort()).toEqual(['allele_counts', 'bam_qc', 'binned_depth']);
+      } else if (curated.ref.id === 'moonwater.harmonized-window-gc-profile') {
+        expect(validation.topology).toBe('dag');
+        expect(validation.usesExplicitInputs).toBe(true);
+        expect(graph.inputs.length).toBe(4);
+        expect(validation.sinkStepIds).toEqual(['window_gc']);
       } else {
         expect(validation.topology).toBe('linear');
         expect(validation.usesExplicitInputs).toBe(false);
@@ -551,6 +561,101 @@ describe('visual recipe composer model', () => {
       const cli = toCliCommand(exported, graph);
       for (const flag of item.expectedCliFlags) {
         expect(cli).toContain(flag);
+      }
+      expect(cli).toContain('--receipt receipt.json');
+    }
+  });
+
+  it('imports, auto-layouts, validates, and generates CLI commands for both v0.7.0 showcase multi-port DAG recipes', async () => {
+    const repoRecipesDir = fileURLToPath(new URL('../../../recipes/', import.meta.url));
+    const cases = [
+      {
+        file: 'nanopore-multimodal-bam-prep.json',
+        id: 'moonwater.nanopore-multimodal-bam-prep',
+        expectedInputs: ['alignments', 'genome', 'repeats', 'sites'],
+        expectedSteps: 5,
+        expectedSinks: ['allele_counts', 'bam_qc', 'binned_depth'],
+        expectedCliFlags: [
+          '--input-port alignments=alignments.bam',
+          '--input-port genome=genome.chrom.sizes',
+          '--input-port repeats=regions.bed',
+          '--input-port sites=variants.vcf',
+        ],
+      },
+      {
+        file: 'harmonized-window-gc-profile.json',
+        id: 'moonwater.harmonized-window-gc-profile',
+        expectedInputs: ['genome', 'aliases', 'repeats', 'reference'],
+        expectedSteps: 4,
+        expectedSinks: ['window_gc'],
+        expectedCliFlags: [
+          '--input-port genome=genome.chrom.sizes',
+          '--input-port aliases=aliases.tsv',
+          '--input-port repeats=regions.bed',
+          '--input-port reference=sequences.fasta',
+        ],
+      },
+    ] as const;
+
+    for (const item of cases) {
+      const raw = readFileSync(join(repoRecipesDir, item.file), 'utf8');
+      const parsed = parseRecipeJson(catalog, raw);
+      expect(parsed.ok, `${item.file} parse`).toBe(true);
+      if (!parsed.ok) continue;
+
+      const graph = parsed.graph;
+      expect(graph.meta.id).toBe(item.id);
+      expect(graph.inputs.map((n) => n.id)).toEqual([...item.expectedInputs]);
+      expect(graph.steps.length).toBe(item.expectedSteps);
+
+      const validation = validateComposerGraph(catalog, graph);
+      expect(validation.errors, `${item.file} errors`).toEqual([]);
+      expect(validation.composition).toBe('compatible');
+      expect(validation.scientificValidation).toBe('not-provided');
+      expect(validation.topology).toBe('dag');
+      expect(validation.usesExplicitInputs).toBe(true);
+      expect(validation.browserRunnable).toBe(true);
+      expect([...validation.sinkStepIds].sort()).toEqual([...item.expectedSinks]);
+
+      const boxes = [
+        ...graph.inputs.map((n) => ({ id: `in:${n.id}`, x: n.x, y: n.y, w: INPUT_NODE_WIDTH, h: INPUT_NODE_HEIGHT })),
+        ...graph.steps.map((s) => ({
+          id: `step:${s.id}`,
+          x: s.x,
+          y: s.y,
+          w: STEP_NODE_WIDTH,
+          h: stepNodeHeight(findTool(catalog, s.toolRef.id, s.toolRef.version)),
+        })),
+      ];
+      for (let i = 0; i < boxes.length; i += 1) {
+        for (let j = i + 1; j < boxes.length; j += 1) {
+          expect(
+            boxesOverlap(boxes[i], boxes[j]),
+            `${item.file}: ${boxes[i].id} overlaps ${boxes[j].id}`,
+          ).toBe(false);
+        }
+      }
+
+      const exported = toCanonicalRecipe(catalog, graph, validation);
+      const plan = resolveRecipePipeline(catalog, exported);
+      expect(plan.ok, `${item.file} plan`).toBe(true);
+      if (plan.ok) {
+        expect(plan.recipeInputs.map((i) => i.name)).toEqual([...item.expectedInputs]);
+      }
+
+      const catalogCheck = await validateCatalog(catalog.snapshot, {
+        ...catalog.documents,
+        recipes: [exported],
+      });
+      expect(catalogCheck.ok ? [] : catalogCheck.errors, `${item.file} validateCatalog`).toEqual([]);
+
+      const cli = toCliCommand(exported, graph);
+      for (const flag of item.expectedCliFlags) {
+        expect(cli).toContain(flag);
+      }
+      // Verify fanned-out `alignments` flag is emitted exactly once in CLI command.
+      if (item.file === 'nanopore-multimodal-bam-prep.json') {
+        expect(cli.match(/--input-port alignments=/g)?.length).toBe(1);
       }
       expect(cli).toContain('--receipt receipt.json');
     }
