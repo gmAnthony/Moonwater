@@ -2,6 +2,10 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.bam-depth",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "defaultVersion": "0.1.0"
     },
@@ -123,6 +127,55 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.bam-depth.0.1.0",
+      "title": "BAM per-base target coverage depth 0.1.0",
+      "whenToUse": "Use it to compute exact per-base alignment coverage depth (totalBaseDepth, minDepth, maxDepth, exact 6-decimal round-half-to-even meanDepth, and exact basesAtLeast/fractionAtLeast coverage thresholds) across BED3+ clinical gene panels or capture targets directly from a BGZF/gzip SAMv1 §4.2 BAM stream without requiring a .bai index, external C libraries, or cloud upload.",
+      "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, uncompressed BAM, or compressed BED streams directly (rejected fail-closed with exit code 2). Do not use it for whole-genome per-base bedGraph output across multi-gigabase regions exceeding max_total_target_bases.",
+      "assumptions": [
+        "Port `alignments` is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream beginning with exact 4-byte magic BAM\\x01.",
+        "Port `targets` is a plain-text BED3+ stream conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC/comment headers skipped, compressed input rejected); target row order and optional UTF-8 column 4 `name` are preserved.",
+        "Unmapped reads (0x4), unplaced reads (ref_id < 0), and unpositioned reads (pos < 0) are always excluded. Under primaryOnly=true (default), secondary (0x100), QC-fail (0x200), duplicate (0x400), and supplementary (0x800) alignments are also excluded.",
+        "When minMapq > 0, reads with mapq == 255 (SAMv1 unavailable sentinel) or mapq < minMapq are excluded; when minMapq == 0, reads of any MAPQ including 255 are eligible.",
+        "Under countDeletions=false (default), only CIGAR M/=/X operations add +1 depth; under countDeletions=true, CIGAR D deletions also add +1 depth (matching samtools depth -J). Skipped introns N and non-reference ops I/S/H/P never contribute depth.",
+        "Under chromMismatchPolicy=reject (default), when targets is non-empty, the BAM header has references, 0 target chromosomes match the BAM header verbatim, and UCSC vs Ensembl naming mismatch (e.g. chr1/chrM vs 1/MT) is detected, execution fails closed with exit code 2 (chrom_naming_mismatch) and 0 stdout bytes."
+      ],
+      "limitations": [
+        "Optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-bedio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A.",
+        "Allocates a contiguous per-target i64 difference array bounded by execution limit max_total_target_bases (32 Mi bases native / 4 Mi bases browser WASM); targets exceeding the cap fail closed with exit code 4 (target_bases_too_large).",
+        "Component conformance is verified against an independent pure-Python oracle and live samtools depth 1.19.2 on synthetic fixtures; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-depth-v1.md",
+          "note": "Approved contract for moonwater.bam-depth 0.1.0 (Exact numerical profile, SAMv1 §4.2 and samtools depth 1.19.2 parity)."
+        },
+        {
+          "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+          "note": "ADR-0012 Option 2A recording zero-new-crate pure-Rust read-only BAM inspection reusing ADR-0004 flate2."
+        },
+        {
+          "label": "validation/bam-depth/verify_reference.py",
+          "note": "Independent pure-Python per-base depth oracle, live samtools depth 1.19.2 cross-check, and moonwater-abi-v2 WASM parity verifier."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes BED targets in per-chromosome implicit augmented interval trees and accumulates exact difference-array depth in one streaming pass over BAM records",
+        "time": "O(B_in + B_out + B_bed + T log T + S log T + L_total * K)",
+        "space": "O(R + T + L_total)",
+        "variables": [
+          "B_in, B_out = compressed and decompressed BAM bytes (bounded by max_decompressed_bytes)",
+          "B_bed = BED3+ target bytes",
+          "R = reference sequences in BAM header dictionary (n_ref)",
+          "T = BED target interval count",
+          "S = coalesced aligned CIGAR segments across surviving reads",
+          "L_total = totalTargetBases across BED rows (bounded by max_total_target_bases)",
+          "K = number of configured depthThresholds"
+        ],
+        "note": "Reuses one BamRecordBuf across the BAM stream (zero per-read heap retention) and a single contiguous difference array for all matched targets; prefix-sums once per target for exact min, max, totalBaseDepth, meanDepth, and threshold counts."
+      },
+      "markdown": "Exact streaming read-only SAMv1 §4.2 BAM per-base target coverage depth adapter (`moonwater-bam-depth`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `targets` (BED3+).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools depth 1.19.2` (`-G 0xF04`, `-J`, `-Q`).\n- **Silent chromosome-mismatch guardrail (`chromMismatchPolicy`)**: fails closed with `chrom_naming_mismatch` (exit `2`, 0 stdout bytes) on UCSC `chr1`/`chrM` vs Ensembl `1`/`MT` mismatches by default."
+    },
     {
       "id": "doc.moonwater.bam-mod-pileup.0.1.0",
       "title": "BAM base-modification pileup 0.1.0",
@@ -1314,6 +1367,55 @@
     }
   ],
   "configSchemas": [
+    {
+      "id": "schema.moonwater.bam-depth.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "minMapq",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
+        {
+          "name": "primaryOnly",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "countDeletions",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "depthThresholds",
+          "kind": "unsupported",
+          "construct": "sorted integer array",
+          "note": "Non-empty strictly ascending unique non-negative depth thresholds; customize via CLI --config or recipe JSON.",
+          "default": [
+            1,
+            10,
+            20,
+            30
+          ]
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
     {
       "id": "schema.moonwater.bam-mod-pileup.v1",
       "version": "1",
@@ -4925,6 +5027,12 @@
   ],
   "suites": [
     {
+      "id": "suite.bam-depth-v1",
+      "version": "1",
+      "name": "bam-depth v1 independent oracle and samtools depth parity suite",
+      "note": "Cross-checked byte-for-byte against an independent pure-Python per-base oracle and live samtools depth 1.19.2 in validation/bam-depth/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.bam-mod-pileup-v1",
       "version": "1",
       "name": "bam-mod-pileup v1 independent SAMv1 MM/ML oracle suite",
@@ -5101,6 +5209,10 @@
   ],
   "manifests": [
     {
+      "id": "manifest.bam-depth-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-depth-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-mod-pileup-wasm.0.1.0",
       "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -5248,7 +5360,11 @@
     },
     {
       "id": "semantic.intervals.plain-text-bed3",
-      "summary": "Plain-text 0-based half-open BED3+ interval stream (tab-delimited chrom, start, end, plus optional columns)."
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.alignments.exact-depth-v1",
+      "summary": "Exact canonical JSON per-base target coverage summary emitted by moonwater.bam-depth v0.1.0 (bgzfEofPresent, global meanDepth/totalBaseDepth/totalTargetBases/thresholds, and BED-ordered targets with basesAtLeast)."
     },
     {
       "id": "semantic.alignments.exact-summary-v1",
@@ -5355,6 +5471,12 @@
       "summary": "Opaque byte sequence."
     },
     {
+      "id": "moonwater.bam-depth.summary",
+      "version": "1",
+      "name": "moonwater.bam-depth.summary",
+      "summary": "Exact canonical JSON per-base BAM target coverage depth summary emitted by moonwater.bam-depth v0.1.0."
+    },
+    {
       "id": "moonwater.bam-stats.summary",
       "version": "1",
       "name": "moonwater.bam-stats.summary",
@@ -5434,6 +5556,10 @@
     }
   ],
   "commandDocs": [
+    {
+      "id": "doc.command.bam-depth-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-depth -- -a sample.bam -t targets.bed` or `moonwater run moonwater.bam-depth --config '{}' --input-port alignments=sample.bam --input-port targets=targets.bed`, or verify via `python3 validation/bam-depth/verify_reference.py`."
+    },
     {
       "id": "doc.command.bam-mod-pileup-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-mod-pileup -- sample-mods.bam` or `moonwater run moonwater.bam-mod-pileup --config '{\"base\":\"C\",\"modCodes\":[\"m\"]}' --input sample-mods.bam`, or verify via `python3 validation/bam-mod-pileup/verify_reference.py`."
@@ -6141,6 +6267,13 @@
     }
   ],
   "scientificValidation": [
+    {
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
     {
       "subject": {
         "id": "moonwater.bam-mod-pileup",

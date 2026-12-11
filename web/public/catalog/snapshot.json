@@ -5,6 +5,101 @@
   "tools": [
     {
       "ref": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "name": "BAM per-base target coverage depth",
+      "summary": "Exact streaming read-only SAMv1 §4.2 BAM per-base coverage depth across BED3+ target panels (mean/min/max depth, coverage thresholds, deletion toggle, CG:B,I long CIGARs, and silent chromosome-mismatch guardrail) reusing ADR-0004 flate2 with zero new external crates.",
+      "domain": "alignments",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "alignments",
+        "bam",
+        "bed",
+        "bgzf",
+        "depth",
+        "coverage",
+        "panel",
+        "multi-input",
+        "guardrail",
+        "adapter",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "alignments",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.bam-v1"
+        },
+        {
+          "name": "targets",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "depth",
+          "type": {
+            "id": "moonwater.bam-depth.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.exact-depth-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bam-depth.0.1.0",
+      "configSchemaRef": "schema.moonwater.bam-depth.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bam-depth/0.1.0/lib.rs",
+          "sha256": "a44ab9dc7fa27d6e2c61da4ea5b1a8020679ac817598f162c1e663dd7e9cd002",
+          "bytes": 52905,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bam-depth-default",
+        "ex-bam-depth-with-deletions",
+        "ex-bam-depth-empty-targets",
+        "ex-bam-depth-chrom-mismatch-rejected"
+      ],
+      "evidenceIds": [
+        "ev-bam-depth-default",
+        "ev-bam-depth-with-deletions",
+        "ev-bam-depth-empty-targets"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bam-depth-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
@@ -2225,6 +2320,25 @@
   ],
   "artifacts": [
     {
+      "id": "art-bam-depth-wasm",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.bam-depth/0.1.0/moonwater_bam_depth_wasm.wasm",
+        "sha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
+        "bytes": 233573,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bam-depth-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
       "id": "art-bam-mod-pileup-wasm",
       "subject": {
         "id": "moonwater.bam-mod-pileup",
@@ -2739,6 +2853,197 @@
     }
   ],
   "examples": [
+    {
+      "id": "ex-bam-depth-default",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "label": "Multi-exon BED4 clinical panel depth (default primaryOnly=true, countDeletions=false)",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-depth/0.1.0/sample-default.bam",
+          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
+          "bytes": 522,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "targets": {
+          "path": "assets/moonwater.bam-depth/0.1.0/targets-default.bed",
+          "sha256": "67057084516fb949f646d45205149e268c43b083d190d9acefa4a1da0da27dbf",
+          "bytes": 186,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-depth/0.1.0/expected-default.json",
+        "sha256": "7e9613877146e2ce9f076ef59e3e313b8826475b8e51b0580f5b181d757a4315",
+        "bytes": 1269,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-depth-wasm"
+    },
+    {
+      "id": "ex-bam-depth-with-deletions",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "label": "Multi-exon BED4 depth counting CIGAR D deletions (countDeletions=true)",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-depth/0.1.0/sample-deletions.bam",
+          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
+          "bytes": 522,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "targets": {
+          "path": "assets/moonwater.bam-depth/0.1.0/targets-deletions.bed",
+          "sha256": "67057084516fb949f646d45205149e268c43b083d190d9acefa4a1da0da27dbf",
+          "bytes": 186,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": true,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-depth/0.1.0/expected-with-deletions.json",
+        "sha256": "743d0365b8b707ca4a8a77f93fd91b300576f270402d7bd5bf44d979b7dc0a01",
+        "bytes": 1269,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-depth-wasm"
+    },
+    {
+      "id": "ex-bam-depth-empty-targets",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "label": "Header-only empty BED targets emits exact null meanDepth/fractionAtLeast",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-depth/0.1.0/sample-empty.bam",
+          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
+          "bytes": 522,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "targets": {
+          "path": "assets/moonwater.bam-depth/0.1.0/empty.bed",
+          "sha256": "82b31494ae1bd4dede20b46d95a8eaee948fd9adb5b4e76a57979e27dc9b1c34",
+          "bytes": 15,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-depth/0.1.0/expected-empty.json",
+        "sha256": "14535fa2f72436466500d10073bc9f0ac7f9df386bb6036f02b973301a5acbb4",
+        "bytes": 335,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-depth-wasm"
+    },
+    {
+      "id": "ex-bam-depth-chrom-mismatch-rejected",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "label": "UCSC chr1/chrM BAM vs Ensembl 1/MT BED targets (rejected fail-closed)",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-depth/0.1.0/sample-mismatch.bam",
+          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
+          "bytes": 522,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "targets": {
+          "path": "assets/moonwater.bam-depth/0.1.0/targets-no-chr.bed",
+          "sha256": "5cf48f5e5f74975cb364b58267b5c6e7efeddda5f1077faa03649042976fe3e0",
+          "bytes": 36,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bam-depth-wasm"
+    },
     {
       "id": "ex-bam-mod-pileup-5mc",
       "subject": {
@@ -6734,6 +7039,105 @@
     }
   ],
   "evidence": [
+    {
+      "id": "ev-bam-depth-default",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
+      "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
+      "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
+      "expectedSha256": "7e9613877146e2ce9f076ef59e3e313b8826475b8e51b0580f5b181d757a4315",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-depth-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-depth-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-depth/0.1.0/evidence-default.json",
+        "sha256": "a57fcca12d65bdb0727031f4c89120bfe0c43ba5ae27601561692be85dee225f",
+        "bytes": 261,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bam-depth-with-deletions",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
+      "configSha256": "777e3ccc1c297cbf3c00e199efc29de7cb9ecd3a7f6d2fadcf2cfae75cd76612",
+      "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
+      "expectedSha256": "743d0365b8b707ca4a8a77f93fd91b300576f270402d7bd5bf44d979b7dc0a01",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-depth-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-depth-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-depth/0.1.0/evidence-with-deletions.json",
+        "sha256": "aa7f7149282e04b08fcc17fa28909f5179fe3f3f993dbb3b1f37577a071eb912",
+        "bytes": 255,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bam-depth-empty-targets",
+      "subject": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
+      "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
+      "fixtureSha256": "7324a05db002d6d02e097688cdfe0d48110644678b696b7e6bf6598da45ea9f4",
+      "expectedSha256": "14535fa2f72436466500d10073bc9f0ac7f9df386bb6036f02b973301a5acbb4",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-depth-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-depth-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-depth/0.1.0/evidence-empty.json",
+        "sha256": "b0f77400da028bf2ab2e68a7fb00708fcfca5147a6a2ab97b21118fda9876c3a",
+        "bytes": 185,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
     {
       "id": "ev-bam-mod-pileup-5mc",
       "subject": {
