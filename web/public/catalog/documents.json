@@ -5680,131 +5680,131 @@
   "manifests": [
     {
       "id": "manifest.bam-allele-counts-wasm.0.1.0",
-      "summary": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-depth-wasm.0.1.0",
-      "summary": "Release build of moonwater-bam-depth-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bam-depth-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-mod-pileup-wasm.0.1.0",
-      "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-stats-wasm.0.1.0",
-      "summary": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-complement-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-complement-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-complement-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-intersect-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-map-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-map-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-map-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-merge-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-nuc-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-nuc-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-nuc-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-sample-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-sample-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-sample-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-slop-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-slop-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-slop-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-stats-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-windows-wasm.0.1.0",
-      "summary": "Release build of moonwater-bed-windows-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bed-windows-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bgzf-compress-wasm.0.1.0",
-      "summary": "Release build of moonwater-bgzf-compress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0012 Option 1A / ADR-0004). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-bgzf-compress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0012 Option 1A / ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.chrom-rename-wasm.0.1.0",
-      "summary": "Release build of moonwater-chrom-rename-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-chrom-rename-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.fastq-pair-check-wasm.0.1.0",
-      "summary": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.gff-stats-wasm.0.1.0",
-      "summary": "Release build of moonwater-gff-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-gff-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.gff-to-bed-wasm.0.1.0",
-      "summary": "Release build of moonwater-gff-to-bed-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-gff-to-bed-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.gzip-decompress-wasm.0.1.0",
-      "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.redact-wasm.0.1.0",
-      "summary": "Release build of moonwater-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-detect-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-detect-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-detect-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-filter-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-kmer-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-kmer-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-kmer-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-qual-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-qual-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-qual-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-revcomp-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-revcomp-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-revcomp-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-stats-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.seq-trim-wasm.0.1.0",
-      "summary": "Release build of moonwater-seq-trim-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-seq-trim-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-bed-intersect-wasm.0.1.0",
-      "summary": "Release build of moonwater-vcf-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-vcf-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-concordance-wasm.0.1.0",
-      "summary": "Release build of moonwater-vcf-concordance-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-vcf-concordance-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-filter-wasm.0.1.0",
-      "summary": "Release build of moonwater-vcf-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-vcf-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-normalize-wasm.0.1.0",
-      "summary": "Release build of moonwater-vcf-normalize-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-vcf-normalize-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.vcf-stats-wasm.0.1.0",
-      "summary": "Release build of moonwater-vcf-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.100.0 (0ef1bc386 2026-11-09)."
+      "summary": "Release build of moonwater-vcf-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     }
   ],
   "provenance": [

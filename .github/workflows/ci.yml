@@ -140,7 +140,7 @@ jobs:
           node scripts/seal-catalog.mjs
           if [[ -n "$(git status --porcelain -- web/public/catalog web/e2e/fixture-public)" ]]; then
             git status --short -- web/public/catalog web/e2e/fixture-public
-            echo "::error::The sealed catalog is out of date. Run 'RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN scripts/ci/rust.sh wasm && node scripts/seal-catalog.mjs' locally, or trigger the 'Seal catalog' workflow manually on this branch."
+            echo "::error::The sealed catalog is out of date. Run 'RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN scripts/ci/rust.sh wasm && RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN node scripts/seal-catalog.mjs' locally, or trigger the 'Seal catalog' workflow manually on this branch."
             exit 1
           fi
 
