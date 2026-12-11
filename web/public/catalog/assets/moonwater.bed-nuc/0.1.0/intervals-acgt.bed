@@ -1,0 +1,8 @@
+# synthetic BED3+ and BED6 intervals covering uppercase, soft-masked lowercase, N, and IUPAC/U bases
+track name="bed_nuc_fixture" description="mixed BED3 and BED6"
+
+chr1	0	16	mixed_softmask	100	+
+chr1	16	24
+chr1	24	28	all_n_gap	0	.
+chr2	0	24	iupac_and_u	250	-
+chr1	0	3	three_bp	50	+
