@@ -1,10 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
-import type { ComparisonPolicy } from '../catalog/types.ts';
+import type { Artifact, Asset, ComparisonPolicy, Ref } from '../catalog/types.ts';
 import type { ExpectationChoice } from '../catalog/model.ts';
-import type { Artifact, Asset, Ref } from '../catalog/types.ts';
+import type { StreamInputSource } from './adapter.ts';
 import { compareOutput, previewOutput, type Comparison } from './compare.ts';
+import {
+  type BrowserExecutionProfileOptions,
+  type ExecutionMemoryTier,
+  resolveBrowserExecutionProfile,
+} from './environment.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
 import {
   GZIP_DECOMPRESS_ABI,
@@ -26,12 +31,24 @@ export type WorkbenchPhase =
   | 'timed-out'
   | 'failed';
 
+export type StreamingProgress = {
+  port: string;
+  bytesProcessed: number;
+  totalBytes: number;
+  chunkBytes: number;
+  tier: ExecutionMemoryTier;
+  note: string;
+  active: boolean;
+};
+
 export type WorkbenchView = {
   phase: WorkbenchPhase;
   summary: string;
   failure?: FailureKind;
   comparison?: Comparison;
   decompression?: GzipDecompressionSummary;
+  streaming?: StreamingProgress;
+  outputBlob?: Blob;
   preview: string;
   previewTruncated: boolean;
   warnings: string[];
@@ -50,7 +67,10 @@ export type WorkbenchView = {
 export type LocalRunInput = {
   kind: 'local';
   filename: string;
-  bytes: Uint8Array;
+  /** In-memory bytes (optional when raw `file` handle is provided for zero-copy streaming). */
+  bytes?: Uint8Array;
+  /** Browser File handle structured-cloned into the worker for O(1) RAM streaming. */
+  file?: File;
 };
 
 export type RunInput = {
@@ -69,11 +89,35 @@ export type RunInput = {
   policy?: ComparisonPolicy;
   timeoutMs?: number;
   gzipDecompressArtifact?: Artifact;
+  executionProfileOptions?: BrowserExecutionProfileOptions;
+};
+
+type WorkerProgressMessage = {
+  type: 'progress';
+  runId: number;
+  port: string;
+  bytesProcessed: number;
+  totalBytes: number;
+  chunkBytes: number;
 };
 
 type WorkerResponse =
-  | { type: 'ready'; runId: number }
+  | { type: 'ready'; runId: number; supportsStreaming?: boolean; streamPortOrder?: string[] }
+  | WorkerProgressMessage
   | { type: 'result'; runId: number; outputBytes: ArrayBuffer; preview: unknown; warnings: string[] }
+  | {
+      type: 'stream-result';
+      runId: number;
+      outputBytes?: ArrayBuffer;
+      outputBlob: Blob;
+      previewBytes: ArrayBuffer;
+      preview: unknown;
+      warnings: string[];
+      inputDigests: Record<string, StreamDigest>;
+      outputDigest: StreamDigest;
+      portOrder: string[];
+      chunkBytes: number;
+    }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
 
 const idleView: WorkbenchView = {
@@ -83,6 +127,24 @@ const idleView: WorkbenchView = {
   previewTruncated: false,
   warnings: [],
 };
+
+function localInputSize(local: LocalRunInput): number {
+  if (local.bytes) return local.bytes.byteLength;
+  if (local.file) return local.file.size;
+  return 0;
+}
+
+async function materializeLocalInput(local: LocalRunInput): Promise<Uint8Array> {
+  if (local.bytes) return local.bytes;
+  if (local.file) return new Uint8Array(await local.file.arrayBuffer());
+  return new Uint8Array(0);
+}
+
+function streamSourceForLocal(local: LocalRunInput): StreamInputSource {
+  if (local.file) return local.file;
+  if (local.bytes) return local.bytes;
+  return new Uint8Array(0);
+}
 
 export function useWorkbench() {
   const [view, setView] = useState<WorkbenchView>(idleView);
@@ -139,20 +201,23 @@ export function useWorkbench() {
       if (isMultiInput && input.inputs) {
         for (const [portName, asset] of Object.entries(input.inputs)) {
           const override = input.localInputs?.[portName];
-          declaredInputBytes += override ? override.bytes.byteLength : asset.bytes;
+          declaredInputBytes += override ? localInputSize(override) : asset.bytes;
         }
       } else if (input.input) {
-        declaredInputBytes = input.localInput ? input.localInput.bytes.byteLength : input.input.bytes;
+        declaredInputBytes = input.localInput ? localInputSize(input.localInput) : input.input.bytes;
       } else {
         throw new WorkbenchError('preparation', 'Example input assets are missing. Execution was not started.');
       }
 
+      // Always verify module + expected asset budget up front.
+      // Defer the 5 MiB contiguous input cap until we know whether the loaded WASM module supports moonwater-stream-v1.
       assertAssetBudget({
-        inputBytes: declaredInputBytes,
+        inputBytes: input.gzipDecompressArtifact ? declaredInputBytes : 0,
         moduleBytes: declaredModuleBytes,
         expectedBytes: expectedDeclared,
         configBytes: input.gzipDecompressArtifact ? 2 : configBytes.byteLength,
         adapterId: input.gzipDecompressArtifact ? GZIP_DECOMPRESS_ABI : adapterId,
+        streaming: !input.gzipDecompressArtifact,
       });
 
       const [moduleBytes, expectedBytes, gzipModuleBytes] = await Promise.all([
@@ -160,47 +225,16 @@ export function useWorkbench() {
         input.expectation.kind === 'compare' ? fetchCatalogAsset(input.expectation.asset, abort.signal) : Promise.resolve(undefined),
         input.gzipDecompressArtifact ? fetchCatalogAsset(input.gzipDecompressArtifact.asset, abort.signal) : Promise.resolve(undefined),
       ]);
-
-      let singleFixture: Uint8Array | undefined;
-      let multiFixtures: Record<string, Uint8Array> | undefined;
-      let actualInputBytes = 0;
-
-      if (isMultiInput && input.inputs) {
-        const entries = Object.entries(input.inputs);
-        const loaded = await Promise.all(
-          entries.map(async ([portName, asset]) => {
-            const override = input.localInputs?.[portName];
-            const bytes = override ? override.bytes : await fetchCatalogAsset(asset, abort.signal);
-            return [portName, bytes] as const;
-          }),
-        );
-        multiFixtures = Object.fromEntries(loaded);
-        actualInputBytes = loaded.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0);
-      } else if (input.input) {
-        singleFixture = input.localInput
-          ? input.localInput.bytes
-          : await fetchCatalogAsset(input.input, abort.signal);
-        actualInputBytes = singleFixture.byteLength;
-      }
       if (runSeq.current !== runId) return;
 
       const actualModuleBytes = moduleBytes.byteLength + (gzipModuleBytes?.byteLength ?? 0);
-      assertAssetBudget({
-        inputBytes: actualInputBytes,
-        moduleBytes: actualModuleBytes,
-        expectedBytes: expectedBytes?.byteLength ?? 0,
-        configBytes: input.gzipDecompressArtifact ? 2 : configBytes.byteLength,
-        adapterId: input.gzipDecompressArtifact ? GZIP_DECOMPRESS_ABI : adapterId,
-      });
-
       const worker = new Worker(new URL('./calibration.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
 
-      let toolInputBytes = singleFixture;
-      let decompression: GzipDecompressionSummary | undefined;
-
-      const startTimer = () => {
-        if (timer !== 0) return;
+      const timeoutBudget = capTimeout(input.timeoutMs);
+      const armTimer = (replaceExisting = false) => {
+        if (timer !== 0 && !replaceExisting) return;
+        if (timer !== 0) window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           if (runSeq.current !== runId) return;
           runSeq.current += 1;
@@ -208,10 +242,34 @@ export function useWorkbench() {
           if (workerRef.current === worker) workerRef.current = null;
           abort.abort();
           setView({ ...idleView, phase: 'timed-out', summary: 'Timed out. The worker was terminated.' });
-        }, capTimeout(input.timeoutMs));
+        }, timeoutBudget);
       };
 
-      if (input.gzipDecompressArtifact && gzipModuleBytes && singleFixture) {
+      // Opt-in gzip pre-pass stays on the existing non-streaming buffer boundary.
+      let decompression: GzipDecompressionSummary | undefined;
+      let singleFixture: Uint8Array | undefined;
+      let toolInputBytes: Uint8Array | undefined;
+
+      if (input.gzipDecompressArtifact && gzipModuleBytes && input.input) {
+        assertAssetBudget({
+          inputBytes: declaredInputBytes,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: expectedBytes?.byteLength ?? 0,
+          configBytes: 2,
+          adapterId: GZIP_DECOMPRESS_ABI,
+        });
+        singleFixture = input.localInput
+          ? await materializeLocalInput(input.localInput)
+          : await fetchCatalogAsset(input.input, abort.signal);
+        if (runSeq.current !== runId) return;
+        assertAssetBudget({
+          inputBytes: singleFixture.byteLength,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: expectedBytes?.byteLength ?? 0,
+          configBytes: 2,
+          adapterId: GZIP_DECOMPRESS_ABI,
+        });
+
         const gzCopy = gzipModuleBytes.slice();
         worker.postMessage(
           { type: 'prepare', runId, adapterId: GZIP_DECOMPRESS_ABI, moduleBytes: gzCopy.buffer },
@@ -222,7 +280,7 @@ export function useWorkbench() {
         if (gzPrepared.type === 'error') throw new WorkbenchError(gzPrepared.failure, gzPrepared.message);
 
         setView({ ...idleView, phase: 'running', summary: 'Decompressing gzip / BGZF input in a worker.' });
-        startTimer();
+        armTimer();
         const decompressStart = performance.now();
         const compressedCopy = singleFixture.slice();
         worker.postMessage(
@@ -258,18 +316,260 @@ export function useWorkbench() {
         toolInputBytes = decompressed;
       }
 
+      // Prepare target WASM module in the worker and inspect moonwater-stream-v1 capability.
       const moduleCopy = moduleBytes.slice();
       worker.postMessage({ type: 'prepare', runId, adapterId, moduleBytes: moduleCopy.buffer }, [moduleCopy.buffer]);
       const prepared = await nextMessage(worker, runId, abort.signal);
       if (runSeq.current !== runId) return;
       if (prepared.type === 'error') throw new WorkbenchError(prepared.failure, prepared.message);
+      if (prepared.type !== 'ready') {
+        throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+      }
+
+      const useStreaming = Boolean(prepared.supportsStreaming && !decompression);
+
+      if (useStreaming) {
+        const profile = resolveBrowserExecutionProfile(input.executionProfileOptions);
+        assertAssetBudget({
+          inputBytes: 0,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: expectedBytes?.byteLength ?? 0,
+          streaming: true,
+        });
+
+        const portOrder =
+          prepared.streamPortOrder && prepared.streamPortOrder.length > 0
+            ? prepared.streamPortOrder
+            : isMultiInput && input.inputs
+              ? Object.keys(input.inputs).sort()
+              : [input.inputPortName && input.inputPortName.length > 0 ? input.inputPortName : 'input'];
+
+        const streamInputs: Record<string, StreamInputSource> = {};
+        const transferables: Transferable[] = [];
+
+        if (isMultiInput && input.inputs) {
+          const entries = Object.entries(input.inputs);
+          const resolved = await Promise.all(
+            entries.map(async ([portName, asset]) => {
+              const override = input.localInputs?.[portName];
+              if (override) {
+                return [portName, streamSourceForLocal(override)] as const;
+              }
+              const bytes = await fetchCatalogAsset(asset, abort.signal);
+              return [portName, bytes.slice()] as const;
+            }),
+          );
+          if (runSeq.current !== runId) return;
+          for (const [portName, source] of resolved) {
+            streamInputs[portName] = source;
+            if (source instanceof Uint8Array) {
+              transferables.push(source.buffer);
+            }
+          }
+        } else if (input.input) {
+          const targetPort = portOrder[0];
+          if (input.localInput) {
+            const source = streamSourceForLocal(input.localInput);
+            if (source instanceof Uint8Array) {
+              const copy = source.slice();
+              streamInputs[targetPort] = copy;
+              transferables.push(copy.buffer);
+            } else {
+              // Raw File/Blob handle is structured-cloned zero-copy into the worker!
+              streamInputs[targetPort] = source;
+            }
+          } else {
+            const bytes = await fetchCatalogAsset(input.input, abort.signal);
+            if (runSeq.current !== runId) return;
+            const copy = bytes.slice();
+            streamInputs[targetPort] = copy;
+            transferables.push(copy.buffer);
+          }
+        }
+
+        const firstPort = portOrder[0];
+        const firstSource = streamInputs[firstPort];
+        const firstTotal = firstSource
+          ? (firstSource instanceof Uint8Array ? firstSource.byteLength : firstSource.size)
+          : 0;
+
+        setView({ ...idleView, phase: 'ready', summary: 'Ready. Starting streaming execution.' });
+        await Promise.resolve();
+        if (runSeq.current !== runId) return;
+
+        let lastProgress: StreamingProgress = {
+          port: firstPort,
+          bytesProcessed: 0,
+          totalBytes: firstTotal,
+          chunkBytes: profile.chunkBytes,
+          tier: profile.tier,
+          note: profile.note,
+          active: true,
+        };
+        setView({
+          ...idleView,
+          phase: 'running',
+          summary: 'Streaming in a worker.',
+          streaming: lastProgress,
+        });
+        armTimer(true);
+
+        worker.postMessage(
+          {
+            type: 'execute-stream',
+            runId,
+            streamInputs,
+            config: input.config,
+            meta: { maxDecompressedBytes: profile.maxDecompressedBytes },
+            chunkBytes: profile.chunkBytes,
+          },
+          transferables,
+        );
+
+        const result = await nextTerminalMessage(worker, runId, abort.signal, (progressMsg) => {
+          if (runSeq.current !== runId) return;
+          // Refresh inactivity timeout whenever a chunk completes so multi-GB streams stay alive.
+          armTimer(true);
+          lastProgress = {
+            port: progressMsg.port,
+            bytesProcessed: progressMsg.bytesProcessed,
+            totalBytes: progressMsg.totalBytes,
+            chunkBytes: progressMsg.chunkBytes,
+            tier: profile.tier,
+            note: profile.note,
+            active: true,
+          };
+          setView((prev) => ({
+            ...prev,
+            phase: 'running',
+            summary: 'Streaming in a worker.',
+            streaming: lastProgress,
+          }));
+        });
+        window.clearTimeout(timer);
+        if (runSeq.current !== runId) return;
+        worker.terminate();
+        workerRef.current = null;
+
+        if (result.type === 'error') throw new WorkbenchError(result.failure, result.message);
+        if (result.type !== 'stream-result') {
+          throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+        }
+
+        const completedStreaming: StreamingProgress = { ...lastProgress, active: false };
+        setView({
+          ...idleView,
+          phase: 'comparing',
+          summary: 'Comparing with the published expected output.',
+          streaming: completedStreaming,
+          warnings: result.warnings,
+        });
+
+        const comparison = result.outputBytes
+          ? finishComparison(input, expectedBytes, new Uint8Array(result.outputBytes))
+          : finishLargeStreamComparison(input);
+
+        const previewBytes = new Uint8Array(result.previewBytes);
+        const preview = result.outputDigest.bytes > sitePolicy.previewBudgetBytes
+          ? { text: `${new TextDecoder().decode(previewBytes)}\n… Preview truncated.`, truncated: true }
+          : previewOutput(previewBytes, sitePolicy.previewBudgetBytes);
+
+        // Build ADR-0008 input digests using the incrementally hashed values from the worker.
+        let receiptInputDigests: Record<string, StreamDigest>;
+        let fixtureSha256: string;
+        if (isMultiInput) {
+          receiptInputDigests = result.inputDigests;
+          const digestMap = Object.fromEntries(
+            Object.entries(receiptInputDigests).map(([portName, digest]) => [portName, digest.sha256]),
+          );
+          fixtureSha256 = await sha256Hex(new TextEncoder().encode(canonicalJson(digestMap)));
+        } else {
+          const singleDigest = result.inputDigests[result.portOrder[0]];
+          const receiptPort =
+            input.inputPortName && input.inputPortName.length > 0
+              ? input.inputPortName
+              : (result.portOrder[0] ?? 'input');
+          receiptInputDigests = { [receiptPort]: singleDigest };
+          fixtureSha256 = singleDigest.sha256;
+        }
+        const configSha256 = await sha256Hex(configBytes);
+        if (runSeq.current !== runId) return;
+
+        setView({
+          phase: 'completed',
+          summary: `Completed. ${comparison.summary}`,
+          comparison,
+          streaming: completedStreaming,
+          outputBlob: result.outputBlob,
+          preview: preview.text,
+          previewTruncated: preview.truncated,
+          warnings: result.warnings,
+          snapshotId: input.snapshotId,
+          artifactSha256: input.moduleAsset.sha256,
+          fixtureSha256,
+          configSha256,
+          outputSha256: result.outputDigest.sha256,
+          receiptTool: input.tool,
+          receiptConfig: { ...input.config },
+          receiptDecompress: null,
+          receiptInputDigests,
+          receiptOutputDigest: result.outputDigest,
+        });
+        return;
+      }
+
+      // Non-streaming path (calibration-abi-v1, moonwater-abi-v1, moonwater-abi-v2 without stream exports, or gzip pre-pass).
+      let multiFixtures: Record<string, Uint8Array> | undefined;
+
+      if (!decompression) {
+        // Enforce 5 MiB browser policy BEFORE materializing any local File into RAM.
+        assertAssetBudget({
+          inputBytes: declaredInputBytes,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: expectedBytes?.byteLength ?? 0,
+          configBytes: configBytes.byteLength,
+          adapterId,
+        });
+
+        let actualInputBytes = 0;
+        if (isMultiInput && input.inputs) {
+          const entries = Object.entries(input.inputs);
+          const loaded = await Promise.all(
+            entries.map(async ([portName, asset]) => {
+              const override = input.localInputs?.[portName];
+              const bytes = override
+                ? await materializeLocalInput(override)
+                : await fetchCatalogAsset(asset, abort.signal);
+              return [portName, bytes] as const;
+            }),
+          );
+          multiFixtures = Object.fromEntries(loaded);
+          actualInputBytes = loaded.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0);
+        } else if (input.input) {
+          singleFixture = input.localInput
+            ? await materializeLocalInput(input.localInput)
+            : await fetchCatalogAsset(input.input, abort.signal);
+          actualInputBytes = singleFixture.byteLength;
+          toolInputBytes = singleFixture;
+        }
+        if (runSeq.current !== runId) return;
+
+        assertAssetBudget({
+          inputBytes: actualInputBytes,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: expectedBytes?.byteLength ?? 0,
+          configBytes: configBytes.byteLength,
+          adapterId,
+        });
+      }
+
       if (!decompression) {
         setView({ ...idleView, phase: 'ready', summary: 'Ready. Starting execution.' });
         await Promise.resolve();
         if (runSeq.current !== runId) return;
       }
       setView({ ...idleView, phase: 'running', summary: 'Running in a worker.', decompression });
-      startTimer();
+      armTimer();
       if (isMultiInput && multiFixtures) {
         const portBuffers: Record<string, ArrayBuffer> = {};
         const transferables: Transferable[] = [];
@@ -339,7 +639,7 @@ export function useWorkbench() {
 
       const [outputSha256, configSha256, { fixtureSha256, receiptInputDigests }] = await Promise.all([
         sha256Hex(output),
-        sha256Hex(new TextEncoder().encode(canonicalJson(input.config))),
+        sha256Hex(configBytes),
         inputDigestsPromise,
       ]);
       if (runSeq.current !== runId) return;
@@ -393,10 +693,65 @@ function finishComparison(input: RunInput, expectedBytes: Uint8Array | undefined
   return compareOutput(input.policy, expectedBytes, output);
 }
 
+function finishLargeStreamComparison(input: RunInput): Comparison {
+  if (input.expectation.kind === 'not-applicable') {
+    return { status: 'not-applicable', summary: `Comparison not applicable. ${input.expectation.summary}` };
+  }
+  if (input.expectation.kind === 'unavailable') {
+    const summary = input.expectation.summary.startsWith('Comparison')
+      ? input.expectation.summary
+      : `Comparison unavailable. ${input.expectation.summary}`;
+    return { status: 'unavailable', summary };
+  }
+  return {
+    status: 'unavailable',
+    summary: 'Comparison unavailable. Streamed output exceeded the 32 MiB inline comparison limit. This is not a pass.',
+  };
+}
+
 function nextMessage(worker: Worker, runId: number, signal: AbortSignal): Promise<WorkerResponse> {
   return new Promise((resolve, reject) => {
     const onMessage = (event: MessageEvent<WorkerResponse>) => {
       if (event.data.runId !== runId) return;
+      cleanup();
+      resolve(event.data);
+    };
+    const onError = () => {
+      cleanup();
+      reject(new WorkbenchError('preparation', 'The execution worker failed. Execution was not started.'));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('The run was stopped.', 'AbortError'));
+    };
+    const cleanup = () => {
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+      signal.removeEventListener('abort', onAbort);
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort);
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+  });
+}
+
+function nextTerminalMessage(
+  worker: Worker,
+  runId: number,
+  signal: AbortSignal,
+  onProgress: (event: WorkerProgressMessage) => void,
+): Promise<WorkerResponse> {
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent<WorkerResponse>) => {
+      if (event.data.runId !== runId) return;
+      if (event.data.type === 'progress') {
+        onProgress(event.data);
+        return;
+      }
       cleanup();
       resolve(event.data);
     };

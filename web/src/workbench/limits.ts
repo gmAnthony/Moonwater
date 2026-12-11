@@ -7,7 +7,14 @@ export function assertAssetBudget(parts: {
   expectedBytes: number;
   configBytes?: number;
   adapterId?: string;
+  streaming?: boolean;
 }): void {
+  if (parts.streaming) {
+    if (parts.moduleBytes + parts.expectedBytes > sitePolicy.maxModuleAndAssetsBytes) {
+      throw new WorkbenchError('limit', 'Assets exceed the 50 MiB browser policy limit. Execution was not started.');
+    }
+    return;
+  }
   if (parts.inputBytes > sitePolicy.maxInputBytes) {
     throw new WorkbenchError('limit', 'Input exceeds the 5 MiB browser policy limit. Execution was not started.');
   }
