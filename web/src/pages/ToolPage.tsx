@@ -24,7 +24,7 @@ import { ParameterForm } from '../components/ParameterForm.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
-import { downloadBytes, downloadJson } from '../components/download.ts';
+import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -36,6 +36,7 @@ import { NativeSelect } from '../components/ui/native-select.tsx';
 import { Separator } from '../components/ui/separator.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.tsx';
+import { formatStreamingBadge, resolveBrowserExecutionProfile } from '../workbench/environment.ts';
 import {
   GZIP_DECOMPRESS_TOOL_ID,
   findGzipDecompressArtifact,
@@ -59,8 +60,10 @@ type Tab = (typeof TABS)[number];
 
 type UploadedToolInput = {
   filename: string;
-  bytes: Uint8Array;
+  size: number;
+  file: File;
   isBinary: boolean;
+  isGzipMagic: boolean;
   previewText: string;
   tooLargeForPreview: boolean;
 };
@@ -171,21 +174,30 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   }
 
   async function readUploadedFile(file: File): Promise<{ ok: true; uploaded: UploadedToolInput } | { ok: false; error: string }> {
-    if (file.size > sitePolicy.maxInputBytes) {
-      return { ok: false, error: `File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.` };
-    }
     try {
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      const binary = isBinaryUpload(file.name, bytes);
-      const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
-      const previewText = binary || tooLarge ? '' : new TextDecoder().decode(bytes).slice(0, 8000);
+      const headLen = Math.min(file.size, 8192);
+      const headBytes = headLen > 0
+        ? new Uint8Array(await file.slice(0, headLen).arrayBuffer())
+        : new Uint8Array(0);
+      const binary = isBinaryUpload(file.name, headBytes);
+      const gzipMagic = hasGzipMagic(headBytes);
+      const tooLarge = !binary && file.size > sitePolicy.previewBudgetBytes;
+      let previewText = '';
+      if (!binary && !tooLarge && file.size > 0) {
+        const previewByteLen = Math.min(file.size, 32 * 1024);
+        const previewSlice = previewByteLen <= headLen
+          ? headBytes.subarray(0, previewByteLen)
+          : new Uint8Array(await file.slice(0, previewByteLen).arrayBuffer());
+        previewText = new TextDecoder().decode(previewSlice).slice(0, 8000);
+      }
       return {
         ok: true,
         uploaded: {
           filename: file.name,
-          bytes,
+          size: file.size,
+          file,
           isBinary: binary,
+          isGzipMagic: gzipMagic,
           previewText,
           tooLargeForPreview: tooLarge,
         },
@@ -367,7 +379,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                         ? Object.fromEntries(
                             Object.entries(localInputs).map(([portName, uploaded]) => [
                               portName,
-                              { kind: 'local' as const, filename: uploaded.filename, bytes: uploaded.bytes },
+                              { kind: 'local' as const, filename: uploaded.filename, file: uploaded.file },
                             ]),
                           )
                         : undefined;
@@ -380,7 +392,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                         inputPortName: tool.inputs[0]?.name,
                         inputs: selected.inputs,
                         localInput: localInput
-                          ? { kind: 'local', filename: localInput.filename, bytes: localInput.bytes }
+                          ? { kind: 'local', filename: localInput.filename, file: localInput.file }
                           : undefined,
                         localInputs: mappedLocalInputs,
                         moduleAsset: artifact.asset,
@@ -544,8 +556,10 @@ function ContractPanel({
       </Section>
       <Section title="Execution settings">
         <p className="text-sm leading-6 text-muted-foreground">
-          Site policy caps a browser run at {sitePolicy.executeTimeoutMs / 1000} seconds, inputs at 5 MiB, and module plus assets at 50 MiB.
-          These are execution settings, not scientific parameters.
+          Site policy caps a non-streaming browser run at {sitePolicy.executeTimeoutMs / 1000} seconds, inputs at 5 MiB, and module plus assets at 50 MiB.
+          Streaming-capable (<Mono>moonwater-stream-v1</Mono>) modules stream local files in bounded{' '}
+          <Mono>{formatStreamingBadge(resolveBrowserExecutionProfile().chunkBytes)}</Mono> chunks without loading the entire file into RAM.
+          These are execution settings, not scientific parameters, and never affect scientific results or SHA-256 provenance receipts.
           {tool.ref.id === 'dev.byte-census' ? ' The calibration arena is 64 KiB.' : ''}
         </p>
       </Section>
@@ -657,7 +671,7 @@ function ExamplesPanel(props: {
     props.canOptInGzip
     && !props.decompressGzip
     && props.localInput
-    && (hasGzipExtension(props.localInput.filename) || hasGzipMagic(props.localInput.bytes)),
+    && (hasGzipExtension(props.localInput.filename) || props.localInput.isGzipMagic),
   );
   const multiInputs = props.selected.inputs;
   const orderedPortNames = multiInputs
@@ -717,7 +731,7 @@ function ExamplesPanel(props: {
                 type="file"
                 aria-label="Select local input file"
                 className="hidden"
-                accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
+                accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.bam,.txt,.tsv,.csv,.gz,.bgz,.bgzf,application/gzip,text/plain"
                 onChange={(event) => {
                   void props.onUploadFile(event.target.files?.[0]);
                   event.target.value = '';
@@ -743,7 +757,7 @@ function ExamplesPanel(props: {
                   <RotateCcw /> Use catalog fixture
                 </Button>
               ) : null}
-              <span className="text-xs text-muted-foreground">Files stay on your machine (5 MiB limit).</span>
+              <span className="text-xs text-muted-foreground">Files stay on your machine (streaming modules chunk large files; non-streaming limit 5 MiB).</span>
             </div>
           ) : null}
 
@@ -757,22 +771,22 @@ function ExamplesPanel(props: {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
                   <span>
                     Local file: <Mono className="text-foreground">{props.localInput.filename}</Mono> · Size:{' '}
-                    <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono>{' '}
-                    ({props.localInput.bytes.byteLength} bytes)
+                    <Mono className="text-foreground">{formatByteCount(props.localInput.size)}</Mono>{' '}
+                    ({props.localInput.size} bytes)
                   </span>
                 </div>
                 {props.localInput.isBinary ? (
                   <div data-testid="tool-binary-file-indicator" className="p-4 text-sm text-muted-foreground">
                     <p className="font-medium text-foreground">
-                      Binary file loaded: <Mono>{props.localInput.filename}</Mono> ({formatByteCount(props.localInput.bytes.byteLength)})
+                      Binary file loaded: <Mono>{props.localInput.filename}</Mono> ({formatByteCount(props.localInput.size)})
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
+                      Raw binary bytes are preserved unmodified (not decoded as UTF-8 text).
                     </p>
                   </div>
                 ) : props.localInput.tooLargeForPreview ? (
                   <p className="p-4 text-sm text-muted-foreground">
-                    Loaded <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono> directly into memory. Preview disabled above 1 MiB.
+                    Selected <Mono className="text-foreground">{formatByteCount(props.localInput.size)}</Mono> (kept as a local file handle; preview disabled above 1 MiB).
                   </p>
                 ) : (
                   <pre className="max-h-72 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{props.localInput.previewText}</pre>
@@ -835,6 +849,47 @@ function ExamplesPanel(props: {
       ) : null}
 
       <Section title="Observed output">
+        {props.view.streaming ? (
+          <div
+            data-testid="tool-streaming-status"
+            className="space-y-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="font-mono text-[0.7rem]">
+                  {formatStreamingBadge(props.view.streaming.chunkBytes)}
+                </Badge>
+                <span className="text-foreground">
+                  port <Mono>{props.view.streaming.port}</Mono> ·{' '}
+                  <Mono>{formatByteCount(props.view.streaming.bytesProcessed)}</Mono>
+                  {' / '}
+                  <Mono>{formatByteCount(props.view.streaming.totalBytes)}</Mono>
+                  {props.view.streaming.totalBytes > 0
+                    ? ` (${Math.min(100, Math.round((props.view.streaming.bytesProcessed / props.view.streaming.totalBytes) * 100))}%)`
+                    : ''}
+                </span>
+              </div>
+            </div>
+            {props.view.streaming.active && props.view.streaming.totalBytes > 0 ? (
+              <div
+                role="progressbar"
+                aria-label={`Streaming progress for port ${props.view.streaming.port}`}
+                aria-valuemin={0}
+                aria-valuemax={props.view.streaming.totalBytes}
+                aria-valuenow={props.view.streaming.bytesProcessed}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  className="h-full bg-foreground transition-[width] duration-150"
+                  style={{
+                    width: `${Math.min(100, Math.round((props.view.streaming.bytesProcessed / props.view.streaming.totalBytes) * 100))}%`,
+                  }}
+                />
+              </div>
+            ) : null}
+            <p className="text-[0.7rem] text-muted-foreground">{props.view.streaming.note}</p>
+          </div>
+        ) : null}
         {props.view.decompression ? (
           <div
             data-testid="tool-gzip-decompression-notice"
@@ -912,6 +967,19 @@ function ExamplesPanel(props: {
                   <Download /> Download receipt (.json)
                 </Button>
               ) : null}
+            {props.view.phase === 'completed' && props.view.outputBlob ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (!props.view.outputBlob) return;
+                  downloadBlob(`${props.tool.ref.id}-${props.selected?.id ?? 'run'}.out`, props.view.outputBlob);
+                }}
+              >
+                <Download /> Download streamed output
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -1176,7 +1244,7 @@ function PortInputCard(props: {
               type="file"
               aria-label={`Select local file for port ${props.portName}`}
               className="hidden"
-              accept=".bed,.txt,.fa,.fasta,.fq,.fastq,text/plain"
+              accept=".bed,.vcf,.gff,.gff3,.gtf,.bam,.txt,.tsv,.csv,.fa,.fasta,.fq,.fastq,.gz,.bgz,.bgzf,text/plain"
               onChange={(event) => {
                 void props.onUploadFile(event.target.files?.[0]);
                 event.target.value = '';
@@ -1216,13 +1284,22 @@ function PortInputCard(props: {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
               <span>
                 Local file: <Mono className="text-foreground">{props.localInput.filename}</Mono> · Size:{' '}
-                <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono>{' '}
-                ({props.localInput.bytes.byteLength} bytes)
+                <Mono className="text-foreground">{formatByteCount(props.localInput.size)}</Mono>{' '}
+                ({props.localInput.size} bytes)
               </span>
             </div>
-            {props.localInput.tooLargeForPreview ? (
+            {props.localInput.isBinary ? (
+              <div className="p-4 text-sm text-muted-foreground">
+                <p className="font-medium text-foreground">
+                  Binary file loaded: <Mono>{props.localInput.filename}</Mono> ({formatByteCount(props.localInput.size)})
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Raw binary bytes are preserved unmodified (not decoded as UTF-8 text).
+                </p>
+              </div>
+            ) : props.localInput.tooLargeForPreview ? (
               <p className="p-4 text-sm text-muted-foreground">
-                Loaded <Mono className="text-foreground">{formatByteCount(props.localInput.bytes.byteLength)}</Mono> directly into memory. Preview disabled above 1 MiB.
+                Selected <Mono className="text-foreground">{formatByteCount(props.localInput.size)}</Mono> (kept as a local file handle; preview disabled above 1 MiB).
               </p>
             ) : (
               <pre aria-label={`Input preview for port ${props.portName}`} className="max-h-56 overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed">{props.localInput.previewText}</pre>
