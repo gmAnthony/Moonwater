@@ -518,7 +518,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 8)
+        self.assertEqual(len(recipe_files), 10)
 
         cases = [
             (
@@ -763,6 +763,115 @@ class RecipeTests(unittest.TestCase):
         )
         gff_parsed = json.loads(gff_out.decode("utf-8"))
         self.assertEqual(gff_parsed["recordCount"], 2)
+
+        # 9th curated recipe: ADR-0011 multi-port DAG recipes/nanopore-methylation-probe-prep.json
+        meth_recipe = RECIPES_DIR / "nanopore-methylation-probe-prep.json"
+        meth_check = moonwater.check_recipe(meth_recipe)
+        self.assertTrue(meth_check["ok"])
+        self.assertEqual(meth_check["composition"], "compatible")
+        self.assertEqual(
+            meth_check["recipe"]["id"], "moonwater.nanopore-methylation-probe-prep"
+        )
+        self.assertEqual(meth_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(meth_check["steps"]), 4)
+        self.assertEqual(meth_check.get("topology"), "dag")
+
+        meth_bam = (
+            CRATES_DIR / "bam-mod-pileup" / "fixtures" / "sample-mods.bam"
+        ).read_bytes()
+        meth_probes = (
+            b"chr1\t10\t12\tcg000001\n"
+            b"chr2\t34\t35\tcg000002\n"
+            b"chr2\t2\t4\tcg000003\n"
+            b"chr1\t500\t502\tcg_uncovered\n"
+        )
+        meth_genome = b"chr1\t1000\nchr2\t500\n"
+        meth_out = moonwater.run_recipe(
+            meth_recipe,
+            input_ports={
+                "alignments": meth_bam,
+                "probes": meth_probes,
+                "genome": meth_genome,
+            },
+        )
+        self.assertEqual(
+            meth_out.decode("utf-8"),
+            "chr1\t0\t37\tcg000001\t1\n"
+            "chr2\t9\t60\tcg000002\t0\n"
+            "chr2\t0\t29\tcg000003\t1\n",
+        )
+
+        # 10th curated recipe: ADR-0011 dual-sink DAG recipes/clinical-panel-bam-vcf-qc.json
+        bam_vcf_recipe = RECIPES_DIR / "clinical-panel-bam-vcf-qc.json"
+        bam_vcf_check = moonwater.check_recipe(bam_vcf_recipe)
+        self.assertTrue(bam_vcf_check["ok"])
+        self.assertEqual(bam_vcf_check["composition"], "compatible")
+        self.assertEqual(
+            bam_vcf_check["recipe"]["id"], "moonwater.clinical-panel-bam-vcf-qc"
+        )
+        self.assertEqual(bam_vcf_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(bam_vcf_check["steps"]), 6)
+        self.assertEqual(bam_vcf_check.get("topology"), "dag")
+
+        depth_bam = (
+            CRATES_DIR / "bam-depth" / "fixtures" / "sample.bam"
+        ).read_bytes()
+        panel_bed = (
+            b"chr2\t20\t25\tTP53_ex4\n"
+            b"chr1\t110\t120\tBRCA1_ex2\n"
+            b"chr1\t100\t110\tBRCA1_ex1\n"
+            b"chrM\t10\t16\tMT_ND1\n"
+        )
+        chr1_seq = bytearray(b"A" * 320)
+        chr1_seq[104] = ord("A")
+        chr1_seq[109] = ord("C")
+        chr1_seq[112] = ord("G")
+        chr1_seq[114] = ord("G")
+        chr1_seq[119] = ord("C")
+        chr1_seq[299] = ord("T")
+        chr2_seq = bytearray(b"C" * 100)
+        chr2_seq[22] = ord("G")
+        panel_ref = (
+            b">chr1\n"
+            + bytes(chr1_seq)
+            + b"\n>chr2\n"
+            + bytes(chr2_seq)
+            + b"\n>chrM\n"
+            + (b"T" * 64)
+            + b"\n"
+        )
+        panel_vcf = (
+            b"##fileformat=VCFv4.2\n"
+            b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            b"chr1\t105\t.\tA\tG\t50\tPASS\t.\n"
+            b"chr1\t110\t.\tC\tT\t15\tPASS\t.\n"
+            b"chr1\t113\t.\tG\tA,T\t60\tPASS\t.\n"
+            b"chr1\t118\t.\tAA\tA\t45\tPASS\t.\n"
+            b"chr1\t300\t.\tT\tC\t80\tPASS\t.\n"
+            b"chr2\t22\t.\tC\tG\t35\tPASS\t.\n"
+            b"chr2\t23\t.\tG\tA\t70\tLowQual\t.\n"
+        )
+        bam_vcf_out = moonwater.run_recipe(
+            bam_vcf_recipe,
+            input_ports={
+                "alignments": depth_bam,
+                "panel": panel_bed,
+                "variants": panel_vcf,
+                "reference": panel_ref,
+            },
+        )
+        bam_vcf_parsed = json.loads(bam_vcf_out.decode("utf-8"))
+        self.assertEqual(
+            bam_vcf_parsed["recipe"],
+            {"id": "moonwater.clinical-panel-bam-vcf-qc", "version": "0.1.0"},
+        )
+        self.assertEqual(
+            set(bam_vcf_parsed["outputs"].keys()), {"panel_depth", "variant_qc"}
+        )
+        self.assertEqual(bam_vcf_parsed["outputs"]["panel_depth"]["targetCount"], 3)
+        self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["recordCount"], 3)
+        self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["snpCount"], 2)
+        self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["indelCount"], 1)
 
         # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
         vcf_raw = vcf_path.read_bytes()
