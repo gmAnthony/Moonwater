@@ -2927,6 +2927,18 @@ impl ValidatedRecipe {
         !self.inputs.is_empty()
     }
 
+    /// Unique declared external input port names in first-seen declaration order.
+    pub fn unique_input_names(&self) -> Vec<&str> {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut names = Vec::new();
+        for binding in &self.inputs {
+            if seen.insert(binding.name.as_str()) {
+                names.push(binding.name.as_str());
+            }
+        }
+        names
+    }
+
     /// Returns `true` when any step receives 2 or more incoming edges (fan-in / diamond DAG).
     pub fn has_fan_in(&self) -> bool {
         let mut in_deg = vec![0usize; self.ordered_steps.len()];
@@ -3213,9 +3225,11 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         step_order_ids.push(step_id);
     }
 
-    // Parse optional ADR-0011 external `"inputs"` bindings.
+    // Parse optional ADR-0011 external `"inputs"` bindings (including single-pass
+    // external input fan-out when multiple bindings share the same `name` across
+    // contract-compatible target ports).
     let mut recipe_inputs: Vec<RecipeInputBinding> = Vec::new();
-    let mut seen_input_names: BTreeSet<String> = BTreeSet::new();
+    let mut input_contracts: HashMap<String, (String, String, String)> = HashMap::new();
     // Tracks every bound `(step_id, port_name)` across external inputs + edges.
     let mut bound_input_ports: HashMap<(String, String), String> = HashMap::new();
 
@@ -3240,12 +3254,6 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                     "inputs[{idx}].name must be non-empty"
                 )));
             }
-            if !seen_input_names.insert(name.to_string()) {
-                return Err(CliError::incompatible_recipe(format!(
-                    "duplicate recipe input name `{name}`"
-                ))
-                .with_port(name));
-            }
             let to_step = obj
                 .get("toStep")
                 .and_then(JsonValue::as_str)
@@ -3269,7 +3277,7 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 .with_port(name)
             })?;
             let dst_ports = tool_ports(dst.tool, "inputs")?;
-            if !dst_ports.contains_key(to_port) {
+            let Some(dst_port_contract) = dst_ports.get(to_port) else {
                 return Err(CliError::incompatible_recipe(format!(
                     "recipe input `{name}` targets unknown input port `{to_port}` on step `{to_step}` ({})",
                     dst.tool.id
@@ -3277,6 +3285,31 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 .with_step(to_step)
                 .with_tool(dst.tool.id)
                 .with_port(to_port));
+            };
+            let dst_cfg = &step_configs_by_id[to_step];
+            let dst_sem = effective_port_semantic(dst.tool.id, dst_port_contract, dst_cfg);
+            if let Some((prev_ty, prev_ver, prev_sem)) = input_contracts.get(name) {
+                if prev_ty != &dst_port_contract.type_id
+                    || prev_ver != &dst_port_contract.type_version
+                    || prev_sem != dst_sem
+                {
+                    return Err(CliError::incompatible_recipe(format!(
+                        "recipe input `{name}` fans out to incompatible target ports (`{prev_ty}@{prev_ver}` / `{prev_sem}` vs `{}@{}` / `{dst_sem}` on `{to_step}.{to_port}`)",
+                        dst_port_contract.type_id, dst_port_contract.type_version
+                    ))
+                    .with_step(to_step)
+                    .with_tool(dst.tool.id)
+                    .with_port(name));
+                }
+            } else {
+                input_contracts.insert(
+                    name.to_string(),
+                    (
+                        dst_port_contract.type_id.clone(),
+                        dst_port_contract.type_version.clone(),
+                        dst_sem.to_string(),
+                    ),
+                );
             }
             let key = (to_step.to_string(), to_port.to_string());
             if let Some(prev) = bound_input_ports.insert(key, format!("input `{name}`")) {
@@ -4574,10 +4607,61 @@ pub fn run_recipe_multi<W: Write>(
     }
 
     let mut external_bindings: Vec<Vec<(&str, &str)>> = vec![Vec::new(); n];
+    let mut remaining_ext_consumers: HashMap<&str, usize> = HashMap::new();
     for binding in &recipe.inputs {
         let step_idx = step_idx_by_id[binding.to_step.as_str()];
         external_bindings[step_idx].push((binding.name.as_str(), binding.to_port.as_str()));
+        *remaining_ext_consumers
+            .entry(binding.name.as_str())
+            .or_insert(0) += 1;
     }
+    let mut ext_buffers: HashMap<String, Arc<[u8]>> = HashMap::new();
+
+    let acquire_ext_reader = |ext_name: &str,
+                              input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+                              remaining_ext: &mut HashMap<&str, usize>,
+                              ext_bufs: &mut HashMap<String, Arc<[u8]>>|
+     -> Result<Box<dyn BufRead + Send>, CliError> {
+        let rem = remaining_ext
+            .get_mut(ext_name)
+            .expect("validated external consumer count");
+        if *rem == 1 && !ext_bufs.contains_key(ext_name) {
+            *rem = 0;
+            return Ok(input_readers
+                .remove(ext_name)
+                .expect("validated external recipe input"));
+        }
+        if !ext_bufs.contains_key(ext_name) {
+            let mut raw = input_readers
+                .remove(ext_name)
+                .expect("validated external recipe input");
+            let cap = (limits.max_input_bytes as u64).saturating_add(1);
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(&mut raw, cap), &mut buf).map_err(
+                |e| {
+                    CliError::io(format!("failed to read recipe input `{ext_name}`: {e}"))
+                        .with_port(ext_name)
+                },
+            )?;
+            if buf.len() > limits.max_input_bytes {
+                return Err(CliError::limit(
+                    "input_too_large",
+                    format!(
+                        "fanned-out recipe input `{ext_name}` exceeds max_input_bytes ({})",
+                        limits.max_input_bytes
+                    ),
+                )
+                .with_port(ext_name));
+            }
+            ext_bufs.insert(ext_name.to_string(), Arc::from(buf));
+        }
+        let shared = Arc::clone(&ext_bufs[ext_name]);
+        *rem -= 1;
+        if *rem == 0 {
+            ext_bufs.remove(ext_name);
+        }
+        Ok(Box::new(Cursor::new(shared)))
+    };
 
     let mut buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
     let mut sink_outputs: Vec<(usize, Vec<u8>)> = Vec::new();
@@ -4590,9 +4674,12 @@ pub fn run_recipe_multi<W: Write>(
 
         if declared_ports.len() == 1 {
             if let Some(&(ext_name, _)) = step_ext.first() {
-                let mut ext_reader = input_readers
-                    .remove(ext_name)
-                    .expect("validated external recipe input");
+                let mut ext_reader = acquire_ext_reader(
+                    ext_name,
+                    input_readers,
+                    &mut remaining_ext_consumers,
+                    &mut ext_buffers,
+                )?;
                 if is_direct_sink {
                     run_tool(
                         step.tool,
@@ -4677,9 +4764,12 @@ pub fn run_recipe_multi<W: Write>(
         } else {
             let mut step_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
             for &(ext_name, to_port) in step_ext {
-                let ext_reader = input_readers
-                    .remove(ext_name)
-                    .expect("validated external recipe input");
+                let ext_reader = acquire_ext_reader(
+                    ext_name,
+                    input_readers,
+                    &mut remaining_ext_consumers,
+                    &mut ext_buffers,
+                )?;
                 step_readers.insert(to_port.to_string(), ext_reader);
             }
             for &(from_idx, to_port) in step_in_edges {

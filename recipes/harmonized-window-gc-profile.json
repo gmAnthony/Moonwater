@@ -1,0 +1,101 @@
+{
+  "ref": {
+    "id": "moonwater.harmonized-window-gc-profile",
+    "version": "0.1.0"
+  },
+  "name": "Harmonized window GC profile (contig rename → 100 kb windows → exclude repeats → exact nucleotide composition)",
+  "summary": "Four-step multi-port DAG recipe showcasing Decision 4A format-resolved port typing across contig harmonization and interval GC profiling: rename RefSeq or Ensembl chromosome names in a .chrom.sizes/.fa.fai genome table via an explicit 2-column alias map (moonwater.chrom-rename with format=chrom_sizes), tile 100 kb named genomic windows (moonwater.bed-windows), exclude repeat-masked intervals (moonwater.bed-intersect exclude-a), and profile exact per-window AT/GC fractions, base counts, and soft-masked repeat counts against a FASTA reference (moonwater.bed-nuc).",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "genome",
+      "toStep": "harmonize_genome",
+      "toPort": "input"
+    },
+    {
+      "name": "aliases",
+      "toStep": "harmonize_genome",
+      "toPort": "aliases"
+    },
+    {
+      "name": "repeats",
+      "toStep": "mask_repeats",
+      "toPort": "b"
+    },
+    {
+      "name": "reference",
+      "toStep": "window_gc",
+      "toPort": "reference"
+    }
+  ],
+  "steps": [
+    {
+      "id": "harmonize_genome",
+      "tool": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "config": {
+        "format": "chrom_sizes",
+        "unmappedPolicy": "reject"
+      }
+    },
+    {
+      "id": "make_windows",
+      "tool": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "config": {
+        "emitName": true,
+        "minWindowSize": 1,
+        "stepSize": 100000,
+        "windowSize": 100000
+      }
+    },
+    {
+      "id": "mask_repeats",
+      "tool": {
+        "id": "moonwater.bed-intersect",
+        "version": "0.1.0"
+      },
+      "config": {
+        "mode": "exclude-a"
+      }
+    },
+    {
+      "id": "window_gc",
+      "tool": {
+        "id": "moonwater.bed-nuc",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "gcDenominator": "total"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "harmonize_genome",
+      "fromPort": "renamed",
+      "toStep": "make_windows",
+      "toPort": "genome"
+    },
+    {
+      "fromStep": "make_windows",
+      "fromPort": "windows",
+      "toStep": "mask_repeats",
+      "toPort": "a"
+    },
+    {
+      "fromStep": "mask_repeats",
+      "fromPort": "intersected",
+      "toStep": "window_gc",
+      "toPort": "intervals"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind genome -> harmonize_genome.input (Decision 4A resolved to semantic.genomics.chrom-sizes via config.format=chrom_sizes), aliases -> harmonize_genome.aliases (semantic.genomics.chrom-alias-map-v1), repeats -> mask_repeats.b (semantic.intervals.plain-text-bed3), and reference -> window_gc.reference (semantic.sequence.plain-text-fasta). harmonize_genome.renamed -> make_windows.genome resolves under Decision 4A to semantic.genomics.chrom-sizes; make_windows.windows -> mask_repeats.a and mask_repeats.intersected -> window_gc.intervals share bytes v1 with semantic.intervals.plain-text-bed3. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

@@ -1,6 +1,6 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 28 shipped microtools against the canonical repository fixtures
+Exercises all 32 shipped microtools against the canonical repository fixtures
 and goldens, all pinned recipes (linear, ADR-0009 fan-out bundles, and
 ADR-0011 multi-port DAGs), discovery/vendoring commands, binary resolution
 precedence, explicit ``None`` preservation on empty inputs, provenance
@@ -22,6 +22,8 @@ from moonwater import (
     EXIT_INPUT,
     EXIT_IO,
     EXIT_LIMIT,
+    BamAlleleCountsResult,
+    BamAlleleCountsSite,
     BamCigarOps,
     BamDepthResult,
     BamDepthTarget,
@@ -526,7 +528,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 10)
+        self.assertEqual(len(recipe_files), 12)
 
         cases = [
             (
@@ -880,6 +882,74 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["recordCount"], 3)
         self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["snpCount"], 2)
         self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["indelCount"], 1)
+
+        # 11th curated recipe: ADR-0009/0011 3-sink single-pass BAM fan-out DAG
+        multimodal_recipe = RECIPES_DIR / "nanopore-multimodal-bam-prep.json"
+        multimodal_check = moonwater.check_recipe(multimodal_recipe)
+        self.assertTrue(multimodal_check["ok"])
+        self.assertEqual(multimodal_check["composition"], "compatible")
+        self.assertEqual(
+            multimodal_check["recipe"]["id"], "moonwater.nanopore-multimodal-bam-prep"
+        )
+        self.assertEqual(multimodal_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(multimodal_check["steps"]), 5)
+        self.assertEqual(multimodal_check.get("topology"), "dag")
+
+        allele_bam = (
+            CRATES_DIR / "bam-allele-counts" / "fixtures" / "sample.bam"
+        ).read_bytes()
+        allele_sites = (
+            CRATES_DIR / "bam-allele-counts" / "fixtures" / "sites-with-indels.vcf"
+        ).read_bytes()
+        multimodal_out = moonwater.run_recipe(
+            multimodal_recipe,
+            input_ports={
+                "alignments": allele_bam,
+                "genome": b"chr1\t200000\nchr2\t50000\n",
+                "repeats": b"chr1\t100000\t200000\n",
+                "sites": allele_sites,
+            },
+        )
+        multimodal_parsed = json.loads(multimodal_out.decode("utf-8"))
+        self.assertEqual(
+            multimodal_parsed["recipe"],
+            {"id": "moonwater.nanopore-multimodal-bam-prep", "version": "0.1.0"},
+        )
+        self.assertEqual(
+            set(multimodal_parsed["outputs"].keys()),
+            {"allele_counts", "bam_qc", "binned_depth"},
+        )
+        self.assertEqual(multimodal_parsed["outputs"]["binned_depth"]["targetCount"], 2)
+        self.assertGreater(multimodal_parsed["outputs"]["bam_qc"]["qcPass"]["total"], 0)
+        self.assertGreater(
+            multimodal_parsed["outputs"]["allele_counts"]["skippedNonSnpCount"], 0
+        )
+
+        # 12th curated recipe: Decision 4A chrom-rename -> bed-windows -> bed-intersect -> bed-nuc
+        harmonized_recipe = RECIPES_DIR / "harmonized-window-gc-profile.json"
+        harmonized_check = moonwater.check_recipe(harmonized_recipe)
+        self.assertTrue(harmonized_check["ok"])
+        self.assertEqual(harmonized_check["composition"], "compatible")
+        self.assertEqual(
+            harmonized_check["recipe"]["id"], "moonwater.harmonized-window-gc-profile"
+        )
+        self.assertEqual(harmonized_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(harmonized_check["steps"]), 4)
+        self.assertEqual(harmonized_check.get("topology"), "dag")
+
+        harmonized_out = moonwater.run_recipe(
+            harmonized_recipe,
+            input_ports={
+                "genome": b"NC_060925.1\t20\n2\t10\n",
+                "aliases": b"NC_060925.1\tchr1\n2\tchr2\n",
+                "repeats": b"chr2\t0\t10\n",
+                "reference": b">chr1\nACGTacgtNNNNACGTACGT\n>chr2\nGGGGGGGGGG\n",
+            },
+        )
+        self.assertEqual(
+            harmonized_out.decode("utf-8"),
+            "chr1\t0\t20\t0.400000\t0.400000\t4\t4\t4\t4\t4\t0\t4\t20\n",
+        )
 
         # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
         vcf_raw = vcf_path.read_bytes()
@@ -3317,8 +3387,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_0_6_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "0.6.0")
+    def test_sdk_version_is_0_7_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "0.7.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -3856,6 +3926,583 @@ class BamDepthTests(unittest.TestCase):
             self.assertEqual(verified.tool_id, "moonwater.bam-depth")
             self.assertEqual(verified.tool_version, "0.1.0")
             self.assertEqual(set(verified.inputs.keys()), {"alignments", "targets"})
+
+
+class BedWindowsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-windows" / "fixtures"
+
+    def test_bed_windows_tiling_sliding_min_window_named_gzip_and_output_path(self) -> None:
+        import gzip
+
+        genome_path = self.fx / "genome.chrom.sizes"
+        genome_bytes = genome_path.read_bytes()
+
+        expected_tiling = (self.fx / "expected-tiling.bed").read_bytes()
+        out_path = moonwater.bed_windows(genome_path, window_size=50)
+        self.assertIsInstance(out_path, bytes)
+        self.assertEqual(out_path, expected_tiling)
+        self.assertEqual(
+            self.client.bed_windows(genome_bytes, window_size=50),
+            expected_tiling,
+        )
+
+        # Sliding windows (Decision 1A terminal clamping)
+        expected_sliding = (self.fx / "expected-sliding.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_windows(genome_path, window_size=50, step_size=25),
+            expected_sliding,
+        )
+
+        # min_window_size drops short tail windows and contigs
+        expected_min = (self.fx / "expected-min-window.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_windows(
+                genome_path, window_size=50, step_size=50, min_window_size=40
+            ),
+            expected_min,
+        )
+
+        # emit_name emits BED4 {chrom}_{idx}
+        expected_named = (self.fx / "expected-named.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_windows(genome_path, window_size=50, emit_name=True),
+            expected_named,
+        )
+
+        # Opt-in decompress="gzip"
+        genome_gz = gzip.compress(genome_bytes, mtime=0)
+        self.assertEqual(
+            moonwater.bed_windows(
+                genome_gz, window_size=50, emit_name=True, decompress="gzip"
+            ),
+            expected_named,
+        )
+
+        # output_path writes exact BED bytes to disk
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "windows.bed"
+            res = moonwater.bed_windows(
+                genome_path, window_size=50, emit_name=True, output_path=out_file
+            )
+            self.assertEqual(res, b"")
+            self.assertEqual(out_file.read_bytes(), expected_named)
+
+    def test_bed_windows_errors_limits_type_guards_and_receipt(self) -> None:
+        genome_path = self.fx / "genome.chrom.sizes"
+
+        # Empty genome fails closed (exit 2)
+        with self.assertRaises(MoonwaterInputError) as empty_ctx:
+            moonwater.bed_windows(self.fx / "empty.chrom.sizes", window_size=50)
+        self.assertEqual(empty_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(empty_ctx.exception.kind, "empty_genome")
+        self.assertEqual(empty_ctx.exception.tool, "moonwater.bed-windows")
+
+        # Zero-length contig fails closed (exit 2)
+        with self.assertRaises(MoonwaterInputError) as zero_ctx:
+            moonwater.bed_windows(
+                self.fx / "invalid-zero-length.chrom.sizes", window_size=50
+            )
+        self.assertEqual(zero_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(zero_ctx.exception.tool, "moonwater.bed-windows")
+
+        # min_window_size > window_size fails closed (exit 3)
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.bed_windows(genome_path, window_size=50, min_window_size=60)
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.kind, "invalid_config")
+
+        # max_input_bytes via kwarg and via ExecLimits both trigger exit 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_windows(genome_path, window_size=50, max_input_bytes=16)
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "input_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bed-windows")
+
+        with self.assertRaises(MoonwaterLimitError) as lim2_ctx:
+            moonwater.bed_windows(
+                genome_path,
+                window_size=50,
+                limits=ExecLimits(max_input_bytes=16),
+            )
+        self.assertEqual(lim2_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim2_ctx.exception.kind, "input_too_large")
+
+        # Conflicting max_input_bytes raises MoonwaterConfigError; bool raises TypeError
+        with self.assertRaises(MoonwaterConfigError):
+            moonwater.bed_windows(
+                genome_path,
+                window_size=50,
+                max_input_bytes=16,
+                limits=ExecLimits(max_input_bytes=32),
+            )
+        with self.assertRaises(TypeError):
+            moonwater.bed_windows(genome_path, window_size=50, max_input_bytes=True)  # type: ignore[arg-type]
+
+        # Type guard: bare str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.bed_windows(str(genome_path), window_size=50)  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bed-windows.receipt.json"
+            out = moonwater.bed_windows(
+                genome_path,
+                window_size=50,
+                step_size=25,
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(out, (self.fx / "expected-sliding.bed").read_bytes())
+            verified = moonwater.verify_receipt(receipt_file, input_path=genome_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bed-windows")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertIn("genome", verified.inputs)
+
+
+class BedNucTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-nuc" / "fixtures"
+
+    def test_bed_nuc_total_acgt_mixed_inputs_and_output_path(self) -> None:
+        iv_path = self.fx / "intervals.bed"
+        ref_path = self.fx / "reference.fa"
+        iv_bytes = iv_path.read_bytes()
+        ref_bytes = ref_path.read_bytes()
+
+        expected_total = (self.fx / "expected-total.bed").read_bytes()
+        out_path = moonwater.bed_nuc(iv_path, ref_path)
+        self.assertIsInstance(out_path, bytes)
+        self.assertEqual(out_path, expected_total)
+        self.assertEqual(self.client.bed_nuc(iv_bytes, ref_bytes), expected_total)
+        self.assertEqual(moonwater.bed_nuc(iv_bytes, ref_path), expected_total)
+        self.assertEqual(moonwater.bed_nuc(iv_path, ref_bytes), expected_total)
+
+        expected_acgt = (self.fx / "expected-acgt.bed").read_bytes()
+        self.assertEqual(
+            moonwater.bed_nuc(iv_path, ref_path, gc_denominator="acgt"),
+            expected_acgt,
+        )
+
+        # Empty BED emits 0 bytes while validating reference
+        self.assertEqual(moonwater.bed_nuc(self.fx / "empty.bed", ref_path), b"")
+
+        # output_path writes exact BED3+ TSV bytes to disk
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "nuc.bed"
+            res = moonwater.bed_nuc(
+                iv_path, ref_path, gc_denominator="acgt", output_path=out_file
+            )
+            self.assertEqual(res, b"")
+            self.assertEqual(out_file.read_bytes(), expected_acgt)
+
+    def test_bed_nuc_errors_limits_type_guards_and_receipt(self) -> None:
+        iv_path = self.fx / "intervals.bed"
+        ref_path = self.fx / "reference.fa"
+
+        # Fail-closed chrom_naming_mismatch
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.bed_nuc(self.fx / "intervals-no-chr.bed", ref_path)
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.bed-nuc")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Fail-closed out_of_bounds
+        with self.assertRaises(MoonwaterInputError) as oob_ctx:
+            moonwater.bed_nuc(self.fx / "intervals-out-of-bounds.bed", ref_path)
+        self.assertEqual(oob_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(oob_ctx.exception.kind, "out_of_bounds")
+        self.assertEqual(oob_ctx.exception.tool, "moonwater.bed-nuc")
+        self.assertEqual(oob_ctx.exception.port, "intervals")
+
+        # Fail-closed unknown_chrom
+        with self.assertRaises(MoonwaterInputError) as unk_ctx:
+            moonwater.bed_nuc(self.fx / "intervals-missing-chrom.bed", ref_path)
+        self.assertEqual(unk_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(unk_ctx.exception.kind, "unknown_chrom")
+        self.assertEqual(unk_ctx.exception.tool, "moonwater.bed-nuc")
+
+        # max_input_bytes limit triggers exit 4 (input_too_large)
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_nuc(
+                iv_path,
+                ref_path,
+                limits=ExecLimits(max_input_bytes=32),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "input_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bed-nuc")
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.bed_nuc(str(iv_path), ref_path)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            moonwater.bed_nuc(iv_path, str(ref_path))  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bed-nuc.receipt.json"
+            out = moonwater.bed_nuc(
+                iv_path,
+                ref_path,
+                gc_denominator="total",
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(out, (self.fx / "expected-total.bed").read_bytes())
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"intervals": iv_path, "reference": ref_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bed-nuc")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"intervals", "reference"})
+
+
+class BamAlleleCountsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bam-allele-counts" / "fixtures"
+
+    def test_bam_allele_counts_default_baseq_skip_empty_mixed_and_output_path(self) -> None:
+        bam_path = self.fx / "sample.bam"
+        sites_path = self.fx / "sites.vcf"
+        bam_bytes = bam_path.read_bytes()
+        sites_bytes = sites_path.read_bytes()
+
+        expected_default = _load_json(self.fx / "expected-default.json")
+        res = moonwater.bam_allele_counts(bam_path, sites_path)
+        self.assertIsInstance(res, BamAlleleCountsResult)
+        self.assertEqual(res.to_dict(), expected_default)
+        self.assertTrue(res.bgzf_eof_present)
+        self.assertEqual(res.site_count, 5)
+        self.assertEqual(res.covered_site_count, 4)
+        self.assertEqual(res.skipped_non_snp_count, 0)
+        self.assertEqual(res.total_evaluated_depth, 16)
+        self.assertEqual(len(res.sites), 5)
+        self.assertIsInstance(res.sites[0], BamAlleleCountsSite)
+        self.assertEqual(res.sites[0].chrom, "chr1")
+        self.assertEqual(res.sites[0].pos, 105)
+        self.assertEqual(res.sites[0].ref, "A")
+        self.assertEqual(res.sites[0].alt, "G")
+        self.assertEqual(res.sites[0].del_count, 1)
+        self.assertEqual(res.sites[0].alt_fraction, "0.666667")
+        self.assertEqual(res.sites[0].maf, "0.333333")
+        # Zero-biallelic sites preserve explicit None for alt_fraction and maf
+        self.assertIsNone(res.sites[3].alt_fraction)
+        self.assertIsNone(res.sites[3].maf)
+        self.assertIsNone(res.sites[4].alt_fraction)
+        self.assertIsNone(res.sites[4].maf)
+
+        # Bytes and mixed Path/bytes equivalence
+        self.assertEqual(self.client.bam_allele_counts(bam_bytes, sites_bytes), res)
+        self.assertEqual(moonwater.bam_allele_counts(bam_bytes, sites_path), res)
+        self.assertEqual(moonwater.bam_allele_counts(bam_path, sites_bytes), res)
+
+        # min_baseq=20 matches golden
+        res_q20 = moonwater.bam_allele_counts(bam_path, sites_path, min_baseq=20)
+        self.assertEqual(
+            res_q20.to_dict(),
+            _load_json(self.fx / "expected-min-baseq20.json"),
+        )
+
+        # non_snp_policy="skip" skips indels/multiallelics cleanly
+        res_skip = moonwater.bam_allele_counts(
+            bam_path,
+            self.fx / "sites-with-indels.vcf",
+            non_snp_policy="skip",
+        )
+        self.assertEqual(
+            res_skip.to_dict(),
+            _load_json(self.fx / "expected-skip-non-snp.json"),
+        )
+        self.assertEqual(res_skip.skipped_non_snp_count, 4)
+
+        # Header-only VCF emits 0 sites cleanly
+        res_empty = moonwater.bam_allele_counts(bam_path, self.fx / "header-only.vcf")
+        self.assertEqual(
+            res_empty.to_dict(),
+            _load_json(self.fx / "expected-empty.json"),
+        )
+        self.assertEqual(res_empty.site_count, 0)
+        self.assertEqual(res_empty.sites, ())
+
+        # output_path writes canonical JSON to disk AND returns parsed BamAlleleCountsResult
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "allele-counts.json"
+            res_file = moonwater.bam_allele_counts(
+                bam_path, sites_path, output_path=out_file
+            )
+            self.assertEqual(res_file, res)
+            self.assertEqual(
+                json.loads(out_file.read_text(encoding="utf-8")), expected_default
+            )
+
+    def test_bam_allele_counts_errors_limits_type_guards_and_receipt(self) -> None:
+        bam_path = self.fx / "sample.bam"
+        sites_path = self.fx / "sites.vcf"
+
+        # Fail-closed non_snp_site under default non_snp_policy="reject"
+        with self.assertRaises(MoonwaterInputError) as snp_ctx:
+            moonwater.bam_allele_counts(bam_path, self.fx / "sites-with-indels.vcf")
+        self.assertEqual(snp_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(snp_ctx.exception.kind, "non_snp_site")
+        self.assertEqual(snp_ctx.exception.tool, "moonwater.bam-allele-counts")
+        self.assertEqual(snp_ctx.exception.port, "sites")
+
+        # Fail-closed chrom_naming_mismatch
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.bam_allele_counts(bam_path, self.fx / "sites-chrom-mismatch.vcf")
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.bam-allele-counts")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Explicit chrom_mismatch_policy="ignore" succeeds with zero depth
+        res_ignored = moonwater.bam_allele_counts(
+            bam_path,
+            self.fx / "sites-chrom-mismatch.vcf",
+            chrom_mismatch_policy="ignore",
+        )
+        self.assertEqual(res_ignored.total_evaluated_depth, 0)
+
+        # max_decompressed_bytes=32 triggers exit 4 (decompressed_too_large)
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bam_allele_counts(
+                bam_path, sites_path, max_decompressed_bytes=32
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "decompressed_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bam-allele-counts")
+
+        # Out-of-range min_baseq=94 triggers exit 3 (invalid_config)
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.bam_allele_counts(bam_path, sites_path, min_baseq=94)
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.kind, "invalid_config")
+
+        # Type guards: str rejected for alignments/sites; bool rejected for max_decompressed_bytes
+        with self.assertRaises(TypeError):
+            moonwater.bam_allele_counts(str(bam_path), sites_path)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            moonwater.bam_allele_counts(bam_path, str(sites_path))  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            moonwater.bam_allele_counts(bam_path, sites_path, max_decompressed_bytes=True)  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-allele-counts.receipt.json"
+            res = moonwater.bam_allele_counts(
+                bam_path,
+                sites_path,
+                min_baseq=20,
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(
+                res.to_dict(),
+                _load_json(self.fx / "expected-min-baseq20.json"),
+            )
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"alignments": bam_path, "sites": sites_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-allele-counts")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"alignments", "sites"})
+
+
+class ChromRenameTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "chrom-rename" / "fixtures"
+
+    def test_chrom_rename_all_four_formats_policies_mixed_and_output_path(self) -> None:
+        aliases_path = self.fx / "aliases.tsv"
+        aliases_bytes = aliases_path.read_bytes()
+
+        # BED reject (Path, bytes, mixed)
+        bed_path = self.fx / "sample-mapped.bed"
+        bed_bytes = bed_path.read_bytes()
+        expected_bed = (self.fx / "expected-bed-reject.bed").read_bytes()
+        out_bed = moonwater.chrom_rename(bed_path, aliases_path, format="bed")
+        self.assertIsInstance(out_bed, bytes)
+        self.assertEqual(out_bed, expected_bed)
+        self.assertEqual(
+            self.client.chrom_rename(bed_bytes, aliases_bytes, format="bed"),
+            expected_bed,
+        )
+        self.assertEqual(
+            moonwater.chrom_rename(bed_bytes, aliases_path, format="bed"),
+            expected_bed,
+        )
+        self.assertEqual(
+            moonwater.chrom_rename(bed_path, aliases_bytes, format="bed"),
+            expected_bed,
+        )
+
+        # BED keep / drop
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample-unmapped.bed",
+                aliases_path,
+                format="bed",
+                unmapped_policy="keep",
+            ),
+            (self.fx / "expected-bed-keep.bed").read_bytes(),
+        )
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample-unmapped.bed",
+                aliases_path,
+                format="bed",
+                unmapped_policy="drop",
+            ),
+            (self.fx / "expected-bed-drop.bed").read_bytes(),
+        )
+
+        # VCF reject / drop
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample.vcf",
+                aliases_path,
+                format="vcf",
+                unmapped_policy="reject",
+            ),
+            (self.fx / "expected-vcf-reject.vcf").read_bytes(),
+        )
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample.vcf",
+                aliases_path,
+                format="vcf",
+                unmapped_policy="drop",
+            ),
+            (self.fx / "expected-vcf-drop.vcf").read_bytes(),
+        )
+
+        # GFF keep / drop
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample.gff3",
+                aliases_path,
+                format="gff",
+                unmapped_policy="keep",
+            ),
+            (self.fx / "expected-gff-keep.gff3").read_bytes(),
+        )
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample.gff3",
+                aliases_path,
+                format="gff",
+                unmapped_policy="drop",
+            ),
+            (self.fx / "expected-gff-drop.gff3").read_bytes(),
+        )
+
+        # chrom_sizes (.fa.fai)
+        expected_fai = (self.fx / "expected-chrom-sizes.fa.fai").read_bytes()
+        self.assertEqual(
+            moonwater.chrom_rename(
+                self.fx / "sample.fa.fai",
+                aliases_path,
+                format="chrom_sizes",
+            ),
+            expected_fai,
+        )
+
+        # output_path writes exact renamed bytes to disk
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "renamed.fa.fai"
+            res = moonwater.chrom_rename(
+                self.fx / "sample.fa.fai",
+                aliases_path,
+                format="chrom_sizes",
+                output_path=out_file,
+            )
+            self.assertEqual(res, b"")
+            self.assertEqual(out_file.read_bytes(), expected_fai)
+
+    def test_chrom_rename_errors_limits_type_guards_and_receipt(self) -> None:
+        aliases_path = self.fx / "aliases.tsv"
+        bed_path = self.fx / "sample-mapped.bed"
+
+        # Unmapped contig fails closed under unmapped_policy="reject"
+        with self.assertRaises(MoonwaterInputError) as unm_ctx:
+            moonwater.chrom_rename(
+                self.fx / "sample-unmapped.bed",
+                aliases_path,
+                format="bed",
+                unmapped_policy="reject",
+            )
+        self.assertEqual(unm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(unm_ctx.exception.kind, "unmapped_chrom")
+        self.assertEqual(unm_ctx.exception.tool, "moonwater.chrom-rename")
+
+        # Duplicate output contig in chrom_sizes fails closed
+        with self.assertRaises(MoonwaterInputError) as dup_ctx:
+            moonwater.chrom_rename(
+                self.fx / "chrom-sizes-collision.tsv",
+                aliases_path,
+                format="chrom_sizes",
+            )
+        self.assertEqual(dup_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(dup_ctx.exception.kind, "duplicate_output_chrom")
+        self.assertEqual(dup_ctx.exception.tool, "moonwater.chrom-rename")
+
+        # Duplicate alias key fails closed
+        with self.assertRaises(MoonwaterInputError) as dkey_ctx:
+            moonwater.chrom_rename(
+                bed_path,
+                self.fx / "aliases-duplicate.tsv",
+                format="bed",
+            )
+        self.assertEqual(dkey_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(dkey_ctx.exception.kind, "duplicate_alias_key")
+
+        # max_input_bytes triggers exit 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.chrom_rename(
+                bed_path,
+                aliases_path,
+                format="bed",
+                limits=ExecLimits(max_input_bytes=16),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "input_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.chrom-rename")
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.chrom_rename(str(bed_path), aliases_path, format="bed")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            moonwater.chrom_rename(bed_path, str(aliases_path), format="bed")  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "chrom-rename.receipt.json"
+            out = moonwater.chrom_rename(
+                self.fx / "sample.vcf",
+                aliases_path,
+                format="vcf",
+                unmapped_policy="reject",
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(
+                out, (self.fx / "expected-vcf-reject.vcf").read_bytes()
+            )
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"input": self.fx / "sample.vcf", "aliases": aliases_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.chrom-rename")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"input", "aliases"})
 
 
 if __name__ == "__main__":

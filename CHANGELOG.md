@@ -5,6 +5,35 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] — Unreleased
+
+Expands Project Moonwater from 28 to **32 microtools** across **8 domains**
+and from 10 to **12 curated recipes** with **0 external dependencies** across
+all 57 scientific-core crates and **zero new external crates** in `Cargo.lock`
+(reusing `moonwater-bedio`, `moonwater-seqio`, `moonwater-vcfio`, and
+`moonwater-bamio` / ADR-0004 pure-Rust `flate2`), ships `moonwater.bed-windows`,
+`moonwater.bed-nuc`, `moonwater.bam-allele-counts`, and `moonwater.chrom-rename`
+for deterministic multi-modal nanopore and cytogenetics preparation (genome-wide
+CNV binning, per-window GC/AT content, B-allele frequency pileup, and
+cross-build contig harmonization), and brings the `moonwater` CLI (`v0.7.0`),
+typed Python SDK (`python/moonwater` v0.7.0), benchmark harness
+(`benchmarks/run_benchmarks.py`), and browser ADR-0008 receipts to full 32-tool
+parity. All individual sealed microtool contracts remain backwards-compatible at
+`0.1.0` with maturity `experimental` and `scientificValidation: "not-provided"`.
+
+### Added
+
+#### 4 New Multi-Modal Nanopore & Cytogenetics Prep Microtools (28 → 32 Tools, Zero New External Crates)
+- `moonwater.bed-windows` (`crates/bed-windows`, `crates/bed-windows-wasm`, `moonwater-abi-v1`, domain `intervals`): exact `O(G + L_max)`-RAM fixed-width or sliding-window genome tiler across `.chrom.sizes` / `.fa.fai` inputs (`windowSize`, optional `stepSize`, `minWindowSize`, `emitName`) emitting canonical 0-based half-open BED3/BED4 windows (`bedtools makewindows` parity, `0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bed-nuc` (`crates/bed-nuc`, `crates/bed-nuc-wasm`, `moonwater-abi-v2`, domain `intervals`): exact 2-input (`intervals`, `reference`) genomic interval GC/AT content and nucleotide counter (`pctAt`, `pctGc`, `numA`, `numC`, `numG`, `numT`, `numN`, `numOther`, `seqLen`) with explicit `gcDenominator` (`total` / `acgt`) and fail-closed `out_of_bounds`, `unknown_chrom`, and `chromMismatchPolicy` guardrails (`bedtools nuc` parity, `0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bam-allele-counts` (`crates/bam-allele-counts`, `crates/bam-allele-counts-wasm`, `moonwater-abi-v2`, domain `alignments`, ADR-0012 Option 2A): streaming 2-input (`alignments`, `sites`) read-only SAMv1 §4.2 BAM per-site allele read-count pileup (`A`/`C`/`G`/`T`/`N`/`del`, `refCount`/`altCount`, exact 6-decimal round-half-to-even `altFraction` for B-allele frequency / LOH & mosaicism prep) across VCF 4.x SNP panels with `minMapq`, `minBaseq`, `primaryOnly`, explicit `nonSnpPolicy` (`reject`/`skip`), `CG:B,I` long CIGARs, and fail-closed `chromMismatchPolicy` without requiring a `.bai` index (`0` new external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.chrom-rename` (`crates/chrom-rename`, `crates/chrom-rename-wasm`, `moonwater-abi-v2`, domain `io`): pure-`std`, `single-file`-vendoreable 2-input (`input`, `aliases`) chromosome/contig renamer for plain-text BED3+, VCF 4.x (including `##contig=<ID=...>` headers), GFF3/GTF (including `##sequence-region` directives), and `.chrom.sizes`/`.fa.fai` files with explicit `format` and `unmappedPolicy` (`reject`/`keep`/`drop`), fail-closed `duplicate_alias_key` and `duplicate_output_chrom` collision rejection, and config-resolved format-specific semantic contracts in recipe wiring (`0` external crates, `#![forbid(unsafe_code)]`).
+
+#### Full 32-Tool Python SDK, Benchmark Harness, & `0.7.0` Distribution Sync
+- Python SDK (`python/moonwater` v0.7.0): added typed `bed_windows`, `bed_nuc`, `bam_allele_counts`, and `chrom_rename` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamAlleleCountsSite`, `BamAlleleCountsResult`), typed literals (`BedNucGcDenominator`, `BamAlleleCountsNonSnpPolicy`, `ChromRenameFormat`, `ChromRenameUnmappedPolicy`), `ExecLimits.max_input_bytes` (`--max-input-bytes`), and comprehensive `unittest` coverage covering `Path`/`bytes` inputs, fail-closed error kinds (`chrom_naming_mismatch`, `non_snp_site`, `unmapped_chrom`, `duplicate_alias_key`, `duplicate_output_chrom`, `out_of_bounds`), resource ceilings, and ADR-0008 provenance receipts.
+- Benchmark harness (`benchmarks/run_benchmarks.py`): added deterministic synthetic workloads, pre-timing output verification, native + WASM (`moonwater-abi-v1`/`v2`) benchmarks, pure-Python stdlib reference baselines, and `catalogBenchmarks` emission across all **32 microtools** (including `moonwater.chrom-` prefix discovery).
+- Updated distribution version from `0.6.0` to `0.7.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts` and receipt tests/specs), and synced `README.md`, `python/README.md`, `skills/moonwater/SKILL.md`, and `docs/roadmap.md`.
+
 ## [0.6.0] — 2026-12-10
 
 Expands Project Moonwater from 24 to **28 microtools** across **7 domains**

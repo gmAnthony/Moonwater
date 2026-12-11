@@ -4,10 +4,10 @@
 Compares Moonwater microtools side-by-side against established community
 bioinformatics tools installed on the host:
   - seqkit   (seq-stats, seq-filter, seq-revcomp, seq-qual, redact FASTQ parity)
-  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, bed-map, gff-to-bed interop, redact BED parity)
+  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, bed-map, bed-windows, bed-nuc, gff-to-bed interop, redact BED parity)
   - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect, vcf-normalize, redact VCF parity)
   - bgzip/gzip (bgzf-compress multi-block BGZF/gzip roundtrip interop and deterministic header framing)
-  - samtools (bam-stats flagstat/idxstats exact parity, header-only BAM, missing BGZF EOF guard; bam-depth target coverage, MAPQ, deletions, chrom mismatch)
+  - samtools (bam-stats flagstat/idxstats exact parity, header-only BAM, missing BGZF EOF guard; bam-depth target coverage, MAPQ, deletions, chrom mismatch; bam-allele-counts mpileup parity, MAPQ=255, deletion baseQ, chrom mismatch)
 
 Every test case classifies the live comparison honestly as either:
   - EXACT_AGREEMENT       Exact numeric, canonical record-set, or byte-for-byte
@@ -38,6 +38,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,9 @@ BGZF_FIXTURES_DIR = REPO_ROOT / "crates" / "bgzf-compress" / "fixtures"
 BAM_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-stats" / "fixtures"
 BED_MAP_FIXTURES_DIR = REPO_ROOT / "crates" / "bed-map" / "fixtures"
 BAM_DEPTH_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-depth" / "fixtures"
+BED_WINDOWS_FIXTURES_DIR = REPO_ROOT / "crates" / "bed-windows" / "fixtures"
+BED_NUC_FIXTURES_DIR = REPO_ROOT / "crates" / "bed-nuc" / "fixtures"
+BAM_ALLELE_COUNTS_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures"
 
 
 @dataclasses.dataclass
@@ -3272,6 +3276,852 @@ def run_bam_depth_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
 
 
 # ---------------------------------------------------------------------------
+# Family 9: v0.7.0 Genomic Intervals & Alignments (bed-windows, bed-nuc, bam-allele-counts)
+# ---------------------------------------------------------------------------
+
+
+def _filter_bedtools_makewindows_decision_1a(
+    bedtools_out: bytes, chrom_lengths: dict[str, int]
+) -> bytes:
+    """Keep the exact per-contig Decision 1A prefix up to the first window reaching end == L."""
+    kept: list[str] = []
+    done_chroms: set[str] = set()
+    for line in bedtools_out.decode("ascii").splitlines():
+        cols = line.split("\t")
+        chrom = cols[0]
+        end = int(cols[2])
+        if chrom in done_chroms:
+            continue
+        kept.append(line + "\n")
+        if end == chrom_lengths[chrom]:
+            done_chroms.add(chrom)
+    return "".join(kept).encode("ascii")
+
+
+def run_bed_windows_cases(mw_bin: Path, bedtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    genome_path = BED_WINDOWS_FIXTURES_DIR / "genome.chrom.sizes"
+    expected_tiling = BED_WINDOWS_FIXTURES_DIR / "expected-tiling.bed"
+    expected_named = BED_WINDOWS_FIXTURES_DIR / "expected-named.bed"
+    expected_sliding = BED_WINDOWS_FIXTURES_DIR / "expected-sliding.bed"
+    expected_min_win = BED_WINDOWS_FIXTURES_DIR / "expected-min-window.bed"
+    invalid_zero = BED_WINDOWS_FIXTURES_DIR / "invalid-zero-length.chrom.sizes"
+    empty_genome = BED_WINDOWS_FIXTURES_DIR / "empty.chrom.sizes"
+
+    # 55. bed-windows contiguous tiling, BED4 -i srcwinnum, and gapped windows vs bedtools makewindows
+    mw_tile = run_mw(
+        mw_bin,
+        "moonwater.bed-windows",
+        {"windowSize": 50, "stepSize": 50, "minWindowSize": 1, "emitName": False},
+        input_path=genome_path,
+    )
+    bt_tile = run_cmd([bedtools_bin, "makewindows", "-g", str(genome_path), "-w", "50"])
+    assert mw_tile.returncode == 0, mw_tile.stderr.decode()
+    assert bt_tile.returncode == 0, bt_tile.stderr.decode()
+    assert bt_tile.stderr == b""
+    assert mw_tile.stdout == bt_tile.stdout == expected_tiling.read_bytes()
+
+    mw_named = run_mw(
+        mw_bin,
+        "moonwater.bed-windows",
+        {"windowSize": 50, "stepSize": 50, "minWindowSize": 1, "emitName": True},
+        input_path=genome_path,
+    )
+    bt_named = run_cmd(
+        [bedtools_bin, "makewindows", "-g", str(genome_path), "-w", "50", "-i", "srcwinnum"]
+    )
+    assert mw_named.returncode == 0, mw_named.stderr.decode()
+    assert bt_named.returncode == 0, bt_named.stderr.decode()
+    assert bt_named.stderr == b""
+    assert mw_named.stdout == bt_named.stdout == expected_named.read_bytes()
+
+    mw_gap = run_mw(
+        mw_bin,
+        "moonwater.bed-windows",
+        {"windowSize": 40, "stepSize": 60, "minWindowSize": 1, "emitName": False},
+        input_path=genome_path,
+    )
+    bt_gap = run_cmd([bedtools_bin, "makewindows", "-g", str(genome_path), "-w", "40", "-s", "60"])
+    assert mw_gap.returncode == 0, mw_gap.stderr.decode()
+    assert bt_gap.returncode == 0, bt_gap.stderr.decode()
+    assert bt_gap.stderr == b""
+    assert mw_gap.stdout == bt_gap.stdout
+    gap_lines = mw_gap.stdout.decode("ascii").splitlines()
+    assert gap_lines == [
+        "chr1\t0\t40",
+        "chr1\t60\t100",
+        "chr2\t0\t40",
+        "chr2\t60\t75",
+        "chr3\t0\t30",
+    ]
+
+    results.append(
+        CaseResult(
+            case_id="bed-windows-tiling-named-gapped-vs-bedtools",
+            family="intervals",
+            moonwater_tool="moonwater.bed-windows",
+            reference_tool="bedtools makewindows -g ... -w 50 / -i srcwinnum / -w 40 -s 60",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Contiguous tiling (-w 50), BED4 -i srcwinnum, and gapped windows (-w 40 -s 60) byte parity",
+            moonwater_observed=(
+                f"exit=0 across all 3 modes on mixed .chrom.sizes/.fa.fai: tiling=5 BED3 rows ({len(mw_tile.stdout)} B), "
+                f"named=5 BED4 rows ({len(mw_named.stdout)} B), gapped=5 BED3 rows ({len(mw_gap.stdout)} B)"
+            ),
+            reference_observed=(
+                f"exit=0 (0 stderr); identical bytes across all 3 modes "
+                f"(tiling={len(bt_tile.stdout)} B, -i srcwinnum={len(bt_named.stdout)} B, "
+                f"gapped={len(bt_gap.stdout)} B)"
+            ),
+            rationale=(
+                "Contract `bed-windows-v1` matches `bedtools makewindows v2.31.1` byte-for-byte for contiguous "
+                "tiling (`stepSize == windowSize`), 1-based per-contig BED4 window naming (`emitName: true` == "
+                "`-i srcwinnum`), and gapped windows (`stepSize > windowSize`) while preserving exact `.chrom.sizes`/`.fa.fai` contig order."
+            ),
+        )
+    )
+
+    # 56. bed-windows sliding windows (stepSize < windowSize): Decision 1A vs redundant suffix windows (DELIBERATE_DIVERGENCE)
+    mw_slide = run_mw(
+        mw_bin,
+        "moonwater.bed-windows",
+        {"windowSize": 50, "stepSize": 25, "minWindowSize": 1, "emitName": False},
+        input_path=genome_path,
+    )
+    bt_slide = run_cmd([bedtools_bin, "makewindows", "-g", str(genome_path), "-w", "50", "-s", "25"])
+    assert mw_slide.returncode == 0, mw_slide.stderr.decode()
+    assert bt_slide.returncode == 0, bt_slide.stderr.decode()
+    assert mw_slide.stdout == expected_sliding.read_bytes()
+    mw_slide_lines = mw_slide.stdout.decode("ascii").splitlines()
+    bt_slide_lines = bt_slide.stdout.decode("ascii").splitlines()
+    assert len(mw_slide_lines) == 6 and len(bt_slide_lines) == 9
+    extra_suffixes = [ln for ln in bt_slide_lines if ln not in mw_slide_lines]
+    assert extra_suffixes == ["chr1\t75\t100", "chr2\t50\t75", "chr3\t25\t30"]
+    assert (
+        _filter_bedtools_makewindows_decision_1a(
+            bt_slide.stdout, {"chr1": 100, "chr2": 75, "chr3": 30}
+        )
+        == mw_slide.stdout
+    )
+
+    results.append(
+        CaseResult(
+            case_id="bed-windows-sliding-decision-1a-vs-bedtools",
+            family="intervals",
+            moonwater_tool="moonwater.bed-windows",
+            reference_tool="bedtools makewindows -g ... -w 50 -s 25",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="Sliding overlapping windows (stepSize < windowSize): Decision 1A stop at end==L vs trailing suffix windows",
+            moonwater_observed=(
+                f"exit=0; {len(mw_slide_lines)} windows ({len(mw_slide.stdout)} B): stops immediately on each contig "
+                "once `end == L` (`chr1:0-50,25-75,50-100`; `chr2:0-50,25-75`; `chr3:0-30`)"
+            ),
+            reference_observed=(
+                f"exit=0; {len(bt_slide_lines)} windows ({len(bt_slide.stdout)} B): emits 3 extra proper-subset "
+                "trailing suffix windows (`chr1:75-100`, `chr2:50-75`, `chr3:25-30`); Decision 1A prefix matches Moonwater byte-for-byte"
+            ),
+            rationale=(
+                "Contract `bed-windows-v1` (Approved Decision 1A) stops advancing on a contig as soon as a window "
+                "reaches `end == chrom_len`, avoiding redundant proper-subset trailing suffix windows emitted by "
+                "`bedtools makewindows v2.31.1` while covering `[0, L)` completely."
+            ),
+        )
+    )
+
+    # 57. bed-windows minWindowSize > 1 and fail-closed invalid/empty .chrom.sizes guards (DELIBERATE_DIVERGENCE)
+    mw_minw = run_mw(
+        mw_bin,
+        "moonwater.bed-windows",
+        {"windowSize": 50, "stepSize": 50, "minWindowSize": 40, "emitName": False},
+        input_path=genome_path,
+    )
+    assert mw_minw.returncode == 0, mw_minw.stderr.decode()
+    assert mw_minw.stdout == expected_min_win.read_bytes()
+    mw_minw_lines = mw_minw.stdout.decode("ascii").splitlines()
+    assert mw_minw_lines == ["chr1\t0\t50", "chr1\t50\t100", "chr2\t0\t50"]
+
+    mw_zero = run_mw(mw_bin, "moonwater.bed-windows", {"windowSize": 50}, input_path=invalid_zero)
+    bt_zero = run_cmd([bedtools_bin, "makewindows", "-g", str(invalid_zero), "-w", "50"])
+    assert mw_zero.returncode == 2 and mw_zero.stdout == b""
+    assert json.loads(mw_zero.stderr)["kind"] == "invalid_chrom_size"
+    assert bt_zero.returncode == 1 and bt_zero.stdout == b""
+    assert b"length equal to 0" in bt_zero.stderr
+
+    mw_empty = run_mw(mw_bin, "moonwater.bed-windows", {"windowSize": 50}, input_path=empty_genome)
+    bt_empty = run_cmd([bedtools_bin, "makewindows", "-g", str(empty_genome), "-w", "50"])
+    assert mw_empty.returncode == 2 and mw_empty.stdout == b""
+    assert json.loads(mw_empty.stderr)["kind"] == "empty_genome"
+    assert bt_empty.returncode == 1 and bt_empty.stdout == b""
+    assert b"no valid entries" in bt_empty.stderr
+
+    results.append(
+        CaseResult(
+            case_id="bed-windows-min-window-and-invalid-genome-guards",
+            family="intervals",
+            moonwater_tool="moonwater.bed-windows",
+            reference_tool="bedtools makewindows -g ... -w 50",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="minWindowSize=40 tail/short-contig filtering + structured exit-2 fail-closed genome validation",
+            moonwater_observed=(
+                f"minWindowSize=40: exit=0, 3 windows ({len(mw_minw.stdout)} B; drops 25-bp chr2 tail & 30-bp chr3); "
+                "chr2=0: exit=2 (`invalid_chrom_size`, 0 B stdout); empty genome: exit=2 (`empty_genome`, 0 B stdout)"
+            ),
+            reference_observed=(
+                "no built-in minimum-window-length filter flag (emits all 5 windows including 25-bp tail & 30-bp chr3); "
+                "chr2=0: exit=1 (plain stderr text); empty genome: exit=1 (plain stderr text)"
+            ),
+            rationale=(
+                "Contract `bed-windows-v1` adds exact `minWindowSize` filtering so short terminal tails and "
+                "micro-contigs can be excluded deterministically without external post-filtering, and reports "
+                "invalid zero-length or empty `.chrom.sizes` inputs via structured ADR-0010 JSON (exit `2`, 0 stdout bytes)."
+            ),
+        )
+    )
+
+    return results
+
+
+def run_bed_nuc_cases(mw_bin: Path, bedtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    ref_fa = BED_NUC_FIXTURES_DIR / "reference.fa"
+    mixed_bed = BED_NUC_FIXTURES_DIR / "intervals.bed"
+    expected_total = BED_NUC_FIXTURES_DIR / "expected-total.bed"
+    expected_acgt = BED_NUC_FIXTURES_DIR / "expected-acgt.bed"
+    no_chr_bed = BED_NUC_FIXTURES_DIR / "intervals-no-chr.bed"
+    oob_bed = BED_NUC_FIXTURES_DIR / "intervals-out-of-bounds.bed"
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bed-nuc-") as tmpdir:
+        tmp = Path(tmpdir)
+        tmp_ref = tmp / "reference.fa"
+        tmp_ref.write_bytes(ref_fa.read_bytes())
+
+        # 58. bed-nuc 9 shared columns exact parity vs live bedtools nuc (DNA + soft-masked + N + IUPAC)
+        dna_bed = tmp / "dna_uniform_bed6.bed"
+        dna_bed.write_text(
+            "chr1\t0\t16\tmixed_softmask\t100\t+\n"
+            "chr1\t16\t24\tmid_dna\t50\t+\n"
+            "chr1\t24\t28\tall_n_gap\t0\t.\n"
+            "chr2\t0\t22\tiupac_dna\t250\t-\n"
+            "chr1\t0\t3\tthree_bp\t50\t+\n"
+            "chrM\t0\t12\tmito_mix\t10\t+\n",
+            encoding="ascii",
+        )
+        mw_dna = run_mw(
+            mw_bin,
+            "moonwater.bed-nuc",
+            {"gcDenominator": "total"},
+            input_ports={"intervals": dna_bed, "reference": tmp_ref},
+        )
+        bt_dna = run_cmd([bedtools_bin, "nuc", "-fi", str(tmp_ref), "-bed", str(dna_bed)])
+        assert mw_dna.returncode == 0, mw_dna.stderr.decode()
+        assert bt_dna.returncode == 0, bt_dna.stderr.decode()
+        assert bt_dna.stderr == b"", f"Unexpected bedtools nuc stderr: {bt_dna.stderr.decode()!r}"
+        mw_rows = [ln.split("\t") for ln in mw_dna.stdout.decode("utf-8").splitlines()]
+        bt_all = bt_dna.stdout.decode("utf-8").splitlines()
+        assert bt_all[0].startswith("#1_usercol\t")
+        bt_rows = [ln.split("\t") for ln in bt_all[1:]]
+        assert len(mw_rows) == len(bt_rows) == 6
+        for idx, (mw_cols, bt_cols) in enumerate(zip(mw_rows, bt_rows)):
+            assert len(mw_cols) == 16 and len(bt_cols) == 15
+            # Drop Moonwater's orthogonal `maskedCount` (index -2) to project the 9 shared columns + 6 BED cols.
+            mw_proj = mw_cols[:-2] + [mw_cols[-1]]
+            assert mw_proj == bt_cols, f"bed-nuc row {idx} mismatch: mw={mw_proj} vs bt={bt_cols}"
+        masked_counts = [int(r[-2]) for r in mw_rows]
+        assert masked_counts == [8, 4, 0, 7, 0, 6]
+
+        results.append(
+            CaseResult(
+                case_id="bed-nuc-shared-columns-vs-bedtools",
+                family="intervals",
+                moonwater_tool="moonwater.bed-nuc",
+                reference_tool="bedtools nuc -fi ... -bed ...",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="9/9 shared nucleotide composition columns exact match across mixed-case DNA, N, and IUPAC intervals",
+                moonwater_observed=(
+                    "exit=0; 6/6 BED6 rows (54/54 shared cells match verbatim: AT/GC fixed-6 fractions, A/C/G/T/N/other, "
+                    "seqLen; plus orthogonal maskedCount=[8,4,0,7,0,6])"
+                ),
+                reference_observed=(
+                    "exit=0 (0 stderr); `#1_usercol...` header + 6 rows x 9 appended columns (54/54 shared cells "
+                    "identical string-for-string after dropping header and Moonwater's maskedCount column)"
+                ),
+                rationale=(
+                    "Contract `bed-nuc-v1` with `gcDenominator: 'total'` agrees identically with `bedtools nuc v2.31.1` "
+                    "across all 9 shared columns (`atFraction`, `gcFraction`, `a`, `c`, `g`, `t`, `n`, `other`, `seqLen`) "
+                    "on mixed-case DNA, N-gaps, and IUPAC ambiguity symbols using exact `u128` round-half-to-even arithmetic."
+                ),
+            )
+        )
+
+        # 59. bed-nuc headerless BED3+ + maskedCount + gcDenominator='acgt' + mixed BED/strict-DNA U vs bedtools nuc (DELIBERATE_DIVERGENCE)
+        mw_tot_mix = run_mw(
+            mw_bin,
+            "moonwater.bed-nuc",
+            {"gcDenominator": "total"},
+            input_ports={"intervals": mixed_bed, "reference": tmp_ref},
+        )
+        mw_acgt = run_mw(
+            mw_bin,
+            "moonwater.bed-nuc",
+            {"gcDenominator": "acgt"},
+            input_ports={"intervals": mixed_bed, "reference": tmp_ref},
+        )
+        assert mw_tot_mix.returncode == 0 and mw_tot_mix.stdout == expected_total.read_bytes()
+        assert mw_acgt.returncode == 0 and mw_acgt.stdout == expected_acgt.read_bytes()
+        acgt_rows = [ln.split("\t") for ln in mw_acgt.stdout.decode("utf-8").splitlines()]
+        # Row 0 (chr1:0-16 mixed_softmask): 12 ACGT + 2 N + 2 IUPAC -> acgt gives 0.500000/0.500000; masked=8
+        assert acgt_rows[0][6:8] == ["0.500000", "0.500000"] and acgt_rows[0][-2] == "8"
+        # Row 2 (chr1:24-28 all_n_gap): 0 ACGT -> acgt emits '.' for both atFraction and gcFraction
+        assert acgt_rows[2][6:8] == [".", "."]
+        # Row 3 (chr2:0-24 iupac_and_u): strict DNA puts U/u into otherCount=6 (tCount=4)
+        assert acgt_rows[3][11] == "4" and acgt_rows[3][13] == "6"
+
+        # Live bedtools nuc on mixed BED3/BED6 fails mid-stream after emitting header + row 1!
+        bt_mixed = run_cmd([bedtools_bin, "nuc", "-fi", str(tmp_ref), "-bed", str(mixed_bed)])
+        assert bt_mixed.returncode == 1
+        assert b"Differing number of BED fields" in bt_mixed.stderr
+        assert bt_mixed.stdout.startswith(b"#1_usercol\t")
+
+        # Live bedtools nuc on uniform BED6 containing all-N and U/u: emits 0.000000 on all-N and counts U/u in num_T
+        u_bed = tmp / "uniform_with_u.bed"
+        u_bed.write_text(
+            "chr1\t0\t16\tmixed_softmask\t100\t+\n"
+            "chr1\t24\t28\tall_n_gap\t0\t.\n"
+            "chr2\t0\t24\tiupac_and_u\t250\t-\n",
+            encoding="ascii",
+        )
+        bt_u = run_cmd([bedtools_bin, "nuc", "-fi", str(tmp_ref), "-bed", str(u_bed)])
+        assert bt_u.returncode == 0
+        bt_u_rows = [ln.split("\t") for ln in bt_u.stdout.decode("utf-8").splitlines()[1:]]
+        assert bt_u_rows[0][6:8] == ["0.375000", "0.375000"]
+        assert bt_u_rows[1][6:8] == ["0.000000", "0.000000"]
+        assert bt_u_rows[2][6:8] == ["0.416667", "0.333333"]
+        assert bt_u_rows[2][11] == "6" and bt_u_rows[2][13] == "4"  # U/u counted as T!
+
+        results.append(
+            CaseResult(
+                case_id="bed-nuc-headerless-masked-acgt-and-dna-semantics",
+                family="intervals",
+                moonwater_tool="moonwater.bed-nuc",
+                reference_tool="bedtools nuc -fi ... -bed ...",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Headerless BED3+ output, orthogonal maskedCount, gcDenominator='acgt' '.' on all-N, mixed BED widths & strict DNA U",
+                moonwater_observed=(
+                    "headerless BED3+ with 10 appended cols (adds `maskedCount`); `gcDenominator='acgt'` emits `.`/`.` "
+                    "on all-N `chr1:24-28` and `0.500000`/`0.500000` on `chr1:0-16`; accepts mixed BED3/BED6 (exit=0); "
+                    "strict DNA counts `U`/`u` in `otherCount=6` (`tCount=4`)"
+                ),
+                reference_observed=(
+                    "prepends `#1_usercol...` header + 9 cols (no `maskedCount`); always divides by `seqLen` (`0.000000` "
+                    "on all-N, `0.375000` on `chr1:0-16`); exits `1` on mixed BED3/BED6 after leaking header+row 1; "
+                    "counts `U`/`u` as `T` (`num_T=6`, `pct_at=0.416667`, `num_oth=4`)"
+                ),
+                rationale=(
+                    "Contract `bed-nuc-v1` (Approved Decision 2A) emits headerless BED3+ TSV so downstream BED tools "
+                    "consume it directly, exposes soft-masked repeat counts (`maskedCount`), supports `gcDenominator: 'acgt'` "
+                    "with explicit `.` on zero-ACGT intervals, accepts heterogeneous BED3+/BED6+ rows, and enforces strict DNA `T` vs `U` accounting."
+                ),
+            )
+        )
+
+        # 60. bed-nuc chrom_naming_mismatch & out_of_bounds fail-closed vs bedtools nuc skip+exit-0 (DELIBERATE_DIVERGENCE)
+        mw_mm = run_mw(
+            mw_bin,
+            "moonwater.bed-nuc",
+            {},
+            input_ports={"intervals": no_chr_bed, "reference": tmp_ref},
+        )
+        assert mw_mm.returncode == 2 and mw_mm.stdout == b""
+        assert json.loads(mw_mm.stderr)["kind"] == "chrom_naming_mismatch"
+
+        bt_mm = run_cmd([bedtools_bin, "nuc", "-fi", str(tmp_ref), "-bed", str(no_chr_bed)])
+        assert bt_mm.returncode == 0
+        assert len(bt_mm.stdout.decode("utf-8").splitlines()) == 1  # header only, 0 data rows
+        assert b"Skipping." in bt_mm.stderr
+
+        mw_oob = run_mw(
+            mw_bin,
+            "moonwater.bed-nuc",
+            {},
+            input_ports={"intervals": oob_bed, "reference": tmp_ref},
+        )
+        assert mw_oob.returncode == 2 and mw_oob.stdout == b""
+        mw_oob_err = json.loads(mw_oob.stderr)
+        assert mw_oob_err["kind"] == "out_of_bounds" and mw_oob_err["port"] == "intervals"
+
+        bt_oob = run_cmd([bedtools_bin, "nuc", "-fi", str(tmp_ref), "-bed", str(oob_bed)])
+        assert bt_oob.returncode == 0
+        bt_oob_lines = bt_oob.stdout.decode("utf-8").splitlines()
+        assert len(bt_oob_lines) == 2  # header + ok_first, silently skipped chr1:20-29
+        assert b"beyond the length of chr1 size (28 bp).  Skipping." in bt_oob.stderr
+
+        results.append(
+            CaseResult(
+                case_id="bed-nuc-chrom-mismatch-and-oob-fail-closed",
+                family="intervals",
+                moonwater_tool="moonwater.bed-nuc",
+                reference_tool="bedtools nuc -fi ... -bed ...",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Ensembl-vs-UCSC contig mismatch (1/MT vs chr1/chrM) and out-of-bounds interval: fail-closed vs skip+exit 0",
+                moonwater_observed=(
+                    "1/MT vs chr1/chrM: exit=2 (`chrom_naming_mismatch`, 0 stdout bytes); "
+                    "chr1:20-29 (>28 bp): exit=2 (`out_of_bounds`, port=`intervals`, 0 stdout bytes)"
+                ),
+                reference_observed=(
+                    "1/MT vs chr1/chrM: exit=0 with stderr `Skipping.` warnings (header only, 0 data rows); "
+                    "chr1:20-29 (>28 bp): exit=0 with stderr warning, emits row 1 and silently skips OOB row 2"
+                ),
+                rationale=(
+                    "Contract `bed-nuc-v1` never silently skips missing contigs or out-of-bounds intervals from a "
+                    "mismatched reference build: both `chrom_naming_mismatch` and `out_of_bounds` fail closed with "
+                    "exit `2` and zero leaked stdout bytes."
+                ),
+            )
+        )
+
+    return results
+
+
+_BGZF_EOF_BLOCK = bytes(
+    [
+        0x1F, 0x8B, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0xFF, 0x06, 0x00, 0x42, 0x43, 0x02, 0x00,
+        0x1B, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ]
+)
+
+
+def _build_synthetic_bgzf_bam(
+    refs: list[tuple[str, int]],
+    records: list[tuple[str, int, int, int, int, list[tuple[int, str]], str, list[int]]],
+) -> bytes:
+    """Build a minimal deterministic coordinate-sorted SAMv1 §4.2 BGZF BAM (stdlib only)."""
+    op_map = {"M": 0, "I": 1, "D": 2, "N": 3, "S": 4, "H": 5, "P": 6, "=": 7, "X": 8}
+    base_map = {ch: i for i, ch in enumerate("=ACMGRSVTWYHKDBN")}
+
+    sam_lines = ["@HD\tVN:1.6\tSO:coordinate"] + [f"@SQ\tSN:{name}\tLN:{ln}" for name, ln in refs]
+    sam_header = ("\n".join(sam_lines) + "\n").encode("ascii")
+
+    raw = bytearray(b"BAM\x01")
+    raw += struct.pack("<I", len(sam_header)) + sam_header
+    raw += struct.pack("<I", len(refs))
+    for name, ln in refs:
+        nb = name.encode("ascii") + b"\x00"
+        raw += struct.pack("<I", len(nb)) + nb + struct.pack("<I", ln)
+
+    for qname, flag, ref_id, rpos, mapq, cigar, seq, quals in records:
+        qname_b = qname.encode("ascii") + b"\x00"
+        cigar_b = b"".join(struct.pack("<I", (length << 4) | op_map[op]) for length, op in cigar)
+        seq_b = bytearray((len(seq) + 1) // 2)
+        for idx, ch in enumerate(seq):
+            nib = base_map[ch]
+            if idx % 2 == 0:
+                seq_b[idx // 2] |= nib << 4
+            else:
+                seq_b[idx // 2] |= nib
+        assert len(quals) == len(seq)
+        body = (
+            struct.pack(
+                "<iiBBHHHIiii",
+                ref_id,
+                rpos,
+                len(qname_b),
+                mapq,
+                4680,
+                len(cigar),
+                flag,
+                len(seq),
+                -1,
+                -1,
+                0,
+            )
+            + qname_b
+            + cigar_b
+            + bytes(seq_b)
+            + bytes(quals)
+        )
+        raw += struct.pack("<I", len(body)) + body
+
+    raw_bytes = bytes(raw)
+    comp = zlib.compressobj(6, zlib.DEFLATED, -15)
+    cdata = comp.compress(raw_bytes) + comp.flush()
+    crc = zlib.crc32(raw_bytes) & 0xFFFFFFFF
+    isize = len(raw_bytes) & 0xFFFFFFFF
+    bsize = 18 + len(cdata) + 8 - 1
+    header = (
+        bytes([0x1F, 0x8B, 0x08, 0x04, 0, 0, 0, 0, 0, 0xFF, 0x06, 0x00, 0x42, 0x43, 0x02, 0x00])
+        + struct.pack("<H", bsize)
+    )
+    return header + cdata + struct.pack("<II", crc, isize) + _BGZF_EOF_BLOCK
+
+
+def _run_samtools_mpileup_counts(
+    samtools_bin: str,
+    bam_path: Path,
+    bed_path: Path,
+    *,
+    primary_only: bool = True,
+    min_mapq: int = 0,
+    min_baseq: int = 0,
+) -> tuple[subprocess.CompletedProcess[bytes], dict[tuple[str, int], dict[str, int]]]:
+    ff_mask = "0xF04" if primary_only else "0x4"
+    proc = run_cmd(
+        [
+            samtools_bin,
+            "mpileup",
+            "-A",
+            "-B",
+            "-d",
+            "0",
+            "-x",
+            "--no-output-ins",
+            "--no-output-ins",
+            "--no-output-del",
+            "--no-output-del",
+            "--no-output-ends",
+            "-Q",
+            str(min_baseq),
+            "-q",
+            str(min_mapq),
+            "--ff",
+            ff_mask,
+            "-l",
+            str(bed_path),
+            str(bam_path),
+        ]
+    )
+    by_pos: dict[tuple[str, int], dict[str, int]] = {}
+    for line in proc.stdout.decode("utf-8").splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        chrom = parts[0]
+        pos1 = int(parts[1])
+        depth = int(parts[3])
+        bases = parts[4] if depth > 0 else ""
+        counts = {"a": 0, "c": 0, "g": 0, "t": 0, "n": 0, "del": 0}
+        for ch in bases:
+            up = ch.upper()
+            if up == "A":
+                counts["a"] += 1
+            elif up == "C":
+                counts["c"] += 1
+            elif up == "G":
+                counts["g"] += 1
+            elif up == "T":
+                counts["t"] += 1
+            elif ch in ("*", "#"):
+                counts["del"] += 1
+            elif ch in ("<", ">"):
+                pass
+            else:
+                counts["n"] += 1
+        by_pos[(chrom, pos1)] = counts
+    return proc, by_pos
+
+
+def _assert_mpileup_site_parity(
+    mw_json: dict[str, Any],
+    st_by_pos: dict[tuple[str, int], dict[str, int]],
+    label: str,
+) -> None:
+    for site in mw_json["sites"]:
+        got = st_by_pos.get(
+            (site["chrom"], site["pos"]),
+            {"a": 0, "c": 0, "g": 0, "t": 0, "n": 0, "del": 0},
+        )
+        for key in ("a", "c", "g", "t", "n", "del"):
+            assert got[key] == site[key], (
+                f"{label} mpileup mismatch at {site['chrom']}:{site['pos']} `{key}`: "
+                f"samtools={got} vs moonwater={site}"
+            )
+        assert sum(got.values()) == site["depth"], (
+            f"{label} mpileup depth mismatch at {site['chrom']}:{site['pos']}: "
+            f"samtools={sum(got.values())} vs moonwater={site['depth']}"
+        )
+
+
+def run_bam_allele_counts_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    sample_bam = BAM_ALLELE_COUNTS_FIXTURES_DIR / "sample.bam"
+    sites_vcf = BAM_ALLELE_COUNTS_FIXTURES_DIR / "sites.vcf"
+    sites_mismatch_vcf = BAM_ALLELE_COUNTS_FIXTURES_DIR / "sites-chrom-mismatch.vcf"
+    expected_def = BAM_ALLELE_COUNTS_FIXTURES_DIR / "expected-default.json"
+    expected_bq20 = BAM_ALLELE_COUNTS_FIXTURES_DIR / "expected-min-baseq20.json"
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bam-allele-counts-") as tmpdir:
+        tmp = Path(tmpdir)
+
+        # 61. bam-allele-counts default, primaryOnly=false, and minBaseq=20 exact parity vs samtools mpileup
+        sites_bed = tmp / "sites.bed"
+        sites_bed.write_text(
+            "chr1\t104\t105\n"
+            "chr1\t105\t106\n"
+            "chr2\t19\t20\n"
+            "chrM\t49\t50\n"
+            "chr2\t249\t250\n",
+            encoding="ascii",
+        )
+
+        mw_def = run_mw(
+            mw_bin,
+            "moonwater.bam-allele-counts",
+            {},
+            input_ports={"alignments": sample_bam, "sites": sites_vcf},
+        )
+        assert mw_def.returncode == 0, mw_def.stderr.decode()
+        assert mw_def.stdout == expected_def.read_bytes()
+        mw_def_j = json.loads(mw_def.stdout)
+        st_def, st_def_map = _run_samtools_mpileup_counts(
+            samtools_bin, sample_bam, sites_bed, primary_only=True, min_mapq=0, min_baseq=0
+        )
+        assert st_def.returncode == 0, st_def.stderr.decode()
+        _assert_mpileup_site_parity(mw_def_j, st_def_map, "default")
+        assert mw_def_j["totalEvaluatedDepth"] == 16 and mw_def_j["coveredSiteCount"] == 4
+
+        mw_all = run_mw(
+            mw_bin,
+            "moonwater.bam-allele-counts",
+            {"primaryOnly": False},
+            input_ports={"alignments": sample_bam, "sites": sites_vcf},
+        )
+        assert mw_all.returncode == 0, mw_all.stderr.decode()
+        mw_all_j = json.loads(mw_all.stdout)
+        st_all, st_all_map = _run_samtools_mpileup_counts(
+            samtools_bin, sample_bam, sites_bed, primary_only=False, min_mapq=0, min_baseq=0
+        )
+        assert st_all.returncode == 0, st_all.stderr.decode()
+        _assert_mpileup_site_parity(mw_all_j, st_all_map, "primaryOnly=false")
+        assert mw_all_j["totalEvaluatedDepth"] == 22
+
+        mw_bq20 = run_mw(
+            mw_bin,
+            "moonwater.bam-allele-counts",
+            {"minBaseq": 20},
+            input_ports={"alignments": sample_bam, "sites": sites_vcf},
+        )
+        assert mw_bq20.returncode == 0, mw_bq20.stderr.decode()
+        assert mw_bq20.stdout == expected_bq20.read_bytes()
+        mw_bq20_j = json.loads(mw_bq20.stdout)
+        st_bq20, st_bq20_map = _run_samtools_mpileup_counts(
+            samtools_bin, sample_bam, sites_bed, primary_only=True, min_mapq=0, min_baseq=20
+        )
+        assert st_bq20.returncode == 0, st_bq20.stderr.decode()
+        _assert_mpileup_site_parity(mw_bq20_j, st_bq20_map, "minBaseq=20")
+        assert mw_bq20_j["totalEvaluatedDepth"] == 14
+
+        results.append(
+            CaseResult(
+                case_id="bam-allele-counts-default-primary-baseq-vs-mpileup",
+                family="alignments",
+                moonwater_tool="moonwater.bam-allele-counts",
+                reference_tool="samtools mpileup -A -B -d 0 -x --ff 0xF04|0x4 (-Q 20)",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="Exact per-site [a,c,g,t,n,del] & depth parity across default, primaryOnly=false, and minBaseq=20",
+                moonwater_observed=(
+                    "exit=0 (no .bai required); 5/5 SNP sites match across all 3 configs: default totalDepth=16 "
+                    "(chr1:105=[1,1,2,1,0,1], chr1:106=[0,2,0,2,1,1], chr2:20=[2,0,1,0,0,0], chrM:50 del=1, chr2:250=0); "
+                    "primaryOnly=false totalDepth=22; minBaseq=20 totalDepth=14"
+                ),
+                reference_observed=(
+                    "exit=0; exact integer match on all 30/30 [a,c,g,t,n,del] cells per config (90/90 total cells): "
+                    "default=16, --ff 0x4=22, -Q 20=14 (high-Q deletion flanking bases)"
+                ),
+                rationale=(
+                    "Contract `bam-allele-counts-v1` matches `samtools mpileup 1.19.2 -A -B -d 0 -x` identically "
+                    "on per-site `[a, c, g, t, n, del]` and `depth` (including soft-clips, insertions, skipped `N` introns, "
+                    "`0xF04` vs `0x4` flags, and `minBaseq=20` on non-deletion sites) directly from an unindexed BAM stream."
+                ),
+            )
+        )
+
+        # 62. bam-allele-counts MAPQ=255 unavailable sentinel & CIGAR D unconditional counting under minBaseq > 0 (DELIBERATE_DIVERGENCE)
+        edge_bam = tmp / "edge_mapq255_del_loq.bam"
+        edge_bam.write_bytes(
+            _build_synthetic_bgzf_bam(
+                [("chr1", 200)],
+                [
+                    # MAPQ=255 (SAMv1 unavailable sentinel), base='A' at pos0=14 (pos1=15), Q=35
+                    ("r_mapq255", 0x0, 0, 10, 255, [(10, "M")], "AAAAAAAAAA", [35] * 10),
+                    # MAPQ=60, base='G' at pos0=14 (pos1=15), Q=35
+                    ("r_mapq60", 0x0, 0, 10, 60, [(10, "M")], "AAAAGAAAAA", [35] * 10),
+                    # MAPQ=60, 2M2D2M at pos0=12..18 -> D spans pos0=14..16; flanking bases have low baseQ=5
+                    ("r_del_loq", 0x0, 0, 12, 60, [(2, "M"), (2, "D"), (2, "M")], "ACGT", [5, 5, 5, 5]),
+                    # MAPQ=60, 2M2D2M at pos0=12..18 -> D spans pos0=14..16; flanking bases have high baseQ=35
+                    ("r_del_hiq", 0x0, 0, 12, 60, [(2, "M"), (2, "D"), (2, "M")], "ACGT", [35, 35, 35, 35]),
+                ],
+            )
+        )
+        edge_vcf = tmp / "edge.vcf"
+        edge_vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t15\tedge1\tA\tG\t50\tPASS\t.\n",
+            encoding="ascii",
+        )
+        edge_bed = tmp / "edge.bed"
+        edge_bed.write_text("chr1\t14\t15\n", encoding="ascii")
+
+        # Baseline minMapq=0, minBaseq=0 agrees identically: A=1, G=1, del=2, depth=4
+        mw_e00 = json.loads(
+            run_mw(
+                mw_bin,
+                "moonwater.bam-allele-counts",
+                {"minMapq": 0, "minBaseq": 0},
+                input_ports={"alignments": edge_bam, "sites": edge_vcf},
+            ).stdout
+        )["sites"][0]
+        _, st_e00_map = _run_samtools_mpileup_counts(
+            samtools_bin, edge_bam, edge_bed, primary_only=True, min_mapq=0, min_baseq=0
+        )
+        assert (mw_e00["a"], mw_e00["g"], mw_e00["del"], mw_e00["depth"]) == (1, 1, 2, 4)
+        st_e00 = st_e00_map[("chr1", 15)]
+        assert (st_e00["a"], st_e00["g"], st_e00["del"], sum(st_e00.values())) == (1, 1, 2, 4)
+
+        # (a) minMapq=20, minBaseq=0: Moonwater excludes MAPQ=255 -> A=0, G=1, del=2 (depth=3);
+        #     samtools -q 20 treats 255 >= 20 -> A=1, G=1, del=2 (depth=4)
+        mw_q20 = json.loads(
+            run_mw(
+                mw_bin,
+                "moonwater.bam-allele-counts",
+                {"minMapq": 20, "minBaseq": 0},
+                input_ports={"alignments": edge_bam, "sites": edge_vcf},
+            ).stdout
+        )["sites"][0]
+        _, st_q20_map = _run_samtools_mpileup_counts(
+            samtools_bin, edge_bam, edge_bed, primary_only=True, min_mapq=20, min_baseq=0
+        )
+        st_q20 = st_q20_map[("chr1", 15)]
+        assert (mw_q20["a"], mw_q20["g"], mw_q20["del"], mw_q20["depth"]) == (0, 1, 2, 3)
+        assert (st_q20["a"], st_q20["g"], st_q20["del"], sum(st_q20.values())) == (1, 1, 2, 4)
+
+        # (b) minMapq=0, minBaseq=20: Moonwater counts both CIGAR D deletions unconditionally -> A=1, G=1, del=2 (depth=4);
+        #     samtools -Q 20 assigns `*` the flanking query base's Phred quality (Q=5 < 20) and drops r_del_loq -> A=1, G=1, del=1 (depth=3)
+        mw_Q20 = json.loads(
+            run_mw(
+                mw_bin,
+                "moonwater.bam-allele-counts",
+                {"minMapq": 0, "minBaseq": 20},
+                input_ports={"alignments": edge_bam, "sites": edge_vcf},
+            ).stdout
+        )["sites"][0]
+        _, st_Q20_map = _run_samtools_mpileup_counts(
+            samtools_bin, edge_bam, edge_bed, primary_only=True, min_mapq=0, min_baseq=20
+        )
+        st_Q20 = st_Q20_map[("chr1", 15)]
+        assert (mw_Q20["a"], mw_Q20["g"], mw_Q20["del"], mw_Q20["depth"]) == (1, 1, 2, 4)
+        assert (st_Q20["a"], st_Q20["g"], st_Q20["del"], sum(st_Q20.values())) == (1, 1, 1, 3)
+
+        # (c) Combined minMapq=20, minBaseq=20: both tools report depth=3, but with opposing allele vectors!
+        mw_both = json.loads(
+            run_mw(
+                mw_bin,
+                "moonwater.bam-allele-counts",
+                {"minMapq": 20, "minBaseq": 20},
+                input_ports={"alignments": edge_bam, "sites": edge_vcf},
+            ).stdout
+        )["sites"][0]
+        _, st_both_map = _run_samtools_mpileup_counts(
+            samtools_bin, edge_bam, edge_bed, primary_only=True, min_mapq=20, min_baseq=20
+        )
+        st_both = st_both_map[("chr1", 15)]
+        assert (mw_both["a"], mw_both["g"], mw_both["del"], mw_both["depth"]) == (0, 1, 2, 3)
+        assert (st_both["a"], st_both["g"], st_both["del"], sum(st_both.values())) == (1, 1, 1, 3)
+
+        results.append(
+            CaseResult(
+                case_id="bam-allele-counts-mapq255-and-del-baseq-vs-mpileup",
+                family="alignments",
+                moonwater_tool="moonwater.bam-allele-counts",
+                reference_tool="samtools mpileup -A -B -d 0 -x (-q 20 / -Q 20)",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="MAPQ=255 unavailable sentinel under minMapq>0 & unconditional CIGAR D deletion counting under minBaseq>0",
+                moonwater_observed=(
+                    "baseline (0,0): A=1,G=1,del=2 (depth=4); minMapq=20: rejects MAPQ=255 -> A=0,G=1,del=2 (depth=3); "
+                    "minBaseq=20: counts both CIGAR D deletions unconditionally -> A=1,G=1,del=2 (depth=4); "
+                    "both (20,20): A=0,G=1,del=2 (depth=3)"
+                ),
+                reference_observed=(
+                    "baseline (-q 0 -Q 0): A=1,G=1,del=2 (depth=4); -q 20: keeps MAPQ=255 (`255>=20`) -> A=1,G=1,del=2 (depth=4); "
+                    "-Q 20: inherits flanking query base Phred Q=5 (`qual[qpos]`) on `*` and drops `r_del_loq` -> A=1,G=1,del=1 (depth=3); "
+                    "both (-q 20 -Q 20): A=1,G=1,del=1 (depth=3)"
+                ),
+                rationale=(
+                    "Contract `bam-allele-counts-v1` strictly honors SAMv1 §1.4 unavailable `MAPQ=255` exclusion "
+                    "whenever `minMapq > 0` and counts CIGAR `D` deletions unconditionally on eligible reads (since "
+                    "deleted reference positions have no query base quality) rather than inheriting a flanking query base's Phred score."
+                ),
+            )
+        )
+
+        # 63. bam-allele-counts chromMismatchPolicy='reject' vs silent 0-depth output in samtools mpileup (DELIBERATE_DIVERGENCE)
+        mm_bed = tmp / "sites_no_chr.bed"
+        mm_bed.write_text("1\t104\t105\nMT\t49\t50\n", encoding="ascii")
+        st_mm, st_mm_map = _run_samtools_mpileup_counts(
+            samtools_bin, sample_bam, mm_bed, primary_only=True, min_mapq=0, min_baseq=0
+        )
+        assert st_mm.returncode == 0
+        assert st_mm.stdout == b"" and st_mm_map == {}
+
+        mw_mm_rej = run_mw(
+            mw_bin,
+            "moonwater.bam-allele-counts",
+            {},
+            input_ports={"alignments": sample_bam, "sites": sites_mismatch_vcf},
+        )
+        assert mw_mm_rej.returncode == 2 and mw_mm_rej.stdout == b""
+        assert json.loads(mw_mm_rej.stderr)["kind"] == "chrom_naming_mismatch"
+
+        mw_mm_ign = run_mw(
+            mw_bin,
+            "moonwater.bam-allele-counts",
+            {"chromMismatchPolicy": "ignore"},
+            input_ports={"alignments": sample_bam, "sites": sites_mismatch_vcf},
+        )
+        assert mw_mm_ign.returncode == 0, mw_mm_ign.stderr.decode()
+        mw_mm_ign_j = json.loads(mw_mm_ign.stdout)
+        assert mw_mm_ign_j["siteCount"] == 2
+        assert mw_mm_ign_j["coveredSiteCount"] == 0
+        assert mw_mm_ign_j["totalEvaluatedDepth"] == 0
+        assert all(s["altFraction"] is None and s["maf"] is None for s in mw_mm_ign_j["sites"])
+
+        results.append(
+            CaseResult(
+                case_id="bam-allele-counts-chrom-mismatch-guardrail",
+                family="alignments",
+                moonwater_tool="moonwater.bam-allele-counts",
+                reference_tool="samtools mpileup -A -B -d 0 -x -l sites_no_chr.bed",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Ensembl (1, MT) VCF sites vs UCSC (chr1, chr2, chrM) BAM: fail-closed vs silent 0-depth mpileup",
+                moonwater_observed=(
+                    "chromMismatchPolicy='reject' (default): exit=2 (`chrom_naming_mismatch`, 0 stdout bytes); "
+                    "'ignore': exit=0, siteCount=2, coveredSiteCount=0, totalEvaluatedDepth=0, altFraction/maf=null"
+                ),
+                reference_observed=(
+                    "exit=0 with 0 stdout bytes (silently emits 0 pileup lines / effective zero depth at every site "
+                    "without flagging the contig-naming mismatch)"
+                ),
+                rationale=(
+                    "Contract `bam-allele-counts-v1` defaults to `chromMismatchPolicy: 'reject'` so Ensembl-vs-UCSC "
+                    "contig mismatches (`1` vs `chr1`, `MT` vs `chrM`) fail closed with exit `2` and zero leaked stdout "
+                    "bytes instead of returning silent zero-depth allele counts."
+                ),
+            )
+        )
+
+    return results
+
+
+# ---------------------------------------------------------------------------
 # Report rendering
 # ---------------------------------------------------------------------------
 
@@ -3309,6 +4159,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--moonwater-bin",
+        "--moonwater",
+        dest="moonwater_bin",
         help="Path to moonwater CLI binary (default: $MOONWATER_BIN or target/{debug,release}/moonwater)",
     )
     parser.add_argument(
@@ -3405,6 +4257,21 @@ def main() -> int:
         all_cases.extend(run_bam_depth_cases(mw_bin, ref_probes["samtools"][0]))
     else:
         skipped_families.append("alignments-bam-depth (samtools not found)")
+
+    if ref_probes["bedtools"][0]:
+        all_cases.extend(run_bed_windows_cases(mw_bin, ref_probes["bedtools"][0]))
+    else:
+        skipped_families.append("intervals-bed-windows (bedtools not found)")
+
+    if ref_probes["bedtools"][0]:
+        all_cases.extend(run_bed_nuc_cases(mw_bin, ref_probes["bedtools"][0]))
+    else:
+        skipped_families.append("intervals-bed-nuc (bedtools not found)")
+
+    if ref_probes["samtools"][0]:
+        all_cases.extend(run_bam_allele_counts_cases(mw_bin, ref_probes["samtools"][0]))
+    else:
+        skipped_families.append("alignments-bam-allele-counts (samtools not found)")
 
     exact_count = sum(1 for c in all_cases if c.classification == "EXACT_AGREEMENT")
     div_count = sum(1 for c in all_cases if c.classification == "DELIBERATE_DIVERGENCE")

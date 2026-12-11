@@ -1,0 +1,128 @@
+{
+  "ref": {
+    "id": "moonwater.nanopore-multimodal-bam-prep",
+    "version": "0.1.0"
+  },
+  "name": "Nanopore multimodal BAM prep (single-pass BAM QC + repeat-masked 100 kb depth + SNP allele counts)",
+  "summary": "Five-step single-pass multi-port, 3-sink canonical JSON DAG recipe inspired by jwanglab/nasvar that reads one BGZF/gzip BAM stream once and fans it across three terminal JSON sinks with one ADR-0008 provenance receipt: summarize BAM read/alignment QC (moonwater.bam-stats), tile 100 kb named genomic bins from a .chrom.sizes/.fa.fai table (moonwater.bed-windows), exclude repeat-masked intervals (moonwater.bed-intersect exclude-a), compute exact per-bin coverage depth on unmasked windows (moonwater.bam-depth), and compute exact per-site base/deletion allele counts at VCF 4.x biallelic SNP sites while skipping non-SNP records (moonwater.bam-allele-counts).",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "alignments",
+      "toStep": "bam_qc",
+      "toPort": "alignments"
+    },
+    {
+      "name": "alignments",
+      "toStep": "binned_depth",
+      "toPort": "alignments"
+    },
+    {
+      "name": "alignments",
+      "toStep": "allele_counts",
+      "toPort": "alignments"
+    },
+    {
+      "name": "genome",
+      "toStep": "make_bins",
+      "toPort": "genome"
+    },
+    {
+      "name": "repeats",
+      "toStep": "mask_repeats",
+      "toPort": "b"
+    },
+    {
+      "name": "sites",
+      "toStep": "allele_counts",
+      "toPort": "sites"
+    }
+  ],
+  "steps": [
+    {
+      "id": "bam_qc",
+      "tool": {
+        "id": "moonwater.bam-stats",
+        "version": "0.1.0"
+      },
+      "config": {
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "make_bins",
+      "tool": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "config": {
+        "emitName": true,
+        "minWindowSize": 1,
+        "stepSize": 100000,
+        "windowSize": 100000
+      }
+    },
+    {
+      "id": "mask_repeats",
+      "tool": {
+        "id": "moonwater.bed-intersect",
+        "version": "0.1.0"
+      },
+      "config": {
+        "mode": "exclude-a"
+      }
+    },
+    {
+      "id": "binned_depth",
+      "tool": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "allele_counts",
+      "tool": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "skip",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "make_bins",
+      "fromPort": "windows",
+      "toStep": "mask_repeats",
+      "toPort": "a"
+    },
+    {
+      "fromStep": "mask_repeats",
+      "fromPort": "intersected",
+      "toStep": "binned_depth",
+      "toPort": "targets"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind alignments -> bam_qc.alignments, binned_depth.alignments, and allele_counts.alignments (all bytes v1 with semantic.alignments.bam-v1), genome -> make_bins.genome (semantic.genomics.chrom-sizes), repeats -> mask_repeats.b (semantic.intervals.plain-text-bed3), and sites -> allele_counts.sites (semantic.variants.plain-text-vcf4). make_bins.windows -> mask_repeats.a and mask_repeats.intersected -> binned_depth.targets both share bytes v1 with semantic.intervals.plain-text-bed3. All three terminal sinks (bam_qc, binned_depth, and allele_counts) emit exact canonical JSON for the ADR-0009 multi-sink bundle. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

@@ -28,6 +28,9 @@ from .errors import (
 from .types import (
     Alphabet,
     AmbiguousBasePolicy,
+    BamAlleleCountsNonSnpPolicy,
+    BamAlleleCountsResult,
+    BamAlleleCountsSite,
     BamCigarOps,
     BamDepthResult,
     BamDepthTarget,
@@ -42,6 +45,7 @@ from .types import (
     BaseCounts,
     BedIntersectMode,
     BedMapOperation,
+    BedNucGcDenominator,
     BedSampleOrder,
     BedSampleWhenFewer,
     BedStatsResult,
@@ -49,6 +53,8 @@ from .types import (
     ChromBedStats,
     ChromMismatchPolicy,
     ChromOrder,
+    ChromRenameFormat,
+    ChromRenameUnmappedPolicy,
     ChromVcfStats,
     CompressionCodec,
     ConcordanceMatchMode,
@@ -101,7 +107,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -864,9 +870,128 @@ def bam_depth(
     )
 
 
+def bed_windows(
+    genome: DataInput,
+    *,
+    window_size: int,
+    step_size: int | None = None,
+    min_window_size: int = 1,
+    emit_name: bool = False,
+    output_path: str | Path | None = None,
+    decompress: DecompressCodec | None = None,
+    max_input_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Partition a ``.chrom.sizes`` or ``.fa.fai`` ``genome`` table into exact BED3/BED4 windows."""
+    return _DEFAULT_CLIENT.bed_windows(
+        genome,
+        window_size=window_size,
+        step_size=step_size,
+        min_window_size=min_window_size,
+        emit_name=emit_name,
+        output_path=output_path,
+        decompress=decompress,
+        max_input_bytes=max_input_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bed_nuc(
+    intervals: DataInput,
+    reference: DataInput,
+    *,
+    gc_denominator: BedNucGcDenominator = "total",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    output_path: str | Path | None = None,
+    max_input_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Profile exact per-interval nucleotide composition (AT/GC fractions, A/C/G/T/N/other, masked, length)."""
+    return _DEFAULT_CLIENT.bed_nuc(
+        intervals,
+        reference,
+        gc_denominator=gc_denominator,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        output_path=output_path,
+        max_input_bytes=max_input_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bam_allele_counts(
+    alignments: DataInput,
+    sites: DataInput,
+    *,
+    min_mapq: int = 0,
+    min_baseq: int = 0,
+    primary_only: bool = True,
+    non_snp_policy: BamAlleleCountsNonSnpPolicy = "reject",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    output_path: str | Path | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> BamAlleleCountsResult:
+    """Compute exact streaming SAMv1 §4.2 BAM per-site allele counts at VCF 4.x biallelic SNP ``sites``."""
+    return _DEFAULT_CLIENT.bam_allele_counts(
+        alignments,
+        sites,
+        min_mapq=min_mapq,
+        min_baseq=min_baseq,
+        primary_only=primary_only,
+        non_snp_policy=non_snp_policy,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        output_path=output_path,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def chrom_rename(
+    input_data: DataInput,
+    aliases: DataInput,
+    *,
+    format: ChromRenameFormat,
+    unmapped_policy: ChromRenameUnmappedPolicy = "reject",
+    output_path: str | Path | None = None,
+    max_input_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Deterministically rename chromosomes/contigs across BED3+, VCF 4.x, GFF3/GTF, or ``.chrom.sizes``/``.fa.fai``."""
+    return _DEFAULT_CLIENT.chrom_rename(
+        input_data,
+        aliases,
+        format=format,
+        unmapped_policy=unmapped_policy,
+        output_path=output_path,
+        max_input_bytes=max_input_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
+    "BamAlleleCountsNonSnpPolicy",
+    "BamAlleleCountsResult",
+    "BamAlleleCountsSite",
     "BamCigarOps",
     "BamDepthResult",
     "BamDepthTarget",
@@ -881,6 +1006,7 @@ __all__ = [
     "BaseCounts",
     "BedIntersectMode",
     "BedMapOperation",
+    "BedNucGcDenominator",
     "BedSampleOrder",
     "BedSampleWhenFewer",
     "BedStatsResult",
@@ -888,6 +1014,8 @@ __all__ = [
     "ChromBedStats",
     "ChromMismatchPolicy",
     "ChromOrder",
+    "ChromRenameFormat",
+    "ChromRenameUnmappedPolicy",
     "ChromVcfStats",
     "CompressionCodec",
     "ConcordanceMatchMode",
@@ -953,6 +1081,7 @@ __all__ = [
     "VendorListEntry",
     "VendorResult",
     "__version__",
+    "bam_allele_counts",
     "bam_depth",
     "bam_mod_pileup",
     "bam_stats",
@@ -960,11 +1089,14 @@ __all__ = [
     "bed_intersect",
     "bed_map",
     "bed_merge",
+    "bed_nuc",
     "bed_sample",
     "bed_slop",
     "bed_stats",
+    "bed_windows",
     "bgzf_compress",
     "check_recipe",
+    "chrom_rename",
     "describe",
     "fastq_pair_check",
     "gff_stats",

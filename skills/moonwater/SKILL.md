@@ -23,9 +23,10 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, and examples) across all 28 built-in microtools:
+`complexity`, and examples) across all 32 built-in microtools:
 
 ```bash
+moonwater describe moonwater.bam-allele-counts --json
 moonwater describe moonwater.bam-depth --json
 moonwater describe moonwater.bam-mod-pileup --json
 moonwater describe moonwater.bam-stats --json
@@ -33,10 +34,13 @@ moonwater describe moonwater.bed-complement --json
 moonwater describe moonwater.bed-intersect --json
 moonwater describe moonwater.bed-map --json
 moonwater describe moonwater.bed-merge --json
+moonwater describe moonwater.bed-nuc --json
 moonwater describe moonwater.bed-sample --json
 moonwater describe moonwater.bed-slop --json
 moonwater describe moonwater.bed-stats --json
+moonwater describe moonwater.bed-windows --json
 moonwater describe moonwater.bgzf-compress --json
+moonwater describe moonwater.chrom-rename --json
 moonwater describe moonwater.fastq-pair-check --json
 moonwater describe moonwater.gff-stats --json
 moonwater describe moonwater.gff-to-bed --json
@@ -90,6 +94,12 @@ moonwater run moonwater.redact \
   --config '{"format":"vcf","seed":42,"chromPolicy":"pseudonymize","coordinateShift":"random_offset","infoPolicy":"clear"}' \
   --input sensitive.vcf \
   --output redacted.vcf
+
+# Tile a .chrom.sizes or .fa.fai genome into fixed or sliding BED3/BED4 windows (bedtools makewindows parity)
+moonwater run moonwater.bed-windows \
+  --config '{"windowSize":10000,"stepSize":10000,"minWindowSize":1,"emitName":true}' \
+  --input hg38.chrom.sizes \
+  --output windows.bed
 
 # Sort and merge BED3+ genomic intervals
 moonwater run moonwater.bed-merge \
@@ -165,10 +175,16 @@ moonwater run moonwater.seq-kmer \
 
 ### Multi-input microtools (`--input-port`, ADR-0007 / `moonwater-abi-v2`)
 
-Nine built-in microtools accept two named input ports via repeatable
+Twelve built-in microtools accept two named input ports via repeatable
 `--input-port <name>=<path>` (at most one port may be `-` for stdin):
 
 ```bash
+# Compute exact streaming SAMv1 BAM allele read counts & B-allele frequency across VCF 4.x SNP sites
+moonwater run moonwater.bam-allele-counts \
+  --config '{"minMapq":20,"minBaseq":13,"primaryOnly":true,"nonSnpPolicy":"reject","chromMismatchPolicy":"reject","requireBgzfEof":false}' \
+  --input-port alignments=sample.bam \
+  --input-port sites=snps.vcf
+
 # Compute exact streaming SAMv1 BAM per-base coverage depth across BED3+ clinical panel targets
 moonwater run moonwater.bam-depth \
   --config '{"minMapq":0,"primaryOnly":true,"countDeletions":false,"depthThresholds":[1,10,20,30],"chromMismatchPolicy":"reject","requireBgzfEof":false}' \
@@ -195,6 +211,13 @@ moonwater run moonwater.bed-map \
   --input-port values=mod_pileup.bed \
   --output probe_calls.bed
 
+# Compute exact GC/AT content and per-base counts across BED3+ intervals against a reference FASTA (bedtools nuc parity)
+moonwater run moonwater.bed-nuc \
+  --config '{"gcDenominator":"total","chromMismatchPolicy":"reject"}' \
+  --input-port intervals=windows.bed \
+  --input-port reference=genome.fa \
+  --output windows_nuc.tsv
+
 # Compute exact genomic complement [0, L_c) \ union(intervals_c) against .chrom.sizes or .fa.fai
 moonwater run moonwater.bed-complement \
   --config '{"chromOrder":"genome","chromMismatchPolicy":"reject"}' \
@@ -208,6 +231,13 @@ moonwater run moonwater.bed-slop \
   --input-port intervals=genes.bed \
   --input-port genome=hg38.chrom.sizes \
   --output padded.bed
+
+# Harmonize UCSC/Ensembl/RefSeq contig names across BED3+, VCF 4.x, GFF3/GTF, or .chrom.sizes/.fa.fai
+moonwater run moonwater.chrom-rename \
+  --config '{"format":"vcf","unmappedPolicy":"reject"}' \
+  --input-port input=sample.vcf \
+  --input-port aliases=ucsc_to_ensembl.tsv \
+  --output renamed.vcf
 
 # Filter VCF 4.x variants against BED3+ panel regions (rejects silent chr1 vs 1 mismatch by default)
 moonwater run moonwater.vcf-bed-intersect \
@@ -250,10 +280,11 @@ unsupported codec exits with code `3` (`invalid_config`).
 
 ### Execution settings & deterministic parallelism (`--threads`)
 
-- **Resource ceilings:** `--max-record-bytes`, `--max-line-bytes`,
-  `--max-records`, `--max-distinct-kmers`, `--max-leading-empty-lines`,
-  `--max-output-bytes`, and `--max-decompressed-bytes` bound memory and work
-  without altering scientific results.
+- **Resource ceilings:** `--max-input-bytes`, `--max-record-bytes`,
+  `--max-line-bytes`, `--max-records`, `--max-distinct-kmers`,
+  `--max-leading-empty-lines`, `--max-output-bytes`, and
+  `--max-decompressed-bytes` bound memory and work without altering scientific
+  results.
 - **Deterministic multi-threading (ADR-0006):** `--threads <N>` (`N >= 1`,
   default `1`; never auto-detects host CPU count) is strictly an execution
   setting on `moonwater run` and `moonwater run-recipe`, supported across all 8
@@ -369,8 +400,9 @@ moonwater verify-receipt panel-qc.receipt.json \
   --json
 ```
 
-For multi-input tools (`moonwater.bam-depth`, `moonwater.bed-complement`,
-`moonwater.bed-intersect`, `moonwater.bed-map`, `moonwater.bed-slop`,
+For multi-input tools (`moonwater.bam-allele-counts`, `moonwater.bam-depth`,
+`moonwater.bed-complement`, `moonwater.bed-intersect`, `moonwater.bed-map`,
+`moonwater.bed-nuc`, `moonwater.bed-slop`, `moonwater.chrom-rename`,
 `moonwater.fastq-pair-check`, `moonwater.vcf-bed-intersect`,
 `moonwater.vcf-concordance`, `moonwater.vcf-normalize`) and multi-port DAG
 recipes, pass the same `--input-port <NAME>=<PATH>` bindings to `verify-receipt`.
@@ -386,13 +418,14 @@ GitHub Releases, Homebrew, and LMIC air-gapped offline bundles for
 `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
 
 ```bash
-# List all 28 vendoreable tools and exact emitted files
+# List all 32 vendoreable tools and exact emitted files
 moonwater vendor --list
 
-# seq-detect uses std only: emits seq_detect.rs (verbatim) + README.md
+# Pure-std single-file tools (seq-detect, chrom-rename): emit verbatim .rs + README.md
 moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
+moonwater vendor moonwater.chrom-rename --out ./vendor/moonwater
 
-# bedio-backed tools (bed-complement, bed-intersect, bed-map, bed-merge, bed-sample, bed-slop, bed-stats) emit standalone Cargo path crates
+# bedio-backed tools (bed-complement, bed-intersect, bed-map, bed-merge, bed-nuc, bed-sample, bed-slop, bed-stats, bed-windows) emit standalone Cargo path crates
 moonwater vendor moonwater.bed-complement --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-bed-complement/Cargo.toml
 
@@ -445,19 +478,21 @@ moonwater --error-format text run moonwater.vcf-normalize \
 ```
 
 Structured context fields (`tool`, `step`, `port`, `line`, `record`, `hint`)
-localize multi-input port failures (`a`/`b`, `targets`/`values`, `alignments`/`targets`,
-`intervals`/`genome`, `regions`/`variants`, `variants`/`reference`, `truth`/`query`,
-`r1`/`r2`) and linear/fan-out/DAG recipe step failures programmatically. Diagnostics are
-**PHI-safe** (Constitution Article 3): error messages and hints report only
-structural coordinates and token classes—never raw biological sequences, Phred
-quality strings, patient/sample/genotype payloads, or unbounded input lines.
+localize multi-input port failures (`a`/`b`, `targets`/`values`,
+`alignments`/`targets`, `alignments`/`sites`, `intervals`/`genome`,
+`intervals`/`reference`, `input`/`aliases`, `regions`/`variants`,
+`variants`/`reference`, `truth`/`query`, `r1`/`r2`) and linear/fan-out/DAG
+recipe step failures programmatically. Diagnostics are **PHI-safe**
+(Constitution Article 3): error messages and hints report only structural
+coordinates and token classes—never raw biological sequences, Phred quality
+strings, patient/sample/genotype payloads, or unbounded input lines.
 
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `invalid_bam_magic`, `missing_bgzf_eof`, `truncated_bam_header`, `invalid_bam_header`, `truncated_bam_record`, `invalid_bam_record`, `invalid_ref_id`, `invalid_cigar_op`, `invalid_aux_data`, `invalid_mod_tag`, `invalid_target_name`, `invalid_value_column`, `invalid_numeric_value`, `insufficient_records`, `empty_input`, `empty_genome`, `empty_reference`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_interval`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `invalid_bam_magic`, `missing_bgzf_eof`, `truncated_bam_header`, `invalid_bam_header`, `truncated_bam_record`, `invalid_bam_record`, `invalid_ref_id`, `invalid_cigar_op`, `invalid_aux_data`, `invalid_mod_tag`, `non_snp_site`, `unmapped_chrom`, `duplicate_alias_key`, `duplicate_output_chrom`, `out_of_bounds`, `invalid_target_name`, `invalid_value_column`, `invalid_numeric_value`, `insufficient_records`, `empty_input`, `empty_genome`, `empty_reference`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_interval`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
 | `3` | Refined config/usage/recipe error (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) | Check `kind`, `tool`, `step`, `port`, and `hint`: run `moonwater list --json` on `unknown_tool`, `moonwater describe <tool> --json` on `invalid_config`, or fix port wiring / acyclic DAG topology on `incompatible_recipe` / `unsupported_topology` |
-| `4` | Resource/arithmetic limit exceeded (`record_too_large`, `reference_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `decompressed_too_large`, `target_bases_too_large`, `too_many_references`, `ref_name_too_long`, `overflow`) | Raise `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` / `--max-decompressed-bytes` explicitly or report the bound |
+| `4` | Resource/arithmetic limit exceeded (`input_too_large`, `record_too_large`, `reference_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `decompressed_too_large`, `target_bases_too_large`, `too_many_references`, `ref_name_too_long`, `overflow`) | Raise `--max-input-bytes` / `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` / `--max-decompressed-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
 
 ## 6. Scientific rules

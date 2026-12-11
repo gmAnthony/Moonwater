@@ -113,8 +113,8 @@ export function RecipeCatalogPage() {
                       <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
                         <span>{recipe.ref.id}</span>
                         <span>· {recipe.steps.length} {recipe.steps.length === 1 ? 'step' : 'steps'}</span>
-                        {recipe.inputs && recipe.inputs.length > 1 ? (
-                          <Badge variant="outline">{recipe.inputs.length} input ports</Badge>
+                        {recipe.inputs && new Set(recipe.inputs.map((b) => b.name)).size > 1 ? (
+                          <Badge variant="outline">{new Set(recipe.inputs.map((b) => b.name)).size} input ports</Badge>
                         ) : null}
                         {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
                       </CardDescription>
@@ -1208,7 +1208,7 @@ function RecipeDetailPage({
         <ul className="space-y-1.5">
           {recipe.inputs?.map((binding) => (
             <li
-              key={`input-${binding.name}`}
+              key={`input-${binding.name}-${binding.toStep}-${binding.toPort}`}
               className="w-fit rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
             >
               input:{binding.name} → {binding.toStep}.{binding.toPort}
