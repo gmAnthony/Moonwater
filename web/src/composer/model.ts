@@ -125,6 +125,8 @@ export function graphFromRecipe(catalog: Catalog, recipe: Recipe): ComposerGraph
   const inputEdges: ComposerEdge[] = [];
 
   if (recipe.inputs && recipe.inputs.length > 0) {
+    const inputByName = new Map<string, ComposerInputNode>();
+    const targetsByName = new Map<string, string[]>();
     for (const binding of recipe.inputs) {
       const targetStep = stepMap.get(binding.toStep);
       const targetTool = targetStep
@@ -134,16 +136,28 @@ export function graphFromRecipe(catalog: Catalog, recipe: Recipe): ComposerGraph
       const formats = targetPort
         ? inferFormatsForPort(targetPort, targetStep?.config)
         : (['raw-bytes'] as FormatId[]);
-      inputs.push({
-        kind: 'input',
-        id: binding.name,
-        description: targetPort
-          ? `${targetTool?.name ?? binding.toStep} (${binding.toPort})`
-          : `External input for ${binding.toStep}.${binding.toPort}`,
-        formats,
-        x: 0,
-        y: 0,
-      });
+
+      const existingNode = inputByName.get(binding.name);
+      if (!existingNode) {
+        const node: ComposerInputNode = {
+          kind: 'input',
+          id: binding.name,
+          description: targetPort
+            ? `${targetTool?.name ?? binding.toStep} (${binding.toPort})`
+            : `External input for ${binding.toStep}.${binding.toPort}`,
+          formats,
+          x: 0,
+          y: 0,
+        };
+        inputByName.set(binding.name, node);
+        targetsByName.set(binding.name, [`${binding.toStep}.${binding.toPort}`]);
+        inputs.push(node);
+      } else {
+        const targets = targetsByName.get(binding.name) ?? [];
+        targets.push(`${binding.toStep}.${binding.toPort}`);
+        targetsByName.set(binding.name, targets);
+        existingNode.description = `Shared input → ${targets.join(', ')}`;
+      }
       inputEdges.push({
         id: makeInputEdgeId(binding.name, binding.toStep, binding.toPort),
         kind: 'input',
@@ -545,16 +559,6 @@ export function validateComposerGraph(
       const list = outgoingFromInput.get(sourceInput.id) ?? [];
       list.push(edge);
       outgoingFromInput.set(sourceInput.id, list);
-      if (list.length > 1) {
-        issues.push({
-          code: 'external-input-fanout',
-          severity: 'error',
-          nodeId: sourceInput.id,
-          edgeId: edge.id,
-          message: `External input "${sourceInput.id}" has ${list.length} outgoing wires; ADR-0011 binds each external input 1-to-1 to a single step port.`,
-          hint: 'Add a second named Input Port or fan out from a step output instead.',
-        });
-      }
 
       const existing = boundInputPorts.get(portKey);
       if (existing) {
@@ -916,15 +920,14 @@ export function toCanonicalRecipe(
     }));
 
   const explicitInputs: RecipeInputBinding[] | undefined = validation.usesExplicitInputs
-    ? graph.inputs.flatMap((input) => {
-        const edge = graph.edges.find(
-          (e): e is Extract<ComposerEdge, { kind: 'input' }> =>
-            e.kind === 'input' && e.fromInputId === input.id,
-        );
-        return edge
-          ? [{ name: input.id, toStep: edge.toStepId, toPort: edge.toPort }]
-          : [];
-      })
+    ? graph.inputs.flatMap((input) =>
+        graph.edges
+          .filter(
+            (e): e is Extract<ComposerEdge, { kind: 'input' }> =>
+              e.kind === 'input' && e.fromInputId === input.id,
+          )
+          .map((edge) => ({ name: input.id, toStep: edge.toStepId, toPort: edge.toPort })),
+      )
     : undefined;
 
   const compositionReason =
@@ -959,11 +962,12 @@ function buildCompatibleReason(
   if (validation.usesExplicitInputs) {
     const inputSummary = graph.inputs
       .map((inp) => {
-        const edge = graph.edges.find(
+        const edges = graph.edges.filter(
           (e): e is Extract<ComposerEdge, { kind: 'input' }> =>
             e.kind === 'input' && e.fromInputId === inp.id,
         );
-        return edge ? `${inp.id} -> ${edge.toStepId}.${edge.toPort}` : inp.id;
+        if (edges.length === 0) return inp.id;
+        return `${inp.id} -> ${edges.map((e) => `${e.toStepId}.${e.toPort}`).join(', ')}`;
       })
       .join(', ');
     parts.push(`External inputs bind ${inputSummary}.`);
@@ -1014,12 +1018,20 @@ export function toCliCommand(
   const inputById = new Map((graph?.inputs ?? []).map((inp) => [inp.id, inp]));
 
   if (recipe.inputs && recipe.inputs.length > 0) {
-    const portFlags = recipe.inputs.map((binding) => {
-      const node = inputById.get(binding.name);
+    const uniqueNames: string[] = [];
+    const seen = new Set<string>();
+    for (const binding of recipe.inputs) {
+      if (!seen.has(binding.name)) {
+        seen.add(binding.name);
+        uniqueNames.push(binding.name);
+      }
+    }
+    const portFlags = uniqueNames.map((name) => {
+      const node = inputById.get(name);
       const sample = node?.formats[0]
         ? formatDescriptor(node.formats[0]).sampleFilename
-        : `${binding.name}.txt`;
-      return `  --input-port ${binding.name}=${sample}`;
+        : `${name}.txt`;
+      return `  --input-port ${name}=${sample}`;
     });
     return [
       `moonwater run-recipe ${file} \\`,

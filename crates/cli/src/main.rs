@@ -2867,11 +2867,11 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         "at most one `--input-port` may read from stdin (`-`)",
                     ));
                 }
-                if receipt.inputs.len() != validated.inputs.len()
-                    || !validated
-                        .inputs
+                let unique_inputs = validated.unique_input_names();
+                if receipt.inputs.len() != unique_inputs.len()
+                    || !unique_inputs
                         .iter()
-                        .all(|b| receipt.inputs.contains_key(&b.name))
+                        .all(|name| receipt.inputs.contains_key(*name))
                 {
                     return Err(CliError::input(
                         "invalid_receipt",

@@ -2,15 +2,16 @@
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
 Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+/BED6, VCF 4.2, GFF3, BGZF/gzip, and SAMv1 BAM workloads across:
-  - Native release binaries (`moonwater-bam-depth`, `moonwater-bam-mod-pileup`,
-    `moonwater-bam-stats`, `moonwater-bed-complement`, `moonwater-bed-intersect`,
-    `moonwater-bed-map`, `moonwater-bed-merge`, `moonwater-bed-sample`,
-    `moonwater-bed-slop`, `moonwater-bed-stats`, `moonwater-bgzf-compress`,
-    `moonwater-fastq-pair-check`, `moonwater-gff-stats`, `moonwater-gff-to-bed`,
-    `moonwater-gzip-decompress`, `moonwater-redact`, `moonwater-seq-detect`,
-    `moonwater-seq-filter`, `moonwater-seq-kmer`, `moonwater-seq-qual`,
-    `moonwater-seq-revcomp`, `moonwater-seq-stats`, `moonwater-seq-trim`,
-    `moonwater-vcf-bed-intersect`, `moonwater-vcf-concordance`,
+  - Native release binaries (`moonwater-bam-allele-counts`, `moonwater-bam-depth`,
+    `moonwater-bam-mod-pileup`, `moonwater-bam-stats`, `moonwater-bed-complement`,
+    `moonwater-bed-intersect`, `moonwater-bed-map`, `moonwater-bed-merge`,
+    `moonwater-bed-nuc`, `moonwater-bed-sample`, `moonwater-bed-slop`,
+    `moonwater-bed-stats`, `moonwater-bed-windows`, `moonwater-bgzf-compress`,
+    `moonwater-chrom-rename`, `moonwater-fastq-pair-check`, `moonwater-gff-stats`,
+    `moonwater-gff-to-bed`, `moonwater-gzip-decompress`, `moonwater-redact`,
+    `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
+    `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
+    `moonwater-seq-trim`, `moonwater-vcf-bed-intersect`, `moonwater-vcf-concordance`,
     `moonwater-vcf-filter`, `moonwater-vcf-normalize`, `moonwater-vcf-stats`,
     and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
@@ -1705,6 +1706,124 @@ def generate_bam_depth_targets(
     }
 
 
+def generate_bed_nuc_workload(
+    ref_path: Path,
+    bed_path: Path,
+    num_intervals: int,
+    seed: int,
+    contig_len: int = 262_144,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Generate a deterministic 4-contig mixed-case FASTA reference and unsorted BED6 intervals for `bed-nuc`.
+
+    Mixes uppercase ACGT (~77.5%), soft-masked lowercase acgt (~20%), N (~2%), and IUPAC R/Y (~0.5%)
+    so all 10 appended columns (`atFraction`, `gcFraction`, `a..t`, `n`, `other`, `masked`, `seqLen`)
+    are exercised realistically.
+    """
+    rng = random.Random(seed)
+    chroms = ("chr1", "chr2", "chr3", "chr4")
+    alphabet = (
+        b"ACGTACGTACGTACGTACGTACGTACGTACGT"
+        b"ACGTACGTACGTACGTACGTACGTACGTACGT"
+        b"acgtacgtacgtacgt"
+        b"NNRY"
+    )
+    n_alpha = len(alphabet)
+    ref_bases = 0
+    with ref_path.open("wb", buffering=1024 * 1024) as rf:
+        for c_idx, chrom in enumerate(chroms):
+            seq = bytes(alphabet[rng.randrange(n_alpha)] for _ in range(contig_len))
+            ref_bases += contig_len
+            rf.write(f">{chrom} bed_nuc_ref_{c_idx + 1}\n".encode("ascii"))
+            lines = [seq[i : i + 80] for i in range(0, contig_len, 80)]
+            rf.write(b"\n".join(lines) + b"\n")
+
+    rows: list[tuple[str, int, int, int, str]] = []
+    total_span = 0
+    for idx in range(num_intervals):
+        chrom = chroms[idx & 3]
+        length = 50 + rng.randrange(451)
+        start = rng.randrange(0, contig_len - length)
+        end = start + length
+        strand = "+" if (idx & 1) == 0 else "-"
+        rows.append((chrom, start, end, idx, strand))
+        total_span += length
+
+    rng.shuffle(rows)
+    with bed_path.open("wb", buffering=1024 * 1024) as bf:
+        chunks: list[bytes] = []
+        for chrom, start, end, rid, strand in rows:
+            chunks.append(
+                f"{chrom}\t{start}\t{end}\treg_{rid:06d}\t100\t{strand}\n".encode("ascii")
+            )
+            if len(chunks) >= 10_000:
+                bf.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            bf.write(b"".join(chunks))
+
+    ref_meta = {"records": len(chroms), "bases": ref_bases, "bytes": ref_path.stat().st_size}
+    bed_meta = {"records": num_intervals, "bases": total_span, "bytes": bed_path.stat().st_size}
+    return ref_meta, bed_meta
+
+
+def generate_bam_allele_sites(
+    path: Path,
+    num_sites: int,
+    seed: int,
+) -> dict[str, int]:
+    """Generate a deterministic VCF 4.2 biallelic SNP panel aligned to `generate_bam` coordinates (`chr1..chr4`)."""
+    rng = random.Random(seed)
+    chroms = ("chr1", "chr2", "chr3", "chr4")
+    snps = (
+        ("A", "G"),
+        ("G", "A"),
+        ("C", "T"),
+        ("T", "C"),
+        ("A", "C"),
+        ("G", "T"),
+        ("C", "G"),
+        ("T", "A"),
+    )
+    header = (
+        b"##fileformat=VCFv4.2\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        fh.write(header)
+        chunks: list[bytes] = []
+        for idx in range(num_sites):
+            chrom = chroms[idx & 3]
+            # Overlap the exact `1000 + (k * 37) % 10_000_000` coordinate distribution of `generate_bam`.
+            pos1 = 1_001 + ((idx * 37) % 10_000_000) + rng.randrange(90)
+            ref, alt = snps[idx & 7]
+            chunks.append(f"{chrom}\t{pos1}\trs{idx:06d}\t{ref}\t{alt}\t60\tPASS\t.\n".encode("ascii"))
+            if len(chunks) >= 5_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+    return {
+        "records": num_sites,
+        "bases": num_sites,
+        "bytes": path.stat().st_size,
+    }
+
+
+def generate_chrom_aliases(path: Path) -> dict[str, int]:
+    """Generate a deterministic 24-chromosome UCSC -> Ensembl alias table matching BED/VCF workloads."""
+    pairs = [(f"chr{i}", str(i)) for i in range(1, 23)] + [("chrX", "X"), ("chrY", "Y")]
+    payload = (
+        "# UCSC to Ensembl contig aliases\n"
+        + "".join(f"{old}\t{new}\n" for old, new in pairs)
+    ).encode("ascii")
+    path.write_bytes(payload)
+    return {
+        "records": len(pairs),
+        "bases": len(pairs),
+        "bytes": len(payload),
+    }
+
+
 # ---------------------------------------------------------------------------
 # System / toolchain provenance collection
 # ---------------------------------------------------------------------------
@@ -2857,6 +2976,15 @@ def bench_python_references(
     mod_bam_meta: dict[str, int] | None = None,
     bam_depth_targets_path: Path | None = None,
     bam_depth_meta: dict[str, int] | None = None,
+    bed_windows_meta: dict[str, int] | None = None,
+    bed_nuc_bed_path: Path | None = None,
+    bed_nuc_ref_path: Path | None = None,
+    bed_nuc_meta: dict[str, int] | None = None,
+    bam_allele_sites_path: Path | None = None,
+    bam_allele_counts_meta: dict[str, int] | None = None,
+    chrom_aliases_path: Path | None = None,
+    chrom_rename_bed_meta: dict[str, int] | None = None,
+    chrom_rename_vcf_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -3770,6 +3898,231 @@ def bench_python_references(
             )
         )
 
+    if chrom_sizes_path is not None and bed_windows_meta:
+        py_bed_windows_code = (
+            "import sys\n"
+            "w = 10000\n"
+            "out = sys.stdout.buffer\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        s = line.strip()\n"
+            "        if not s or s[0] == '#': continue\n"
+            "        cols = s.split('\\t')\n"
+            "        c, sz = cols[0], int(cols[1])\n"
+            "        pos = 0; idx = 0; buf = []\n"
+            "        while pos < sz:\n"
+            "            end = pos + w if pos + w < sz else sz\n"
+            "            idx += 1\n"
+            "            buf.append(f'{c}\\t{pos}\\t{end}\\t{c}_{idx}\\n'.encode('ascii'))\n"
+            "            if end == sz: break\n"
+            "            pos += w\n"
+            "        if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-windows (24-chrom 10kb BED4 baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_bed_windows_code, str(chrom_sizes_path)],
+                input_meta=bed_windows_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if (
+        bed_nuc_bed_path is not None
+        and bed_nuc_ref_path is not None
+        and bed_nuc_meta
+    ):
+        py_bed_nuc_code = (
+            "import sys\n"
+            "refs = {}; cur = None; parts = []\n"
+            "with open(sys.argv[2], 'rb') as rf:\n"
+            "    for line in rf:\n"
+            "        if line.startswith(b'>'):\n"
+            "            if cur is not None: refs[cur] = b''.join(parts)\n"
+            "            cur = line[1:].strip().split()[0].decode('ascii'); parts = []\n"
+            "        else:\n"
+            "            parts.append(line.strip())\n"
+            "    if cur is not None: refs[cur] = b''.join(parts)\n"
+            "out = sys.stdout.buffer; buf = []\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as bf:\n"
+            "    for line in bf:\n"
+            "        raw = line.rstrip('\\r\\n')\n"
+            "        if not raw or raw[0] == '#': continue\n"
+            "        p = raw.split('\\t')\n"
+            "        s, e = int(p[1]), int(p[2])\n"
+            "        sl = refs[p[0]][s:e]\n"
+            "        nlen = len(sl)\n"
+            "        ac = sl.count(b'A') + sl.count(b'a')\n"
+            "        cc = sl.count(b'C') + sl.count(b'c')\n"
+            "        gc = sl.count(b'G') + sl.count(b'g')\n"
+            "        tc = sl.count(b'T') + sl.count(b't')\n"
+            "        nc = sl.count(b'N') + sl.count(b'n')\n"
+            "        oth = nlen - ac - cc - gc - tc - nc\n"
+            "        msk = sum(1 for b in sl if 97 <= b <= 122)\n"
+            "        buf.append(f'{raw}\\t{(ac+tc)/nlen:.6f}\\t{(gc+cc)/nlen:.6f}\\t{ac}\\t{cc}\\t{gc}\\t{tc}\\t{nc}\\t{oth}\\t{msk}\\t{nlen}\\n'.encode('ascii'))\n"
+            "        if len(buf) >= 4000: out.write(b''.join(buf)); buf.clear()\n"
+            "if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-nuc (BED6 x FASTA total baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bed_nuc_code,
+                    str(bed_nuc_bed_path),
+                    str(bed_nuc_ref_path),
+                ],
+                input_meta=bed_nuc_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if (
+        bam_path is not None
+        and bam_allele_sites_path is not None
+        and bam_allele_counts_meta
+    ):
+        py_bam_allele_code = (
+            "import bisect, gzip, struct, sys\n"
+            "sites = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as vf:\n"
+            "    for line in vf:\n"
+            "        if not line or line[0] == '#': continue\n"
+            "        p = line.rstrip('\\n').split('\\t', 5)\n"
+            "        sites.setdefault(p[0], []).append(int(p[1]) - 1)\n"
+            "for arr in sites.values(): arr.sort()\n"
+            "with gzip.open(sys.argv[1], 'rb') as f:\n"
+            "    assert f.read(4) == b'BAM\\x01'\n"
+            "    f.read(struct.unpack('<I', f.read(4))[0])\n"
+            "    n_ref = struct.unpack('<I', f.read(4))[0]\n"
+            "    names = []\n"
+            "    for _ in range(n_ref):\n"
+            "        ln = struct.unpack('<I', f.read(4))[0]\n"
+            "        names.append(f.read(ln)[:-1].decode('ascii')); f.read(4)\n"
+            "    unpack_hdr = struct.Struct('<iiBBHHHIiii').unpack\n"
+            "    hits = 0\n"
+            "    while True:\n"
+            "        bs_raw = f.read(4)\n"
+            "        if not bs_raw: break\n"
+            "        rec = f.read(struct.unpack('<I', bs_raw)[0])\n"
+            "        ref_id, pos, l_rn, mapq, _b, n_cig, flag, l_seq, *_ = unpack_hdr(rec[:32])\n"
+            "        if (flag & 0xF04) or ref_id < 0 or pos < 0: continue\n"
+            "        arr = sites.get(names[ref_id])\n"
+            "        if not arr: continue\n"
+            "        idx = bisect.bisect_left(arr, pos)\n"
+            "        if idx < len(arr) and arr[idx] < pos + l_seq: hits += 1\n"
+            "print(hits)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bam-allele-counts (BGZF BAM x VCF SNP scan baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bam_allele_code,
+                    str(bam_path),
+                    str(bam_allele_sites_path),
+                ],
+                input_meta=bam_allele_counts_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if (
+        bed_a_path is not None
+        and chrom_aliases_path is not None
+        and chrom_rename_bed_meta
+    ):
+        py_chrom_rename_bed_code = (
+            "import sys\n"
+            "amap = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as af:\n"
+            "    for line in af:\n"
+            "        s = line.strip()\n"
+            "        if not s or s[0] == '#': continue\n"
+            "        o, n = s.split('\\t')\n"
+            "        amap[o] = n\n"
+            "out = sys.stdout.buffer; buf = []\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        raw = line.rstrip('\\r\\n')\n"
+            "        if not raw or raw[0] == '#': buf.append((raw + '\\n').encode('ascii')); continue\n"
+            "        c, rest = raw.split('\\t', 1)\n"
+            "        buf.append(f'{amap[c]}\\t{rest}\\n'.encode('ascii'))\n"
+            "        if len(buf) >= 10000: out.write(b''.join(buf)); buf.clear()\n"
+            "if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib chrom-rename (BED3+ UCSC->Ensembl baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_chrom_rename_bed_code,
+                    str(bed_a_path),
+                    str(chrom_aliases_path),
+                ],
+                input_meta=chrom_rename_bed_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if (
+        vcf_path is not None
+        and chrom_aliases_path is not None
+        and chrom_rename_vcf_meta
+    ):
+        py_chrom_rename_vcf_code = (
+            "import sys\n"
+            "amap = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as af:\n"
+            "    for line in af:\n"
+            "        s = line.strip()\n"
+            "        if not s or s[0] == '#': continue\n"
+            "        o, n = s.split('\\t')\n"
+            "        amap[o] = n\n"
+            "out = sys.stdout.buffer; buf = []\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if line[0] == '#':\n"
+            "            buf.append(line.encode('ascii'))\n"
+            "        else:\n"
+            "            c, rest = line.split('\\t', 1)\n"
+            "            buf.append(f'{amap[c]}\\t{rest}'.encode('ascii'))\n"
+            "        if len(buf) >= 8000: out.write(b''.join(buf)); buf.clear()\n"
+            "if buf: out.write(b''.join(buf))\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib chrom-rename (VCF 4.2 UCSC->Ensembl baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_chrom_rename_vcf_code,
+                    str(vcf_path),
+                    str(chrom_aliases_path),
+                ],
+                input_meta=chrom_rename_vcf_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
     seqkit = shutil.which("seqkit")
     if seqkit:
         seqkit_path = Path(seqkit)
@@ -3889,6 +4242,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.bam-",
     "moonwater.bed-",
     "moonwater.bgzf-",
+    "moonwater.chrom-",
     "moonwater.fastq-",
     "moonwater.gff-",
     "moonwater.gzip-",
@@ -3899,12 +4253,21 @@ CATALOG_TOOL_PREFIXES = (
 
 
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
+    if tid == "moonwater.bam-allele-counts":
+        return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM + VCF SNP sites ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid == "moonwater.bam-depth":
         return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM + BED4 targets ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.bam-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
+    if tid == "moonwater.bed-windows":
+        return f"{rec['inputBytes']} B .chrom.sizes ({rec['inputRecords']:,} contigs, {rec['inputBases']:,} bp genome)"
+    if tid == "moonwater.bed-nuc":
+        return f"{rec['inputBytes'] / 1e6:.2f} MB BED6 + FASTA ({rec['inputRecords']:,} intervals, {rec['inputBases']:,} bp span)"
     if tid.startswith("moonwater.bed-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} intervals, {rec['inputBases']:,} bp span)"
+    if tid == "moonwater.chrom-rename":
+        unit = "records" if "VCF" in rec["label"] else "intervals"
+        return f"{rec['inputBytes'] / 1e6:.2f} MB + aliases ({rec['inputRecords']:,} {unit})"
     if tid.startswith("moonwater.gff-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} features, {rec['inputBases']:,} bp span)"
     if tid.startswith("moonwater.fastq-"):
@@ -4266,7 +4629,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bam-depth,bam-mod-pileup,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-sample,bed-slop,bed-stats,bgzf-compress,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bam-allele-counts,bam-depth,bam-mod-pileup,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-nuc,bed-sample,bed-slop,bed-stats,bed-windows,bgzf-compress,chrom-rename,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -4317,6 +4680,7 @@ def main() -> int:
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
         else {
+            "bam-allele-counts",
             "bam-depth",
             "bam-mod-pileup",
             "bam-stats",
@@ -4324,10 +4688,13 @@ def main() -> int:
             "bed-intersect",
             "bed-map",
             "bed-merge",
+            "bed-nuc",
             "bed-sample",
             "bed-slop",
             "bed-stats",
+            "bed-windows",
             "bgzf-compress",
+            "chrom-rename",
             "fastq-pair-check",
             "gff-stats",
             "gff-to-bed",
@@ -4413,6 +4780,7 @@ def main() -> int:
                 "bed-intersect",
                 "bed-merge",
                 "bed-stats",
+                "chrom-rename",
                 "gzip-decompress",
                 "recipes",
             }
@@ -4426,8 +4794,12 @@ def main() -> int:
             bed_unsorted_meta, bed_sorted_meta = {}, {}
 
         chrom_sizes_path = tmp_dir / "genome.chrom.sizes"
-        need_genome = bool(selected & {"bed-complement", "bed-slop"} or args.compare_references)
+        need_genome = bool(
+            selected & {"bed-complement", "bed-slop", "bed-windows"}
+            or args.compare_references
+        )
         chrom_sizes_meta = generate_chrom_sizes(chrom_sizes_path) if need_genome else {}
+        bed_windows_meta = dict(chrom_sizes_meta) if ("bed-windows" in selected or args.compare_references) else {}
 
         if "bed-complement" in selected or args.compare_references:
             bed_complement_meta = {
@@ -4472,7 +4844,7 @@ def main() -> int:
             generate_vcf(vcf_path, cfg["vcf_records"], args.seed + 5)
             if (
                 selected
-                & {"redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats", "recipes"}
+                & {"chrom-rename", "redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats", "recipes"}
                 or args.compare_references
             )
             else {}
@@ -4554,7 +4926,7 @@ def main() -> int:
             bgzf_bed_meta = {}
 
         bam_path = tmp_dir / "alignments.bam"
-        if (selected & {"bam-stats", "bam-depth"}) or args.compare_references:
+        if (selected & {"bam-stats", "bam-depth", "bam-allele-counts"}) or args.compare_references:
             bam_meta = generate_bam(bam_path, cfg["bam_records"], args.seed + 30)
         else:
             bam_meta = {}
@@ -4606,6 +4978,49 @@ def main() -> int:
         else:
             bam_depth_targets_meta, bam_depth_meta = {}, {}
 
+        bed_nuc_ref_path = tmp_dir / "bed_nuc_ref.fa"
+        bed_nuc_bed_path = tmp_dir / "bed_nuc_intervals.bed"
+        if "bed-nuc" in selected or args.compare_references:
+            bed_nuc_ref_meta, bed_nuc_bed_meta = generate_bed_nuc_workload(
+                bed_nuc_ref_path, bed_nuc_bed_path, cfg["bed_intervals"], args.seed + 40
+            )
+            bed_nuc_meta = {
+                "records": bed_nuc_bed_meta["records"],
+                "bases": bed_nuc_bed_meta["bases"],
+                "bytes": bed_nuc_bed_meta["bytes"] + bed_nuc_ref_meta["bytes"],
+            }
+        else:
+            bed_nuc_ref_meta, bed_nuc_bed_meta, bed_nuc_meta = {}, {}, {}
+
+        bam_allele_sites_path = tmp_dir / "bam_allele_sites.vcf"
+        if "bam-allele-counts" in selected or args.compare_references:
+            bam_allele_sites_meta = generate_bam_allele_sites(
+                bam_allele_sites_path, 2_000, args.seed + 41
+            )
+            bam_allele_counts_meta = {
+                "records": bam_meta["records"],
+                "bases": bam_meta["bases"],
+                "bytes": bam_meta["bytes"] + bam_allele_sites_meta["bytes"],
+            }
+        else:
+            bam_allele_sites_meta, bam_allele_counts_meta = {}, {}
+
+        chrom_aliases_path = tmp_dir / "chrom_aliases.tsv"
+        if "chrom-rename" in selected or args.compare_references:
+            chrom_aliases_meta = generate_chrom_aliases(chrom_aliases_path)
+            chrom_rename_bed_meta = {
+                "records": bed_unsorted_meta["records"],
+                "bases": bed_unsorted_meta["bases"],
+                "bytes": bed_unsorted_meta["bytes"] + chrom_aliases_meta["bytes"],
+            }
+            chrom_rename_vcf_meta = {
+                "records": vcf_meta["records"],
+                "bases": vcf_meta["bases"],
+                "bytes": vcf_meta["bytes"] + chrom_aliases_meta["bytes"],
+            }
+        else:
+            chrom_aliases_meta, chrom_rename_bed_meta, chrom_rename_vcf_meta = {}, {}, {}
+
         detect_small_path = tmp_dir / "detect_small.fa"
         detect_small_meta = generate_fasta(detect_small_path, 1, args.seed + 2)
         detect_gz_path = tmp_dir / "detect_small.fa.gz"
@@ -4637,6 +5052,10 @@ def main() -> int:
         wasm_bed_sample_path = tmp_dir / "wasm_bed5_probes.bed"
         wasm_mod_bam_path = tmp_dir / "wasm_mod_alignments.bam"
         wasm_bam_depth_targets_path = tmp_dir / "wasm_bam_depth_targets.bed"
+        wasm_chrom_sizes_path = tmp_dir / "wasm_genome.chrom.sizes"
+        wasm_bed_nuc_ref_path = tmp_dir / "wasm_bed_nuc_ref.fa"
+        wasm_bed_nuc_bed_path = tmp_dir / "wasm_bed_nuc_intervals.bed"
+        wasm_bam_allele_sites_path = tmp_dir / "wasm_bam_allele_sites.vcf"
         if not args.skip_wasm:
             wasm_fastq_meta = generate_fastq(wasm_fastq_path, cfg["wasm_fastq_reads"], args.seed + 10)
             wasm_trim_fastq_meta = (
@@ -4669,6 +5088,7 @@ def main() -> int:
                 "bed-intersect",
                 "bed-merge",
                 "bed-stats",
+                "chrom-rename",
                 "gzip-decompress",
             }:
                 wasm_bed_unsorted_meta, wasm_bed_sorted_meta = generate_bed_pair(
@@ -4717,7 +5137,7 @@ def main() -> int:
                 wasm_bed_intersect_meta = {}
             wasm_vcf_meta = (
                 generate_vcf(wasm_vcf_path, cfg["wasm_vcf_records"], args.seed + 14)
-                if (selected & {"redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats"})
+                if (selected & {"chrom-rename", "redact", "vcf-bed-intersect", "vcf-filter", "vcf-stats"})
                 else {}
             )
             if "vcf-bed-intersect" in selected:
@@ -4789,7 +5209,7 @@ def main() -> int:
             else:
                 wasm_gzip_fastq_meta = {}
                 wasm_bgzf_bed_meta = {}
-            if selected & {"bam-stats", "bam-depth"}:
+            if selected & {"bam-stats", "bam-depth", "bam-allele-counts"}:
                 wasm_bam_meta = generate_bam(
                     wasm_bam_path, cfg["wasm_bam_records"], args.seed + 31
                 )
@@ -4833,6 +5253,51 @@ def main() -> int:
                 }
             else:
                 wasm_bam_depth_targets_meta, wasm_bam_depth_meta = {}, {}
+            if "bed-windows" in selected:
+                wasm_bed_windows_meta = generate_chrom_sizes(
+                    wasm_chrom_sizes_path, chrom_length=10_000_000
+                )
+            else:
+                wasm_bed_windows_meta = {}
+            if "bed-nuc" in selected:
+                wasm_bed_nuc_ref_meta, wasm_bed_nuc_bed_meta = generate_bed_nuc_workload(
+                    wasm_bed_nuc_ref_path,
+                    wasm_bed_nuc_bed_path,
+                    cfg["wasm_bed_intervals"],
+                    args.seed + 42,
+                    contig_len=131_072,
+                )
+                wasm_bed_nuc_meta = {
+                    "records": wasm_bed_nuc_bed_meta["records"],
+                    "bases": wasm_bed_nuc_bed_meta["bases"],
+                    "bytes": wasm_bed_nuc_bed_meta["bytes"] + wasm_bed_nuc_ref_meta["bytes"],
+                }
+            else:
+                wasm_bed_nuc_ref_meta, wasm_bed_nuc_bed_meta, wasm_bed_nuc_meta = {}, {}, {}
+            if "bam-allele-counts" in selected:
+                wasm_bam_allele_sites_meta = generate_bam_allele_sites(
+                    wasm_bam_allele_sites_path, 1_000, args.seed + 43
+                )
+                wasm_bam_allele_counts_meta = {
+                    "records": wasm_bam_meta["records"],
+                    "bases": wasm_bam_meta["bases"],
+                    "bytes": wasm_bam_meta["bytes"] + wasm_bam_allele_sites_meta["bytes"],
+                }
+            else:
+                wasm_bam_allele_sites_meta, wasm_bam_allele_counts_meta = {}, {}
+            if "chrom-rename" in selected:
+                wasm_chrom_rename_bed_meta = {
+                    "records": wasm_bed_unsorted_meta["records"],
+                    "bases": wasm_bed_unsorted_meta["bases"],
+                    "bytes": wasm_bed_unsorted_meta["bytes"] + chrom_aliases_meta["bytes"],
+                }
+                wasm_chrom_rename_vcf_meta = {
+                    "records": wasm_vcf_meta["records"],
+                    "bases": wasm_vcf_meta["bases"],
+                    "bytes": wasm_vcf_meta["bytes"] + chrom_aliases_meta["bytes"],
+                }
+            else:
+                wasm_chrom_rename_bed_meta, wasm_chrom_rename_vcf_meta = {}, {}
         else:
             wasm_fastq_meta = {}
             wasm_trim_fastq_meta = {}
@@ -4859,6 +5324,14 @@ def main() -> int:
             wasm_mod_bam_meta = {}
             wasm_bam_depth_targets_meta = {}
             wasm_bam_depth_meta = {}
+            wasm_bed_windows_meta = {}
+            wasm_bed_nuc_ref_meta = {}
+            wasm_bed_nuc_bed_meta = {}
+            wasm_bed_nuc_meta = {}
+            wasm_bam_allele_sites_meta = {}
+            wasm_bam_allele_counts_meta = {}
+            wasm_chrom_rename_bed_meta = {}
+            wasm_chrom_rename_vcf_meta = {}
 
         native_results: list[dict[str, Any]] = []
         wasm_results: list[dict[str, Any]] = []
@@ -6809,6 +7282,380 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.bed-windows ---
+        if "bed-windows" in selected:
+            bin_bed_windows = native_dir / "moonwater-bed-windows"
+            win_size = 10_000
+            win_check = subprocess.check_output(
+                [
+                    str(bin_bed_windows),
+                    "--window-size",
+                    str(win_size),
+                    "--emit-name",
+                    str(chrom_sizes_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            win_lines = win_check.splitlines()
+            expected_win_count = bed_windows_meta["bases"] // win_size
+            if len(win_lines) != expected_win_count or win_lines[0].count(b"\t") != 3:
+                raise RuntimeError(
+                    f"moonwater-bed-windows verification mismatch: lines={len(win_lines)} expected={expected_win_count}"
+                )
+
+            bed_windows_note = (
+                f"24-chrom .chrom.sizes ({bed_windows_meta['bases']:,} bp genome, windowSize={win_size}, "
+                f"emitName=true); emitted {len(win_lines):,} BED4 windows ({len(win_check) / 1e6:.2f} MB output)."
+            )
+            native_results.append(
+                bench_native(
+                    "bed-windows 24-chrom genome (10kb BED4)",
+                    "moonwater.bed-windows",
+                    [
+                        str(bin_bed_windows),
+                        "--window-size",
+                        str(win_size),
+                        "--emit-name",
+                        str(chrom_sizes_path),
+                    ],
+                    bed_windows_meta,
+                    bin_bed_windows,
+                    warmup,
+                    reps,
+                    note=bed_windows_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bed_windows = wasm_dir / "moonwater_bed_windows_wasm.wasm"
+                wasm_win_count = wasm_bed_windows_meta["bases"] // win_size
+                wasm_bed_windows_note = (
+                    f"24-chrom .chrom.sizes ({wasm_bed_windows_meta['bases']:,} bp genome, windowSize={win_size}, "
+                    f"emitName=true, moonwater-abi-v1); emits {wasm_win_count:,} BED4 windows."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-windows 24-chrom genome (10kb BED4)",
+                        "moonwater.bed-windows",
+                        wasm_bed_windows,
+                        wasm_chrom_sizes_path,
+                        wasm_bed_windows_meta,
+                        {
+                            "emitName": True,
+                            "minWindowSize": 1,
+                            "stepSize": win_size,
+                            "windowSize": win_size,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bed_windows_note,
+                    )
+                )
+
+        # --- moonwater.bed-nuc ---
+        if "bed-nuc" in selected:
+            bin_bed_nuc = native_dir / "moonwater-bed-nuc"
+            nuc_check = subprocess.check_output(
+                [
+                    str(bin_bed_nuc),
+                    "--intervals",
+                    str(bed_nuc_bed_path),
+                    "--reference",
+                    str(bed_nuc_ref_path),
+                    "--gc-denominator",
+                    "total",
+                ],
+                cwd=REPO_ROOT,
+            )
+            nuc_lines = nuc_check.splitlines()
+            if len(nuc_lines) != bed_nuc_bed_meta["records"] or nuc_lines[0].count(b"\t") != 15:
+                raise RuntimeError(
+                    f"moonwater-bed-nuc verification mismatch: lines={len(nuc_lines)} expected={bed_nuc_bed_meta['records']}"
+                )
+
+            bed_nuc_note = (
+                f"Unsorted BED6 ({bed_nuc_bed_meta['records']:,} intervals, {bed_nuc_bed_meta['bases']:,} bp span) "
+                f"x 4-contig mixed-case FASTA ({bed_nuc_ref_meta['bytes'] / 1e6:.2f} MB, gcDenominator=total); "
+                "exact u128 round-half-to-even arithmetic."
+            )
+            native_results.append(
+                bench_native(
+                    "bed-nuc BED6 x FASTA (gcDenominator=total)",
+                    "moonwater.bed-nuc",
+                    [
+                        str(bin_bed_nuc),
+                        "--intervals",
+                        str(bed_nuc_bed_path),
+                        "--reference",
+                        str(bed_nuc_ref_path),
+                        "--gc-denominator",
+                        "total",
+                    ],
+                    bed_nuc_meta,
+                    bin_bed_nuc,
+                    warmup,
+                    reps,
+                    note=bed_nuc_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bed_nuc = wasm_dir / "moonwater_bed_nuc_wasm.wasm"
+                wasm_bed_nuc_note = (
+                    f"Unsorted BED6 ({wasm_bed_nuc_bed_meta['records']:,} intervals, {wasm_bed_nuc_bed_meta['bases']:,} bp span) "
+                    f"x 4-contig mixed-case FASTA ({wasm_bed_nuc_ref_meta['bytes'] / 1e6:.2f} MB, moonwater-abi-v2, gcDenominator=total)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-nuc BED6 x FASTA (gcDenominator=total)",
+                        "moonwater.bed-nuc",
+                        wasm_bed_nuc,
+                        None,
+                        wasm_bed_nuc_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "gcDenominator": "total",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bed_nuc_note,
+                        input_ports={
+                            "intervals": wasm_bed_nuc_bed_path,
+                            "reference": wasm_bed_nuc_ref_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.bam-allele-counts ---
+        if "bam-allele-counts" in selected:
+            bin_bam_allele = native_dir / "moonwater-bam-allele-counts"
+            allele_check_raw = subprocess.check_output(
+                [
+                    str(bin_bam_allele),
+                    "-a",
+                    str(bam_path),
+                    "-s",
+                    str(bam_allele_sites_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            allele_check_obj = json.loads(allele_check_raw.decode("utf-8"))
+            if (
+                not allele_check_obj["bgzfEofPresent"]
+                or allele_check_obj["siteCount"] != bam_allele_sites_meta["records"]
+                or allele_check_obj["coveredSiteCount"] <= 0
+                or allele_check_obj["totalEvaluatedDepth"] <= 0
+            ):
+                raise RuntimeError(
+                    f"moonwater-bam-allele-counts verification mismatch: siteCount={allele_check_obj['siteCount']} "
+                    f"covered={allele_check_obj['coveredSiteCount']} depth={allele_check_obj['totalEvaluatedDepth']}"
+                )
+
+            bam_allele_note = (
+                f"BGZF SAMv1 BAM ({bam_meta['records']:,} alignments) x {bam_allele_sites_meta['records']:,} VCF 4.2 biallelic SNP sites "
+                f"({allele_check_obj['coveredSiteCount']:,} covered, totalEvaluatedDepth={allele_check_obj['totalEvaluatedDepth']:,}); "
+                "throughput reported on combined input bytes."
+            )
+            native_results.append(
+                bench_native(
+                    "bam-allele-counts BGZF BAM x VCF SNP panel",
+                    "moonwater.bam-allele-counts",
+                    [
+                        str(bin_bam_allele),
+                        "-a",
+                        str(bam_path),
+                        "-s",
+                        str(bam_allele_sites_path),
+                    ],
+                    bam_allele_counts_meta,
+                    bin_bam_allele,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note=bam_allele_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bam_allele = wasm_dir / "moonwater_bam_allele_counts_wasm.wasm"
+                wasm_bam_allele_note = (
+                    f"BGZF SAMv1 BAM ({wasm_bam_meta['records']:,} alignments) x {wasm_bam_allele_sites_meta['records']:,} VCF 4.2 SNP sites "
+                    "(moonwater-abi-v2); throughput reported on combined input bytes."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-allele-counts BGZF BAM x VCF SNP panel",
+                        "moonwater.bam-allele-counts",
+                        wasm_bam_allele,
+                        None,
+                        wasm_bam_allele_counts_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "minBaseq": 0,
+                            "minMapq": 0,
+                            "nonSnpPolicy": "reject",
+                            "primaryOnly": True,
+                            "requireBgzfEof": False,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bam_allele_note,
+                        input_ports={
+                            "alignments": wasm_bam_path,
+                            "sites": wasm_bam_allele_sites_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.chrom-rename ---
+        if "chrom-rename" in selected:
+            bin_chrom_rename = native_dir / "moonwater-chrom-rename"
+            cr_bed_check = subprocess.check_output(
+                [
+                    str(bin_chrom_rename),
+                    "--format",
+                    "bed",
+                    "--aliases",
+                    str(chrom_aliases_path),
+                    "--unmapped-policy",
+                    "reject",
+                    "--input",
+                    str(bed_unsorted_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            cr_bed_lines = cr_bed_check.splitlines()
+            if (
+                len(cr_bed_lines) != bed_unsorted_meta["records"]
+                or cr_bed_lines[0].startswith(b"chr")
+            ):
+                raise RuntimeError(
+                    f"moonwater-chrom-rename BED verification mismatch: lines={len(cr_bed_lines)} expected={bed_unsorted_meta['records']}"
+                )
+
+            cr_vcf_check = subprocess.check_output(
+                [
+                    str(bin_chrom_rename),
+                    "--format",
+                    "vcf",
+                    "--aliases",
+                    str(chrom_aliases_path),
+                    "--unmapped-policy",
+                    "reject",
+                    "--input",
+                    str(vcf_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            cr_vcf_data_lines = [ln for ln in cr_vcf_check.splitlines() if not ln.startswith(b"#")]
+            if (
+                len(cr_vcf_data_lines) != vcf_meta["records"]
+                or cr_vcf_data_lines[0].startswith(b"chr")
+            ):
+                raise RuntimeError(
+                    f"moonwater-chrom-rename VCF verification mismatch: data_lines={len(cr_vcf_data_lines)} expected={vcf_meta['records']}"
+                )
+
+            cr_bed_note = (
+                f"BED3+ ({bed_unsorted_meta['records']:,} intervals) x 24-chrom UCSC->Ensembl alias map "
+                "(unmappedPolicy=reject)."
+            )
+            cr_vcf_note = (
+                f"VCF 4.2 ({vcf_meta['records']:,} records) x 24-chrom UCSC->Ensembl alias map "
+                "(unmappedPolicy=reject)."
+            )
+            native_results.append(
+                bench_native(
+                    "chrom-rename BED3+ (UCSC->Ensembl, reject)",
+                    "moonwater.chrom-rename",
+                    [
+                        str(bin_chrom_rename),
+                        "--format",
+                        "bed",
+                        "--aliases",
+                        str(chrom_aliases_path),
+                        "--unmapped-policy",
+                        "reject",
+                        "--input",
+                        str(bed_unsorted_path),
+                    ],
+                    chrom_rename_bed_meta,
+                    bin_chrom_rename,
+                    warmup,
+                    reps,
+                    note=cr_bed_note,
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "chrom-rename VCF 4.2 (UCSC->Ensembl, reject)",
+                    "moonwater.chrom-rename",
+                    [
+                        str(bin_chrom_rename),
+                        "--format",
+                        "vcf",
+                        "--aliases",
+                        str(chrom_aliases_path),
+                        "--unmapped-policy",
+                        "reject",
+                        "--input",
+                        str(vcf_path),
+                    ],
+                    chrom_rename_vcf_meta,
+                    bin_chrom_rename,
+                    warmup,
+                    reps,
+                    note=cr_vcf_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_chrom_rename = wasm_dir / "moonwater_chrom_rename_wasm.wasm"
+                wasm_cr_bed_note = (
+                    f"BED3+ ({wasm_bed_unsorted_meta['records']:,} intervals) x 24-chrom UCSC->Ensembl alias map "
+                    "(moonwater-abi-v2, unmappedPolicy=reject)."
+                )
+                wasm_cr_vcf_note = (
+                    f"VCF 4.2 ({wasm_vcf_meta['records']:,} records) x 24-chrom UCSC->Ensembl alias map "
+                    "(moonwater-abi-v2, unmappedPolicy=reject)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "chrom-rename BED3+ (UCSC->Ensembl, reject)",
+                        "moonwater.chrom-rename",
+                        wasm_chrom_rename,
+                        None,
+                        wasm_chrom_rename_bed_meta,
+                        {
+                            "format": "bed",
+                            "unmappedPolicy": "reject",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_cr_bed_note,
+                        input_ports={
+                            "aliases": chrom_aliases_path,
+                            "input": wasm_bed_unsorted_path,
+                        },
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "chrom-rename VCF 4.2 (UCSC->Ensembl, reject)",
+                        "moonwater.chrom-rename",
+                        wasm_chrom_rename,
+                        None,
+                        wasm_chrom_rename_vcf_meta,
+                        {
+                            "format": "vcf",
+                            "unmappedPolicy": "reject",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_cr_vcf_note,
+                        input_ports={
+                            "aliases": chrom_aliases_path,
+                            "input": wasm_vcf_path,
+                        },
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         fanout_comparison: list[dict[str, Any]] = []
@@ -7383,6 +8230,15 @@ def main() -> int:
                 mod_bam_meta=mod_bam_meta,
                 bam_depth_targets_path=bam_depth_targets_path,
                 bam_depth_meta=bam_depth_meta,
+                bed_windows_meta=bed_windows_meta,
+                bed_nuc_bed_path=bed_nuc_bed_path,
+                bed_nuc_ref_path=bed_nuc_ref_path,
+                bed_nuc_meta=bed_nuc_meta,
+                bam_allele_sites_path=bam_allele_sites_path,
+                bam_allele_counts_meta=bam_allele_counts_meta,
+                chrom_aliases_path=chrom_aliases_path,
+                chrom_rename_bed_meta=chrom_rename_bed_meta,
+                chrom_rename_vcf_meta=chrom_rename_vcf_meta,
             )
 
     report = {

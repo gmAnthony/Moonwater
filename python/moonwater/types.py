@@ -34,8 +34,10 @@ BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
 BedMapOperation = Literal[
     "count", "sum", "mean", "median", "min", "max", "threshold_call"
 ]
+BedNucGcDenominator = Literal["total", "acgt"]
 BedSampleOrder = Literal["input", "shuffled"]
 BedSampleWhenFewer = Literal["keep_all", "reject"]
+BamAlleleCountsNonSnpPolicy = Literal["reject", "skip"]
 BamModBase = Literal["A", "C", "G", "T"]
 VcfBedIntersectMode = Literal["keep", "exclude"]
 RefMismatchPolicy = Literal["reject", "skip"]
@@ -44,6 +46,8 @@ GffFormat = Literal["gff3", "gtf"]
 GffBedColumns = Literal[3, 6]
 ChromMismatchPolicy = Literal["reject", "ignore"]
 ChromOrder = Literal["genome", "lexicographic"]
+ChromRenameFormat = Literal["bed", "vcf", "gff", "chrom_sizes"]
+ChromRenameUnmappedPolicy = Literal["reject", "keep", "drop"]
 PhredOffset = Literal[33, 64]
 QualityTrimMode = Literal["none", "tail_threshold", "mott"]
 RedactFormat = Literal["fasta", "fastq", "bed", "vcf"]
@@ -123,6 +127,7 @@ class ExecLimits:
     max_records: int | None = None
     max_distinct_kmers: int | None = None
     max_leading_empty_lines: int | None = None
+    max_input_bytes: int | None = None
     max_output_bytes: int | None = None
     max_decompressed_bytes: int | None = None
     threads: int | None = None
@@ -134,6 +139,7 @@ class ExecLimits:
             "max_records",
             "max_distinct_kmers",
             "max_leading_empty_lines",
+            "max_input_bytes",
             "max_output_bytes",
             "max_decompressed_bytes",
             "threads",
@@ -153,6 +159,7 @@ class ExecLimits:
             ("--max-records", self.max_records),
             ("--max-distinct-kmers", self.max_distinct_kmers),
             ("--max-leading-empty-lines", self.max_leading_empty_lines),
+            ("--max-input-bytes", self.max_input_bytes),
             ("--max-output-bytes", self.max_output_bytes),
             ("--max-decompressed-bytes", self.max_decompressed_bytes),
             ("--threads", self.threads),
@@ -1398,6 +1405,107 @@ class BamDepthResult:
 
 
 @dataclass(frozen=True)
+class BamAlleleCountsSite:
+    """Per-site exact allele count summary in :class:`BamAlleleCountsResult`."""
+
+    chrom: str
+    pos: int
+    ref: str
+    alt: str
+    a: int
+    c: int
+    g: int
+    t: int
+    n: int
+    del_count: int
+    depth: int
+    ref_count: int
+    alt_count: int
+    other_count: int
+    alt_fraction: str | None
+    maf: str | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamAlleleCountsSite:
+        return cls(
+            chrom=_require_str(data, "chrom"),
+            pos=_require_int(data, "pos"),
+            ref=_require_str(data, "ref"),
+            alt=_require_str(data, "alt"),
+            a=_require_int(data, "a"),
+            c=_require_int(data, "c"),
+            g=_require_int(data, "g"),
+            t=_require_int(data, "t"),
+            n=_require_int(data, "n"),
+            del_count=_require_int(data, "del"),
+            depth=_require_int(data, "depth"),
+            ref_count=_require_int(data, "refCount"),
+            alt_count=_require_int(data, "altCount"),
+            other_count=_require_int(data, "otherCount"),
+            alt_fraction=_optional_str(data, "altFraction"),
+            maf=_optional_str(data, "maf"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "a": self.a,
+            "alt": self.alt,
+            "altCount": self.alt_count,
+            "altFraction": self.alt_fraction,
+            "c": self.c,
+            "chrom": self.chrom,
+            "del": self.del_count,
+            "depth": self.depth,
+            "g": self.g,
+            "maf": self.maf,
+            "n": self.n,
+            "otherCount": self.other_count,
+            "pos": self.pos,
+            "ref": self.ref,
+            "refCount": self.ref_count,
+            "t": self.t,
+        }
+
+
+@dataclass(frozen=True)
+class BamAlleleCountsResult:
+    """Exact result of ``moonwater.bam-allele-counts`` v0.1.0."""
+
+    bgzf_eof_present: bool
+    site_count: int
+    covered_site_count: int
+    skipped_non_snp_count: int
+    total_evaluated_depth: int
+    sites: tuple[BamAlleleCountsSite, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamAlleleCountsResult:
+        raw_sites = data["sites"]
+        if not isinstance(raw_sites, list):
+            raise TypeError(
+                f"expected list for 'sites', got {type(raw_sites).__name__}"
+            )
+        return cls(
+            bgzf_eof_present=_require_bool(data, "bgzfEofPresent"),
+            site_count=_require_int(data, "siteCount"),
+            covered_site_count=_require_int(data, "coveredSiteCount"),
+            skipped_non_snp_count=_require_int(data, "skippedNonSnpCount"),
+            total_evaluated_depth=_require_int(data, "totalEvaluatedDepth"),
+            sites=tuple(BamAlleleCountsSite.from_dict(item) for item in raw_sites),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bgzfEofPresent": self.bgzf_eof_present,
+            "coveredSiteCount": self.covered_site_count,
+            "siteCount": self.site_count,
+            "sites": [entry.to_dict() for entry in self.sites],
+            "skippedNonSnpCount": self.skipped_non_snp_count,
+            "totalEvaluatedDepth": self.total_evaluated_depth,
+        }
+
+
+@dataclass(frozen=True)
 class StreamDigest:
     """Content-addressed SHA-256 digest and exact byte length of a stream (ADR-0008)."""
 
@@ -1571,6 +1679,9 @@ class VendorResult(TypedDict):
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
+    "BamAlleleCountsNonSnpPolicy",
+    "BamAlleleCountsResult",
+    "BamAlleleCountsSite",
     "BamCigarOps",
     "BamDepthResult",
     "BamDepthTarget",
@@ -1585,6 +1696,7 @@ __all__ = [
     "BaseCounts",
     "BedIntersectMode",
     "BedMapOperation",
+    "BedNucGcDenominator",
     "BedSampleOrder",
     "BedSampleWhenFewer",
     "BedStatsResult",
@@ -1592,6 +1704,8 @@ __all__ = [
     "ChromBedStats",
     "ChromMismatchPolicy",
     "ChromOrder",
+    "ChromRenameFormat",
+    "ChromRenameUnmappedPolicy",
     "ChromVcfStats",
     "CompressionCodec",
     "ConcordanceMatchMode",
