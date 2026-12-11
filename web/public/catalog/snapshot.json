@@ -5,6 +5,98 @@
   "tools": [
     {
       "ref": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "name": "BAM per-site allele counts",
+      "summary": "Exact streaming read-only SAMv1 §4.2 BAM per-site base and deletion allele counts (A/C/G/T/N/del, depth, refCount, altCount, otherCount, exact 6-decimal altFraction and maf) at plain-text VCF 4.x biallelic SNP sites reusing ADR-0004 flate2 with zero new external crates.",
+      "domain": "alignments",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "alignments",
+        "bam",
+        "vcf",
+        "bgzf",
+        "allele-counts",
+        "pileup",
+        "snp",
+        "multi-input",
+        "guardrail",
+        "adapter",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "alignments",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.bam-v1"
+        },
+        {
+          "name": "sites",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.variants.plain-text-vcf4"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "counts",
+          "type": {
+            "id": "moonwater.bam-allele-counts.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bam-allele-counts.0.1.0",
+      "configSchemaRef": "schema.moonwater.bam-allele-counts.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/lib.rs",
+          "sha256": "fc644e6fd023a412822611a7c926845243e5c8fe780a4c13014a60dd1fb3b74e",
+          "bytes": 49658,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bam-allele-counts-default",
+        "ex-bam-allele-counts-min-baseq20",
+        "ex-bam-allele-counts-skip-non-snp",
+        "ex-bam-allele-counts-empty-sites",
+        "ex-bam-allele-counts-chrom-mismatch-rejected"
+      ],
+      "evidenceIds": [
+        "ev-bam-allele-counts-default",
+        "ev-bam-allele-counts-min-baseq20",
+        "ev-bam-allele-counts-skip-non-snp",
+        "ev-bam-allele-counts-empty-sites"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bam-allele-counts-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.bam-depth",
         "version": "0.1.0"
       },
@@ -2500,6 +2592,25 @@
   ],
   "artifacts": [
     {
+      "id": "art-bam-allele-counts-wasm",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/moonwater_bam_allele_counts_wasm.wasm",
+        "sha256": "7459f9344c85ee9203acfa04071d5068cf40d274b8155e9919aac88bfe5bf3cf",
+        "bytes": 224311,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bam-allele-counts-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
       "id": "art-bam-depth-wasm",
       "subject": {
         "id": "moonwater.bam-depth",
@@ -3071,6 +3182,222 @@
     }
   ],
   "examples": [
+    {
+      "id": "ex-bam-allele-counts-default",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "label": "Multi-chromosome SNP panel allele counts (default primaryOnly=true, minBaseq=0)",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sample-default.bam",
+          "sha256": "e27c306982434da08462612fc26e58bf01d885c60fd46e177f197a41f26be217",
+          "bytes": 521,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sites": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sites-default.vcf",
+          "sha256": "0004bf7c5634cb9108cfb672866d4390ad3d6de8799d159868ddbaace2ee5329",
+          "bytes": 283,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/expected-default.json",
+        "sha256": "329520e29c491280d0e4f401bf7dc459c6ccbddf957b144c111b7f698a24c30b",
+        "bytes": 980,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-allele-counts-wasm"
+    },
+    {
+      "id": "ex-bam-allele-counts-min-baseq20",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "label": "Base-quality filtered allele counts (minBaseq=20; CIGAR D deletions retained)",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sample-baseq20.bam",
+          "sha256": "e27c306982434da08462612fc26e58bf01d885c60fd46e177f197a41f26be217",
+          "bytes": 521,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sites": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sites-baseq20.vcf",
+          "sha256": "0004bf7c5634cb9108cfb672866d4390ad3d6de8799d159868ddbaace2ee5329",
+          "bytes": 283,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 20,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/expected-min-baseq20.json",
+        "sha256": "6e43ace39e8fc6587365b503b481f9d0cca4cff824d563c212688773e11c15ed",
+        "bytes": 980,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-allele-counts-wasm"
+    },
+    {
+      "id": "ex-bam-allele-counts-skip-non-snp",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "label": "Mixed SNP/indel/multiallelic VCF with nonSnpPolicy=skip",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sample-skip-non-snp.bam",
+          "sha256": "e27c306982434da08462612fc26e58bf01d885c60fd46e177f197a41f26be217",
+          "bytes": 521,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sites": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sites-with-indels.vcf",
+          "sha256": "e8631ae0a2952ec57071673a2a04ad5e3271064316ed1102086ec8088b07ca4d",
+          "bytes": 235,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "skip",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/expected-skip-non-snp.json",
+        "sha256": "3500f007a2b0cb038112474bc761f034c3ea290facde4a0276126dcd5b6ae626",
+        "bytes": 470,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-allele-counts-wasm"
+    },
+    {
+      "id": "ex-bam-allele-counts-empty-sites",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "label": "Header-only VCF emits zero sites with full BAM validation",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sample-empty.bam",
+          "sha256": "e27c306982434da08462612fc26e58bf01d885c60fd46e177f197a41f26be217",
+          "bytes": 521,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sites": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/header-only.vcf",
+          "sha256": "8960b21239fe3528b424057b54b3e2752d2802f52c14032512eca1f744595595",
+          "bytes": 60,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/expected-empty.json",
+        "sha256": "c35c39659bca0176f637a5c8e72f0f77e31560d94fa85a24dd9f5131e192419b",
+        "bytes": 116,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "executableArtifactId": "art-bam-allele-counts-wasm"
+    },
+    {
+      "id": "ex-bam-allele-counts-chrom-mismatch-rejected",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "label": "UCSC chr1/chrM BAM vs Ensembl 1/MT VCF sites (rejected fail-closed)",
+      "inputs": {
+        "alignments": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sample-mismatch.bam",
+          "sha256": "e27c306982434da08462612fc26e58bf01d885c60fd46e177f197a41f26be217",
+          "bytes": 521,
+          "mediaType": "application/octet-stream",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sites": {
+          "path": "assets/moonwater.bam-allele-counts/0.1.0/sites-chrom-mismatch.vcf",
+          "sha256": "c9952a3f46a760f37fc7f8b9f87d100c726ed527216091ee350a2f0f7dfce160",
+          "bytes": 108,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bam-allele-counts-wasm"
+    },
     {
       "id": "ex-bam-depth-default",
       "subject": {
@@ -7615,6 +7942,138 @@
     }
   ],
   "evidence": [
+    {
+      "id": "ev-bam-allele-counts-default",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "7459f9344c85ee9203acfa04071d5068cf40d274b8155e9919aac88bfe5bf3cf",
+      "configSha256": "7939b703cc12a99acb5c98cbfb196efcd9f67b92905844b63673ec5736a681b5",
+      "fixtureSha256": "e3b3a6d89c9c137ce88e9c570571f508f03faab338cc03e71978924c806b39e1",
+      "expectedSha256": "329520e29c491280d0e4f401bf7dc459c6ccbddf957b144c111b7f698a24c30b",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-allele-counts-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-allele-counts-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/evidence-default.json",
+        "sha256": "1f4ab722777e57daeff53a76e2bb59986e53a18190b930847281af5f019e0762",
+        "bytes": 273,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bam-allele-counts-min-baseq20",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "7459f9344c85ee9203acfa04071d5068cf40d274b8155e9919aac88bfe5bf3cf",
+      "configSha256": "42090c52e8d4e43901721a2ce04ed3a2834490ea3ec14bf45b734684ed2db0db",
+      "fixtureSha256": "e3b3a6d89c9c137ce88e9c570571f508f03faab338cc03e71978924c806b39e1",
+      "expectedSha256": "6e43ace39e8fc6587365b503b481f9d0cca4cff824d563c212688773e11c15ed",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-allele-counts-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-allele-counts-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/evidence-min-baseq20.json",
+        "sha256": "3d509d313c000929b79f3aa300ed0df57e21b7436f860b9f4ab3229b40f62c5a",
+        "bytes": 274,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bam-allele-counts-skip-non-snp",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "7459f9344c85ee9203acfa04071d5068cf40d274b8155e9919aac88bfe5bf3cf",
+      "configSha256": "4e972914f6b946857057a6e2c2070e2933a377d02033b2b7973ac440f17237cf",
+      "fixtureSha256": "619697552ff06dbf0e4baa9743b2ff34f32ae4af8113bde461cc875caf5c908a",
+      "expectedSha256": "3500f007a2b0cb038112474bc761f034c3ea290facde4a0276126dcd5b6ae626",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-allele-counts-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-allele-counts-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/evidence-skip-non-snp.json",
+        "sha256": "2cabe8d03260fa0b56dd710bb9e897b0632cf3ba8d3977c8bff1ebeaf712d038",
+        "bytes": 166,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bam-allele-counts-empty-sites",
+      "subject": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "7459f9344c85ee9203acfa04071d5068cf40d274b8155e9919aac88bfe5bf3cf",
+      "configSha256": "7939b703cc12a99acb5c98cbfb196efcd9f67b92905844b63673ec5736a681b5",
+      "fixtureSha256": "83ddae4eb62872026b03428dd4094c6b87fbec5f10091d079b8d71931468040c",
+      "expectedSha256": "c35c39659bca0176f637a5c8e72f0f77e31560d94fa85a24dd9f5131e192419b",
+      "reference": {
+        "name": "samtools-1.19.2-and-python-oracle",
+        "version": "1.19.2",
+        "commandRef": "doc.command.bam-allele-counts-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bam-allele-counts-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bam-allele-counts/0.1.0/evidence-empty.json",
+        "sha256": "40b93068a95fa7f8cfc1204e6e2354def97c9eaea1c4be81317c5e777c185214",
+        "bytes": 190,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
     {
       "id": "ev-bam-depth-default",
       "subject": {

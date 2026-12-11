@@ -1,0 +1,8 @@
+##fileformat=VCFv4.2
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	105	rs1	A	G	50	PASS	.
+chr1	105	indel1	AT	A	50	PASS	.
+chr1	106	multi1	C	T,G	50	PASS	.
+chr2	20	rs3	G	A	50	PASS	.
+chr2	30	mnv1	AC	GT	50	PASS	.
+chr2	40	nocall1	A	.	50	PASS	.
