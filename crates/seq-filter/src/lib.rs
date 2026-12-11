@@ -38,7 +38,8 @@ use std::num::NonZeroUsize;
 
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord, FastaWriter,
-    FastqReader, FastqRecord, FastqWriter, LineWidth, ReaderLimits,
+    FastqReader, FastqRecord, FastqWriter, Format as PushFormat, LineWidth, PushSeqDecoder,
+    PushSeqError, ReaderLimits, Record as PushRecord,
 };
 
 /// Input and output sequence format. Explicit scientific choice—never guessed.
@@ -670,6 +671,45 @@ fn filter_sequences_parallel<R: BufRead, W: Write>(
     Ok(report)
 }
 
+#[inline]
+fn filter_fasta_record<W: Write>(
+    header: &[u8],
+    seq: &[u8],
+    config: &Config,
+    writer: &mut FastaWriter<W>,
+    report: &mut FilterReport,
+) -> Result<(), Error> {
+    report.records_read += 1;
+    if keep_sequence(seq, config) {
+        writer.write_record(header, seq)?;
+        report.records_kept += 1;
+        report.bases_kept += seq.len() as u64;
+    } else {
+        report.records_dropped += 1;
+    }
+    Ok(())
+}
+
+#[inline]
+fn filter_fastq_record<W: Write>(
+    header: &[u8],
+    seq: &[u8],
+    qual: &[u8],
+    config: &Config,
+    writer: &mut FastqWriter<W>,
+    report: &mut FilterReport,
+) -> Result<(), Error> {
+    report.records_read += 1;
+    if keep_sequence(seq, config) {
+        writer.write_record(header, seq, qual)?;
+        report.records_kept += 1;
+        report.bases_kept += seq.len() as u64;
+    } else {
+        report.records_dropped += 1;
+    }
+    Ok(())
+}
+
 /// Stream-filter plain-text FASTA or FASTQ records with O(1) record memory.
 pub fn filter_sequences<R: BufRead, W: Write>(
     reader: R,
@@ -696,14 +736,7 @@ pub fn filter_sequences<R: BufRead, W: Write>(
             let mut w = FastaWriter::new(writer, config.fasta_line_width());
             let mut rec = FastaRecord::default();
             while r.read_record(&mut rec)? {
-                report.records_read += 1;
-                if keep_sequence(&rec.seq, config) {
-                    w.write(&rec)?;
-                    report.records_kept += 1;
-                    report.bases_kept += rec.seq.len() as u64;
-                } else {
-                    report.records_dropped += 1;
-                }
+                filter_fasta_record(&rec.header, &rec.seq, config, &mut w, &mut report)?;
             }
             w.flush()?;
         }
@@ -712,20 +745,94 @@ pub fn filter_sequences<R: BufRead, W: Write>(
             let mut w = FastqWriter::new(writer);
             let mut rec = FastqRecord::default();
             while r.read_record(&mut rec)? {
-                report.records_read += 1;
-                if keep_sequence(&rec.seq, config) {
-                    w.write(&rec)?;
-                    report.records_kept += 1;
-                    report.bases_kept += rec.seq.len() as u64;
-                } else {
-                    report.records_dropped += 1;
-                }
+                filter_fastq_record(
+                    &rec.header,
+                    &rec.seq,
+                    &rec.qual,
+                    config,
+                    &mut w,
+                    &mut report,
+                )?;
             }
             w.flush()?;
         }
     }
 
     Ok(report)
+}
+
+fn map_push_error(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(seq_err) => Error::SeqIo(seq_err),
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+/// Push-based incremental FASTA/FASTQ filter session (`moonwater-stream-v1`).
+///
+/// Shares exact filtering predicates and canonical record formatting with
+/// [`filter_sequences`], emitting kept records incrementally on each [`Self::push`]
+/// call so peak memory remains `O(1)` in record count.
+pub struct FilterStream {
+    config: Config,
+    decoder: PushSeqDecoder,
+    report: FilterReport,
+}
+
+impl FilterStream {
+    /// Validate `config` and construct a push-streaming sequence filter session.
+    pub fn new(config: Config, limits: &Limits) -> Result<Self, Error> {
+        config.validate()?;
+        let format = match config.format {
+            Format::Fasta => PushFormat::Fasta,
+            Format::Fastq => PushFormat::Fastq,
+        };
+        let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+        Ok(Self {
+            config,
+            decoder: PushSeqDecoder::with_limits(format, reader_limits),
+            report: FilterReport::default(),
+        })
+    }
+
+    fn emit_record(
+        rec: &PushRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        report: &mut FilterReport,
+    ) -> Result<(), Error> {
+        match rec {
+            PushRecord::Fasta(r) => {
+                let mut w = FastaWriter::new(out, config.fasta_line_width());
+                filter_fasta_record(&r.header, &r.seq, config, &mut w, report)
+            }
+            PushRecord::Fastq(r) => {
+                let mut w = FastqWriter::new(out);
+                filter_fastq_record(&r.header, &r.seq, &r.qual, config, &mut w, report)
+            }
+        }
+    }
+
+    /// Push the next input chunk, appending any newly kept records directly to `out`.
+    pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let config = &self.config;
+        let report = &mut self.report;
+        self.decoder
+            .push(chunk, &mut |rec| {
+                Self::emit_record(rec, config, out, report)
+            })
+            .map_err(map_push_error)
+    }
+
+    /// Signal EOF, flush any trailing pending record into `out`, and return [`FilterReport`].
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<FilterReport, Error> {
+        let config = &self.config;
+        let report = &mut self.report;
+        self.decoder
+            .finish(&mut |rec| Self::emit_record(rec, config, out, report))
+            .map_err(map_push_error)?;
+        Ok(self.report)
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.seq-filter`.
