@@ -31,6 +31,13 @@ export const FORMAT_DESCRIPTORS: readonly FormatDescriptor[] = [
     ],
   },
   {
+    id: 'bam',
+    label: 'BAM alignments (BGZF/gzip)',
+    shortLabel: 'BAM',
+    sampleFilename: 'alignments.bam',
+    semanticContracts: ['semantic.alignments.bam-v1'],
+  },
+  {
     id: 'bed3',
     label: 'BED3+ intervals',
     shortLabel: 'BED3+',
@@ -113,6 +120,8 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
       return 'FASTQ';
     case 'semantic.sequence.raw-bytes':
       return 'Raw seq';
+    case 'semantic.alignments.bam-v1':
+      return 'BAM';
     case 'semantic.intervals.plain-text-bed3':
       return 'BED3+';
     case 'semantic.genomics.chrom-sizes':
@@ -148,6 +157,8 @@ export function inferFormatsForPort(port: Port, stepConfig?: Record<string, unkn
       return ['fasta'];
     case 'semantic.sequence.plain-text-fastq':
       return ['fastq'];
+    case 'semantic.alignments.bam-v1':
+      return ['bam'];
     case 'semantic.intervals.plain-text-bed3':
       return ['bed3'];
     case 'semantic.variants.plain-text-vcf4':
@@ -183,6 +194,8 @@ export function acceptedFormatsForPort(port: Port, stepConfig?: Record<string, u
       return ['fasta'];
     case 'semantic.sequence.plain-text-fastq':
       return ['fastq'];
+    case 'semantic.alignments.bam-v1':
+      return ['bam'];
     case 'semantic.intervals.plain-text-bed3':
       return ['bed3'];
     case 'semantic.variants.plain-text-vcf4':
@@ -197,7 +210,7 @@ export function acceptedFormatsForPort(port: Port, stepConfig?: Record<string, u
       return ['genomics-text', 'fasta', 'fastq', 'bed3', 'vcf4', 'gff3-gtf'];
     case 'semantic.sequence.raw-bytes':
     case 'semantic.io.raw-bytes':
-      return ['raw-bytes', 'fasta', 'fastq', 'bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes', 'gzip', 'genomics-text'];
+      return ['raw-bytes', 'fasta', 'fastq', 'bam', 'bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes', 'gzip', 'genomics-text'];
     default:
       return ['raw-bytes'];
   }

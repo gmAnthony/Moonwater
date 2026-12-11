@@ -59,6 +59,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     let stdout = String::from_utf8(human.stdout).unwrap();
     for tool_id in [
         "moonwater.bam-depth",
+        "moonwater.bam-mod-pileup",
         "moonwater.bam-stats",
         "moonwater.bed-complement",
         "moonwater.bed-intersect",
@@ -91,6 +92,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bamio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-depth/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bam-mod-pileup/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-stats/Cargo.toml"));
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-complement/Cargo.toml"));
@@ -123,9 +125,10 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 27);
+    assert_eq!(arr.len(), 28);
     for adapter_id in [
         "moonwater.bam-depth",
+        "moonwater.bam-mod-pileup",
         "moonwater.bam-stats",
         "moonwater.bgzf-compress",
         "moonwater.gzip-decompress",
@@ -581,6 +584,68 @@ fn vendor_bam_depth_bundles_bamio_and_bedio_and_passes_cargo_check() {
     assert!(
         check.status.success(),
         "standalone cargo check failed for moonwater.bam-depth:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn vendor_bam_mod_pileup_bundles_bamio_and_passes_cargo_check() {
+    let tmp = TempDir::new("bam-mod-pileup");
+    let out_dir = tmp.path().join("vendored");
+    let target_dir = tmp.path().join("target");
+
+    let res = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.bam-mod-pileup",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "vendor failed for moonwater.bam-mod-pileup:\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let payload = parse_json(std::str::from_utf8(&res.stdout).unwrap()).unwrap();
+    let obj = payload.as_object().unwrap();
+    assert_eq!(
+        obj.get("layout").and_then(JsonValue::as_str),
+        Some("path-crates")
+    );
+
+    let bamio_toml = std::fs::read_to_string(out_dir.join("moonwater-bamio/Cargo.toml")).unwrap();
+    let pileup_toml =
+        std::fs::read_to_string(out_dir.join("moonwater-bam-mod-pileup/Cargo.toml")).unwrap();
+    assert!(!bamio_toml.contains(".workspace"));
+    assert!(!pileup_toml.contains(".workspace"));
+    assert!(!pileup_toml.contains("[[bin]]"));
+    assert!(pileup_toml.contains(r#"moonwater-bamio = { path = "../moonwater-bamio" }"#));
+
+    let expected_src =
+        std::fs::read_to_string(repo_root().join("crates/bam-mod-pileup/src/lib.rs")).unwrap();
+    let actual_src =
+        std::fs::read_to_string(out_dir.join("moonwater-bam-mod-pileup/src/lib.rs")).unwrap();
+    assert_eq!(actual_src, expected_src);
+
+    let check = Command::new("cargo")
+        .args([
+            "check",
+            "--offline",
+            "--manifest-path",
+            out_dir
+                .join("moonwater-bam-mod-pileup/Cargo.toml")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "standalone cargo check failed for moonwater.bam-mod-pileup:\n{}",
         String::from_utf8_lossy(&check.stderr)
     );
 }

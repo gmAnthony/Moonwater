@@ -61,6 +61,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-mod-pileup"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-mod-pileup-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-mod-pileup",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-stats"
 version = "0.1.0"
 dependencies = [
@@ -219,6 +235,7 @@ name = "moonwater-cli"
 version = "0.5.0"
 dependencies = [
  "moonwater-bam-depth",
+ "moonwater-bam-mod-pileup",
  "moonwater-bam-stats",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",

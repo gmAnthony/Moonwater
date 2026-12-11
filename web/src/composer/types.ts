@@ -3,6 +3,7 @@ import type { Ref } from '../catalog/types.ts';
 export type FormatId =
   | 'fasta'
   | 'fastq'
+  | 'bam'
   | 'bed3'
   | 'vcf4'
   | 'gff3-gtf'

@@ -5,24 +5,25 @@
   "tools": [
     {
       "ref": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "name": "BAM per-base target coverage depth",
-      "summary": "Exact streaming read-only SAMv1 §4.2 BAM per-base coverage depth across BED3+ target panels (mean/min/max depth, coverage thresholds, deletion toggle, CG:B,I long CIGARs, and silent chromosome-mismatch guardrail) reusing ADR-0004 flate2 with zero new external crates.",
+      "name": "BAM base-modification pileup",
+      "summary": "Exact streaming SAMv1 §1.7 MM/ML BAM base-modification pileup (5mC, combined 5mC+5hmC, 6mA) projecting per-read calls through CIGAR alignments into 8-column BED3+ TSV composable with moonwater.bed-map.",
       "domain": "alignments",
-      "kind": "reducer",
+      "kind": "transform",
       "maturity": "experimental",
       "tags": [
         "alignments",
         "bam",
-        "bed",
         "bgzf",
-        "depth",
-        "coverage",
-        "panel",
-        "multi-input",
-        "guardrail",
+        "methylation",
+        "5mc",
+        "5hmc",
+        "epigenetics",
+        "mm-ml",
+        "pileup",
+        "bed3",
         "adapter",
         "wasm"
       ],
@@ -35,9 +36,11 @@
           },
           "required": true,
           "semanticContractRef": "semantic.alignments.bam-v1"
-        },
+        }
+      ],
+      "outputs": [
         {
-          "name": "targets",
+          "name": "pileup",
           "type": {
             "id": "bytes",
             "version": "1"
@@ -46,56 +49,45 @@
           "semanticContractRef": "semantic.intervals.plain-text-bed3"
         }
       ],
-      "outputs": [
-        {
-          "name": "depth",
-          "type": {
-            "id": "moonwater.bam-depth.summary",
-            "version": "1"
-          },
-          "required": true,
-          "semanticContractRef": "semantic.alignments.exact-depth-v1"
-        }
-      ],
-      "documentationRef": "doc.moonwater.bam-depth.0.1.0",
-      "configSchemaRef": "schema.moonwater.bam-depth.v1",
+      "documentationRef": "doc.moonwater.bam-mod-pileup.0.1.0",
+      "configSchemaRef": "schema.moonwater.bam-mod-pileup.v1",
       "resolvedDefaults": {
-        "chromMismatchPolicy": "reject",
-        "countDeletions": false,
-        "depthThresholds": [
-          1,
-          10,
-          20,
-          30
-        ],
+        "base": "C",
+        "maxUnmodProbByte": 127,
         "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
         "primaryOnly": true,
         "requireBgzfEof": false
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-depth/0.1.0/lib.rs",
-          "sha256": "a44ab9dc7fa27d6e2c61da4ea5b1a8020679ac817598f162c1e663dd7e9cd002",
-          "bytes": 52905,
+          "path": "assets/moonwater.bam-mod-pileup/0.1.0/lib.rs",
+          "sha256": "909496b35bc82817f372863aa9d4d0893ca94c9ab7da48ef6469e91325a47554",
+          "bytes": 58375,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
         }
       ],
       "exampleIds": [
-        "ex-bam-depth-default",
-        "ex-bam-depth-with-deletions",
-        "ex-bam-depth-empty-targets",
-        "ex-bam-depth-chrom-mismatch-rejected"
+        "ex-bam-mod-pileup-5mc",
+        "ex-bam-mod-pileup-5mc-5hmc",
+        "ex-bam-mod-pileup-high-conf",
+        "ex-bam-mod-pileup-bad-mm-rejected",
+        "ex-bam-mod-pileup-plain-sam-rejected"
       ],
       "evidenceIds": [
-        "ev-bam-depth-default",
-        "ev-bam-depth-with-deletions",
-        "ev-bam-depth-empty-targets"
+        "ev-bam-mod-pileup-5mc",
+        "ev-bam-mod-pileup-5mc-5hmc",
+        "ev-bam-mod-pileup-high-conf"
       ],
       "benchmarkIds": [],
       "artifactIds": [
-        "art-bam-depth-wasm"
+        "art-bam-mod-pileup-wasm"
       ]
     },
     {
@@ -2443,23 +2435,23 @@
   ],
   "artifacts": [
     {
-      "id": "art-bam-depth-wasm",
+      "id": "art-bam-mod-pileup-wasm",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
       "target": "wasm32-browser",
-      "interface": "moonwater-abi-v2",
+      "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.bam-depth/0.1.0/moonwater_bam_depth_wasm.wasm",
-        "sha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
-        "bytes": 233573,
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/moonwater_bam_mod_pileup_wasm.wasm",
+        "sha256": "93b26f8147c3d8afebfca54977fe24708a8bbf7dc3359c35aab7ee2c767ad184",
+        "bytes": 190956,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-depth-wasm.0.1.0",
-      "demoAdapterId": "moonwater-abi-v2"
+      "buildManifestRef": "manifest.bam-mod-pileup-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
     },
     {
       "id": "art-bam-stats-wasm",
@@ -2994,195 +2986,182 @@
   ],
   "examples": [
     {
-      "id": "ex-bam-depth-default",
+      "id": "ex-bam-mod-pileup-5mc",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "label": "Multi-exon BED4 clinical panel depth (default primaryOnly=true, countDeletions=false)",
-      "inputs": {
-        "alignments": {
-          "path": "assets/moonwater.bam-depth/0.1.0/sample-default.bam",
-          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
-          "bytes": 522,
-          "mediaType": "application/octet-stream",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "targets": {
-          "path": "assets/moonwater.bam-depth/0.1.0/targets-default.bed",
-          "sha256": "67057084516fb949f646d45205149e268c43b083d190d9acefa4a1da0da27dbf",
-          "bytes": 186,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
+      "label": "5mC pileup across forward/reverse reads, indels/soft-clips, implicit/explicit modes, and opposite-strand G-m",
+      "input": {
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc.bam",
+        "sha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
+        "bytes": 511,
+        "mediaType": "application/octet-stream",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
       },
       "config": {
-        "chromMismatchPolicy": "reject",
-        "countDeletions": false,
-        "depthThresholds": [
-          1,
-          10,
-          20,
-          30
-        ],
+        "base": "C",
+        "maxUnmodProbByte": 127,
         "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
         "primaryOnly": true,
         "requireBgzfEof": false
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-depth/0.1.0/expected-default.json",
-        "sha256": "7e9613877146e2ce9f076ef59e3e313b8826475b8e51b0580f5b181d757a4315",
-        "bytes": 1269,
-        "mediaType": "application/json",
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/expected-5mc.bed",
+        "sha256": "2109601516f6f23ad1c7470a1ad22cd192aa940f9a7b998b3b8afec81a800cab",
+        "bytes": 415,
+        "mediaType": "text/plain",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
       },
-      "comparisonPolicyRef": "policy.exact.canonical-json",
-      "executableArtifactId": "art-bam-depth-wasm"
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bam-mod-pileup-wasm"
     },
     {
-      "id": "ex-bam-depth-with-deletions",
+      "id": "ex-bam-mod-pileup-5mc-5hmc",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "label": "Multi-exon BED4 depth counting CIGAR D deletions (countDeletions=true)",
-      "inputs": {
-        "alignments": {
-          "path": "assets/moonwater.bam-depth/0.1.0/sample-deletions.bam",
-          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
-          "bytes": 522,
-          "mediaType": "application/octet-stream",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "targets": {
-          "path": "assets/moonwater.bam-depth/0.1.0/targets-deletions.bed",
-          "sha256": "67057084516fb949f646d45205149e268c43b083d190d9acefa4a1da0da27dbf",
-          "bytes": 186,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
+      "label": "Combined 5mC + 5hmC pileup summing ML probabilities per read/position (modCodes=[\"m\",\"h\"])",
+      "input": {
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc-5hmc.bam",
+        "sha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
+        "bytes": 511,
+        "mediaType": "application/octet-stream",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
       },
       "config": {
-        "chromMismatchPolicy": "reject",
-        "countDeletions": true,
-        "depthThresholds": [
-          1,
-          10,
-          20,
-          30
-        ],
+        "base": "C",
+        "maxUnmodProbByte": 127,
         "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m",
+          "h"
+        ],
         "primaryOnly": true,
         "requireBgzfEof": false
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-depth/0.1.0/expected-with-deletions.json",
-        "sha256": "743d0365b8b707ca4a8a77f93fd91b300576f270402d7bd5bf44d979b7dc0a01",
-        "bytes": 1269,
-        "mediaType": "application/json",
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/expected-5mc-5hmc.bed",
+        "sha256": "bde4251b0000b81693b7954fe343c5c22ebbe3c7d4e7cccafaeba4a9aaa64801",
+        "bytes": 415,
+        "mediaType": "text/plain",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
       },
-      "comparisonPolicyRef": "policy.exact.canonical-json",
-      "executableArtifactId": "art-bam-depth-wasm"
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bam-mod-pileup-wasm"
     },
     {
-      "id": "ex-bam-depth-empty-targets",
+      "id": "ex-bam-mod-pileup-high-conf",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "label": "Header-only empty BED targets emits exact null meanDepth/fractionAtLeast",
-      "inputs": {
-        "alignments": {
-          "path": "assets/moonwater.bam-depth/0.1.0/sample-empty.bam",
-          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
-          "bytes": 522,
-          "mediaType": "application/octet-stream",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "targets": {
-          "path": "assets/moonwater.bam-depth/0.1.0/empty.bed",
-          "sha256": "82b31494ae1bd4dede20b46d95a8eaee948fd9adb5b4e76a57979e27dc9b1c34",
-          "bytes": 15,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
+      "label": "High-confidence 5mC pileup filtering ambiguous probabilities in (63, 192)",
+      "input": {
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/sample-mods-high-conf.bam",
+        "sha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
+        "bytes": 511,
+        "mediaType": "application/octet-stream",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
       },
       "config": {
-        "chromMismatchPolicy": "reject",
-        "countDeletions": false,
-        "depthThresholds": [
-          1,
-          10,
-          20,
-          30
-        ],
+        "base": "C",
+        "maxUnmodProbByte": 63,
         "minMapq": 0,
+        "minModProbByte": 192,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
         "primaryOnly": true,
         "requireBgzfEof": false
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-depth/0.1.0/expected-empty.json",
-        "sha256": "14535fa2f72436466500d10073bc9f0ac7f9df386bb6036f02b973301a5acbb4",
-        "bytes": 335,
-        "mediaType": "application/json",
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/expected-high-conf.bed",
+        "sha256": "aaaa5188cf380fc7f5ae3edfc551e406af914b4c3a0f4e1c7a6c8b0768711dcc",
+        "bytes": 387,
+        "mediaType": "text/plain",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
       },
-      "comparisonPolicyRef": "policy.exact.canonical-json",
-      "executableArtifactId": "art-bam-depth-wasm"
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bam-mod-pileup-wasm"
     },
     {
-      "id": "ex-bam-depth-chrom-mismatch-rejected",
+      "id": "ex-bam-mod-pileup-bad-mm-rejected",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "label": "UCSC chr1/chrM BAM vs Ensembl 1/MT BED targets (rejected fail-closed)",
-      "inputs": {
-        "alignments": {
-          "path": "assets/moonwater.bam-depth/0.1.0/sample-mismatch.bam",
-          "sha256": "a6cd835fb9f06c62898626083dad5a7951050688c5bb0a818b8f1a6373aca28d",
-          "bytes": 522,
-          "mediaType": "application/octet-stream",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "targets": {
-          "path": "assets/moonwater.bam-depth/0.1.0/targets-no-chr.bed",
-          "sha256": "5cf48f5e5f74975cb364b58267b5c6e7efeddda5f1077faa03649042976fe3e0",
-          "bytes": 36,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
+      "label": "Malformed MM/ML length mismatch (rejected fail-closed with PHI-safe error)",
+      "input": {
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/bad-mm.bam",
+        "sha256": "e6ab3e1bec6b8002c2c1ff98537be7a078e33eb2ae6ac548091e54e5a99bfc02",
+        "bytes": 208,
+        "mediaType": "application/octet-stream",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
       },
       "config": {
-        "chromMismatchPolicy": "reject",
-        "countDeletions": false,
-        "depthThresholds": [
-          1,
-          10,
-          20,
-          30
-        ],
+        "base": "C",
+        "maxUnmodProbByte": 127,
         "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
         "primaryOnly": true,
         "requireBgzfEof": false
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
-      "executableArtifactId": "art-bam-depth-wasm"
+      "executableArtifactId": "art-bam-mod-pileup-wasm"
+    },
+    {
+      "id": "ex-bam-mod-pileup-plain-sam-rejected",
+      "subject": {
+        "id": "moonwater.bam-mod-pileup",
+        "version": "0.1.0"
+      },
+      "label": "Plain-text SAM input (rejected fail-closed)",
+      "input": {
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/not-a-bam.sam",
+        "sha256": "ece5d5fa1b4a1cddbd8ec08bfd2fa2c823a934b5565039bc1bdc3c866a3125a4",
+        "bytes": 115,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bam-mod-pileup-wasm"
     },
     {
       "id": "ex-bam-stats-sample",
@@ -7261,99 +7240,99 @@
   ],
   "evidence": [
     {
-      "id": "ev-bam-depth-default",
+      "id": "ev-bam-mod-pileup-5mc",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "artifactSha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
-      "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
-      "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
-      "expectedSha256": "7e9613877146e2ce9f076ef59e3e313b8826475b8e51b0580f5b181d757a4315",
+      "artifactSha256": "93b26f8147c3d8afebfca54977fe24708a8bbf7dc3359c35aab7ee2c767ad184",
+      "configSha256": "121d34289ef9edaaa9c3b5a3f0e0e2f6ae91a794e3041632f995abfb3ac9414d",
+      "fixtureSha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
+      "expectedSha256": "2109601516f6f23ad1c7470a1ad22cd192aa940f9a7b998b3b8afec81a800cab",
       "reference": {
-        "name": "samtools-1.19.2-and-python-oracle",
-        "version": "1.19.2",
-        "commandRef": "doc.command.bam-depth-v1"
+        "name": "python-samv1-mm-ml-oracle",
+        "version": "samv1-1.7",
+        "commandRef": "doc.command.bam-mod-pileup-v1"
       },
       "target": "wasm32-browser",
       "suite": {
-        "id": "suite.bam-depth-v1",
+        "id": "suite.bam-mod-pileup-v1",
         "version": "1"
       },
-      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
       "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-depth/0.1.0/evidence-default.json",
-        "sha256": "a57fcca12d65bdb0727031f4c89120bfe0c43ba5ae27601561692be85dee225f",
-        "bytes": 261,
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/evidence-5mc.json",
+        "sha256": "f4ce2bd91d7890865e01777c4525ee22b89b267595f3e0773ede28703b2b806f",
+        "bytes": 232,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
       }
     },
     {
-      "id": "ev-bam-depth-with-deletions",
+      "id": "ev-bam-mod-pileup-5mc-5hmc",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "artifactSha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
-      "configSha256": "777e3ccc1c297cbf3c00e199efc29de7cb9ecd3a7f6d2fadcf2cfae75cd76612",
-      "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
-      "expectedSha256": "743d0365b8b707ca4a8a77f93fd91b300576f270402d7bd5bf44d979b7dc0a01",
+      "artifactSha256": "93b26f8147c3d8afebfca54977fe24708a8bbf7dc3359c35aab7ee2c767ad184",
+      "configSha256": "5f76427c3dceeb1597b78a823312b6e12193beb48abefb8ace7655ecadcc504b",
+      "fixtureSha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
+      "expectedSha256": "bde4251b0000b81693b7954fe343c5c22ebbe3c7d4e7cccafaeba4a9aaa64801",
       "reference": {
-        "name": "samtools-1.19.2-and-python-oracle",
-        "version": "1.19.2",
-        "commandRef": "doc.command.bam-depth-v1"
+        "name": "python-samv1-mm-ml-oracle",
+        "version": "samv1-1.7",
+        "commandRef": "doc.command.bam-mod-pileup-v1"
       },
       "target": "wasm32-browser",
       "suite": {
-        "id": "suite.bam-depth-v1",
+        "id": "suite.bam-mod-pileup-v1",
         "version": "1"
       },
-      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
       "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-depth/0.1.0/evidence-with-deletions.json",
-        "sha256": "aa7f7149282e04b08fcc17fa28909f5179fe3f3f993dbb3b1f37577a071eb912",
-        "bytes": 255,
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/evidence-5mc-5hmc.json",
+        "sha256": "6a5a6025fa093e8de72157065de4b7a33320802e257ae450f6c8fa24aa78eb8d",
+        "bytes": 222,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"
       }
     },
     {
-      "id": "ev-bam-depth-empty-targets",
+      "id": "ev-bam-mod-pileup-high-conf",
       "subject": {
-        "id": "moonwater.bam-depth",
+        "id": "moonwater.bam-mod-pileup",
         "version": "0.1.0"
       },
-      "artifactSha256": "fd37877420a76584c473cab53b5c17e4c3115ad4e4fc8fa7e762224aa0ce1c82",
-      "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
-      "fixtureSha256": "7324a05db002d6d02e097688cdfe0d48110644678b696b7e6bf6598da45ea9f4",
-      "expectedSha256": "14535fa2f72436466500d10073bc9f0ac7f9df386bb6036f02b973301a5acbb4",
+      "artifactSha256": "93b26f8147c3d8afebfca54977fe24708a8bbf7dc3359c35aab7ee2c767ad184",
+      "configSha256": "858823c58ebfc3bf71bded6f412fec2a08a358a0a686c659ccb89d29e67849ac",
+      "fixtureSha256": "53f0328c9fd9d55803f9f364ae757d18502478e077c4272359457148f7fdf93f",
+      "expectedSha256": "aaaa5188cf380fc7f5ae3edfc551e406af914b4c3a0f4e1c7a6c8b0768711dcc",
       "reference": {
-        "name": "samtools-1.19.2-and-python-oracle",
-        "version": "1.19.2",
-        "commandRef": "doc.command.bam-depth-v1"
+        "name": "python-samv1-mm-ml-oracle",
+        "version": "samv1-1.7",
+        "commandRef": "doc.command.bam-mod-pileup-v1"
       },
       "target": "wasm32-browser",
       "suite": {
-        "id": "suite.bam-depth-v1",
+        "id": "suite.bam-mod-pileup-v1",
         "version": "1"
       },
-      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
       "observedAt": "2026-12-08T14:40:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-depth/0.1.0/evidence-empty.json",
-        "sha256": "b0f77400da028bf2ab2e68a7fb00708fcfca5147a6a2ab97b21118fda9876c3a",
-        "bytes": 185,
+        "path": "assets/moonwater.bam-mod-pileup/0.1.0/evidence-high-conf.json",
+        "sha256": "068954000aadc0484a3e6ef9ef5859bbe93c4c1b7f3f78c6829468337c70867d",
+        "bytes": 171,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

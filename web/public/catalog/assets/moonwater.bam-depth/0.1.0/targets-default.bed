@@ -1,7 +1,0 @@
-# Synthetic clinical panel targets
-track name=panel description="Synthetic exon targets"
-chr1	100	110	BRCA1_ex1
-chr1	110	120	BRCA1_ex2
-chr2	20	25	TP53_ex4
-chr2	300	310
-chrM	10	16	MT_ND1

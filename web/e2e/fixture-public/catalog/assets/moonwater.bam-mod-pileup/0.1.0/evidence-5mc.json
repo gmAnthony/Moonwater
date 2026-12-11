@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against independent pure-Python SAMv1 §1.7 MM/ML + BAM binary parser oracle across native CLI and WASM in validation/bam-mod-pileup/verify_reference.py. Component conformance only."}
