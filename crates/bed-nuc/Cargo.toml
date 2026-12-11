@@ -1,0 +1,19 @@
+[package]
+name = "moonwater-bed-nuc"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact 2-input BED3+ nucleotide composition profiler against plain-text FASTA with zero IEEE 754 float drift."
+
+[lib]
+name = "moonwater_bed_nuc"
+
+[[bin]]
+name = "moonwater-bed-nuc"
+path = "src/main.rs"
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }
+moonwater-seqio = { path = "../seqio" }

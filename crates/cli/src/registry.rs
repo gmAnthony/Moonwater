@@ -306,7 +306,7 @@ impl Default for ExecLimits {
             max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
             max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
-            max_input_bytes: moonwater_bed_windows::Limits::DEFAULT_MAX_INPUT_BYTES,
+            max_input_bytes: moonwater_bed_nuc::Limits::DEFAULT_MAX_INPUT_BYTES,
             max_output_bytes: moonwater_gzip_decompress::DEFAULT_MAX_OUTPUT_BYTES,
             max_decompressed_bytes: moonwater_bam_stats::DEFAULT_MAX_DECOMPRESSED_BYTES,
             threads: moonwater_seq_kmer::Limits::DEFAULT_THREADS,
@@ -449,6 +449,16 @@ const BED_MERGE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 const BED_MERGE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "tests/bed_merge_conformance.rs",
     contents: include_str!("../../bed-merge/tests/merge.rs"),
+}];
+
+const BED_NUC_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_nuc.rs",
+    contents: include_str!("../../bed-nuc/src/lib.rs"),
+}];
+
+const BED_NUC_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_nuc_conformance.rs",
+    contents: include_str!("../../bed-nuc/tests/nuc.rs"),
 }];
 
 const BED_SAMPLE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -854,6 +864,19 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-merge/moonwater-tool.json"),
         source_files: BED_MERGE_SOURCES,
         test_files: BED_MERGE_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-nuc",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-nuc",
+        uses_seqio: true,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-nuc/moonwater-tool.json"),
+        source_files: BED_NUC_SOURCES,
+        test_files: BED_NUC_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-sample",
@@ -1335,6 +1358,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-nuc", "0.1.0") => moonwater_bed_nuc::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-sample", "0.1.0") => moonwater_bed_sample::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1482,6 +1508,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_bed_merge_err)
         }
+        ("moonwater.bed-nuc", "0.1.0") => Err(CliError::usage(
+            "moonwater.bed-nuc requires multiple named input ports (`intervals`, `reference`); pass `--input-port intervals=<BED> --input-port reference=<FASTA>`",
+        )),
         ("moonwater.bed-sample", "0.1.0") => {
             let config = moonwater_bed_sample::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1830,6 +1859,32 @@ fn run_tool_multi_inner<W: Write>(
             )
             .map(|_| ())
             .map_err(map_bed_map_err)
+        }
+        ("moonwater.bed-nuc", "0.1.0") => {
+            let config = moonwater_bed_nuc::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let nuc_limits = moonwater_bed_nuc::Limits::new(
+                limits.max_line_bytes,
+                limits.max_record_bytes,
+                limits.max_records,
+                limits.max_input_bytes,
+                limits.max_output_bytes,
+            );
+            let intervals_reader = inputs.remove("intervals").ok_or_else(|| {
+                CliError::usage("missing required input port `intervals`").with_port("intervals")
+            })?;
+            let reference_reader = inputs.remove("reference").ok_or_else(|| {
+                CliError::usage("missing required input port `reference`").with_port("reference")
+            })?;
+            moonwater_bed_nuc::profile_intervals(
+                intervals_reader,
+                reference_reader,
+                writer,
+                &config,
+                &nuc_limits,
+            )
+            .map(|_| ())
+            .map_err(map_bed_nuc_err)
         }
         ("moonwater.bed-slop", "0.1.0") => {
             let config = moonwater_bed_slop::parse_config(config_json)
@@ -2456,6 +2511,25 @@ fn map_bed_merge_err(err: moonwater_bed_merge::Error) -> CliError {
         moonwater_bed_merge::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bed_merge::Error::Overflow => CliError::limit("overflow", err.to_string()),
         moonwater_bed_merge::Error::BedIo(bed_err) => map_bedio_err(bed_err),
+    }
+}
+
+fn map_bed_nuc_err(err: moonwater_bed_nuc::Error) -> CliError {
+    let port = err.port();
+    let mapped = match err {
+        moonwater_bed_nuc::Error::InvalidConfig(msg) => CliError::config(msg),
+        other if other.is_limit() => CliError::limit(other.kind_name(), other.to_string()),
+        other if other.is_io() => CliError::io(other.to_string()),
+        other => CliError::input(
+            other.kind_name(),
+            other.to_string(),
+            other.line(),
+            other.record(),
+        ),
+    };
+    match port {
+        Some(p) => mapped.with_port(p),
+        None => mapped,
     }
 }
 

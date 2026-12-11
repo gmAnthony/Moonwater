@@ -164,6 +164,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-nuc"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+ "moonwater-seqio",
+]
+
+[[package]]
+name = "moonwater-bed-nuc-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-nuc",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-sample"
 version = "0.1.0"
 dependencies = [
@@ -256,6 +272,7 @@ dependencies = [
  "moonwater-bed-intersect",
  "moonwater-bed-map",
  "moonwater-bed-merge",
+ "moonwater-bed-nuc",
  "moonwater-bed-sample",
  "moonwater-bed-slop",
  "moonwater-bed-stats",

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-nuc/verify_reference.py confirming exact ACGT-only denominators and `.` placeholder emission when aCount+cCount+gCount+tCount == 0. Component conformance only."}
