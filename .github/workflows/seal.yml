@@ -3,20 +3,10 @@ name: Seal catalog
 # Rebuilds the WASM microtools with the pinned toolchain, runs
 # scripts/seal-catalog.mjs (which discovers crates/*/moonwater-tool.json and
 # recipes/*.json and checks every example against its golden), and commits the
-# regenerated catalogs to the branch. Runs on same-repository pull requests that
-# touch tools, recipes, or the sealer, and on demand for any branch.
+# regenerated catalogs to the branch. Trigger manually via workflow_dispatch
+# when sealing outside a local Rust 1.97.0 environment.
 
 on:
-  pull_request:
-    paths:
-      - "crates/**"
-      - "recipes/**"
-      - "calibration/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "scripts/seal-catalog.mjs"
-      - "scripts/catalog/**"
-      - ".github/workflows/seal.yml"
   workflow_dispatch:
 
 permissions:
@@ -24,7 +14,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: seal-${{ github.head_ref || github.ref_name }}
+  group: seal-${{ github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -36,12 +26,10 @@ env:
 jobs:
   seal:
     name: Seal catalog
-    # Pushing to a fork's branch is not possible with this token.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      BRANCH: ${{ github.head_ref || github.ref_name }}
+      BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +40,19 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           rustup default "$RUST_TOOLCHAIN"
           rustc --version
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            calibration/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'calibration/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
