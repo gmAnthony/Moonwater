@@ -33,7 +33,8 @@
 #![forbid(unsafe_code)]
 
 use std::fmt;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_bedio::{BedReader, BedRecord, Error as BedIoError, Limits as BedIoLimits};
 
@@ -288,6 +289,73 @@ impl SplitMix64 {
     }
 }
 
+struct ReservoirSampler {
+    config: Config,
+    rng: SplitMix64,
+    reservoir: Vec<(u64, Vec<u8>)>,
+    total_records: u64,
+}
+
+impl ReservoirSampler {
+    fn new(config: Config) -> Self {
+        Self {
+            config,
+            rng: SplitMix64::new(config.seed),
+            reservoir: Vec::new(),
+            total_records: 0,
+        }
+    }
+
+    #[inline]
+    fn observe_line(&mut self, line: &[u8]) {
+        let i = self.total_records;
+        if self.config.sample_size > 0 {
+            if i < self.config.sample_size {
+                self.reservoir.push((i, line.to_vec()));
+            } else {
+                let j = self.rng.next_bounded(i + 1);
+                if j < self.config.sample_size {
+                    self.reservoir[j as usize] = (i, line.to_vec());
+                }
+            }
+        }
+        self.total_records += 1;
+    }
+
+    fn finish<W: Write>(mut self, mut writer: W) -> Result<SampleReport, Error> {
+        if self.config.when_fewer == WhenFewer::Reject
+            && self.total_records < self.config.sample_size
+        {
+            return Err(Error::InsufficientRecords {
+                requested: self.config.sample_size,
+                available: self.total_records,
+            });
+        }
+
+        // Canonical input-order sort by distinct 0-based input record index.
+        self.reservoir.sort_unstable_by_key(|(idx, _)| *idx);
+
+        if self.config.order == Order::Shuffled && self.reservoir.len() > 1 {
+            for idx in (1..self.reservoir.len()).rev() {
+                let swap_idx = self.rng.next_bounded((idx as u64) + 1) as usize;
+                self.reservoir.swap(idx, swap_idx);
+            }
+        }
+
+        let records_emitted = self.reservoir.len() as u64;
+        for (_, line) in &self.reservoir {
+            writer.write_all(line)?;
+            writer.write_all(b"\n")?;
+        }
+        writer.flush()?;
+
+        Ok(SampleReport {
+            records_read: self.total_records,
+            records_emitted,
+        })
+    }
+}
+
 /// Deterministically sample `config.sample_size` plain-text BED3+ records
 /// without replacement in a single pass using Algorithm R and `SplitMix64`,
 /// preserving all BED3+ columns verbatim.
@@ -296,60 +364,263 @@ impl SplitMix64 {
 /// Space: `O(K * L_max)` (`O(L_max)` when `sampleSize == 0`).
 pub fn sample_intervals<R: BufRead, W: Write>(
     reader: R,
-    mut writer: W,
+    writer: W,
     config: &Config,
     limits: &Limits,
 ) -> Result<SampleReport, Error> {
     let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut bed = BedReader::with_limits(reader, bed_limits);
     let mut record = BedRecord::default();
-    let mut rng = SplitMix64::new(config.seed);
-    let mut reservoir: Vec<(u64, Vec<u8>)> = Vec::new();
-    let mut total_records: u64 = 0;
+    let mut sampler = ReservoirSampler::new(*config);
 
     while bed.read_record(&mut record)? {
-        let i = total_records;
-        if config.sample_size > 0 {
-            if i < config.sample_size {
-                reservoir.push((i, bed.current_line().to_vec()));
-            } else {
-                let j = rng.next_bounded(i + 1);
-                if j < config.sample_size {
-                    reservoir[j as usize] = (i, bed.current_line().to_vec());
+        sampler.observe_line(bed.current_line());
+    }
+
+    sampler.finish(writer)
+}
+
+const BED_MAGIC_LEN: usize = 6;
+
+fn bed_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self.inbox.lock().expect("bed-sample line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct StreamingIntervalsState {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: BedReader<SharedLineFeed>,
+    record: BedRecord,
+    max_line_bytes: usize,
+    prefix: [u8; BED_MAGIC_LEN],
+    prefix_len: usize,
+    magic_checked: bool,
+    pending_line: Vec<u8>,
+    sampler: ReservoirSampler,
+}
+
+impl StreamingIntervalsState {
+    fn drain(&mut self) -> Result<(), Error> {
+        while self.reader.read_record(&mut self.record)? {
+            self.sampler.observe_line(self.reader.current_line());
+        }
+        Ok(())
+    }
+
+    fn feed_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let max_line = self.max_line_bytes;
+        let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+            {
+                let mut buf = self.inbox.lock().expect("bed-sample line feed poisoned");
+                buf.extend_from_slice(&self.pending_line);
+                buf.extend_from_slice(&bytes[..=last_nl]);
+            }
+            self.pending_line.clear();
+            self.drain()?;
+            &bytes[last_nl + 1..]
+        } else {
+            bytes
+        };
+
+        if !tail.is_empty() {
+            if self
+                .pending_line
+                .len()
+                .checked_add(tail.len())
+                .is_none_or(|n| n > max_line)
+            {
+                let take = max_line
+                    .saturating_sub(self.pending_line.len())
+                    .saturating_add(1)
+                    .min(tail.len());
+                {
+                    let mut buf = self.inbox.lock().expect("bed-sample line feed poisoned");
+                    buf.extend_from_slice(&self.pending_line);
+                    buf.extend_from_slice(&tail[..take]);
                 }
+                self.pending_line.clear();
+                self.drain()?;
+            } else {
+                self.pending_line.extend_from_slice(tail);
             }
         }
-        total_records += 1;
+        Ok(())
     }
 
-    if config.when_fewer == WhenFewer::Reject && total_records < config.sample_size {
-        return Err(Error::InsufficientRecords {
-            requested: config.sample_size,
-            available: total_records,
-        });
+    fn push(&mut self, mut chunk: &[u8]) -> Result<(), Error> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        if !self.magic_checked {
+            let need = BED_MAGIC_LEN - self.prefix_len;
+            let take = chunk.len().min(need);
+            self.prefix[self.prefix_len..self.prefix_len + take].copy_from_slice(&chunk[..take]);
+            self.prefix_len += take;
+            chunk = &chunk[take..];
+            if self.prefix_len < BED_MAGIC_LEN {
+                return Ok(());
+            }
+            self.magic_checked = true;
+            let pref = self.prefix;
+            if bed_looks_compressed(&pref) {
+                {
+                    let mut buf = self.inbox.lock().expect("bed-sample line feed poisoned");
+                    buf.extend_from_slice(&pref);
+                }
+                self.drain()?;
+                return Ok(());
+            }
+            self.feed_bytes(&pref)?;
+        }
+        if !chunk.is_empty() {
+            self.feed_bytes(chunk)?;
+        }
+        Ok(())
     }
 
-    // Canonical input-order sort by distinct 0-based input record index.
-    reservoir.sort_unstable_by_key(|(idx, _)| *idx);
+    fn end_intervals(mut self) -> Result<ReservoirSampler, Error> {
+        if !self.magic_checked {
+            self.magic_checked = true;
+            if self.prefix_len > 0 {
+                let len = self.prefix_len;
+                let pref = self.prefix;
+                {
+                    let mut buf = self.inbox.lock().expect("bed-sample line feed poisoned");
+                    buf.extend_from_slice(&pref[..len]);
+                }
+                self.drain()?;
+            }
+        } else if !self.pending_line.is_empty() {
+            {
+                let mut buf = self.inbox.lock().expect("bed-sample line feed poisoned");
+                buf.extend_from_slice(&self.pending_line);
+            }
+            self.pending_line.clear();
+            self.drain()?;
+        }
+        Ok(self.sampler)
+    }
+}
 
-    if config.order == Order::Shuffled && reservoir.len() > 1 {
-        for idx in (1..reservoir.len()).rev() {
-            let swap_idx = rng.next_bounded((idx as u64) + 1) as usize;
-            reservoir.swap(idx, swap_idx);
+enum BedSampleStreamPhase {
+    Streaming(Box<StreamingIntervalsState>),
+    ReadyToEmit(ReservoirSampler),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.bed-sample` session (`moonwater-stream-v1`).
+///
+/// Streams plain-text BED3+ records line-by-line during [`Self::push`] using exact
+/// Algorithm R + `SplitMix64` in `O(min(N, sampleSize) * L_max)` RAM, matching
+/// [`sample_intervals`] bit-for-bit across arbitrary chunk boundaries, and emits
+/// the final sampled BED3+ bytes in [`Self::finish`].
+pub struct BedSampleStream {
+    phase: BedSampleStreamPhase,
+}
+
+impl BedSampleStream {
+    /// Construct a new push-streaming BED reservoir sampling session.
+    pub fn new(config: Config, limits: &Limits) -> Self {
+        let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+        let inbox = Arc::new(Mutex::new(Vec::new()));
+        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+        Self {
+            phase: BedSampleStreamPhase::Streaming(Box::new(StreamingIntervalsState {
+                inbox,
+                reader: BedReader::with_limits(feed, bed_limits),
+                record: BedRecord::default(),
+                max_line_bytes: limits.max_line_bytes,
+                prefix: [0u8; BED_MAGIC_LEN],
+                prefix_len: 0,
+                magic_checked: false,
+                pending_line: Vec::new(),
+                sampler: ReservoirSampler::new(config),
+            })),
         }
     }
 
-    let records_emitted = reservoir.len() as u64;
-    for (_, line) in &reservoir {
-        writer.write_all(line)?;
-        writer.write_all(b"\n")?;
+    /// Push a chunk of plain-text BED3+ bytes to port `intervals`.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let BedSampleStreamPhase::Streaming(state) = &mut self.phase else {
+            return Err(Error::InvalidConfig(
+                "streaming port `intervals` already ended".to_string(),
+            ));
+        };
+        state.push(chunk)
     }
-    writer.flush()?;
 
-    Ok(SampleReport {
-        records_read: total_records,
-        records_emitted,
-    })
+    /// Signal EOF on port `intervals`, validate any trailing record, and drop
+    /// the BED parser before final reservoir emission.
+    pub fn end_intervals(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedSampleStreamPhase::Poisoned);
+        match phase {
+            BedSampleStreamPhase::Streaming(state) => {
+                let sampler = state.end_intervals()?;
+                self.phase = BedSampleStreamPhase::ReadyToEmit(sampler);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "streaming port `intervals` already ended".to_string(),
+            )),
+        }
+    }
+
+    /// Emit the final sampled BED3+ bytes to `writer` and return [`SampleReport`].
+    pub fn finish<W: Write>(self, writer: W) -> Result<SampleReport, Error> {
+        match self.phase {
+            BedSampleStreamPhase::ReadyToEmit(sampler) => sampler.finish(writer),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish bed-sample stream before port `intervals` reaches EOF".to_string(),
+            )),
+        }
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.bed-sample` v0.1.0.

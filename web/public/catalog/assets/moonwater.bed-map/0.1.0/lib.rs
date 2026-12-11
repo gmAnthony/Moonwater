@@ -39,7 +39,8 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_bedio::{
     normalize_chrom, BedReader, BedRecord, Error as BedIoError, Limits as BedIoLimits,
@@ -776,6 +777,30 @@ fn extract_value_column(extra_fields: Option<&[u8]>, value_column: usize) -> Res
     Err(found)
 }
 
+fn parse_value_field(
+    extra_fields: Option<&[u8]>,
+    config: &Config,
+    line: u64,
+    rec_idx: u64,
+) -> Result<ExactDecimal, Error> {
+    if config.operation == Operation::Count {
+        return Ok(ExactDecimal::ZERO);
+    }
+    let raw_field = extract_value_column(extra_fields, config.value_column).map_err(|found| {
+        Error::InvalidValueColumn {
+            value_column: config.value_column,
+            found,
+            line,
+            record: rec_idx,
+        }
+    })?;
+    ExactDecimal::parse_bytes(raw_field).ok_or(Error::InvalidNumericValue {
+        value_column: config.value_column,
+        line,
+        record: rec_idx,
+    })
+}
+
 fn update_min_mismatch(
     current: &mut Option<(String, String)>,
     targets_chrom: &str,
@@ -815,7 +840,6 @@ pub fn map_intervals<RT: BufRead, RV: BufRead, W: Write>(
     let mut values_bed = BedReader::with_limits(values_reader, bed_limits);
     let mut record = BedRecord::default();
     let mut values_by_chrom: HashMap<String, Vec<ValueEntry>> = HashMap::new();
-    let needs_value = config.operation != Operation::Count;
 
     while values_bed
         .read_record(&mut record)
@@ -824,25 +848,9 @@ pub fn map_intervals<RT: BufRead, RV: BufRead, W: Write>(
             source,
         })?
     {
-        let value = if needs_value {
-            let line = values_bed.lines_read();
-            let rec_idx = values_bed.records_read() - 1;
-            let raw_field =
-                extract_value_column(values_bed.current_extra_fields(), config.value_column)
-                    .map_err(|found| Error::InvalidValueColumn {
-                        value_column: config.value_column,
-                        found,
-                        line,
-                        record: rec_idx,
-                    })?;
-            ExactDecimal::parse_bytes(raw_field).ok_or(Error::InvalidNumericValue {
-                value_column: config.value_column,
-                line,
-                record: rec_idx,
-            })?
-        } else {
-            ExactDecimal::ZERO
-        };
+        let line = values_bed.lines_read();
+        let rec_idx = values_bed.records_read() - 1;
+        let value = parse_value_field(values_bed.current_extra_fields(), config, line, rec_idx)?;
 
         let entry = ValueEntry {
             start: record.start,
@@ -1040,6 +1048,732 @@ pub fn map_intervals<RT: BufRead, RV: BufRead, W: Write>(
         covered_targets,
         uncovered_targets,
     })
+}
+
+fn add_exact(a: ExactDecimal, b: ExactDecimal) -> Result<ExactDecimal, Error> {
+    if a.mantissa == 0 {
+        return Ok(b);
+    }
+    if b.mantissa == 0 {
+        return Ok(a);
+    }
+    let max_scale = a.scale.max(b.scale);
+    let a_scaled = if a.scale == max_scale {
+        a.mantissa
+    } else {
+        let factor = 10i128
+            .checked_pow(u32::from(max_scale - a.scale))
+            .ok_or(Error::Overflow)?;
+        a.mantissa.checked_mul(factor).ok_or(Error::Overflow)?
+    };
+    let b_scaled = if b.scale == max_scale {
+        b.mantissa
+    } else {
+        let factor = 10i128
+            .checked_pow(u32::from(max_scale - b.scale))
+            .ok_or(Error::Overflow)?;
+        b.mantissa.checked_mul(factor).ok_or(Error::Overflow)?
+    };
+    let total = a_scaled.checked_add(b_scaled).ok_or(Error::Overflow)?;
+    Ok(normalize_decimal(total, max_scale))
+}
+
+#[derive(Debug, Clone)]
+enum TargetAccumulator {
+    Count(u64),
+    Sum { count: u64, sum: ExactDecimal },
+    Min { count: u64, min: ExactDecimal },
+    Max { count: u64, max: ExactDecimal },
+    Median(Vec<ExactDecimal>),
+}
+
+impl TargetAccumulator {
+    fn new(op: Operation) -> Self {
+        match op {
+            Operation::Count => TargetAccumulator::Count(0),
+            Operation::Sum | Operation::Mean | Operation::ThresholdCall => TargetAccumulator::Sum {
+                count: 0,
+                sum: ExactDecimal::ZERO,
+            },
+            Operation::Min => TargetAccumulator::Min {
+                count: 0,
+                min: ExactDecimal::ZERO,
+            },
+            Operation::Max => TargetAccumulator::Max {
+                count: 0,
+                max: ExactDecimal::ZERO,
+            },
+            Operation::Median => TargetAccumulator::Median(Vec::new()),
+        }
+    }
+
+    fn observe(&mut self, value: ExactDecimal) -> Result<(), Error> {
+        match self {
+            TargetAccumulator::Count(c) => {
+                *c += 1;
+                Ok(())
+            }
+            TargetAccumulator::Sum { count, sum } => {
+                *sum = add_exact(*sum, value)?;
+                *count += 1;
+                Ok(())
+            }
+            TargetAccumulator::Min { count, min } => {
+                if *count == 0 || value < *min {
+                    *min = value;
+                }
+                *count += 1;
+                Ok(())
+            }
+            TargetAccumulator::Max { count, max } => {
+                if *count == 0 || value > *max {
+                    *max = value;
+                }
+                *count += 1;
+                Ok(())
+            }
+            TargetAccumulator::Median(vals) => {
+                vals.push(value);
+                Ok(())
+            }
+        }
+    }
+
+    fn hit_count(&self) -> u64 {
+        match self {
+            TargetAccumulator::Count(c) => *c,
+            TargetAccumulator::Sum { count, .. }
+            | TargetAccumulator::Min { count, .. }
+            | TargetAccumulator::Max { count, .. } => *count,
+            TargetAccumulator::Median(vals) => vals.len() as u64,
+        }
+    }
+
+    fn format(
+        &mut self,
+        config: &Config,
+        threshold: ExactDecimal,
+        agg_buf: &mut String,
+    ) -> Result<(), Error> {
+        agg_buf.clear();
+        match self {
+            TargetAccumulator::Count(c) => {
+                let _ = write!(agg_buf, "{c}");
+                Ok(())
+            }
+            TargetAccumulator::Min { min, .. } => {
+                format_ratio_fixed6(min.mantissa, 1, min.scale, agg_buf)
+            }
+            TargetAccumulator::Max { max, .. } => {
+                format_ratio_fixed6(max.mantissa, 1, max.scale, agg_buf)
+            }
+            TargetAccumulator::Sum { count, sum } => match config.operation {
+                Operation::Sum => format_ratio_fixed6(sum.mantissa, 1, sum.scale, agg_buf),
+                Operation::Mean => {
+                    format_ratio_fixed6(sum.mantissa, u128::from(*count), sum.scale, agg_buf)
+                }
+                Operation::ThresholdCall => {
+                    let called = mean_ge_threshold(*sum, *count, threshold)?;
+                    agg_buf.push(if called { '1' } else { '0' });
+                    Ok(())
+                }
+                _ => unreachable!("Sum accumulator only used for Sum, Mean, and ThresholdCall"),
+            },
+            TargetAccumulator::Median(vals) => {
+                vals.sort_unstable();
+                let len = vals.len();
+                if len % 2 == 1 {
+                    let med = vals[len / 2];
+                    format_ratio_fixed6(med.mantissa, 1, med.scale, agg_buf)
+                } else {
+                    let pair_sum = sum_exact(&[vals[len / 2 - 1], vals[len / 2]])?;
+                    format_ratio_fixed6(pair_sum.mantissa, 2, pair_sum.scale, agg_buf)
+                }
+            }
+        }
+    }
+}
+
+struct TargetRow {
+    raw_line: Vec<u8>,
+    acc: TargetAccumulator,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TargetIndexEntry {
+    start: u64,
+    end: u64,
+    subtree_max_end: u64,
+    target_idx: usize,
+}
+
+fn build_target_interval_tree(entries: &mut [TargetIndexEntry]) -> u64 {
+    if entries.is_empty() {
+        return 0;
+    }
+    let mid = entries.len() / 2;
+    let left_max = build_target_interval_tree(&mut entries[..mid]);
+    let right_max = build_target_interval_tree(&mut entries[mid + 1..]);
+    let max_end = entries[mid].end.max(left_max).max(right_max);
+    entries[mid].subtree_max_end = max_end;
+    max_end
+}
+
+fn query_target_overlaps(
+    entries: &[TargetIndexEntry],
+    v_start: u64,
+    v_end: u64,
+    mut visit: impl FnMut(usize) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut stack: [(usize, usize); 65] = [(0, 0); 65];
+    let mut sp = 0usize;
+    stack[sp] = (0, entries.len());
+    sp += 1;
+
+    while sp > 0 {
+        sp -= 1;
+        let (lo, hi) = stack[sp];
+        if lo >= hi {
+            continue;
+        }
+        let mid = lo + (hi - lo) / 2;
+        let node = &entries[mid];
+        if node.subtree_max_end <= v_start {
+            continue;
+        }
+        if node.start < v_end && mid + 1 < hi {
+            stack[sp] = (mid + 1, hi);
+            sp += 1;
+        }
+        if node.start < v_end && v_start < node.end {
+            visit(node.target_idx)?;
+        }
+        if lo < mid {
+            stack[sp] = (lo, mid);
+            sp += 1;
+        }
+    }
+    Ok(())
+}
+
+const BED_MAGIC_LEN: usize = 6;
+
+fn bed_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self.inbox.lock().expect("bed-map line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct PushBedValues {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: BedReader<SharedLineFeed>,
+    record: BedRecord,
+    max_line_bytes: usize,
+    prefix: [u8; BED_MAGIC_LEN],
+    prefix_len: usize,
+    magic_checked: bool,
+    pending_line: Vec<u8>,
+}
+
+impl PushBedValues {
+    fn new(bed_limits: BedIoLimits) -> Self {
+        let inbox = Arc::new(Mutex::new(Vec::new()));
+        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+        Self {
+            inbox,
+            reader: BedReader::with_limits(feed, bed_limits),
+            record: BedRecord::default(),
+            max_line_bytes: bed_limits.max_line_bytes,
+            prefix: [0u8; BED_MAGIC_LEN],
+            prefix_len: 0,
+            magic_checked: false,
+            pending_line: Vec::new(),
+        }
+    }
+
+    fn drain(
+        &mut self,
+        on_record: &mut impl FnMut(&BedRecord, Option<&[u8]>, u64, u64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        while self
+            .reader
+            .read_record(&mut self.record)
+            .map_err(|source| Error::BedIo {
+                port: "values",
+                source,
+            })?
+        {
+            let line = self.reader.lines_read();
+            let rec_idx = self.reader.records_read() - 1;
+            on_record(
+                &self.record,
+                self.reader.current_extra_fields(),
+                line,
+                rec_idx,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn feed_bytes(
+        &mut self,
+        bytes: &[u8],
+        on_record: &mut impl FnMut(&BedRecord, Option<&[u8]>, u64, u64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let max_line = self.max_line_bytes;
+        let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+            {
+                let mut buf = self.inbox.lock().expect("bed-map line feed poisoned");
+                buf.extend_from_slice(&self.pending_line);
+                buf.extend_from_slice(&bytes[..=last_nl]);
+            }
+            self.pending_line.clear();
+            self.drain(on_record)?;
+            &bytes[last_nl + 1..]
+        } else {
+            bytes
+        };
+
+        if !tail.is_empty() {
+            if self
+                .pending_line
+                .len()
+                .checked_add(tail.len())
+                .is_none_or(|n| n > max_line)
+            {
+                let take = max_line
+                    .saturating_sub(self.pending_line.len())
+                    .saturating_add(1)
+                    .min(tail.len());
+                {
+                    let mut buf = self.inbox.lock().expect("bed-map line feed poisoned");
+                    buf.extend_from_slice(&self.pending_line);
+                    buf.extend_from_slice(&tail[..take]);
+                }
+                self.pending_line.clear();
+                self.drain(on_record)?;
+            } else {
+                self.pending_line.extend_from_slice(tail);
+            }
+        }
+        Ok(())
+    }
+
+    fn push(
+        &mut self,
+        mut chunk: &[u8],
+        on_record: &mut impl FnMut(&BedRecord, Option<&[u8]>, u64, u64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        if !self.magic_checked {
+            let need = BED_MAGIC_LEN - self.prefix_len;
+            let take = chunk.len().min(need);
+            self.prefix[self.prefix_len..self.prefix_len + take].copy_from_slice(&chunk[..take]);
+            self.prefix_len += take;
+            chunk = &chunk[take..];
+            if self.prefix_len < BED_MAGIC_LEN {
+                return Ok(());
+            }
+            self.magic_checked = true;
+            let pref = self.prefix;
+            if bed_looks_compressed(&pref) {
+                {
+                    let mut buf = self.inbox.lock().expect("bed-map line feed poisoned");
+                    buf.extend_from_slice(&pref);
+                }
+                self.drain(on_record)?;
+                return Ok(());
+            }
+            self.feed_bytes(&pref, on_record)?;
+        }
+        if !chunk.is_empty() {
+            self.feed_bytes(chunk, on_record)?;
+        }
+        Ok(())
+    }
+
+    fn finish(
+        mut self,
+        on_record: &mut impl FnMut(&BedRecord, Option<&[u8]>, u64, u64) -> Result<(), Error>,
+    ) -> Result<u64, Error> {
+        if !self.magic_checked {
+            self.magic_checked = true;
+            if self.prefix_len > 0 {
+                let len = self.prefix_len;
+                let pref = self.prefix;
+                {
+                    let mut buf = self.inbox.lock().expect("bed-map line feed poisoned");
+                    buf.extend_from_slice(&pref[..len]);
+                }
+                self.drain(on_record)?;
+            }
+        } else if !self.pending_line.is_empty() {
+            {
+                let mut buf = self.inbox.lock().expect("bed-map line feed poisoned");
+                buf.extend_from_slice(&self.pending_line);
+            }
+            self.pending_line.clear();
+            self.drain(on_record)?;
+        }
+        Ok(self.reader.records_read())
+    }
+}
+
+struct TargetAccumulationState {
+    config: Config,
+    threshold: ExactDecimal,
+    targets: Vec<TargetRow>,
+    targets_by_chrom: HashMap<String, Vec<TargetIndexEntry>>,
+    check_mismatch: bool,
+    targets_norm_to_min_chrom: HashMap<String, String>,
+    shared_exact: bool,
+    min_mismatch: Option<(String, String)>,
+}
+
+impl TargetAccumulationState {
+    fn observe_value(
+        &mut self,
+        record: &BedRecord,
+        extra_fields: Option<&[u8]>,
+        line: u64,
+        rec_idx: u64,
+    ) -> Result<(), Error> {
+        let value = parse_value_field(extra_fields, &self.config, line, rec_idx)?;
+        match self.targets_by_chrom.get(record.chrom.as_str()) {
+            Some(entries) => {
+                if self.check_mismatch && !self.shared_exact {
+                    self.shared_exact = true;
+                    self.min_mismatch = None;
+                }
+                query_target_overlaps(entries, record.start, record.end, |target_idx| {
+                    self.targets[target_idx].acc.observe(value)
+                })?;
+            }
+            None => {
+                if self.check_mismatch && !self.shared_exact {
+                    let norm = normalize_chrom(&record.chrom);
+                    if let Some(target_chrom) = self.targets_norm_to_min_chrom.get(&norm) {
+                        update_min_mismatch(&mut self.min_mismatch, target_chrom, &record.chrom);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct StreamingValuesState {
+    acc: TargetAccumulationState,
+    values_feed: PushBedValues,
+}
+
+struct ReadyToEmitState {
+    config: Config,
+    threshold: ExactDecimal,
+    targets: Vec<TargetRow>,
+    values_read: u64,
+    check_mismatch: bool,
+    shared_exact: bool,
+    min_mismatch: Option<(String, String)>,
+}
+
+enum BedMapStreamPhase {
+    ReceivingTargets {
+        config: Config,
+        threshold: ExactDecimal,
+        limits: Limits,
+        targets_buf: Vec<u8>,
+    },
+    StreamingValues(Box<StreamingValuesState>),
+    ReadyToEmit(Box<ReadyToEmitState>),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.bed-map` session (`moonwater-stream-v1`).
+///
+/// Ingests and indexes port `targets` (plain-text BED3+) on [`Self::end_targets`],
+/// then streams port `values` (plain-text BED3+/BED4+) line-by-line during
+/// [`Self::push_values`] updating per-target accumulators in `O(num_targets)` RAM
+/// (for all non-median operations), and emits exact canonical BED4+ output in
+/// [`Self::finish`].
+pub struct BedMapStream {
+    phase: BedMapStreamPhase,
+}
+
+impl BedMapStream {
+    /// Validate `config` and construct a push-streaming `bed-map` session.
+    pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
+        let threshold = config.validate()?;
+        Ok(Self {
+            phase: BedMapStreamPhase::ReceivingTargets {
+                config,
+                threshold,
+                limits,
+                targets_buf: Vec::new(),
+            },
+        })
+    }
+
+    /// Push a chunk of plain-text BED3+ bytes to port `targets`.
+    pub fn push_targets(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        match &mut self.phase {
+            BedMapStreamPhase::ReceivingTargets { targets_buf, .. } => {
+                targets_buf.extend_from_slice(chunk);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `targets` after targets EOF".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `targets`, build per-chromosome target interval trees,
+    /// drop the raw BED buffer, and prepare to stream port `values`.
+    pub fn end_targets(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedMapStreamPhase::Poisoned);
+        match phase {
+            BedMapStreamPhase::ReceivingTargets {
+                config,
+                threshold,
+                limits,
+                targets_buf,
+            } => {
+                let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+                let mut targets_bed = BedReader::with_limits(targets_buf.as_slice(), bed_limits);
+                let mut record = BedRecord::default();
+                let mut targets: Vec<TargetRow> = Vec::new();
+                let mut targets_by_chrom: HashMap<String, Vec<TargetIndexEntry>> = HashMap::new();
+
+                while targets_bed
+                    .read_record(&mut record)
+                    .map_err(|source| Error::BedIo {
+                        port: "targets",
+                        source,
+                    })?
+                {
+                    let idx = targets.len();
+                    targets.push(TargetRow {
+                        raw_line: targets_bed.current_line().to_vec(),
+                        acc: TargetAccumulator::new(config.operation),
+                    });
+                    let entry = TargetIndexEntry {
+                        start: record.start,
+                        end: record.end,
+                        subtree_max_end: record.end,
+                        target_idx: idx,
+                    };
+                    if let Some(vec) = targets_by_chrom.get_mut(record.chrom.as_str()) {
+                        vec.push(entry);
+                    } else {
+                        targets_by_chrom.insert(record.chrom.clone(), vec![entry]);
+                    }
+                }
+                drop(targets_buf);
+
+                for entries in targets_by_chrom.values_mut() {
+                    entries.sort_unstable_by_key(|e| (e.start, e.end));
+                    build_target_interval_tree(entries);
+                }
+
+                let check_mismatch = config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
+                    && !targets.is_empty();
+                let mut targets_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
+                if check_mismatch {
+                    for chrom in targets_by_chrom.keys() {
+                        let norm = normalize_chrom(chrom);
+                        match targets_norm_to_min_chrom.get_mut(&norm) {
+                            Some(existing) => {
+                                if chrom.as_bytes() < existing.as_bytes() {
+                                    existing.clear();
+                                    existing.push_str(chrom);
+                                }
+                            }
+                            None => {
+                                targets_norm_to_min_chrom.insert(norm, chrom.clone());
+                            }
+                        }
+                    }
+                }
+
+                self.phase = BedMapStreamPhase::StreamingValues(Box::new(StreamingValuesState {
+                    acc: TargetAccumulationState {
+                        config,
+                        threshold,
+                        targets,
+                        targets_by_chrom,
+                        check_mismatch,
+                        targets_norm_to_min_chrom,
+                        shared_exact: !check_mismatch,
+                        min_mismatch: None,
+                    },
+                    values_feed: PushBedValues::new(bed_limits),
+                }));
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `targets` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Push a chunk of plain-text BED3+/BED4+ bytes to port `values`.
+    pub fn push_values(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let BedMapStreamPhase::StreamingValues(state) = &mut self.phase else {
+            return Err(Error::InvalidConfig(
+                "port `values` is not active".to_string(),
+            ));
+        };
+        let acc = &mut state.acc;
+        state
+            .values_feed
+            .push(chunk, &mut |rec, extra, line, rec_idx| {
+                acc.observe_value(rec, extra, line, rec_idx)
+            })
+    }
+
+    /// Signal EOF on port `values`, validate any trailing record, and drop the
+    /// values parser and interval trees before final emission.
+    pub fn end_values(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedMapStreamPhase::Poisoned);
+        match phase {
+            BedMapStreamPhase::StreamingValues(mut state) => {
+                let acc = &mut state.acc;
+                let values_read = state.values_feed.finish(&mut |rec, extra, line, rec_idx| {
+                    acc.observe_value(rec, extra, line, rec_idx)
+                })?;
+
+                self.phase = BedMapStreamPhase::ReadyToEmit(Box::new(ReadyToEmitState {
+                    config: state.acc.config,
+                    threshold: state.acc.threshold,
+                    targets: state.acc.targets,
+                    values_read,
+                    check_mismatch: state.acc.check_mismatch,
+                    shared_exact: state.acc.shared_exact,
+                    min_mismatch: state.acc.min_mismatch,
+                }));
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "port `values` is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Enforce `chromMismatchPolicy`, emit final BED4+ rows in exact `targets`
+    /// input order to `writer`, and return [`MapReport`].
+    pub fn finish<W: Write>(self, mut writer: W) -> Result<MapReport, Error> {
+        let BedMapStreamPhase::ReadyToEmit(state) = self.phase else {
+            return Err(Error::InvalidConfig(
+                "cannot finish bed-map stream before both `targets` and `values` reach EOF"
+                    .to_string(),
+            ));
+        };
+
+        let targets_read = state.targets.len() as u64;
+        if state.check_mismatch && state.values_read > 0 && !state.shared_exact {
+            if let Some((targets_chrom, values_chrom)) = state.min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    targets_chrom,
+                    values_chrom,
+                });
+            }
+        }
+
+        let mut agg_buf = String::with_capacity(32);
+        let mut emitted_records: u64 = 0;
+        let mut covered_targets: u64 = 0;
+        let mut uncovered_targets: u64 = 0;
+
+        for mut target in state.targets {
+            let hit_count = target.acc.hit_count();
+            if hit_count == 0 {
+                uncovered_targets += 1;
+                if state.config.drop_empty {
+                    continue;
+                }
+                agg_buf.clear();
+                if state.config.operation == Operation::Count {
+                    agg_buf.push('0');
+                } else {
+                    agg_buf.push_str(&state.config.empty_value);
+                }
+            } else {
+                covered_targets += 1;
+                target
+                    .acc
+                    .format(&state.config, state.threshold, &mut agg_buf)?;
+            }
+
+            emitted_records += 1;
+            writer.write_all(&target.raw_line).map_err(Error::Io)?;
+            writer.write_all(b"\t").map_err(Error::Io)?;
+            writer.write_all(agg_buf.as_bytes()).map_err(Error::Io)?;
+            writer.write_all(b"\n").map_err(Error::Io)?;
+        }
+
+        writer.flush().map_err(Error::Io)?;
+        Ok(MapReport {
+            targets_read,
+            values_read: state.values_read,
+            emitted_records,
+            covered_targets,
+            uncovered_targets,
+        })
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.bed-map` v0.1.0.

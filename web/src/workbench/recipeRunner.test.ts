@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { canonicalJson } from '../catalog/hash.ts';
+import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import type { Catalog, CatalogSnapshot, Documents, Recipe } from '../catalog/types.ts';
 import { WorkbenchError } from './errors.ts';
 import { sitePolicy } from './policy.ts';
+import { buildRecipeReceipt } from './receipt.ts';
 import {
   RecipeTimeoutError,
   createAdapterStepExecutor,
@@ -16,6 +17,7 @@ import {
   runRecipePipeline,
   tryFormatJson,
   type RecipeRunState,
+  type RecipeStepExecutor,
 } from './recipeRunner.ts';
 
 const publicCatalogDir = fileURLToPath(new URL('../../public/catalog/', import.meta.url));
@@ -23,6 +25,9 @@ const fixtureCatalogDir = fileURLToPath(new URL('../../e2e/fixture-public/catalo
 const fastqQcBundlePath = fileURLToPath(new URL('../../../recipes/fastq-qc-bundle.json', import.meta.url));
 const clinicalPanelQcPath = fileURLToPath(new URL('../../../recipes/clinical-panel-vcf-qc.json', import.meta.url));
 const gffExonVcfStatsPath = fileURLToPath(new URL('../../../recipes/gff-exon-panel-vcf-stats.json', import.meta.url));
+const nanoporeMultimodalBamPrepPath = fileURLToPath(
+  new URL('../../../recipes/nanopore-multimodal-bam-prep.json', import.meta.url),
+);
 
 function loadCatalog(dir: string): Catalog {
   const snapshot = JSON.parse(readFileSync(join(dir, 'snapshot.json'), 'utf8')) as CatalogSnapshot;
@@ -731,6 +736,239 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
     expect(result.phase).toBe('completed');
     const stats = JSON.parse(new TextDecoder().decode(result.finalOutputBytes)) as { recordCount: number };
     expect(stats.recordCount).toBe(1);
+  });
+
+  it('streams a >5 MiB Blob through 3-step moonwater.filter-revcomp-stats via moonwater-stream-v1 with Blob handoff, progress callbacks, and exact ADR-0008 receipt digests', async () => {
+    const recipe = findRecipe(publicCatalog, 'moonwater.filter-revcomp-stats');
+    const plan = resolveRecipePipeline(publicCatalog, recipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    // 26,000 FASTA records * 212 bytes = 5,512,000 bytes (~5.26 MiB) > 5 MiB legacy browser input cap.
+    const recordCount = 26_000;
+    const seq = 'ACGT'.repeat(50); // 200 bp (passes minLength=5 in filter-revcomp-stats)
+    const chunks: string[] = [];
+    for (let i = 0; i < recordCount; i += 1) {
+      chunks.push(`>c${String(i).padStart(6, '0')}\n${seq}\n`);
+    }
+    const fastaBytes = new TextEncoder().encode(chunks.join(''));
+    expect(fastaBytes.byteLength).toBeGreaterThan(sitePolicy.maxInputBytes);
+    const fastaBlob = new Blob([fastaBytes], { type: 'text/plain' });
+
+    const baseExecutor = createAdapterStepExecutor();
+    const receivedBlobByStep = new Map<string, boolean>();
+    const spyingExecutor: RecipeStepExecutor = async (params) => {
+      receivedBlobByStep.set(params.step.stepId, params.inputSource instanceof Blob);
+      return baseExecutor(params);
+    };
+    Object.defineProperty(spyingExecutor, 'supportsStreaming', { value: true, enumerable: true });
+
+    const progressStepIds = new Set<string>();
+    const result = await runRecipePipeline(plan.steps, fastaBlob, {
+      loadModule: loadDiskModule(publicCatalogDir),
+      executeStep: spyingExecutor,
+      recipeRef: plan.recipeRef,
+      chunkBytes: 1024 * 1024,
+      onUpdate: (snapshot) => {
+        if (snapshot.streaming?.active) {
+          progressStepIds.add(snapshot.streaming.stepId);
+        }
+      },
+    });
+
+    expect(result.phase).toBe('completed');
+    expect(result.streamingStepIds).toEqual(['filter', 'revcomp', 'stats']);
+    expect(result.steps.every((s) => s.streamed === true)).toBe(true);
+    expect(result.streaming?.active).toBe(false);
+    expect(result.streaming?.chunkBytes).toBe(1024 * 1024);
+    expect([...progressStepIds].sort()).toEqual(['filter', 'revcomp', 'stats']);
+
+    // Every step (initial >5 MiB Blob + intermediate filter/revcomp output Blobs) received a Blob zero-copy.
+    expect(receivedBlobByStep.get('filter')).toBe(true);
+    expect(receivedBlobByStep.get('revcomp')).toBe(true);
+    expect(receivedBlobByStep.get('stats')).toBe(true);
+
+    const stats = JSON.parse(new TextDecoder().decode(result.finalOutputBytes)) as {
+      recordCount: number;
+      totalBases: number;
+      gcBases: number;
+    };
+    expect(stats.recordCount).toBe(recordCount);
+    expect(stats.totalBases).toBe(recordCount * 200);
+    expect(stats.gcBases).toBe(recordCount * 100);
+
+    // Exact ADR-0008 recipe receipt digests match independent SHA-256 of input and final output.
+    const expectedInputSha = await sha256Hex(fastaBytes);
+    const expectedOutputSha = await sha256Hex(result.finalOutputBytes!);
+    expect(result.inputSha256).toBe(expectedInputSha);
+    expect(result.inputDigests).toEqual({
+      input: { bytes: fastaBytes.byteLength, sha256: expectedInputSha },
+    });
+    expect(result.finalOutputSha256).toBe(expectedOutputSha);
+    expect(result.finalOutputBlob).toBeInstanceOf(Blob);
+    expect(result.finalOutputByteLength).toBe(result.finalOutputBytes!.byteLength);
+
+    const recipeSha = await sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
+    const receiptJson = buildRecipeReceipt({
+      recipe: { id: recipe.ref.id, version: recipe.ref.version, sha256: recipeSha },
+      decompress: null,
+      inputs: result.inputDigests!,
+      output: { bytes: result.finalOutputByteLength!, sha256: result.finalOutputSha256! },
+    });
+    const parsedReceipt = JSON.parse(receiptJson) as {
+      inputs: Record<string, { bytes: number; sha256: string }>;
+      output: { bytes: number; sha256: string };
+    };
+    expect(parsedReceipt.inputs.input).toEqual({ bytes: fastaBytes.byteLength, sha256: expectedInputSha });
+    expect(parsedReceipt.output).toEqual({ bytes: result.finalOutputBytes!.byteLength, sha256: expectedOutputSha });
+  });
+
+  it('fans out a shared external Blob across multiple streaming consumers in moonwater.nanopore-multimodal-bam-prep without copying', async () => {
+    const recipe =
+      publicCatalog.documents.recipes.find((item) => item.ref.id === 'moonwater.nanopore-multimodal-bam-prep')
+      ?? (JSON.parse(readFileSync(nanoporeMultimodalBamPrepPath, 'utf8')) as Recipe);
+    const plan = resolveRecipePipeline(publicCatalog, recipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    const bamBytes = toUint8(
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-allele-counts/0.1.0/sample-default.bam')),
+    );
+    const sitesBytes = toUint8(
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-allele-counts/0.1.0/sites-default.vcf')),
+    );
+    const genomeBytes = new TextEncoder().encode('chr1\t500\nchr2\t300\nchrM\t200\n');
+    const repeatsBytes = new TextEncoder().encode('chr1\t0\t50\n');
+
+    const alignmentsBlob = new Blob([bamBytes.slice().buffer], { type: 'application/octet-stream' });
+    const sitesBlob = new Blob([sitesBytes.slice().buffer], { type: 'text/plain' });
+
+    const baseExecutor = createAdapterStepExecutor();
+    const alignmentsSourceByStep = new Map<string, unknown>();
+    const spyingExecutor: RecipeStepExecutor = async (params) => {
+      if (params.step.stepId === 'bam_qc') {
+        alignmentsSourceByStep.set('bam_qc', params.inputSource);
+      } else if (params.step.stepId === 'binned_depth' || params.step.stepId === 'allele_counts') {
+        alignmentsSourceByStep.set(params.step.stepId, params.inputPortSources?.alignments);
+      }
+      return baseExecutor(params);
+    };
+    Object.defineProperty(spyingExecutor, 'supportsStreaming', { value: true, enumerable: true });
+
+    const result = await runRecipePipeline(
+      plan.steps,
+      {
+        alignments: alignmentsBlob,
+        genome: genomeBytes,
+        repeats: repeatsBytes,
+        sites: sitesBlob,
+      },
+      {
+        loadModule: loadDiskModule(publicCatalogDir),
+        executeStep: spyingExecutor,
+        recipeRef: plan.recipeRef,
+        chunkBytes: 128,
+      },
+    );
+
+    expect(result.phase).toBe('completed');
+    expect(result.steps.every((s) => s.status === 'ok')).toBe(true);
+
+    // Same Blob handle reused zero-copy across all 3 streaming BAM consumers.
+    expect(alignmentsSourceByStep.get('bam_qc')).toBe(alignmentsBlob);
+    expect(alignmentsSourceByStep.get('binned_depth')).toBe(alignmentsBlob);
+    expect(alignmentsSourceByStep.get('allele_counts')).toBe(alignmentsBlob);
+
+    // Streaming telemetry tracks all 3 BAM streaming consumer steps.
+    expect(result.streamingStepIds).toEqual(expect.arrayContaining(['allele_counts', 'bam_qc', 'binned_depth']));
+
+    // Exact ADR-0008 multi-port input digests match independently hashed input bytes.
+    expect(result.inputDigests).toEqual({
+      alignments: { bytes: bamBytes.byteLength, sha256: await sha256Hex(bamBytes) },
+      genome: { bytes: genomeBytes.byteLength, sha256: await sha256Hex(genomeBytes) },
+      repeats: { bytes: repeatsBytes.byteLength, sha256: await sha256Hex(repeatsBytes) },
+      sites: { bytes: sitesBytes.byteLength, sha256: await sha256Hex(sitesBytes) },
+    });
+
+    const bundle = JSON.parse(new TextDecoder().decode(result.finalOutputBytes)) as {
+      outputs: { bam_qc: unknown; binned_depth: unknown; allele_counts: unknown };
+    };
+    expect(bundle.outputs.bam_qc).toBeDefined();
+    expect(bundle.outputs.binned_depth).toBeDefined();
+    expect(bundle.outputs.allele_counts).toBeDefined();
+  });
+
+  it('guarantees chunk-size invariance across chunkBytes=13 vs chunkBytes=4096 with identical output bytes and ADR-0008 receipt JSON', async () => {
+    const recipe = findRecipe(publicCatalog, 'moonwater.filter-revcomp-stats');
+    const plan = resolveRecipePipeline(publicCatalog, recipe);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    const fastaBlob = new Blob([toUint8(contigsFa).slice().buffer], { type: 'text/plain' });
+    const loadModule = loadDiskModule(publicCatalogDir);
+
+    const run13 = await runRecipePipeline(plan.steps, fastaBlob, {
+      loadModule,
+      executeStep: createAdapterStepExecutor(),
+      recipeRef: plan.recipeRef,
+      chunkBytes: 13,
+    });
+    const run4096 = await runRecipePipeline(plan.steps, fastaBlob, {
+      loadModule,
+      executeStep: createAdapterStepExecutor(),
+      recipeRef: plan.recipeRef,
+      chunkBytes: 4096,
+    });
+
+    expect(run13.phase).toBe('completed');
+    expect(run4096.phase).toBe('completed');
+    expect(run13.streamingStepIds).toEqual(['filter', 'revcomp', 'stats']);
+    expect(run4096.streamingStepIds).toEqual(['filter', 'revcomp', 'stats']);
+    expect(run13.finalOutputBytes).toEqual(run4096.finalOutputBytes);
+    expect(run13.finalOutputSha256).toBe(run4096.finalOutputSha256);
+    expect(run13.inputDigests).toEqual(run4096.inputDigests);
+
+    const recipeSha = await sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
+    const receipt13 = buildRecipeReceipt({
+      recipe: { id: recipe.ref.id, version: recipe.ref.version, sha256: recipeSha },
+      decompress: null,
+      inputs: run13.inputDigests!,
+      output: { bytes: run13.finalOutputByteLength!, sha256: run13.finalOutputSha256! },
+    });
+    const receipt4096 = buildRecipeReceipt({
+      recipe: { id: recipe.ref.id, version: recipe.ref.version, sha256: recipeSha },
+      decompress: null,
+      inputs: run4096.inputDigests!,
+      output: { bytes: run4096.finalOutputByteLength!, sha256: run4096.finalOutputSha256! },
+    });
+    expect(receipt13).toBe(receipt4096);
+  });
+
+  it('fails closed with a limit error when a >5 MiB Blob is fed into a non-streaming step without eager materialization', async () => {
+    const plan = resolveRecipePipeline(publicCatalog, findRecipe(publicCatalog, 'moonwater.bed-merge-and-stats'));
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    const oversizedBlob = new Blob([new Uint8Array(sitePolicy.maxInputBytes + 1)]);
+    let arrayBufferCalled = false;
+    oversizedBlob.arrayBuffer = async () => {
+      arrayBufferCalled = true;
+      throw new Error('Blob.arrayBuffer() must not be called before enforcing non-streaming 5 MiB limit');
+    };
+
+    const result = await runRecipePipeline(plan.steps, oversizedBlob, {
+      loadModule: loadDiskModule(publicCatalogDir),
+      executeStep: createAdapterStepExecutor(),
+      recipeRef: plan.recipeRef,
+    });
+
+    expect(result.phase).toBe('failed');
+    expect(result.failure).toBe('limit');
+    expect(result.failedStepId).toBe('merge');
+    expect(result.summary).toContain('5 MiB');
+    expect(result.steps[0].status).toBe('error');
+    expect(result.steps[1].status).toBe('idle');
+    expect(arrayBufferCalled).toBe(false);
   });
 });
 

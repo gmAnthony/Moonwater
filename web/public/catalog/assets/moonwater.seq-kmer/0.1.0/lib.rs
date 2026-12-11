@@ -45,7 +45,7 @@ use std::io::BufRead;
 
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord, FastqReader,
-    FastqRecord, ReaderLimits,
+    FastqRecord, Format as PushFormat, PushSeqDecoder, PushSeqError, ReaderLimits,
 };
 
 /// Input sequence format. Explicit scientific choice—never guessed.
@@ -1075,6 +1075,58 @@ pub fn count_kmers<R: BufRead>(
     }
 
     Ok(acc.finish(config.min_count))
+}
+
+fn map_push_error(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(seq_err) => Error::SeqIo(seq_err),
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+/// Push-based incremental FASTA/FASTQ k-mer counting session (`moonwater-stream-v1`).
+///
+/// Shares [`KmerAccumulator`], exact 2-bit canonical rolling updates, and numeric
+/// radix sorting with [`count_kmers`], producing bit-for-bit identical [`KmerCounts`]
+/// across arbitrary push chunk boundaries.
+pub struct KmerStream {
+    decoder: PushSeqDecoder,
+    acc: KmerAccumulator,
+    min_count: u64,
+}
+
+impl KmerStream {
+    /// Validate `config` and construct a new push-streaming k-mer counting session.
+    pub fn new(config: &Config, limits: &Limits) -> Result<Self, Error> {
+        config.validate()?;
+        let format = match config.format {
+            Format::Fasta => PushFormat::Fasta,
+            Format::Fastq => PushFormat::Fastq,
+        };
+        let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+        Ok(Self {
+            decoder: PushSeqDecoder::with_limits(format, reader_limits),
+            acc: KmerAccumulator::new(config, limits),
+            min_count: config.min_count,
+        })
+    }
+
+    /// Push the next chunk of plain-text FASTA/FASTQ bytes.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .push(chunk, &mut |rec| acc.push_record(rec.seq()))
+            .map_err(map_push_error)
+    }
+
+    /// Signal EOF, validate any trailing record, and return exact [`KmerCounts`].
+    pub fn finish(mut self) -> Result<KmerCounts, Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .finish(&mut |rec| acc.push_record(rec.seq()))
+            .map_err(map_push_error)?;
+        Ok(self.acc.finish(self.min_count))
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.seq-kmer`.

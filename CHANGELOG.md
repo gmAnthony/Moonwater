@@ -5,6 +5,48 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] — 2026-12-11
+
+Ships **ADR-0013 (`moonwater-stream-v1`)** — Moonwater's additive, zero-host-import
+chunked streaming WebAssembly ABI and environment-aware browser execution runtime
+across **17 streaming WASM microtools** and the **browser multi-port DAG recipe
+runner** — breaking both the `16 MiB` `mw_alloc` linear-memory allocation ceiling
+and the `64 MiB` single-shot BAM/gzip decompression cap in Chrome while keeping
+scientific outputs 100% bit-for-bit identical across every environment and chunk
+size (Constitution Articles 4 & 5), with **0 new external crates** in `Cargo.lock`.
+All 32 sealed microtool contracts remain backwards-compatible at `0.1.0` with
+maturity `experimental` and `scientificValidation: "not-provided"`.
+
+### Added
+
+#### ADR-0013 Streaming WebAssembly ABI (`moonwater-stream-v1`) & Push Decoders
+- **Architecture Decision Record & Spec**:
+  - `docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md` (published automatically on `/about/decisions`) and `specs/types/moonwater-stream-v1.md`.
+- **Additive Zero-Host-Import Streaming ABI (`crates/wasm-abi`)**:
+  - Exports `mw_stream_abi_version` (`1`), `mw_stream_port_order`, `mw_stream_begin`, `mw_stream_push`, `mw_stream_end_port`, and `mw_stream_finish` alongside untouched legacy `mw_abi_version` (`1`/`2`) and `mw_execute`.
+  - Strict zero-dependency `StreamMeta` JSON parser with explicit execution-setting ceilings (`maxDecompressedBytes = 4 GiB`, `maxOutputBytes = 4 GiB`, `maxLineBytes = 1 MiB`, `maxRecordBytes = 1 GiB`, `maxRecords = 50,000,000`).
+- **Push-Streaming Core Decoders (`#![forbid(unsafe_code)]`, 0 new external crates)**:
+  - `crates/bamio/src/push.rs` (`PushBamDecoder` over compacting `O(1)`-RAM `DecompSink`, rolling 28-byte BGZF EOF tracker, incremental `max_decompressed_bytes`, and `CG:B,I` long CIGAR support), verified 100% parity against `BamReader` across `1 B`, `13 B`, `64 B`, and full chunks.
+  - `crates/seqio/src/push.rs` (`PushSeqDecoder` for FASTA/FASTQ), verified 100% parity against `SeqReader` across arbitrary chunk boundaries and 16,000 differential fuzz runs.
+  - Embedded `push.rs` in `crates/cli/src/vendor.rs` for standalone vendored `seqio` / `bamio` exports.
+
+#### 17 Streaming WASM Microtools (Zero Host Imports, Zero New External Crates)
+- **All 4 clinical BAM microtools** (default `4 GiB` streaming `maxDecompressedBytes`):
+  - `moonwater.bam-stats` (`["alignments"]`), `moonwater.bam-depth` (`["targets","alignments"]`), `moonwater.bam-allele-counts` (`["sites","alignments"]`), and `moonwater.bam-mod-pileup` (`["alignments"]`).
+- **13 high-volume FASTQ/FASTA, VCF, BED, Contig & GZIP microtools** (incremental chunked output emitted during `push()` on transforms so multi-GB browser transforms stay `O(1)` RAM):
+  - `moonwater.seq-stats` (`["sequences"]`), `moonwater.seq-filter` (`["sequences"]`), `moonwater.seq-qual` (`["reads"]`), `moonwater.seq-revcomp` (`["sequences"]`), `moonwater.seq-trim` (`["reads"]`), `moonwater.seq-kmer` (`["sequences"]`), `moonwater.vcf-filter` (`["variants"]`), `moonwater.vcf-stats` (`["variants"]`), `moonwater.vcf-bed-intersect` (`["regions","variants"]`), `moonwater.chrom-rename` (`["aliases","input"]`), `moonwater.bed-map` (`["targets","values"]`), `moonwater.bed-sample` (`["intervals"]`), and `moonwater.gzip-decompress` (`["compressed"]`).
+
+#### Environment-Aware Browser & Multi-Port DAG Recipe Streaming (`web/`)
+- **Environment-aware chunk sizing (`web/src/workbench/environment.ts`)**: reads `navigator.deviceMemory` (`<=2 GiB -> 1 MiB`, `4 GiB -> 2 MiB`, `>=8 GiB -> 4 MiB`, fallback `4 GiB`; clamped `[64 KiB, 8 MiB]`) strictly as an execution setting with explicit Constitution Article 5 UI disclosure.
+- **Zero-dependency `IncrementalSha256` (`web/src/workbench/sha256.ts`)**: 64-bit `BigInt` length padding (safe `>4 GiB`) verified against NIST vectors and Web Crypto `crypto.subtle.digest` for CLI-identical ADR-0008 provenance receipts over `File.slice()`.
+- **Tool Workbench & Multi-Port DAG Recipe Runner (`adapter.ts`, `calibration.worker.ts`, `useWorkbench.ts`, `recipeRunner.ts`, `useRecipeRunner.ts`, `ToolPage.tsx`, `RecipePages.tsx`, `ComposerRunnerPanel.tsx`)**:
+  - Passes raw local `File` handles zero-copy into the Web Worker (`File.slice()`), streams intermediate `Blob` edges between streaming DAG steps without hitting the `5 MiB` legacy buffer limit or `16 MiB` `mw_alloc` ceiling, reuses external fan-out `File` handles zero-copy across multiple consumer steps (e.g., 3-sink BAM fan-out in `nanopore-multimodal-bam-prep`), renders live streaming progress + `Streaming · <size> chunks (execution setting only)` badges, and supports `Download streamed output` (`Blob`) + verified ADR-0008 receipts.
+- **Chrome Playwright E2E (`web/e2e/streaming-wasm.spec.ts`)**: verifies streaming an **18.1 MB (`>17 MiB`) FASTQ** past the `16 MiB` WASM allocation ceiling through both single-tool (`moonwater.seq-stats`) and 4-step fan-out DAG (`moonwater.fastq-qc-bundle`) execution, `>6 MiB` incremental `Blob` transform output (`moonwater.seq-filter`), single-port/multi-port BAM streaming, and `nanopore-multimodal-bam-prep` / `nanopore-methylation-probe-prep` recipe streaming with verified ADR-0008 receipts.
+
+### Changed
+
+- Updated distribution version from `0.7.0` to `0.8.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, browser ADR-0008 receipts (`web/src/workbench/receipt.ts`), `README.md`, `docs/roadmap.md`, and test suites.
+
 ## [0.7.0] — 2026-12-11
 
 Expands Project Moonwater from 28 to **32 microtools** across **8 domains**

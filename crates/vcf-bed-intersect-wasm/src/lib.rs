@@ -1,16 +1,33 @@
-//! WebAssembly `moonwater-abi-v2` entry point for `moonwater.vcf-bed-intersect`.
+//! WebAssembly `moonwater-abi-v2` and `moonwater-stream-v1` entry points for
+//! `moonwater.vcf-bed-intersect`.
 //!
 //! All scientific logic lives in `moonwater-vcf-bed-intersect` (`#![forbid(unsafe_code)]`),
 //! and all linear-memory FFI and envelope decoding live in `moonwater-wasm-abi`.
 
-use moonwater_bedio::ErrorKind as BedIoErrorKind;
-use moonwater_vcf_bed_intersect::{intersect_vcf_bed, parse_config, Error, Limits};
-use moonwater_vcfio::ErrorKind as VcfIoErrorKind;
-use moonwater_wasm_abi::{export_moonwater_abi_v2, AbiError};
+#![forbid(unsafe_code)]
 
-/// Defensive execution limits for browser WASM runs (never alter valid results).
+use moonwater_bedio::ErrorKind as BedIoErrorKind;
+use moonwater_vcf_bed_intersect::{
+    intersect_vcf_bed, parse_config, Error, Limits, VcfBedIntersectStream,
+};
+use moonwater_vcfio::ErrorKind as VcfIoErrorKind;
+use moonwater_wasm_abi::{
+    export_moonwater_abi_v2, export_moonwater_stream_v1, AbiError, StreamMeta, StreamSession,
+};
+
+/// Defensive execution limits for legacy whole-buffer browser WASM runs (never alter valid results).
 const WASM_MAX_LINE_BYTES: usize = 1024 * 1024;
 const WASM_MAX_RECORDS: usize = 500_000;
+
+/// Declared streaming input port order (`moonwater-stream-v1`).
+///
+/// The smaller BED `regions` port is ingested and indexed first so multi-GB VCF
+/// `variants` can stream incrementally in `O(L_max + N_r)` memory.
+pub const STREAM_PORT_ORDER: &[&str] = &["regions", "variants"];
+
+fn saturate_usize(v: u64) -> usize {
+    usize::try_from(v).unwrap_or(usize::MAX)
+}
 
 pub fn execute_vcf_bed_intersect(
     inputs: &[(&str, &[u8])],
@@ -52,6 +69,67 @@ pub fn execute_vcf_bed_intersect(
     intersect_vcf_bed(variants_bytes, regions_bytes, &mut output, &config, &limits)
         .map_err(map_error)?;
     Ok(output)
+}
+
+struct VcfBedIntersectStreamSession {
+    stream: VcfBedIntersectStream,
+}
+
+impl StreamSession for VcfBedIntersectStreamSession {
+    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+        match port {
+            "regions" => {
+                self.stream.push_regions(chunk).map_err(map_error)?;
+                Ok(Vec::new())
+            }
+            "variants" => {
+                let mut out = Vec::new();
+                self.stream
+                    .push_variants(chunk, &mut out)
+                    .map_err(map_error)?;
+                Ok(out)
+            }
+            other => Err(AbiError::config(format!(
+                "unknown streaming port `{other}` for moonwater.vcf-bed-intersect"
+            ))),
+        }
+    }
+
+    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+        match port {
+            "regions" => {
+                self.stream.end_regions().map_err(map_error)?;
+                Ok(Vec::new())
+            }
+            "variants" => {
+                let mut out = Vec::new();
+                self.stream.end_variants(&mut out).map_err(map_error)?;
+                Ok(out)
+            }
+            other => Err(AbiError::config(format!(
+                "unknown streaming port `{other}` for moonwater.vcf-bed-intersect"
+            ))),
+        }
+    }
+
+    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+        let _report = self.stream.finish().map_err(map_error)?;
+        Ok(Vec::new())
+    }
+}
+
+pub fn begin_vcf_bed_intersect_stream(
+    config_bytes: &[u8],
+    meta: StreamMeta,
+) -> Result<Box<dyn StreamSession>, AbiError> {
+    let config = parse_config(config_bytes).map_err(|e| AbiError::config(e.to_string()))?;
+    let limits = Limits::new(
+        saturate_usize(meta.effective_max_line_bytes()),
+        saturate_usize(meta.effective_max_records()),
+    );
+    Ok(Box::new(VcfBedIntersectStreamSession {
+        stream: VcfBedIntersectStream::new(config, limits),
+    }))
 }
 
 fn map_error(err: Error) -> AbiError {
@@ -135,13 +213,68 @@ fn vcfio_kind_name(kind: VcfIoErrorKind) -> &'static str {
 }
 
 export_moonwater_abi_v2!(execute_vcf_bed_intersect);
+export_moonwater_stream_v1!(STREAM_PORT_ORDER, begin_vcf_bed_intersect_stream);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use moonwater_wasm_abi::{
-        decode_multi_inputs, encode_multi_inputs, STATUS_CONFIG, STATUS_INPUT,
+        decode_multi_inputs, encode_multi_inputs, output_bytes, stream_begin_slice,
+        stream_end_port_slice, stream_finish_abi, stream_port_order_abi, stream_push_slice,
+        STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT, STATUS_OK,
     };
+
+    fn run_stream(
+        regions: &[u8],
+        variants: &[u8],
+        config: &[u8],
+        meta: &[u8],
+        chunk_size: usize,
+    ) -> Result<(Vec<u8>, usize), (u32, String, usize)> {
+        let st = stream_begin_slice(
+            STREAM_PORT_ORDER,
+            config,
+            meta,
+            begin_vcf_bed_intersect_stream,
+        );
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap(), 0));
+        }
+        let mut out = Vec::new();
+        let mut emitted_during_push = 0usize;
+        for chunk in regions.chunks(chunk_size.max(1)) {
+            let st = stream_push_slice(b"regions", chunk);
+            if st != STATUS_OK {
+                return Err((st, String::from_utf8(output_bytes()).unwrap(), out.len()));
+            }
+            out.extend_from_slice(&output_bytes());
+        }
+        let st = stream_end_port_slice(b"regions");
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap(), out.len()));
+        }
+        out.extend_from_slice(&output_bytes());
+        for chunk in variants.chunks(chunk_size.max(1)) {
+            let st = stream_push_slice(b"variants", chunk);
+            if st != STATUS_OK {
+                return Err((st, String::from_utf8(output_bytes()).unwrap(), out.len()));
+            }
+            let chunk_out = output_bytes();
+            emitted_during_push += chunk_out.len();
+            out.extend_from_slice(&chunk_out);
+        }
+        let st = stream_end_port_slice(b"variants");
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap(), out.len()));
+        }
+        out.extend_from_slice(&output_bytes());
+        let st = stream_finish_abi();
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap(), out.len()));
+        }
+        out.extend_from_slice(&output_bytes());
+        Ok((out, emitted_during_push))
+    }
 
     #[test]
     fn executes_keep_exclude_and_mismatch_guardrail_through_abi_v2() {
@@ -255,5 +388,197 @@ mod tests {
         assert_eq!(err.kind, "invalid_pos");
         assert_eq!(err.line, Some(3));
         assert_eq!(err.record, Some(0));
+    }
+
+    #[test]
+    fn stream_port_order_matches_manifest() {
+        assert_eq!(stream_port_order_abi(STREAM_PORT_ORDER), STATUS_OK);
+        assert_eq!(output_bytes(), br#"["regions","variants"]"#);
+    }
+
+    #[test]
+    fn stream_incremental_output_and_chunk_parity_across_modes_and_empty_bed() {
+        let bed = b"# regions\r\nchr1\t11\t20\r\nchr2\t50\t60\n";
+        let vcf = b"##fileformat=VCFv4.2\r\n\
+                    ##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\r\n\
+                    #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\r\n\
+                    chr3\t5\tpre\tA\tG\t70\tPASS\t.\r\n\
+                    chr1\t10\tdel3\tATG\tA\t90\tPASS\t.\r\n\
+                    chr1\t11\tadj\tC\tT\t80\tPASS\t.\n\
+                    chr2\t55\thit2\tG\tC\t60\tPASS\t.";
+
+        type Case<'a> = (&'a str, &'a [u8], &'a [u8], &'a [u8], bool);
+        let cases: &[Case<'_>] = &[
+            (
+                "keep_reject",
+                bed,
+                vcf,
+                br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
+                true,
+            ),
+            (
+                "exclude_reject",
+                bed,
+                vcf,
+                br#"{"chromMismatchPolicy":"reject","mode":"exclude"}"#,
+                true,
+            ),
+            (
+                "keep_ignore",
+                bed,
+                vcf,
+                br#"{"chromMismatchPolicy":"ignore","mode":"keep"}"#,
+                true,
+            ),
+            (
+                "empty_bed_keep",
+                b"# empty\n",
+                vcf,
+                br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
+                true,
+            ),
+            (
+                "empty_bed_exclude",
+                b"",
+                vcf,
+                br#"{"chromMismatchPolicy":"reject","mode":"exclude"}"#,
+                true,
+            ),
+            (
+                "header_only_no_nl",
+                bed,
+                b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+                br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
+                false,
+            ),
+            (
+                "disjoint_non_colliding_chroms",
+                b"chr9\t0\t100\n",
+                vcf,
+                br#"{"chromMismatchPolicy":"reject","mode":"exclude"}"#,
+                false,
+            ),
+        ];
+
+        for &(label, r, v, cfg, expect_push_output) in cases {
+            let expected =
+                execute_vcf_bed_intersect(&[("regions", r), ("variants", v)], cfg).expect(label);
+            let (out_13, push_13) = run_stream(r, v, cfg, b"{}", 13).expect(label);
+            let (out_64k, push_64k) = run_stream(r, v, cfg, b"{}", 65536).expect(label);
+            assert_eq!(out_13, expected, "{label}: 13B mismatch");
+            assert_eq!(out_64k, expected, "{label}: 64KiB mismatch");
+            if expect_push_output {
+                assert!(
+                    push_13 > 0,
+                    "{label}: expected incremental output during push (13B)"
+                );
+                assert!(
+                    push_64k > 0,
+                    "{label}: expected incremental output during push (64KiB)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stream_error_chrom_mismatch_zero_bytes_and_limit_parity() {
+        let cfg_keep = br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#;
+        let cfg_excl = br#"{"chromMismatchPolicy":"reject","mode":"exclude"}"#;
+        let vcf = b"##fileformat=VCFv4.2\n\
+                    #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                    chr1\t10\tdel3\tATG\tA\t90\tPASS\t.\n\
+                    chr1\t11\tadj\tC\tT\t80\tPASS\t.\n";
+        let bad_bed = b"1\t11\t20\n";
+
+        // Chrom mismatch must reject with 0 bytes ever emitted in BOTH keep and exclude modes.
+        for cfg in [&cfg_keep[..], &cfg_excl[..]] {
+            let single_err = execute_vcf_bed_intersect(
+                &[
+                    ("regions", bad_bed.as_slice()),
+                    ("variants", vcf.as_slice()),
+                ],
+                cfg,
+            )
+            .unwrap_err();
+            for chunk in [13, 65536] {
+                let (st, body, emitted_before_err) =
+                    run_stream(bad_bed, vcf, cfg, b"{}", chunk).unwrap_err();
+                assert_eq!(st, STATUS_INPUT);
+                assert_eq!(emitted_before_err, 0, "0 output bytes on chrom mismatch");
+                assert_eq!(body.as_bytes(), single_err.to_canonical_json());
+            }
+        }
+
+        // Invalid BED on regions
+        let bad_regions = b"chr1\t20\t10\n";
+        let single_bed_err = execute_vcf_bed_intersect(
+            &[
+                ("regions", bad_regions.as_slice()),
+                ("variants", vcf.as_slice()),
+            ],
+            cfg_keep,
+        )
+        .unwrap_err();
+        let (st, body, _) = run_stream(bad_regions, vcf, cfg_keep, b"{}", 13).unwrap_err();
+        assert_eq!(st, single_bed_err.status);
+        assert_eq!(body.as_bytes(), single_bed_err.to_canonical_json());
+
+        // Invalid VCF (missing #CHROM, bad POS, compressed)
+        let good_bed = b"chr1\t0\t100\n";
+        for bad_vcf in [
+            &b""[..],
+            &b"##fileformat=VCFv4.2\n"[..],
+            &b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t0\t.\tA\tG\t50\tPASS\t.\n"[..],
+            &[0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00][..],
+        ] {
+            let single_err = execute_vcf_bed_intersect(
+                &[("regions", good_bed.as_slice()), ("variants", bad_vcf)],
+                cfg_keep,
+            )
+            .unwrap_err();
+            let (st, body, _) = run_stream(good_bed, bad_vcf, cfg_keep, b"{}", 13).unwrap_err();
+            assert_eq!(st, single_err.status);
+            assert_eq!(body.as_bytes(), single_err.to_canonical_json());
+        }
+
+        // Invalid config -> STATUS_CONFIG
+        let (st, _, _) = run_stream(good_bed, vcf, br#"{"mode":"keep"}"#, b"{}", 13).unwrap_err();
+        assert_eq!(st, STATUS_CONFIG);
+
+        // Out-of-order port (`variants` before `regions`) -> STATUS_CONFIG
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                cfg_keep,
+                b"{}",
+                begin_vcf_bed_intersect_stream
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"variants", vcf), STATUS_CONFIG);
+
+        // maxLineBytes on variants -> STATUS_LIMIT
+        let (st, body, _) =
+            run_stream(good_bed, vcf, cfg_keep, br#"{"maxLineBytes":30}"#, 13).unwrap_err();
+        assert_eq!(st, STATUS_LIMIT);
+        assert!(body.contains(r#""kind":"line_too_long""#), "{body}");
+
+        // maxRecords on variants -> STATUS_LIMIT
+        let (st, body, _) =
+            run_stream(good_bed, vcf, cfg_keep, br#"{"maxRecords":1}"#, 13).unwrap_err();
+        assert_eq!(st, STATUS_LIMIT);
+        assert!(body.contains(r#""kind":"too_many_records""#), "{body}");
+
+        // maxRecords on regions -> STATUS_LIMIT
+        let (st, body, _) = run_stream(
+            b"chr1\t0\t10\nchr1\t20\t30\n",
+            vcf,
+            cfg_keep,
+            br#"{"maxRecords":1}"#,
+            13,
+        )
+        .unwrap_err();
+        assert_eq!(st, STATUS_LIMIT);
+        assert!(body.contains(r#""kind":"too_many_records""#), "{body}");
     }
 }

@@ -193,3 +193,92 @@ test('publishes ADR-0013 on the /about/decisions page', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: /moonwater-stream-v1/i })).toBeVisible();
   await expect(page.getByText('ADR-0013').first()).toBeVisible();
 });
+
+test('streams a >17 MiB local FASTQ end-to-end through the 4-step fan-out DAG recipe moonwater.fastq-qc-bundle with verified ADR-0008 recipe receipt', async ({ page }) => {
+  // 85,000 records * 213 bytes = 18,105,000 bytes (~17.27 MiB) > 16 MiB MAX_ALLOC_BYTES and > 5 MiB legacy cap.
+  // All 4 steps (seq-filter -> {seq-stats, seq-qual, seq-kmer}) export moonwater-stream-v1,
+  // handing off the 18.1 MB filtered FASTQ Blob zero-copy to all 3 fan-out sinks!
+  const recordCount = 85_000;
+  const fastqBytes = buildSyntheticFastq(recordCount, 'ACGT'.repeat(25), 'I');
+  expect(fastqBytes.byteLength).toBe(18_105_000);
+  const expectedInputSha256 = sha256Hex(fastqBytes);
+
+  await page.goto('/recipes/moonwater.fastq-qc-bundle/versions/0.1.0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+  await page.getByLabel('Select local sequence file').setInputFiles({
+    name: 'large-17mib-recipe.fastq',
+    mimeType: 'text/plain',
+    buffer: fastqBytes,
+  });
+
+  await expect(page.getByText(/preview disabled above 1 MiB/i)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByTestId('recipe-streaming-status')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 60_000 });
+
+  const streamingStatus = page.getByTestId('recipe-streaming-status');
+  await expect(streamingStatus).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(streamingStatus).toContainText('4 steps streamed');
+
+  const finalOutputText = (await page.getByLabel('Recipe final output').textContent()) ?? '';
+  const bundle = JSON.parse(finalOutputText) as {
+    outputs: {
+      stats: { recordCount: number; totalBases: number; gcBases: number };
+      qual: { recordCount: number; totalBases: number; minQ: number; maxQ: number };
+      kmer: { totalKmers: number; distinctKmers: number };
+    };
+  };
+  expect(bundle.outputs.stats.recordCount).toBe(recordCount);
+  expect(bundle.outputs.stats.totalBases).toBe(recordCount * 100);
+  expect(bundle.outputs.stats.gcBases).toBe(recordCount * 50);
+  expect(bundle.outputs.qual.recordCount).toBe(recordCount);
+  expect(bundle.outputs.qual.totalBases).toBe(recordCount * 100);
+  expect(bundle.outputs.qual.minQ).toBe(40);
+  expect(bundle.outputs.qual.maxQ).toBe(40);
+  expect(bundle.outputs.kmer.totalKmers).toBeGreaterThan(0);
+
+  // Download ADR-0008 recipe receipt and verify exact IncrementalSha256 digest of the 18.1 MB FASTQ.
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download receipt (.json)' }).click();
+  const download = await downloadPromise;
+  const receiptPath = await download.path();
+  expect(receiptPath).not.toBeNull();
+  const receipt = JSON.parse(readFileSync(receiptPath!, 'utf8')) as {
+    kind: string;
+    moonwaterVersion: string;
+    inputs: Record<string, { bytes: number; sha256: string }>;
+    output: { bytes: number; sha256: string };
+  };
+  expect(receipt.kind).toBe('recipe');
+  expect(receipt.moonwaterVersion).toBe('0.8.0');
+  expect(receipt.inputs.input).toEqual({
+    bytes: fastqBytes.byteLength,
+    sha256: expectedInputSha256,
+  });
+  expect(receipt.output.bytes).toBeGreaterThan(0);
+  expect(receipt.output.sha256).toMatch(/^[a-f0-9]{64}$/);
+});
+
+test('streams Nanopore multi-port DAG recipes (nanopore-multimodal-bam-prep 3-sink BAM fan-out and nanopore-methylation-probe-prep) in Chrome', async ({ page }) => {
+  // 1. 3-sink BAM fan-out DAG: moonwater.nanopore-multimodal-bam-prep
+  //    bam_qc (bam-stats), binned_depth (bam-depth), allele_counts (bam-allele-counts) all stream via moonwater-stream-v1.
+  await page.goto('/recipes/moonwater.nanopore-multimodal-bam-prep/versions/0.1.0');
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  const multiStatus = page.getByTestId('recipe-streaming-status');
+  await expect(multiStatus).toBeVisible();
+  await expect(multiStatus).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(multiStatus).toContainText('3 steps streamed');
+
+  // 2. Methylation probe prep DAG: moonwater.nanopore-methylation-probe-prep
+  //    pileup (bam-mod-pileup), map_probes (bed-map), sample_probes (bed-sample) all stream via moonwater-stream-v1.
+  await page.goto('/recipes/moonwater.nanopore-methylation-probe-prep/versions/0.1.0');
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  const methStatus = page.getByTestId('recipe-streaming-status');
+  await expect(methStatus).toBeVisible();
+  await expect(methStatus).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(methStatus).toContainText('3 steps streamed');
+});

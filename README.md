@@ -11,7 +11,7 @@ microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
 into your own codebase, or adopted independently as crates, CLI tools, Python
 bindings, or WASM modules.
 
-## Project status (`v0.7.0` experimental release)
+## Project status (`v0.8.0` experimental release)
 
 All 32 shipped microtools and 12 curated recipes carry maturity `experimental`
 and `scientificValidation: "not-provided"` (component conformance is verified
@@ -20,12 +20,12 @@ bioinformatics tools on synthetic and public real-data fixtures; whole-workflow
 scientific validation is not claimed):
 
 - **Shared plumbing**:
-  - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers and writers (0 external dependencies).
+  - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers, push decoders (`PushSeqDecoder`), and writers (0 external dependencies).
   - [`crates/bedio`](crates/bedio/README.md): streaming plain-text BED3+ reading, canonical BED3 writing, `.chrom.sizes` / `.fa.fai` genome-table parsing, and canonical contig normalization (0 external dependencies).
   - [`crates/vcfio`](crates/vcfio/README.md): streaming plain-text VCF 4.x reading for native and WebAssembly targets (0 external dependencies).
   - [`crates/gffio`](crates/gffio/README.md): streaming plain-text GFF3 and GTF 9-column gene annotation reading with strict coordinate/attribute validation and `##FASTA` termination (0 external dependencies).
-  - `crates/bamio`: streaming read-only SAMv1 §4.2 BAM header, record, CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`) reader reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
-  - `crates/wasm-abi`: isolates the `moonwater-abi-v1` (single-input) and `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)) linear-memory FFI boundaries (zero host imports).
+  - `crates/bamio`: streaming read-only SAMv1 §4.2 BAM header, record, push decoder (`PushBamDecoder`), CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`) reader reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
+  - `crates/wasm-abi`: isolates the `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 17 high-volume WASM microtools, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md)) linear-memory FFI boundaries (zero host imports).
 - **32 experimental microtools across 8 domains**:
   - **Sequence** (`crates/seq-*`, `crates/fastq-*`, 0 external dependencies):
     - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v0.1.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
@@ -85,7 +85,7 @@ scientific validation is not claimed):
 - **Public Real-Data Differential Corpus ([docs/differential-characterization.md](docs/differential-characterization.md))**:
   - Reproducible download and differential characterization harness (`validation/differential/`) cross-checking Moonwater microtools and multi-port DAG recipes live against `seqkit`, `bedtools`, `bcftools`, `bgzip`, and `samtools` across synthetic edge-case fixtures, scale stress workloads, and public real genomics slices (GIAB, ClinVar, GENCODE, and public sequencing reads), documenting exact agreements and deliberate divergences transparently.
 - **Agent-first unified CLI, concurrency layers, Error Contract v2, provenance receipts & skill**:
-  - [`crates/cli`](crates/cli/README.md) (`moonwater` v0.7.0): single binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for all 12 two-input tools: `bam-allele-counts`, `bam-depth`, `bed-complement`, `bed-intersect`, `bed-map`, `bed-nuc`, `bed-slop`, `chrom-rename`, `fastq-pair-check`, `vcf-bed-intersect`, `vcf-concordance`, `vcf-normalize`), in-process linear, 1→N fan-out, and multi-port DAG recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes` / `--max-decompressed-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy --to --with-seqio --with-bedio --with-vcfio --with-gffio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`).
+  - [`crates/cli`](crates/cli/README.md) (`moonwater` v0.8.0): single binary for machine-readable discovery (`list --json`, `describe --json`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for all 12 two-input tools: `bam-allele-counts`, `bam-depth`, `bed-complement`, `bed-intersect`, `bed-map`, `bed-nuc`, `bed-slop`, `chrom-rename`, `fastq-pair-check`, `vcf-bed-intersect`, `vcf-concordance`, `vcf-normalize`), in-process linear, 1→N fan-out, and multi-port DAG recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes` / `--max-decompressed-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy --to --with-seqio --with-bedio --with-vcfio --with-gffio --with-tests`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`).
   - **Error Contract v2 ([ADR-0010](docs/decisions/0010-error-contract-v2.md))**: compact canonical JSON stderr by default (plus presentation-only `--error-format <json|text>`) with structured `tool`/`step`/`port`/`line`/`record`/`hint` context, refined `EXIT_CONFIG` (`3`) kinds (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`), contract exit codes (`0`/`1`/`2`/`3`/`4`), and tested PHI-safe diagnostics.
   - **Layer 1 bounded streaming pipes, 1→N fan-out, & multi-port DAGs ([ADR-0005](docs/decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](docs/decisions/0009-single-pass-fanout-recipes.md), [ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md))**: `moonwater run-recipe` streams concurrent linear, fan-out, and multi-port DAG stages in-process across fixed-capacity recycled-chunk pipes with blocking backpressure and zero intermediate temp files.
   - **Layer 2 deterministic intra-tool parallelism ([ADR-0006](docs/decisions/0006-deterministic-intra-tool-parallelism.md))**: explicit `--threads <N>` execution setting (`N >= 1`, default `1`; never auto-detects host CPU count) across 8 microtools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `seq-trim`, `vcf-stats`, `vcf-filter`) and recipes containing them, implemented with pure Rust `std` under `#![forbid(unsafe_code)]` with bit-for-bit identical output to `--threads 1`.
@@ -94,7 +94,7 @@ scientific validation is not claimed):
 - **Distribution & LMIC offline air-gapped bundles ([docs/distribution.md](docs/distribution.md))**:
   - Prebuilt native CLI binaries (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`) with `SHA256SUMS.txt`, Homebrew formula (`Formula/moonwater.rb`), PyPI Trusted Publishing for the zero-dependency Python SDK, and self-verifying **LMIC air-gapped offline bundles** pairing the native binary, the full static offline `moonwater.dev` WASM catalog, `verify-offline.sh`, and a CSP-hardened localhost server (`serve-offline.py`).
 - **Zero-dependency typed Python SDK**: [`python/`](python/README.md)
-  (`python/moonwater` v0.7.0) provides a Python 3.10+ stdlib-only, PEP 561 typed
+  (`python/moonwater` v0.8.0) provides a Python 3.10+ stdlib-only, PEP 561 typed
   subprocess client covering all 32 microtools (including `bed_windows`,
   `bed_nuc`, `bam_allele_counts`, `chrom_rename`, `bed_map`, `bed_sample`,
   `bam_mod_pileup`, `bam_depth`, `bam_stats`, `bgzf_compress`, `vcf_normalize`,
@@ -105,16 +105,17 @@ scientific validation is not claimed):
   `max_input_bytes`, and `max_decompressed_bytes`), ADR-0008 `receipt_path` /
   `verify_receipt`, `vendor`, and structured ADR-0010 contract exceptions
   without duplicating scientific code in Python.
-- **Companion catalog, Offline Visual Recipe Composer & local WASM workbench**: [`web/`](web/README.md)
+- **Companion catalog, Offline Visual Recipe Composer & streaming local WASM workbench**: [`web/`](web/README.md)
   (published via Vercel at [moonwater.dev](https://moonwater.dev)) is a
   searchable static catalog of all 32 versioned tool contracts and 12 curated
   recipes with an inspectable **Source** tab, inspectable Lean 4 formal
   verification proof browser (`/about/validation/formal`), an **Offline Visual
   Recipe Composer** (`/recipes/composer`) for authoring, port-validating,
   executing in Chrome WASM, and exporting ADR-0009/ADR-0011 DAG recipes with
-  zero uploads, isolated worker-based `moonwater-abi-v1` and `moonwater-abi-v2`
-  WASM workbenches, browser ADR-0008 receipt download and offline verification,
-  and a live browser linear, fan-out, and multi-port DAG recipe runner.
+  zero uploads, isolated worker-based `moonwater-abi-v1`, `moonwater-abi-v2`,
+  and environment-aware **`moonwater-stream-v1` ([ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md))**
+  `File.slice()` streaming WASM workbenches across 17 microtools and browser DAG
+  recipes, plus browser ADR-0008 receipt download and offline verification.
   `scripts/seal-catalog.mjs` auto-discovers per-tool manifests
   (`crates/*/moonwater-tool.json`) and curated recipes (`recipes/*.json`),
   verifying compiled WASM modules against independent goldens when sealing the
@@ -131,7 +132,7 @@ scientific validation is not claimed):
   verification pilot (20 machine-checked Tier 2a specification theorems)
 - [docs/distribution.md](docs/distribution.md) — Homebrew, PyPI, GitHub Releases,
   and LMIC air-gapped offline bundle guide
-- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`–`v0.7.0`)
+- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`–`v0.8.0`)
 - [docs/catalog-specification.md](docs/catalog-specification.md) — companion
   catalog website and WASM workbench specification
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
