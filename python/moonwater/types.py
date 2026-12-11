@@ -31,6 +31,12 @@ FastqMismatchKind = Literal[
 VcfVariantType = Literal["all", "snp", "indel", "mnp", "other"]
 MissingQualPolicy = Literal["keep", "drop"]
 BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
+BedMapOperation = Literal[
+    "count", "sum", "mean", "median", "min", "max", "threshold_call"
+]
+BedSampleOrder = Literal["input", "shuffled"]
+BedSampleWhenFewer = Literal["keep_all", "reject"]
+BamModBase = Literal["A", "C", "G", "T"]
 VcfBedIntersectMode = Literal["keep", "exclude"]
 RefMismatchPolicy = Literal["reject", "skip"]
 ConcordanceMatchMode = Literal["exact_allele", "site_pos"]
@@ -1261,6 +1267,137 @@ class BamStatsResult:
 
 
 @dataclass(frozen=True)
+class BamDepthThreshold:
+    """Global coverage depth threshold summary in :class:`BamDepthResult`."""
+
+    depth: int
+    bases_at_least: int
+    fraction_at_least: str | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamDepthThreshold:
+        return cls(
+            depth=_require_int(data, "depth"),
+            bases_at_least=_require_int(data, "basesAtLeast"),
+            fraction_at_least=_optional_str(data, "fractionAtLeast"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "basesAtLeast": self.bases_at_least,
+            "depth": self.depth,
+            "fractionAtLeast": self.fraction_at_least,
+        }
+
+
+@dataclass(frozen=True)
+class BamDepthTarget:
+    """Per-target exact coverage depth summary in :class:`BamDepthResult`."""
+
+    chrom: str
+    start: int
+    end: int
+    length: int
+    name: str | None
+    total_base_depth: int
+    min_depth: int
+    max_depth: int
+    mean_depth: str
+    bases_at_least: dict[str, int]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamDepthTarget:
+        raw_bal = data["basesAtLeast"]
+        if not isinstance(raw_bal, Mapping):
+            raise TypeError(
+                f"expected mapping for 'basesAtLeast', got {type(raw_bal).__name__}"
+            )
+        bases_at_least: dict[str, int] = {}
+        for key in sorted(raw_bal.keys()):
+            if not isinstance(key, str):
+                raise TypeError(
+                    f"expected str key in 'basesAtLeast', got {type(key).__name__}"
+                )
+            bases_at_least[key] = _require_int(raw_bal, key)
+        return cls(
+            chrom=_require_str(data, "chrom"),
+            start=_require_int(data, "start"),
+            end=_require_int(data, "end"),
+            length=_require_int(data, "length"),
+            name=_optional_str(data, "name"),
+            total_base_depth=_require_int(data, "totalBaseDepth"),
+            min_depth=_require_int(data, "minDepth"),
+            max_depth=_require_int(data, "maxDepth"),
+            mean_depth=_require_str(data, "meanDepth"),
+            bases_at_least=bases_at_least,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "basesAtLeast": {
+                key: self.bases_at_least[key] for key in sorted(self.bases_at_least)
+            },
+            "chrom": self.chrom,
+            "end": self.end,
+            "length": self.length,
+            "maxDepth": self.max_depth,
+            "meanDepth": self.mean_depth,
+            "minDepth": self.min_depth,
+            "name": self.name,
+            "start": self.start,
+            "totalBaseDepth": self.total_base_depth,
+        }
+
+
+@dataclass(frozen=True)
+class BamDepthResult:
+    """Exact result of ``moonwater.bam-depth`` v0.1.0."""
+
+    bgzf_eof_present: bool
+    target_count: int
+    total_target_bases: int
+    total_base_depth: int
+    mean_depth: str | None
+    thresholds: tuple[BamDepthThreshold, ...]
+    targets: tuple[BamDepthTarget, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamDepthResult:
+        raw_thresholds = data["thresholds"]
+        if not isinstance(raw_thresholds, list):
+            raise TypeError(
+                f"expected list for 'thresholds', got {type(raw_thresholds).__name__}"
+            )
+        raw_targets = data["targets"]
+        if not isinstance(raw_targets, list):
+            raise TypeError(
+                f"expected list for 'targets', got {type(raw_targets).__name__}"
+            )
+        return cls(
+            bgzf_eof_present=_require_bool(data, "bgzfEofPresent"),
+            target_count=_require_int(data, "targetCount"),
+            total_target_bases=_require_int(data, "totalTargetBases"),
+            total_base_depth=_require_int(data, "totalBaseDepth"),
+            mean_depth=_optional_str(data, "meanDepth"),
+            thresholds=tuple(
+                BamDepthThreshold.from_dict(item) for item in raw_thresholds
+            ),
+            targets=tuple(BamDepthTarget.from_dict(item) for item in raw_targets),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bgzfEofPresent": self.bgzf_eof_present,
+            "meanDepth": self.mean_depth,
+            "targetCount": self.target_count,
+            "targets": [entry.to_dict() for entry in self.targets],
+            "thresholds": [entry.to_dict() for entry in self.thresholds],
+            "totalBaseDepth": self.total_base_depth,
+            "totalTargetBases": self.total_target_bases,
+        }
+
+
+@dataclass(frozen=True)
 class StreamDigest:
     """Content-addressed SHA-256 digest and exact byte length of a stream (ADR-0008)."""
 
@@ -1435,14 +1572,21 @@ __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
     "BamCigarOps",
+    "BamDepthResult",
+    "BamDepthTarget",
+    "BamDepthThreshold",
     "BamFlagCounts",
     "BamHeaderInfo",
     "BamMapqStats",
+    "BamModBase",
     "BamReadLengthStats",
     "BamReferenceStat",
     "BamStatsResult",
     "BaseCounts",
     "BedIntersectMode",
+    "BedMapOperation",
+    "BedSampleOrder",
+    "BedSampleWhenFewer",
     "BedStatsResult",
     "BgzfFormat",
     "ChromBedStats",

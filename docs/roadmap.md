@@ -1,7 +1,7 @@
 # Project Moonwater Roadmap
 
 > **Status note (Constitution Article 2):** This roadmap describes Project
-> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.5.0` foundations,
+> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.6.0` foundations,
 > and planned release horizons through `v1.0.0`. Passing component conformance
 > tests, Lean 4 specification proofs, differential characterization suites, and
 > recipe structural checks (`composition: "compatible"`) do **not** constitute
@@ -101,9 +101,9 @@ agreements and deliberate divergences.
 
 ---
 
-## Shipped Foundations (`v0.1.0` – `v0.5.0`)
+## Shipped Foundations (`v0.1.0` – `v0.6.0`)
 
-Everything below is shipped through `v0.5.0` with `#![forbid(unsafe_code)]`
+Everything below is shipped through `v0.6.0` with `#![forbid(unsafe_code)]`
 across all scientific-core crates and zero external dependencies in the shipped
 scientific core (only `flate2` + pure-Rust backend isolated to the ADR-0004 /
 ADR-0012 optional compression and read-only BAM adapters, enforced by
@@ -111,30 +111,30 @@ ADR-0012 optional compression and read-only BAM adapters, enforced by
 
 | Layer | Shipped Capability | Reference |
 | --- | --- | --- |
-| **Shared Format Crates** | `moonwater-seqio` (FASTA/FASTQ), `moonwater-bedio` (BED3+ & `.chrom.sizes`/`.fa.fai` genome tables), `moonwater-vcfio` (VCF 4.x), `moonwater-gffio` (GFF3/GTF) — 0 external deps | `crates/{seqio,bedio,vcfio,gffio}` |
-| **24 Microtools (7 Domains)** | Sequence (`seq-detect`, `seq-filter`, `seq-kmer`, `seq-qual`, `seq-revcomp`, `seq-stats`, `seq-trim`, `fastq-pair-check`), Intervals (`bed-complement`, `bed-intersect`, `bed-merge`, `bed-slop`, `bed-stats`), Variants (`vcf-filter`, `vcf-stats`, `vcf-bed-intersect`, `vcf-normalize`, `vcf-concordance`), Annotations (`gff-stats`, `gff-to-bed`), Privacy (`redact`), Opt-in Compression (`bgzf-compress`, `gzip-decompress`), Alignments (`bam-stats`) | `crates/*` |
-| **8 Curated Recipes** | Linear (`filter-and-stats`, `filter-revcomp-stats`, `filter-and-kmer`, `bed-merge-and-stats`, `vcf-filter-and-stats`), Single-Pass Fan-Out (`fastq-qc-bundle`), and Multi-Port DAGs (`clinical-panel-vcf-qc`, `gff-exon-panel-vcf-stats`) — all `scientificValidation: "not-provided"` | `recipes/*.json` |
+| **Shared Format Crates** | `moonwater-seqio` (FASTA/FASTQ), `moonwater-bedio` (BED3+ & `.chrom.sizes`/`.fa.fai` genome tables), `moonwater-vcfio` (VCF 4.x), `moonwater-gffio` (GFF3/GTF) — 0 external deps; plus `moonwater-bamio` (streaming read-only SAMv1 §4.2 BAM + `CG:B,I` + `MM`/`ML` aux tags reusing ADR-0004 `flate2`, 0 new external crates) | `crates/{seqio,bedio,vcfio,gffio,bamio}` |
+| **28 Microtools (7 Domains)** | Sequence (`seq-detect`, `seq-filter`, `seq-kmer`, `seq-qual`, `seq-revcomp`, `seq-stats`, `seq-trim`, `fastq-pair-check`), Intervals (`bed-complement`, `bed-intersect`, `bed-map`, `bed-merge`, `bed-sample`, `bed-slop`, `bed-stats`), Variants (`vcf-filter`, `vcf-stats`, `vcf-bed-intersect`, `vcf-normalize`, `vcf-concordance`), Annotations (`gff-stats`, `gff-to-bed`), Privacy (`redact`), Opt-in Compression (`bgzf-compress`, `gzip-decompress`), Alignments (`bam-stats`, `bam-mod-pileup`, `bam-depth`) | `crates/*` |
+| **10 Curated Recipes** | Linear (`filter-and-stats`, `filter-revcomp-stats`, `filter-and-kmer`, `bed-merge-and-stats`, `vcf-filter-and-stats`), Single-Pass Fan-Out (`fastq-qc-bundle`), and Multi-Port DAGs (`clinical-panel-vcf-qc`, `gff-exon-panel-vcf-stats`, `nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`) — all `scientificValidation: "not-provided"` | `recipes/*.json` |
 | **Offline Visual Recipe Composer** | Zero-upload client-side DAG editor (`/recipes/composer`) on `moonwater.dev` with live port & semantic-contract compatibility checks, Chrome WASM execution, canonical recipe JSON export, and ready-to-run CLI commands | `web/src/pages/RecipeComposerPage.tsx` |
 | **Layer 1 Streaming, Fan-Out & Multi-Port DAGs** | Concurrent linear bounded edge pipes (`1 MiB`/edge), zero-copy `Arc` 1-to-N fan-out ("tee") trees, and acyclic multi-port fan-in DAG execution with deterministic error precedence | [ADR-0005](decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](decisions/0009-single-pass-fanout-recipes.md), [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) |
 | **Layer 2 Deterministic Parallelism** | Explicit `--threads <N>` across 8 tools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-filter`, `seq-qual`, `seq-trim`, `vcf-filter`, `vcf-stats`) producing bit-for-bit identical output to `--threads 1` | [ADR-0006](decisions/0006-deterministic-intra-tool-parallelism.md) |
-| **Opt-in Boundary Adapters (0 New Crates)** | Explicit `--decompress gzip` (`gzip-decompress`), deterministic SAMv1 BGZF / RFC 1952 gzip output (`bgzf-compress`), and read-only streaming SAMv1 BAM alignment summaries (`bam-stats`, `samtools 1.19.2` flagstat/idxstats parity) reusing pure-Rust ADR-0004 `flate2` | [ADR-0004](decisions/0004-gzip-decompression-adapter-dependency.md), [ADR-0012](decisions/0012-optional-format-adapters-evaluation.md) |
-| **Multi-Input Contracts & ABI v2** | Named `--input-port` CLI execution, multi-dep offline vendoring, and `moonwater-abi-v2` canonical multi-input WASM envelope (`bed-complement`, `bed-intersect`, `bed-slop`, `fastq-pair-check`, `vcf-bed-intersect`, `vcf-concordance`, `vcf-normalize`) | [ADR-0007](decisions/0007-multi-input-contracts-and-wasm-abi-v2.md) |
+| **Opt-in Boundary Adapters (0 New Crates)** | Explicit `--decompress gzip` (`gzip-decompress`), deterministic SAMv1 BGZF / RFC 1952 gzip output (`bgzf-compress`), and read-only streaming SAMv1 BAM adapters (`bam-stats`, `bam-mod-pileup`, `bam-depth`) reusing pure-Rust ADR-0004 `flate2` via `moonwater-bamio` | [ADR-0004](decisions/0004-gzip-decompression-adapter-dependency.md), [ADR-0012](decisions/0012-optional-format-adapters-evaluation.md) |
+| **Multi-Input Contracts & ABI v2** | Named `--input-port` CLI execution, multi-dep offline vendoring, and `moonwater-abi-v2` canonical multi-input WASM envelope (`bam-depth`, `bed-complement`, `bed-intersect`, `bed-map`, `bed-slop`, `fastq-pair-check`, `vcf-bed-intersect`, `vcf-concordance`, `vcf-normalize`) | [ADR-0007](decisions/0007-multi-input-contracts-and-wasm-abi-v2.md) |
 | **Self-Certifying Provenance Receipts** | Zero-dep FIPS 180-4 SHA-256 receipts (`--receipt`, `moonwater verify-receipt`) with byte-for-byte compatible **Download Receipt** and offline **Verify Receipt** in Chrome at `moonwater.dev` | [ADR-0008](decisions/0008-self-certifying-provenance-receipts.md) |
 | **Error Contract v2 & PHI-Safe Diagnostics** | Structured `tool`/`step`/`port`/`hint` JSON stderr context, refined `EXIT_CONFIG` kinds, presentation-only `--error-format <json\|text>`, and tested PHI-safe diagnostics | [ADR-0010](decisions/0010-error-contract-v2.md) |
 | **PHI-Safe Grammar-Preserving Anonymizer** | Deterministic `SplitMix64` structural redactor (`moonwater.redact`) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers across CLI and zero-upload Chrome WASM | [redact-v1](specs/tools/redact-v1.md) |
 | **Lean 4 Formal Verification Pilot (Tier 2a)** | 20 audited zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) theorems across `IntervalAlgebra` (`bed-merge`/`bed-complement`/`bed-slop`), `VcfNormalize` (Tan et al. Algorithm 1), `ParallelMonoid` (ADR-0006 `--threads` determinism for `seq-stats`), and `RecipeDag` (ADR-0011 multi-port DAG acyclicity, deadlock freedom & termination), inspectable live on `moonwater.dev` | [Formal Verification](formal-verification.md) |
 | **Real-Tool & Public Real-Data Differential Corpus** | Executable differential characterization and scale/public-corpus harness verified live against `seqkit`, `bedtools`, `bcftools`, `bgzip`, and `samtools` documenting exact agreements and deliberate divergences | [Differential Characterization](differential-characterization.md) |
-| **Packaging, LMIC Offline Bundles & Benchmarks** | Prebuilt Linux `x86_64` + macOS `arm64` binaries with `SHA256SUMS.txt`, Homebrew formula, PyPI Trusted Publishing, self-verifying LMIC air-gapped offline bundles, typed 24-tool Python SDK (`python/moonwater`), and reproducible 24-tool benchmark harness | [distribution.md](distribution.md), `benchmarks/`, `python/` |
+| **Packaging, LMIC Offline Bundles & Benchmarks** | Prebuilt Linux `x86_64` + macOS `arm64` binaries with `SHA256SUMS.txt`, Homebrew formula, PyPI Trusted Publishing, self-verifying LMIC air-gapped offline bundles, typed 28-tool Python SDK (`python/moonwater`), and reproducible 28-tool benchmark harness | [distribution.md](distribution.md), `benchmarks/`, `python/` |
 | **Public Governance & Transparency** | Constitution v0.5, Roadmap, all 12 [Architecture Decisions](decisions/), Lean 4 [Formal Verification](formal-verification.md), and the Differential Characterization report published directly on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) |
 
 ---
 
 ## Four Leapfrog Pillars
 
-1. **Single-Pass Fan-Out & Multi-Port DAG Recipes (`ADR-0009`, `ADR-0011`) — Shipped:** One streaming read (and one `--decompress gzip` pass) concurrently feeds `seq-stats`, `seq-qual`, and `seq-kmer` over zero-copy `Arc<Vec<u8>>` bounded edges (`recipes/fastq-qc-bundle.json`), while multi-port DAGs (`recipes/clinical-panel-vcf-qc.json`, `recipes/gff-exon-panel-vcf-stats.json`) wire multi-input `moonwater-abi-v2` microtools directly inside self-certifying single-receipt pipelines in both the native CLI and Chrome WASM.
+1. **Single-Pass Fan-Out & Multi-Port DAG Recipes (`ADR-0009`, `ADR-0011`) — Shipped:** One streaming read (and one `--decompress gzip` pass) concurrently feeds `seq-stats`, `seq-qual`, and `seq-kmer` over zero-copy `Arc<Vec<u8>>` bounded edges (`recipes/fastq-qc-bundle.json`), while multi-port DAGs (`recipes/clinical-panel-vcf-qc.json`, `recipes/gff-exon-panel-vcf-stats.json`, `recipes/nanopore-methylation-probe-prep.json`, `recipes/clinical-panel-bam-vcf-qc.json`) wire multi-input `moonwater-abi-v2` microtools directly inside self-certifying single-receipt pipelines in both the native CLI and Chrome WASM.
 2. **Self-Certifying Provenance Receipts (`ADR-0008`) — Shipped:** Privacy-safe, deterministic SHA-256 receipts (zero timestamps, filenames, or hostnames; thread-count invariant across `--threads 1` and `--threads 4`) emitted and verified offline in both `moonwater` CLI and `moonwater.dev`.
-3. **Pre-Flight Data & Cross-Format Concordance Gates — Shipped & Expanding:** First-class 2-input `moonwater-abi-v2` guardrails catching silent genomics bugs before downstream compute is wasted (`vcf-normalize`, `vcf-concordance`, `vcf-bed-intersect`, `bed-complement`, and `bed-slop` contig-naming, reference-allele, & coordinate-bounds guardrails; `fastq-pair-check` mate-swap & truncation auditor).
-4. **Zero-Upload Local Clinical / PHI Workflows at `moonwater.dev` — Shipped & Expanding:** Client-side WebAssembly execution inside an isolated worker under strict CSP (`web/deploy-headers.txt`)—supporting single-input, multi-input (`moonwater-abi-v2`), opt-in local gzip/BGZF compression and decompression, local read-only BAM alignment inspection (`moonwater.bam-stats`), grammar-preserving bug-reproducer redaction (`moonwater.redact`), visual offline DAG authoring (`/recipes/composer`), fan-out & multi-port DAG recipes, inspectable Lean 4 proofs, and local provenance receipt verification with zero bytes leaving the user's machine.
+3. **Pre-Flight Data & Cross-Format Concordance Gates — Shipped & Expanding:** First-class 2-input `moonwater-abi-v2` guardrails catching silent genomics bugs before downstream compute is wasted (`bam-depth`, `bed-map`, `vcf-normalize`, `vcf-concordance`, `vcf-bed-intersect`, `bed-complement`, and `bed-slop` contig-naming, reference-allele, & coordinate-bounds guardrails; `fastq-pair-check` mate-swap & truncation auditor).
+4. **Zero-Upload Local Clinical / PHI Workflows at `moonwater.dev` — Shipped & Expanding:** Client-side WebAssembly execution inside an isolated worker under strict CSP (`web/deploy-headers.txt`)—supporting single-input, multi-input (`moonwater-abi-v2`), opt-in local gzip/BGZF compression and decompression, local read-only BAM alignment inspection (`moonwater.bam-stats`, `moonwater.bam-mod-pileup`, `moonwater.bam-depth`), grammar-preserving bug-reproducer redaction (`moonwater.redact`), visual offline DAG authoring (`/recipes/composer`), fan-out & multi-port DAG recipes, inspectable Lean 4 proofs, and local provenance receipt verification with zero bytes leaving the user's machine.
 
 ---
 
@@ -191,20 +191,20 @@ Focused on proving robustness against large public genomics corpora, visual offl
 
 ---
 
-### `v0.6.0` — Real Pipeline Completeness (In Progress)
+### `v0.6.0` — Real Pipeline Completeness (Shipped)
 
 Focused on closing the remaining deterministic preprocessing and alignment-summarization gaps required to run end-to-end real genomics workflows—from raw nanopore modification-tagged BAMs to probe-level classification tables and clinical targeted-panel QC—with **zero new external crates** (reusing `moonwater-bedio` and the pure-Rust ADR-0004/ADR-0012 `flate2` boundary):
 
-1. **Shared Read-Only SAMv1 BAM Foundation (`moonwater-bamio`) — In Progress:**
+1. **Shared Read-Only SAMv1 BAM Foundation (`moonwater-bamio`) — Shipped:**
    - Extracts the streaming, `#![forbid(unsafe_code)]` SAMv1 §4.2 BAM reader (including header parsing, CIGAR/long-CIGAR `CG:B,I` decoding, and auxiliary tag parsing such as `MM`/`ML` base-modification tags) into a shared internal workspace crate (`crates/bamio`) powering `bam-stats`, `bam-mod-pileup`, and `bam-depth` without adding any external dependency.
-2. **Four Approved Zero-New-Crate Microtools — In Progress:**
+2. **Four Approved Zero-New-Crate Microtools (24 → 28 Tools Across 7 Domains) — Shipped:**
    - **`moonwater.bed-map` ([bed-map-v1](specs/tools/bed-map-v1.md)):** 2-input `moonwater-abi-v2` interval value mapping (`targets` × `values`) supporting exact `count`, `sum`, `mean`, `median`, `min`, `max`, and exact rational `threshold_call` (`sum / count >= callThreshold`) via scaled base-10 decimal arithmetic (zero IEEE 754 float drift), verbatim BED3+ target passthrough, `dropEmpty`, and fail-closed `chromMismatchPolicy` guardrails.
-   - **`moonwater.bed-sample`:** deterministic, seed-pinned BED3+ interval downsampling (`SplitMix64` exact reservoir / Bernoulli sampling with explicit seed and count/fraction contracts) preserving reproducibility across native CLI, WASI, and browser WASM.
-   - **`moonwater.bam-mod-pileup`:** streaming read-only SAMv1 BAM base-modification (`MM`/`ML` tag) pileup into deterministic bedMethyl-compatible BED output, reusing `moonwater-bamio` with exact integer probability thresholds and zero external crates beyond the ADR-0004 `flate2` boundary.
-   - **`moonwater.bam-depth`:** streaming read-only SAMv1 BAM per-base / target-window coverage summarization reusing `moonwater-bamio` for clinical panel QC and depth-threshold auditing.
-3. **Two End-to-End Showcase Multi-Port DAG Recipes (`scientificValidation: "not-provided"`) — Planned for `v0.6.0`:**
-   - **`nanopore-methylation-probe-prep`:** composes `bam-mod-pileup` → `bed-map` (with `threshold_call` and `dropEmpty: true` over ±25 bp probe windows) to perform deterministic, self-certifying upstream data preparation compatible with public nanopore methylation classifiers such as `UMCUGenetics/tucan` and `sturgeon`—keeping classifier model weights and biological/clinical validation strictly separate (Constitution Articles 2 & 7).
-   - **`clinical-panel-bam-vcf-qc`:** multi-port DAG combining `bam-stats`, `bam-depth`, `bed-merge`/`bed-slop`, and `vcf-bed-intersect`/`vcf-stats` into one offline, PHI-safe, single-receipt clinical panel QC bundle.
+   - **`moonwater.bed-sample` ([bed-sample-v1](specs/tools/bed-sample-v1.md)):** deterministic, seed-pinned single-pass BED3+ reservoir sampler (Algorithm R + `SplitMix64` + Lemire unbiased `u128` rejection, `order: "input" | "shuffled"`, `whenFewer: "keep_all" | "reject"`, verbatim BED3+ column passthrough) preserving reproducibility across native CLI, WASI, and browser WASM.
+   - **`moonwater.bam-mod-pileup` ([bam-mod-pileup-v1](specs/tools/bam-mod-pileup-v1.md)):** streaming read-only SAMv1 §1.7 BAM base-modification (`MM`/`ML` and legacy `Mm`/`Ml` tags) pileup into exact 8-column BED3+ TSV (`modFraction`, `validCov`, `modCount`, `unmodCount`, `strand`) composable directly with `moonwater.bed-map`, reusing `moonwater-bamio` with exact integer probability thresholds and zero new external crates.
+   - **`moonwater.bam-depth` ([bam-depth-v1](specs/tools/bam-depth-v1.md)):** 2-input `moonwater-abi-v2` streaming read-only SAMv1 §4.2 BAM per-base target coverage depth (`alignments` × `targets`) emitting exact `meanDepth`/`minDepth`/`maxDepth`, configurable `depthThresholds`, `countDeletions` (`samtools depth -J` parity), and fail-closed `chromMismatchPolicy` guardrails without requiring a `.bai` index.
+3. **Two End-to-End Showcase Multi-Port DAG Recipes (8 → 10 Curated Recipes, `scientificValidation: "not-provided"`) — Shipped:**
+   - **`nanopore-methylation-probe-prep`:** composes `bam-mod-pileup` → `bed-map` (with `threshold_call` and `dropEmpty: true` over ±25 bp probe windows) to perform deterministic, self-certifying upstream data preparation compatible with public nanopore methylation classifiers—keeping classifier model weights and biological/clinical validation strictly separate (Constitution Articles 2 & 7).
+   - **`clinical-panel-bam-vcf-qc`:** multi-port DAG combining `bam-stats`, `bam-depth`, `bed-merge`, `vcf-filter`, `vcf-bed-intersect`, and `vcf-stats` into one offline, PHI-safe, single-receipt clinical panel QC bundle.
 
 ---
 
@@ -242,7 +242,7 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Paired-End `fastq-pair-check` Pre-Flight Auditor | [fastq-pair-check-v1](specs/tools/fastq-pair-check-v1.md) | **Shipped** | `v0.2.0` |
 | Single-Pass Fan-Out ("Tee") Recipes (`fastq-qc-bundle`) | [ADR-0009](decisions/0009-single-pass-fanout-recipes.md) | **Shipped** | `v0.2.0` |
 | Public Constitution, Roadmap & Decisions on `moonwater.dev` | [CONSTITUTION.md](../CONSTITUTION.md), [Decisions](decisions/) | **Shipped** | `v0.2.0` |
-| Real-Tool Differential Characterization (`seqkit`/`bedtools`/`bcftools`/`samtools`/`bgzip`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` – `v0.5.0` |
+| Real-Tool Differential Characterization (`seqkit`/`bedtools`/`bcftools`/`samtools`/`bgzip`) | [Differential Characterization](differential-characterization.md) | **Shipped** | `v0.2.0` – `v0.6.0` |
 | Error Contract v2 (`port`/`step`/`tool`/`hint`, `--error-format`, PHI-safe) | [ADR-0010](decisions/0010-error-contract-v2.md) | **Shipped** | `v0.3.0` |
 | PHI-Safe Grammar-Preserving Anonymizer (`moonwater.redact`) | [redact-v1](specs/tools/redact-v1.md) | **Shipped** | `v0.3.0` |
 | PyPI, Homebrew & LMIC Offline Air-Gapped Bundles | [distribution.md](distribution.md) | **Shipped** | `v0.3.0` |
@@ -253,8 +253,8 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Lean 4 Formal Verification Pilot (20 Tier 2a Theorems + Proof UI) | [Formal Verification](formal-verification.md) | **Shipped** | `v0.4.0` |
 | Public Real-Data Differential Corpus & Offline Visual Recipe Composer | [Differential Characterization](differential-characterization.md), `/recipes/composer` | **Shipped** | `v0.5.0` |
 | Optional Format Adapters (`bgzf-compress` & `bam-stats`, 0 new external crates) | [ADR-0012 (Accepted)](decisions/0012-optional-format-adapters-evaluation.md), [bgzf-compress-v1](specs/tools/bgzf-compress-v1.md), [bam-stats-v1](specs/tools/bam-stats-v1.md) | **Shipped** | `v0.5.0` |
-| Real Pipeline Completeness (`moonwater-bamio`, `bed-map`, `bed-sample`, `bam-mod-pileup`, `bam-depth`) | [bed-map-v1](specs/tools/bed-map-v1.md), [ADR-0012](decisions/0012-optional-format-adapters-evaluation.md) | **In Progress** | `v0.6.0` |
-| Showcase End-to-End Recipes (`nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`) | [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) | **Planned** | `v0.6.0` |
+| Real Pipeline Completeness (`moonwater-bamio`, `bed-map`, `bed-sample`, `bam-mod-pileup`, `bam-depth`) | [bed-map-v1](specs/tools/bed-map-v1.md), [bed-sample-v1](specs/tools/bed-sample-v1.md), [bam-mod-pileup-v1](specs/tools/bam-mod-pileup-v1.md), [bam-depth-v1](specs/tools/bam-depth-v1.md), [ADR-0012](decisions/0012-optional-format-adapters-evaluation.md) | **Shipped** | `v0.6.0` |
+| Showcase End-to-End Recipes (`nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`) | [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) | **Shipped** | `v0.6.0` |
 | Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---

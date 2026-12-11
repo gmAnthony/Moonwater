@@ -8,7 +8,7 @@ bioinformatics CLI ([Constitution Article 11](../CONSTITUTION.md#article-11-one-
 - **Explicit scientific contracts:** never silently guesses sequence format (`"fasta"` vs `"fastq"`), annotation format (`"gff3"` vs `"gtf"`), Phred encoding (`"phred33"` vs `"phred64"`), compression, or mismatched chromosome naming (`chr1` vs `1`); preserves explicit `None` (`null`) values on empty inputs instead of coercing them to `0`.
 - **Execution settings separated from scientific parameters:** memory limits, output ceilings, and deterministic thread counts are passed via `ExecLimits` and never alter scientific results of valid inputs.
 - **Self-certifying provenance receipts (ADR-0008):** emit and offline-verify canonical `schemaVersion: "1"` SHA-256 provenance receipts (`receipt_path=...` and `verify_receipt(...)`) across single-input tools, multi-input tools, recipes (linear, fan-out, and multi-port DAGs), gzip streams, and varying `--threads`.
-- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 24 built-in tools, 8 curated recipes (including ADR-0009 fan-out bundles and ADR-0011 multi-port DAGs), provenance verification, and vendoring.
+- **PEP 561 typed:** ships a `py.typed` marker and frozen dataclass / `TypedDict` models for all 28 built-in tools, curated recipes (including ADR-0009 fan-out bundles and ADR-0011 multi-port DAGs), provenance verification, and vendoring.
 - **License:** `MIT OR Apache-2.0`.
 
 ## Prerequisites & Setup
@@ -201,7 +201,7 @@ report = client.verify_receipt(
 assert report.verified and report.input_match and report.recomputed_match
 ```
 
-## Available Helpers (All 24 Shipped Microtools)
+## Available Helpers (All 28 Shipped Microtools)
 
 | Helper | Tool ID | Input | Return Type |
 | --- | --- | --- | --- |
@@ -218,6 +218,8 @@ assert report.verified and report.input_match and report.recomputed_match
 | `bed_intersect(a, b, *, mode="intersect", receipt_path=None)` | `moonwater.bed-intersect` | `a: bytes \| Path`, `b: bytes \| Path` | `bytes` |
 | `bed_complement(intervals, genome, *, chrom_order="genome", chrom_mismatch_policy="reject", limits=None, receipt_path=None)` | `moonwater.bed-complement` | `intervals: bytes \| Path`, `genome: bytes \| Path` | `bytes` |
 | `bed_slop(intervals, genome, *, left=0, right=0, strand_aware=False, chrom_mismatch_policy="reject", limits=None, receipt_path=None)` | `moonwater.bed-slop` | `intervals: bytes \| Path`, `genome: bytes \| Path` | `bytes` |
+| `bed_map(targets, values, *, operation="mean", value_column=4, call_threshold="0.5", empty_value=".", drop_empty=False, chrom_mismatch_policy="reject", receipt=None, receipt_path=None, limits=None)` | `moonwater.bed-map` | `targets: bytes \| Path`, `values: bytes \| Path` | `str` |
+| `bed_sample(input_data, *, sample_size=..., seed=..., order="input", when_fewer="keep_all", decompress=None, receipt=None, receipt_path=None, limits=None)` | `moonwater.bed-sample` | `bytes \| Path` | `str` |
 | `vcf_filter(data, *, pass_only=False, biallelic_only=False, variant_type="all", min_qual=0, missing_qual_policy="keep", chrom="", decompress=None, receipt_path=None)` | `moonwater.vcf-filter` | `bytes \| Path` | `bytes` |
 | `vcf_stats(data, *, decompress=None, receipt_path=None)` | `moonwater.vcf-stats` | `bytes \| Path` | `VcfStatsResult` |
 | `vcf_bed_intersect(variants, regions, *, mode="keep", chrom_mismatch_policy="reject", receipt_path=None)` | `moonwater.vcf-bed-intersect` | `variants: bytes \| Path`, `regions: bytes \| Path` | `bytes` |
@@ -229,11 +231,13 @@ assert report.verified and report.input_match and report.recomputed_match
 | `bgzf_compress(data, *, format="bgzf", compression_level=6, receipt_path=None, limits=None)` | `moonwater.bgzf-compress` | `bytes \| Path` | `bytes` |
 | `gzip_decompress(data, *, receipt_path=None)` | `moonwater.gzip-decompress` | `bytes \| Path` | `bytes` |
 | `bam_stats(input_data, *, require_bgzf_eof=False, max_decompressed_bytes=None, receipt=None, receipt_path=None, limits=None)` | `moonwater.bam-stats` | `bytes \| Path` | `BamStatsResult` |
+| `bam_mod_pileup(input_data, *, base="C", mod_codes=("m",), min_mapq=0, primary_only=True, min_mod_prob_byte=128, max_unmod_prob_byte=127, min_valid_cov=1, require_bgzf_eof=False, max_decompressed_bytes=None, receipt=None, receipt_path=None, limits=None)` | `moonwater.bam-mod-pileup` | `bytes \| Path` | `str` |
+| `bam_depth(alignments, targets, *, min_mapq=0, primary_only=True, count_deletions=False, depth_thresholds=(1, 10, 20, 30), chrom_mismatch_policy="reject", require_bgzf_eof=False, max_decompressed_bytes=None, receipt=None, receipt_path=None, limits=None)` | `moonwater.bam-depth` | `alignments: bytes \| Path`, `targets: bytes \| Path` | `BamDepthResult` |
 
 Low-level schema-driven methods are also available on `Moonwater` (and at module level):
 `list_tools()`, `describe(tool_id)`, `run(tool_id, config, *, receipt_path=None, decompress=None, ...)`, `run_multi(tool_id, config, *, input_ports=..., receipt_path=None, ...)`, `check_recipe(path)`, `run_recipe(path, *, input_bytes=None, input_path=None, input_ports=None, receipt_path=None, decompress=None, ...)`, `verify_receipt(receipt_path, *, input_bytes=None, input_path=None, input_ports=None, recipe_path=None, output_path=None, limits=None)`, `vendor_list()`, and `vendor(tool_id, out_dir, *, force=False)`.
 
-## Multi-Input Microtools (`run_multi`, `fastq_pair_check`, `bed_intersect`, `bed_complement`, `bed_slop`, `vcf_bed_intersect`, `vcf_normalize`, `vcf_concordance`)
+## Multi-Input Microtools (`run_multi`, `fastq_pair_check`, `bed_intersect`, `bed_complement`, `bed_slop`, `bed_map`, `vcf_bed_intersect`, `vcf_normalize`, `vcf_concordance`, `bam_depth`)
 
 Multi-input tools follow ADR-0007 named port bindings (`--input-port <name>=<PATH>`):
 
@@ -241,22 +245,24 @@ Multi-input tools follow ADR-0007 named port bindings (`--input-port <name>=<PAT
 - `bed_intersect(a, b, *, mode="intersect")` accepts `bytes | Path` for both `a` and `b` across `"intersect"`, `"keep-a"`, and `"exclude-a"`.
 - `bed_complement(intervals, genome, *, chrom_order="genome", chrom_mismatch_policy="reject")` computes the exact genomic complement $[0, L_c) \setminus \bigcup_i [s_i, e_i)$ against a UCSC `.chrom.sizes` or SAMtools `.fa.fai` table, failing closed on contig-naming mismatches (`chr1` vs `1`), unknown contigs, or out-of-bounds coordinates (`end > L_c`).
 - `bed_slop(intervals, genome, *, left=0, right=0, strand_aware=False, chrom_mismatch_policy="reject")` stream-extends BED3+ intervals clamped to $[0, L_c]$ with optional strand-aware 5'/3' swapping (`strand_aware=True` requires explicit `+`/`-` column 6) and verbatim BED4+ passthrough.
+- `bed_map(targets, values, *, operation="mean", value_column=4, call_threshold="0.5", empty_value=".", drop_empty=False, chrom_mismatch_policy="reject")` maps and aggregates exact base-10 numeric values from `values` onto unsorted `targets` (`count`, `sum`, `mean`, `median`, `min`, `max`, or exact rational `threshold_call`), preserving verbatim target BED3+ columns and rejecting silent chromosome-naming mismatches by default.
 - `vcf_bed_intersect(variants, regions, *, mode="keep", chrom_mismatch_policy="reject")` intersects VCF 4.x `REF` spans (`[POS - 1, POS - 1 + len(REF))`) against unsorted BED3+ regions, rejecting silent chromosome-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`) with `MoonwaterInputError` (`exit_code=2`, `kind="chrom_naming_mismatch"`) unless `chrom_mismatch_policy="ignore"` is explicitly requested.
 - `vcf_normalize(variants, reference, *, ref_mismatch_policy="reject", chrom_mismatch_policy="reject")` performs exact Tan, Abecasis & Kang (2015) joint parsimony and left-alignment of plain-text VCF 4.x `variants` against a plain-text FASTA `reference`, enforcing `REF`-allele verification (`"reject"` or `"skip"`) and silent chromosome-naming mismatch rejection.
 - `vcf_concordance(truth, query, *, match_mode="exact_allele", pass_only=False, compare_genotypes=True, sample_index=0, phase_sensitive=False, chrom_mismatch_policy="reject")` computes exact site- or allele-level `TP`/`FP`/`FN`, precision/recall/F1, per-chromosome breakdown, and optional single-sample genotype concordance (`VcfConcordanceResult`), with silent chromosome-naming mismatch rejection.
+- `bam_depth(alignments, targets, *, min_mapq=0, primary_only=True, count_deletions=False, depth_thresholds=(1, 10, 20, 30), chrom_mismatch_policy="reject", require_bgzf_eof=False, max_decompressed_bytes=None)` streams a BGZF/gzip SAMv1 §4.2 BAM against plain-text BED3+ `targets` without requiring a `.bai` index, returning a frozen `BamDepthResult` (with `BamDepthThreshold` and `BamDepthTarget`) and rejecting silent UCSC vs Ensembl chromosome-naming mismatches by default.
 - `run_multi(tool_id, config, *, input_ports=..., output_path=None, receipt_path=None, limits=None)` accepts any mapping of port names to `Path`, `str` file paths, or in-memory `bytes` (streaming a single `bytes` port over stdin `-`, or staging multiple `bytes` ports via automatically cleaned-up temporary files).
 
 ## Self-Certifying Provenance Receipts (`receipt_path` & `verify_receipt`)
 
-All execution entry points (`run`, `run_multi`, `run_recipe`, and all 24 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
+All execution entry points (`run`, `run_multi`, `run_recipe`, and all 28 typed helpers) accept optional `receipt_path: str | Path | None = None` to emit an ADR-0008 `schemaVersion: "1"` canonical JSON receipt on success:
 
 - Contains zero wall-clock timestamps, hostnames, or file paths, and excludes execution settings (`--threads`, resource limits).
 - `verify_receipt(...)` invokes `moonwater verify-receipt <receipt> ... --json` offline and returns a frozen `ReceiptVerificationResult` dataclass (`verified`, `input_match`, `recomputed_match`, `output_match`, `inputs`, `output`, and tool/recipe metadata).
 - Any tampered input, recipe, receipt, or output file raises `MoonwaterInputError` (`exit_code=2`, `kind="receipt_mismatch"` or `"invalid_receipt"`).
 
-## Curated Recipes (All 8 Shipped Recipes)
+## Curated Recipes
 
-All 8 pinned linear, single-pass fan-out (ADR-0009), and multi-port DAG (ADR-0011) recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes (ADR-0005 / ADR-0009 / ADR-0011) with `run_recipe(...)` (passing `input_path=`/`input_bytes=` for single-input recipes or `input_ports={...}` for multi-port DAG recipes, plus optional `decompress="gzip"` on single-input recipes and `receipt_path=...` for provenance receipts):
+All pinned linear, single-pass fan-out (ADR-0009), and multi-port DAG (ADR-0011) recipes can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes (ADR-0005 / ADR-0009 / ADR-0011) with `run_recipe(...)` (passing `input_path=`/`input_bytes=` for single-input recipes or `input_ports={...}` for multi-port DAG recipes, plus optional `decompress="gzip"` on single-input recipes and `receipt_path=...` for provenance receipts):
 
 | Recipe File | Recipe ID | Topology & Pipeline |
 | --- | --- | --- |
@@ -268,10 +274,12 @@ All 8 pinned linear, single-pass fan-out (ADR-0009), and multi-port DAG (ADR-001
 | `recipes/vcf-filter-and-stats.json` | `moonwater.vcf-filter-and-stats` | Linear: `vcf-filter` → `vcf-stats` (VCF 4.x) |
 | `recipes/clinical-panel-vcf-qc.json` | `moonwater.clinical-panel-vcf-qc` | Multi-port DAG (ADR-0011, ports `variants` + `panel`): `vcf-filter` + `bed-merge` → `vcf-bed-intersect` → `vcf-stats` |
 | `recipes/gff-exon-panel-vcf-stats.json` | `moonwater.gff-exon-panel-vcf-stats` | Multi-port DAG (ADR-0011, ports `annotations` + `variants`): `gff-to-bed` → `bed-merge` + `variants` → `vcf-bed-intersect` → `vcf-stats` |
+| `recipes/nanopore-methylation-probe-prep.json` | `moonwater.nanopore-methylation-probe-prep` | Multi-port DAG (ADR-0011, ports `alignments` + `probes`): `bam-mod-pileup` + `probes` → `bed-map` (`threshold_call`, `dropEmpty: true`) |
+| `recipes/clinical-panel-bam-vcf-qc.json` | `moonwater.clinical-panel-bam-vcf-qc` | Multi-port DAG (ADR-0011, ports `alignments` + `variants` + `panel`): `bam-stats` + `bam-depth` + `bed-merge` + `vcf-filter` → `vcf-bed-intersect` → `vcf-stats` |
 
 ### Explicit Opt-In Decompression Boundary (`decompress="gzip"`)
 
-Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text single-input microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `seq_trim`, `bed_merge`, `bed_stats`, `vcf_filter`, `vcf_stats`, `gff_stats`, `gff_to_bed`, `redact`):
+Plain-text microtools and recipes never auto-guess compressed inputs. To process single-member RFC 1952 gzip, multi-member gzip, or BGZF streams without a shell pipeline, pass `decompress="gzip"` explicitly to `run(...)`, `run_recipe(...)`, or any plain-text single-input microtool helper (`seq_stats`, `seq_qual`, `seq_filter`, `seq_revcomp`, `seq_kmer`, `seq_trim`, `bed_merge`, `bed_stats`, `bed_sample`, `vcf_filter`, `vcf_stats`, `gff_stats`, `gff_to_bed`, `redact`):
 
 - Forwards `--decompress gzip` to the `moonwater` CLI, which validates the full RFC 1952 / BGZF stream (magic, DEFLATE payload, CRC32/ISIZE, no trailing garbage) before invoking downstream tools.
 - Respects `ExecLimits(max_output_bytes=...)` as a decompression-bomb guard (raising `MoonwaterLimitError`, exit `4`, `kind="output_too_large"`).
@@ -282,7 +290,7 @@ Plain-text microtools and recipes never auto-guess compressed inputs. To process
 
 Execution settings are passed via `ExecLimits` and are strictly separated from scientific configuration ([Constitution Article 5](../CONSTITUTION.md#article-5-portability-and-scheduling-invariance), [ADR-0006](../docs/decisions/0006-deterministic-intra-tool-parallelism.md)):
 
-- **Resource ceilings:** `max_record_bytes`, `max_line_bytes`, `max_records`, `max_distinct_kmers`, `max_leading_empty_lines`, and `max_output_bytes` bound memory and work without changing valid scientific outputs (exceeding a ceiling raises `MoonwaterLimitError`, exit `4`).
+- **Resource ceilings:** `max_record_bytes`, `max_line_bytes`, `max_records`, `max_distinct_kmers`, `max_leading_empty_lines`, `max_output_bytes`, and `max_decompressed_bytes` bound memory and work without changing valid scientific outputs (exceeding a ceiling raises `MoonwaterLimitError`, exit `4`).
 - **Explicit deterministic multi-threading (`threads`):** `ExecLimits(threads=N)` (or `threads=N` on `seq_trim(...)`) forwards `--threads N` (`N >= 1`; `None` defers to the CLI default of `1`; host CPU count is never auto-detected silently). Supported across all 8 Layer-2 microtools (`seq-kmer`, `seq-revcomp`, `seq-stats`, `seq-qual`, `seq-filter`, `seq-trim`, `vcf-stats`, `vcf-filter`) and recipes containing them. Output is bit-for-bit identical across all valid thread counts, and receipts generated at `threads=1` verify cleanly at `threads=4`. Passing `threads=0` raises `MoonwaterConfigError` (exit `3`).
 
 ```python
@@ -301,14 +309,14 @@ Every non-zero exit from `moonwater` is decoded from its structured JSON stderr 
 | Exception | Exit Code | Meaning |
 | --- | --- | --- |
 | `MoonwaterIoError` | `1` | File or stream I/O failure |
-| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/GFF/GTF/genome/gzip input, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_strand`, `invalid_quality_score`, `invalid_receipt`, `receipt_mismatch`, or rejected alphabet/overwrite |
+| `MoonwaterInputError` | `2` | Malformed FASTA/FASTQ/BED/VCF/GFF/GTF/BAM/genome/gzip input, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `insufficient_records`, `invalid_mod_tag`, `invalid_value_column`, `invalid_numeric_value`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_strand`, `invalid_quality_score`, `invalid_receipt`, `receipt_mismatch`, or rejected alphabet/overwrite |
 | `MoonwaterConfigError` | `3` | Refined config/usage/recipe errors (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) including invalid `--decompress` codec or invalid `--threads` (e.g. `0`) |
 | `MoonwaterLimitError` | `4` | Execution or arithmetic limit exceeded (`ExecLimits`) |
 | `MoonwaterBinaryNotFoundError` | `None` | `moonwater` executable could not be found or executed |
 
 ## Provenance & Validation Notes
 
-- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `FastqPairCheckResult`, `BedStatsResult`, `VcfStatsResult`, `VcfConcordanceResult`, `GffStatsResult`, `ReceiptVerificationResult`, and raw transform bytes) come verbatim from the resolved `moonwater` binary.
+- Exact scientific outputs (`SeqDetectResult`, `SeqStatsResult`, `SeqQualResult`, `SeqKmerResult`, `FastqPairCheckResult`, `BedStatsResult`, `VcfStatsResult`, `VcfConcordanceResult`, `GffStatsResult`, `BamStatsResult`, `BamDepthResult`, `ReceiptVerificationResult`, and raw transform bytes/strings) come verbatim from the resolved `moonwater` binary.
 - Convenience floating-point properties (`mean_length`, `gc_fraction_total`, `gc_fraction_called`, `mean_q`, `mean_merged_length`, `redundancy_ratio`, `ti_tv_ratio`, `pass_rate`) are derived locally from the exact integer counts and are intentionally excluded from canonical JSON (`to_dict()`).
 - `redact(...)` is a non-cryptographic structural scrambler for sharing bug reproducers—it is not an encryption tool or a legal HIPAA Safe Harbor / GDPR anonymization certification.
 - Recipe composition checks (`check_recipe`) validate structural port types and semantic contracts; they do not establish whole-workflow scientific validation (`scientificValidation` is surfaced explicitly).

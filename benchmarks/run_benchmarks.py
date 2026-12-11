@@ -2,15 +2,17 @@
 """Reproducible, zero-dependency benchmark harness for Project Moonwater.
 
 Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+/BED6, VCF 4.2, GFF3, BGZF/gzip, and SAMv1 BAM workloads across:
-  - Native release binaries (`moonwater-bam-stats`, `moonwater-bed-complement`,
-    `moonwater-bed-intersect`, `moonwater-bed-merge`, `moonwater-bed-slop`,
-    `moonwater-bed-stats`, `moonwater-bgzf-compress`, `moonwater-fastq-pair-check`,
-    `moonwater-gff-stats`, `moonwater-gff-to-bed`, `moonwater-gzip-decompress`,
-    `moonwater-redact`, `moonwater-seq-detect`, `moonwater-seq-filter`,
-    `moonwater-seq-kmer`, `moonwater-seq-qual`, `moonwater-seq-revcomp`,
-    `moonwater-seq-stats`, `moonwater-seq-trim`, `moonwater-vcf-bed-intersect`,
-    `moonwater-vcf-concordance`, `moonwater-vcf-filter`, `moonwater-vcf-normalize`,
-    `moonwater-vcf-stats`, and `moonwater run-recipe`)
+  - Native release binaries (`moonwater-bam-depth`, `moonwater-bam-mod-pileup`,
+    `moonwater-bam-stats`, `moonwater-bed-complement`, `moonwater-bed-intersect`,
+    `moonwater-bed-map`, `moonwater-bed-merge`, `moonwater-bed-sample`,
+    `moonwater-bed-slop`, `moonwater-bed-stats`, `moonwater-bgzf-compress`,
+    `moonwater-fastq-pair-check`, `moonwater-gff-stats`, `moonwater-gff-to-bed`,
+    `moonwater-gzip-decompress`, `moonwater-redact`, `moonwater-seq-detect`,
+    `moonwater-seq-filter`, `moonwater-seq-kmer`, `moonwater-seq-qual`,
+    `moonwater-seq-revcomp`, `moonwater-seq-stats`, `moonwater-seq-trim`,
+    `moonwater-vcf-bed-intersect`, `moonwater-vcf-concordance`,
+    `moonwater-vcf-filter`, `moonwater-vcf-normalize`, `moonwater-vcf-stats`,
+    and `moonwater run-recipe`)
   - ADR-0005 recipe execution comparisons (`moonwater run-recipe` bounded edge pipes
     vs. sequential temp-file stages vs. multi-process OS pipes)
   - ADR-0009 single-pass 1->3 fan-out comparison (`moonwater run-recipe recipes/fastq-qc-bundle.json`
@@ -1402,6 +1404,307 @@ def generate_bam(
     }
 
 
+def generate_bed_map_workload(
+    targets_path: Path,
+    values_path: Path,
+    num_targets: int,
+    num_values: int,
+    seed: int,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Generate deterministic unsorted BED6 probe windows (`targets`) and BED4 CpG values (`values`).
+
+    Roughly 75% of target windows receive 1..6 overlapping 1 bp CpG sites with exact base-10
+    methylation fractions, while ~25% remain uncovered so both `mean` (emitting `.`) and
+    `threshold_call` (`dropEmpty=true`) exercise realistic filtering and aggregation.
+    """
+    rng = random.Random(seed)
+    chroms = tuple(f"chr{i}" for i in range(1, 23)) + ("chrX", "chrY")
+    num_chroms = len(chroms)
+
+    target_rows: list[tuple[str, int, int, int, str]] = []
+    target_bases = 0
+    for idx in range(num_targets):
+        c_idx = idx % num_chroms
+        chrom = chroms[c_idx]
+        start = 10_000 + (idx // num_chroms) * 200 + rng.randrange(40)
+        end = start + 50
+        strand = "+" if (idx & 1) == 0 else "-"
+        target_rows.append((chrom, start, end, idx, strand))
+        target_bases += 50
+
+    covered_targets = [row for row in target_rows if (row[3] & 3) != 0]
+    fracs = ("0.000000", "0.250000", "0.500000", "0.750000", "1.000000")
+    value_rows: list[tuple[str, int, int, str]] = []
+    for idx in range(num_values):
+        if covered_targets and (idx % 10) < 7:
+            chrom, t_start, t_end, _, _ = covered_targets[rng.randrange(len(covered_targets))]
+            pos = t_start + rng.randrange(t_end - t_start)
+        else:
+            chrom = chroms[idx % num_chroms]
+            pos = 5_000 + rng.randrange(max(50_000, num_targets * 12))
+        val = fracs[rng.randrange(len(fracs))]
+        value_rows.append((chrom, pos, pos + 1, val))
+
+    rng.shuffle(target_rows)
+    with targets_path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for chrom, start, end, pid, strand in target_rows:
+            chunks.append(
+                f"{chrom}\t{start}\t{end}\tcg{pid:07d}\t100\t{strand}\n".encode("ascii")
+            )
+            if len(chunks) >= 10_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    rng.shuffle(value_rows)
+    with values_path.open("wb", buffering=1024 * 1024) as fh:
+        chunks = []
+        for chrom, start, end, val in value_rows:
+            chunks.append(f"{chrom}\t{start}\t{end}\t{val}\n".encode("ascii"))
+            if len(chunks) >= 10_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+
+    targets_meta = {
+        "records": num_targets,
+        "bases": target_bases,
+        "bytes": targets_path.stat().st_size,
+    }
+    values_meta = {
+        "records": num_values,
+        "bases": num_values,
+        "bytes": values_path.stat().st_size,
+    }
+    return targets_meta, values_meta
+
+
+def generate_bed5_probes(path: Path, num_records: int, seed: int) -> dict[str, int]:
+    """Generate deterministic BED5 probe intervals for `bed-sample`."""
+    rng = random.Random(seed)
+    chroms = tuple(f"chr{i}" for i in range(1, 23)) + ("chrX", "chrY")
+    labels = ("NEUTRAL", "GAIN", "LOSS", "HOMDEL")
+    total_bases = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for idx in range(num_records):
+            chrom = chroms[idx % len(chroms)]
+            start = 1_000 + (idx // len(chroms)) * 300 + rng.randrange(50)
+            length = 250
+            end = start + length
+            label = labels[idx & 3]
+            chunks.append(
+                f"{chrom}\t{start}\t{end}\t{label}\tP{idx:07d}\n".encode("ascii")
+            )
+            total_bases += length
+            if len(chunks) >= 10_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+    return {
+        "records": num_records,
+        "bases": total_bases,
+        "bytes": path.stat().st_size,
+    }
+
+
+def generate_mod_bam(
+    path: Path,
+    num_records: int,
+    seed: int,
+) -> dict[str, int]:
+    """Generate a deterministic BGZF SAMv1 §4.2 BAM with SAMv1 §1.7 `MM:Z:C+m.;C+h.;` + `ML:B:C` tags.
+
+    Zero external Python dependencies. Alternates forward (`flag=0`) and reverse (`flag=0x10`)
+    120 bp primary alignments across `chr1..chr4` with overlapping coordinates and realistic
+    per-read 5mC + 5hmC probability bytes so combined `modCodes=["m","h"]` exercises both
+    strand projection and probability summation.
+    """
+    rng = random.Random(seed)
+    refs: list[tuple[bytes, int]] = [
+        (b"chr1", 50_000_000),
+        (b"chr2", 40_000_000),
+        (b"chr3", 30_000_000),
+        (b"chr4", 20_000_000),
+    ]
+    header_text = (
+        b"@HD\tVN:1.6\tSO:coordinate\n"
+        + b"".join(
+            f"@SQ\tSN:{name.decode('ascii')}\tLN:{length}\n".encode("ascii")
+            for name, length in refs
+        )
+    )
+
+    bam_prefix = bytearray()
+    bam_prefix.extend(b"BAM\x01")
+    bam_prefix.extend(struct.pack("<I", len(header_text)))
+    bam_prefix.extend(header_text)
+    bam_prefix.extend(struct.pack("<I", len(refs)))
+    for name, length in refs:
+        name_nul = name + b"\x00"
+        bam_prefix.extend(struct.pack("<I", len(name_nul)))
+        bam_prefix.extend(name_nul)
+        bam_prefix.extend(struct.pack("<I", length))
+
+    base_to_nib = {ord("A"): 1, ord("C"): 2, ord("G"): 4, ord("T"): 8}
+    comp_map = {ord("A"): ord("T"), ord("C"): ord("G"), ord("G"): ord("C"), ord("T"): ord("A")}
+
+    def pack_seq(seq_ascii: bytes) -> bytes:
+        out = bytearray((len(seq_ascii) + 1) // 2)
+        for i, b in enumerate(seq_ascii):
+            nib = base_to_nib[b]
+            if (i & 1) == 0:
+                out[i >> 1] = nib << 4
+            else:
+                out[i >> 1] |= nib
+        return bytes(out)
+
+    # Pre-build 16 distinct 120 bp templates, each containing exactly 30 'C' bases in orig_seq.
+    # Both delta series sum(delta + 1) = 20 <= 30, so MM tags are strictly valid on every read.
+    motifs = (
+        b"ACGTCGATCGAT",
+        b"CGATCGATACGT",
+        b"TCGATCGTACGA",
+        b"GCATCGCTAGTC",
+    )
+    templates: list[tuple[bytes, bytes]] = []
+    for t_idx in range(16):
+        orig_seq = bytearray()
+        for blk in range(10):
+            orig_seq.extend(motifs[(t_idx + blk) & 3])
+        fwd_packed = pack_seq(bytes(orig_seq))
+        rev_seq = bytes(comp_map[b] for b in reversed(orig_seq))
+        rev_packed = pack_seq(rev_seq)
+        templates.append((fwd_packed, rev_packed))
+
+    mm_tag = b"MMZC+m.,0,1,2,1,0,2,1,0,1,2;C+h.,1,2,0,1,2,0,1,2,0,1;\x00"
+    ml_prefix = b"MLBC" + struct.pack("<I", 20)
+    # Deterministic pools for realistic QUAL and ML bytes (preventing artificial compression).
+    qual_pool_len = 65_536
+    qual_pool = bytes(20 + rng.randrange(21) for _ in range(qual_pool_len))
+    qual_mask = qual_pool_len - 256
+    prob_choices = (10, 25, 60, 90, 110, 140, 200, 235, 250)
+    ml_pool_len = 65_536
+    ml_pool = bytes(prob_choices[rng.randrange(len(prob_choices))] for _ in range(ml_pool_len))
+    ml_mask = ml_pool_len - 64
+
+    cigar_120m = struct.pack("<I", (120 << 4) | 0)
+    pack_hdr = struct.Struct("<IiiBBHHHIiii").pack
+    bgzf_block_size = 65_280
+
+    buf = bytearray(bam_prefix)
+    total_raw_bytes = len(bam_prefix)
+    total_bases = 0
+    blocks = 0
+
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        def flush_full_blocks() -> None:
+            nonlocal blocks
+            pos_b = 0
+            n = len(buf)
+            while n - pos_b >= bgzf_block_size:
+                fh.write(_bgzf_block(bytes(buf[pos_b : pos_b + bgzf_block_size])))
+                pos_b += bgzf_block_size
+                blocks += 1
+            if pos_b > 0:
+                del buf[:pos_b]
+
+        flush_full_blocks()
+
+        for idx in range(num_records):
+            ref_id = idx & 3
+            pos = 1_000 + ((idx >> 2) % 400) * 60 + (idx % 7)
+            is_rev = (idx & 1) == 1
+            flag = 0x10 if is_rev else 0
+            mapq = 60 if (idx % 10) != 0 else 25
+            qname = f"m{idx:07d}\x00".encode("ascii")
+            l_qname = len(qname)
+            l_seq = 120
+            fwd_b, rev_b = templates[idx & 15]
+            seq_b = rev_b if is_rev else fwd_b
+            q_off = rng.randrange(qual_mask)
+            m_off = rng.randrange(ml_mask)
+            qual_b = qual_pool[q_off : q_off + l_seq]
+            ml_b = ml_pool[m_off : m_off + 20]
+            aux = mm_tag + ml_prefix + ml_b
+            block_size = 32 + l_qname + len(cigar_120m) + len(seq_b) + len(qual_b) + len(aux)
+            rec_bytes = (
+                pack_hdr(
+                    block_size,
+                    ref_id,
+                    pos,
+                    l_qname,
+                    mapq,
+                    4680,
+                    1,
+                    flag,
+                    l_seq,
+                    -1,
+                    -1,
+                    0,
+                )
+                + qname
+                + cigar_120m
+                + seq_b
+                + qual_b
+                + aux
+            )
+            buf.extend(rec_bytes)
+            total_raw_bytes += len(rec_bytes)
+            total_bases += l_seq
+            if len(buf) >= bgzf_block_size * 4:
+                flush_full_blocks()
+
+        flush_full_blocks()
+        if buf:
+            fh.write(_bgzf_block(bytes(buf)))
+            blocks += 1
+        fh.write(_bgzf_block(b""))
+
+    return {
+        "records": num_records,
+        "bases": total_bases,
+        "bytes": path.stat().st_size,
+        "decompressedBytes": total_raw_bytes,
+        "blocks": blocks,
+    }
+
+
+def generate_bam_depth_targets(
+    path: Path,
+    num_targets: int,
+    seed: int,
+) -> dict[str, int]:
+    """Generate deterministic BED4 panel targets aligned to `generate_bam` coordinates (`chr1..chr4`)."""
+    rng = random.Random(seed)
+    chroms = ("chr1", "chr2", "chr3", "chr4")
+    total_bases = 0
+    with path.open("wb", buffering=1024 * 1024) as fh:
+        chunks: list[bytes] = []
+        for idx in range(num_targets):
+            chrom = chroms[idx & 3]
+            # Overlap the exact `1000 + (k * 37) % 10_000_000` coordinate distribution of `generate_bam`.
+            start = 1_000 + ((idx * 37) % 10_000_000)
+            length = 100 + rng.randrange(151)
+            end = start + length
+            chunks.append(f"{chrom}\t{start}\t{end}\texon_{idx:05d}\n".encode("ascii"))
+            total_bases += length
+            if len(chunks) >= 5_000:
+                fh.write(b"".join(chunks))
+                chunks.clear()
+        if chunks:
+            fh.write(b"".join(chunks))
+    return {
+        "records": num_targets,
+        "bases": total_bases,
+        "bytes": path.stat().st_size,
+    }
+
+
 # ---------------------------------------------------------------------------
 # System / toolchain provenance collection
 # ---------------------------------------------------------------------------
@@ -2545,6 +2848,15 @@ def bench_python_references(
     gff_meta: dict[str, int] | None = None,
     bam_path: Path | None = None,
     bam_meta: dict[str, int] | None = None,
+    bed_map_targets_path: Path | None = None,
+    bed_map_values_path: Path | None = None,
+    bed_map_meta: dict[str, int] | None = None,
+    bed_sample_path: Path | None = None,
+    bed_sample_meta: dict[str, int] | None = None,
+    mod_bam_path: Path | None = None,
+    mod_bam_meta: dict[str, int] | None = None,
+    bam_depth_targets_path: Path | None = None,
+    bam_depth_meta: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run clean pure-Python stdlib equivalents as a transparent baseline."""
     results: list[dict[str, Any]] = []
@@ -3299,6 +3611,165 @@ def bench_python_references(
             )
         )
 
+    if (
+        bed_map_targets_path is not None
+        and bed_map_values_path is not None
+        and bed_map_meta
+    ):
+        py_bed_map_code = (
+            "import bisect, sys\n"
+            "by_chr = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if not line.strip() or line[0] == '#': continue\n"
+            "        p = line.rstrip('\\n').split('\\t')\n"
+            "        by_chr.setdefault(p[0], []).append((int(p[1]), int(p[2]), float(p[3])))\n"
+            "starts = {}\n"
+            "for c, arr in by_chr.items():\n"
+            "    arr.sort()\n"
+            "    starts[c] = [x[0] for x in arr]\n"
+            "out = 0\n"
+            "with open(sys.argv[1], 'r', encoding='ascii') as f:\n"
+            "    for line in f:\n"
+            "        if not line.strip() or line[0] == '#': continue\n"
+            "        p = line.rstrip('\\n').split('\\t')\n"
+            "        c, s, e = p[0], int(p[1]), int(p[2])\n"
+            "        arr = by_chr.get(c)\n"
+            "        if not arr: continue\n"
+            "        hi = bisect.bisect_left(starts[c], e)\n"
+            "        lo = bisect.bisect_left(starts[c], s)\n"
+            "        vals = [arr[i][2] for i in range(max(0, lo - 1), hi) if arr[i][1] > s]\n"
+            "        if vals: out += 1\n"
+            "print(out)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-map (BED6 probes x values baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bed_map_code,
+                    str(bed_map_targets_path),
+                    str(bed_map_values_path),
+                ],
+                input_meta=bed_map_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if bed_sample_path is not None and bed_sample_meta:
+        py_bed_sample_code = (
+            "import random, sys\n"
+            "rng = random.Random(20261210)\n"
+            "k = 10000\n"
+            "res = []\n"
+            "with open(sys.argv[1], 'rb') as f:\n"
+            "    for i, line in enumerate(f):\n"
+            "        if i < k: res.append((i, line))\n"
+            "        else:\n"
+            "            j = rng.randrange(i + 1)\n"
+            "            if j < k: res[j] = (i, line)\n"
+            "res.sort(key=lambda x: x[0])\n"
+            "sys.stdout.buffer.writelines(x[1] for x in res)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bed-sample (Algorithm R k=10000 baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_bed_sample_code, str(bed_sample_path)],
+                input_meta=bed_sample_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if mod_bam_path is not None and mod_bam_meta:
+        py_mod_pileup_code = (
+            "import gzip, struct, sys\n"
+            "with gzip.open(sys.argv[1], 'rb') as f:\n"
+            "    assert f.read(4) == b'BAM\\x01'\n"
+            "    f.read(struct.unpack('<I', f.read(4))[0])\n"
+            "    n_ref = struct.unpack('<I', f.read(4))[0]\n"
+            "    for _ in range(n_ref):\n"
+            "        f.read(struct.unpack('<I', f.read(4))[0] + 4)\n"
+            "    unpack_hdr = struct.Struct('<iiBBHHHIiii').unpack\n"
+            "    recs = 0\n"
+            "    while True:\n"
+            "        bs_raw = f.read(4)\n"
+            "        if not bs_raw: break\n"
+            "        rec = f.read(struct.unpack('<I', bs_raw)[0])\n"
+            "        ref_id, pos, l_rn, mapq, _b, n_cig, flag, l_seq, *_ = unpack_hdr(rec[:32])\n"
+            "        off = 32 + l_rn + n_cig * 4 + (l_seq + 1) // 2 + l_seq\n"
+            "        if b'MMZ' in rec[off:]: recs += 1\n"
+            "print(recs)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bam-mod-pileup (BGZF BAM MM/ML scan baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[sys.executable, "-c", py_mod_pileup_code, str(mod_bam_path)],
+                input_meta=mod_bam_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
+    if (
+        bam_path is not None
+        and bam_depth_targets_path is not None
+        and bam_depth_meta
+    ):
+        py_bam_depth_code = (
+            "import bisect, gzip, struct, sys\n"
+            "targets = {}\n"
+            "with open(sys.argv[2], 'r', encoding='ascii') as tf:\n"
+            "    for line in tf:\n"
+            "        p = line.rstrip('\\n').split('\\t')\n"
+            "        targets.setdefault(p[0], []).append((int(p[1]), int(p[2])))\n"
+            "for arr in targets.values(): arr.sort()\n"
+            "with gzip.open(sys.argv[1], 'rb') as f:\n"
+            "    assert f.read(4) == b'BAM\\x01'\n"
+            "    f.read(struct.unpack('<I', f.read(4))[0])\n"
+            "    n_ref = struct.unpack('<I', f.read(4))[0]\n"
+            "    names = []\n"
+            "    for _ in range(n_ref):\n"
+            "        ln = struct.unpack('<I', f.read(4))[0]\n"
+            "        names.append(f.read(ln)[:-1].decode('ascii')); f.read(4)\n"
+            "    unpack_hdr = struct.Struct('<iiBBHHHIiii').unpack\n"
+            "    hits = 0\n"
+            "    while True:\n"
+            "        bs_raw = f.read(4)\n"
+            "        if not bs_raw: break\n"
+            "        rec = f.read(struct.unpack('<I', bs_raw)[0])\n"
+            "        ref_id, pos, l_rn, mapq, _b, n_cig, flag, l_seq, *_ = unpack_hdr(rec[:32])\n"
+            "        if (flag & 0xF04) or ref_id < 0 or pos < 0: continue\n"
+            "        arr = targets.get(names[ref_id])\n"
+            "        if arr: hits += 1\n"
+            "print(hits)\n"
+        )
+        results.append(
+            bench_native(
+                label="python3-stdlib bam-depth (BGZF BAM x BED4 scan baseline)",
+                tool_id="reference.python3-stdlib",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    py_bam_depth_code,
+                    str(bam_path),
+                    str(bam_depth_targets_path),
+                ],
+                input_meta=bam_depth_meta,
+                binary_path=Path(sys.executable),
+                warmup=warmup,
+                reps=min(reps, 3),
+            )
+        )
+
     seqkit = shutil.which("seqkit")
     if seqkit:
         seqkit_path = Path(seqkit)
@@ -3428,6 +3899,8 @@ CATALOG_TOOL_PREFIXES = (
 
 
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
+    if tid == "moonwater.bam-depth":
+        return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM + BED4 targets ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.bam-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.bed-"):
@@ -3793,7 +4266,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bam-stats,bed-complement,bed-intersect,bed-merge,bed-slop,bed-stats,bgzf-compress,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bam-depth,bam-mod-pileup,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-sample,bed-slop,bed-stats,bgzf-compress,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -3844,10 +4317,14 @@ def main() -> int:
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
         else {
+            "bam-depth",
+            "bam-mod-pileup",
             "bam-stats",
             "bed-complement",
             "bed-intersect",
+            "bed-map",
             "bed-merge",
+            "bed-sample",
             "bed-slop",
             "bed-stats",
             "bgzf-compress",
@@ -4077,10 +4554,57 @@ def main() -> int:
             bgzf_bed_meta = {}
 
         bam_path = tmp_dir / "alignments.bam"
-        if "bam-stats" in selected or args.compare_references:
+        if (selected & {"bam-stats", "bam-depth"}) or args.compare_references:
             bam_meta = generate_bam(bam_path, cfg["bam_records"], args.seed + 30)
         else:
             bam_meta = {}
+
+        bed_map_targets_path = tmp_dir / "bed_map_targets.bed"
+        bed_map_values_path = tmp_dir / "bed_map_values.bed"
+        if "bed-map" in selected or args.compare_references:
+            bed_map_targets_meta, bed_map_values_meta = generate_bed_map_workload(
+                bed_map_targets_path,
+                bed_map_values_path,
+                max(1_000, cfg["bed_intervals"] // 2),
+                cfg["bed_intervals"],
+                args.seed + 32,
+            )
+            bed_map_meta = {
+                "records": bed_map_targets_meta["records"] + bed_map_values_meta["records"],
+                "bases": bed_map_targets_meta["bases"] + bed_map_values_meta["bases"],
+                "bytes": bed_map_targets_meta["bytes"] + bed_map_values_meta["bytes"],
+            }
+        else:
+            bed_map_targets_meta, bed_map_values_meta, bed_map_meta = {}, {}, {}
+
+        bed_sample_path = tmp_dir / "bed5_probes.bed"
+        if "bed-sample" in selected or args.compare_references:
+            bed_sample_meta = generate_bed5_probes(
+                bed_sample_path, cfg["bed_intervals"], args.seed + 33
+            )
+        else:
+            bed_sample_meta = {}
+
+        mod_bam_path = tmp_dir / "mod_alignments.bam"
+        if "bam-mod-pileup" in selected or args.compare_references:
+            mod_bam_meta = generate_mod_bam(
+                mod_bam_path, cfg["bam_records"], args.seed + 34
+            )
+        else:
+            mod_bam_meta = {}
+
+        bam_depth_targets_path = tmp_dir / "bam_depth_targets.bed"
+        if "bam-depth" in selected or args.compare_references:
+            bam_depth_targets_meta = generate_bam_depth_targets(
+                bam_depth_targets_path, 2_000, args.seed + 35
+            )
+            bam_depth_meta = {
+                "records": bam_meta["records"],
+                "bases": bam_meta["bases"],
+                "bytes": bam_meta["bytes"] + bam_depth_targets_meta["bytes"],
+            }
+        else:
+            bam_depth_targets_meta, bam_depth_meta = {}, {}
 
         detect_small_path = tmp_dir / "detect_small.fa"
         detect_small_meta = generate_fasta(detect_small_path, 1, args.seed + 2)
@@ -4108,6 +4632,11 @@ def main() -> int:
         wasm_gzip_fastq_path = tmp_dir / "wasm_reads.fq.gz"
         wasm_bgzf_bed_path = tmp_dir / "wasm_intervals_unsorted.bed.gz"
         wasm_bam_path = tmp_dir / "wasm_alignments.bam"
+        wasm_bed_map_targets_path = tmp_dir / "wasm_bed_map_targets.bed"
+        wasm_bed_map_values_path = tmp_dir / "wasm_bed_map_values.bed"
+        wasm_bed_sample_path = tmp_dir / "wasm_bed5_probes.bed"
+        wasm_mod_bam_path = tmp_dir / "wasm_mod_alignments.bam"
+        wasm_bam_depth_targets_path = tmp_dir / "wasm_bam_depth_targets.bed"
         if not args.skip_wasm:
             wasm_fastq_meta = generate_fastq(wasm_fastq_path, cfg["wasm_fastq_reads"], args.seed + 10)
             wasm_trim_fastq_meta = (
@@ -4260,12 +4789,50 @@ def main() -> int:
             else:
                 wasm_gzip_fastq_meta = {}
                 wasm_bgzf_bed_meta = {}
-            if "bam-stats" in selected:
+            if selected & {"bam-stats", "bam-depth"}:
                 wasm_bam_meta = generate_bam(
                     wasm_bam_path, cfg["wasm_bam_records"], args.seed + 31
                 )
             else:
                 wasm_bam_meta = {}
+            if "bed-map" in selected:
+                wasm_bed_map_targets_meta, wasm_bed_map_values_meta = generate_bed_map_workload(
+                    wasm_bed_map_targets_path,
+                    wasm_bed_map_values_path,
+                    max(1_000, cfg["wasm_bed_intervals"] // 2),
+                    cfg["wasm_bed_intervals"],
+                    args.seed + 36,
+                )
+                wasm_bed_map_meta = {
+                    "records": wasm_bed_map_targets_meta["records"] + wasm_bed_map_values_meta["records"],
+                    "bases": wasm_bed_map_targets_meta["bases"] + wasm_bed_map_values_meta["bases"],
+                    "bytes": wasm_bed_map_targets_meta["bytes"] + wasm_bed_map_values_meta["bytes"],
+                }
+            else:
+                wasm_bed_map_targets_meta, wasm_bed_map_values_meta, wasm_bed_map_meta = {}, {}, {}
+            if "bed-sample" in selected:
+                wasm_bed_sample_meta = generate_bed5_probes(
+                    wasm_bed_sample_path, cfg["wasm_bed_intervals"], args.seed + 37
+                )
+            else:
+                wasm_bed_sample_meta = {}
+            if "bam-mod-pileup" in selected:
+                wasm_mod_bam_meta = generate_mod_bam(
+                    wasm_mod_bam_path, cfg["wasm_bam_records"], args.seed + 38
+                )
+            else:
+                wasm_mod_bam_meta = {}
+            if "bam-depth" in selected:
+                wasm_bam_depth_targets_meta = generate_bam_depth_targets(
+                    wasm_bam_depth_targets_path, 1_000, args.seed + 39
+                )
+                wasm_bam_depth_meta = {
+                    "records": wasm_bam_meta["records"],
+                    "bases": wasm_bam_meta["bases"],
+                    "bytes": wasm_bam_meta["bytes"] + wasm_bam_depth_targets_meta["bytes"],
+                }
+            else:
+                wasm_bam_depth_targets_meta, wasm_bam_depth_meta = {}, {}
         else:
             wasm_fastq_meta = {}
             wasm_trim_fastq_meta = {}
@@ -4285,6 +4852,13 @@ def main() -> int:
             wasm_gzip_fastq_meta = {}
             wasm_bgzf_bed_meta = {}
             wasm_bam_meta = {}
+            wasm_bed_map_targets_meta = {}
+            wasm_bed_map_values_meta = {}
+            wasm_bed_map_meta = {}
+            wasm_bed_sample_meta = {}
+            wasm_mod_bam_meta = {}
+            wasm_bam_depth_targets_meta = {}
+            wasm_bam_depth_meta = {}
 
         native_results: list[dict[str, Any]] = []
         wasm_results: list[dict[str, Any]] = []
@@ -5855,6 +6429,386 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.bed-map ---
+        if "bed-map" in selected:
+            bin_bed_map = native_dir / "moonwater-bed-map"
+            mean_check = subprocess.check_output(
+                [
+                    str(bin_bed_map),
+                    "-a",
+                    str(bed_map_targets_path),
+                    "-b",
+                    str(bed_map_values_path),
+                    "-o",
+                    "mean",
+                    "-c",
+                    "4",
+                ],
+                cwd=REPO_ROOT,
+            )
+            mean_lines = mean_check.count(b"\n")
+            if mean_lines != bed_map_targets_meta["records"]:
+                raise RuntimeError(
+                    f"moonwater-bed-map mean verification mismatch: lines={mean_lines} expected={bed_map_targets_meta['records']}"
+                )
+            thresh_check = subprocess.check_output(
+                [
+                    str(bin_bed_map),
+                    "-a",
+                    str(bed_map_targets_path),
+                    "-b",
+                    str(bed_map_values_path),
+                    "-o",
+                    "threshold_call",
+                    "-c",
+                    "4",
+                    "--call-threshold",
+                    "0.5",
+                    "--drop-empty",
+                ],
+                cwd=REPO_ROOT,
+            )
+            thresh_lines = thresh_check.splitlines()
+            if not (0 < len(thresh_lines) < bed_map_targets_meta["records"]):
+                raise RuntimeError(
+                    f"moonwater-bed-map threshold_call verification mismatch: lines={len(thresh_lines)}"
+                )
+            if thresh_lines[0].rsplit(b"\t", 1)[-1] not in (b"0", b"1"):
+                raise RuntimeError("moonwater-bed-map threshold_call did not emit binary 0/1")
+
+            bed_map_note = (
+                f"Unsorted BED6 targets ({bed_map_targets_meta['records']:,}) x BED4 values "
+                f"({bed_map_values_meta['records']:,}); exact base-10 decimal arithmetic."
+            )
+            native_results.append(
+                bench_native(
+                    "bed-map BED6 probes x values (mean)",
+                    "moonwater.bed-map",
+                    [
+                        str(bin_bed_map),
+                        "-a",
+                        str(bed_map_targets_path),
+                        "-b",
+                        str(bed_map_values_path),
+                        "-o",
+                        "mean",
+                        "-c",
+                        "4",
+                    ],
+                    bed_map_meta,
+                    bin_bed_map,
+                    warmup,
+                    reps,
+                    note=bed_map_note,
+                )
+            )
+            native_results.append(
+                bench_native(
+                    "bed-map BED6 probes x values (threshold_call, dropEmpty)",
+                    "moonwater.bed-map",
+                    [
+                        str(bin_bed_map),
+                        "-a",
+                        str(bed_map_targets_path),
+                        "-b",
+                        str(bed_map_values_path),
+                        "-o",
+                        "threshold_call",
+                        "-c",
+                        "4",
+                        "--call-threshold",
+                        "0.5",
+                        "--drop-empty",
+                    ],
+                    bed_map_meta,
+                    bin_bed_map,
+                    warmup,
+                    reps,
+                    note=bed_map_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bed_map = wasm_dir / "moonwater_bed_map_wasm.wasm"
+                wasm_bed_map_note = (
+                    f"Unsorted BED6 targets ({wasm_bed_map_targets_meta['records']:,}) x BED4 values "
+                    f"({wasm_bed_map_values_meta['records']:,}, moonwater-abi-v2); exact base-10 arithmetic."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-map BED6 probes x values (mean)",
+                        "moonwater.bed-map",
+                        wasm_bed_map,
+                        None,
+                        wasm_bed_map_meta,
+                        {
+                            "callThreshold": "0.5",
+                            "chromMismatchPolicy": "reject",
+                            "dropEmpty": False,
+                            "emptyValue": ".",
+                            "operation": "mean",
+                            "valueColumn": 4,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bed_map_note,
+                        input_ports={
+                            "targets": wasm_bed_map_targets_path,
+                            "values": wasm_bed_map_values_path,
+                        },
+                    )
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-map BED6 probes x values (threshold_call, dropEmpty)",
+                        "moonwater.bed-map",
+                        wasm_bed_map,
+                        None,
+                        wasm_bed_map_meta,
+                        {
+                            "callThreshold": "0.5",
+                            "chromMismatchPolicy": "reject",
+                            "dropEmpty": True,
+                            "emptyValue": ".",
+                            "operation": "threshold_call",
+                            "valueColumn": 4,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bed_map_note,
+                        input_ports={
+                            "targets": wasm_bed_map_targets_path,
+                            "values": wasm_bed_map_values_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.bed-sample ---
+        if "bed-sample" in selected:
+            bin_bed_sample = native_dir / "moonwater-bed-sample"
+            sample_k = 10_000
+            sample_seed = 20261210
+            sample_check = subprocess.check_output(
+                [
+                    str(bin_bed_sample),
+                    "--sample-size",
+                    str(sample_k),
+                    "--seed",
+                    str(sample_seed),
+                    "--order",
+                    "input",
+                    str(bed_sample_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            sample_lines = sample_check.splitlines()
+            expected_sample_k = min(sample_k, bed_sample_meta["records"])
+            if len(sample_lines) != expected_sample_k or sample_lines[0].count(b"\t") != 4:
+                raise RuntimeError(
+                    f"moonwater-bed-sample verification mismatch: lines={len(sample_lines)} expected={expected_sample_k}"
+                )
+
+            bed_sample_note = (
+                f"Single-pass Algorithm R + SplitMix64 (sampleSize={sample_k}, seed={sample_seed}, order=input) "
+                f"over {bed_sample_meta['records']:,} BED5 probe rows."
+            )
+            native_results.append(
+                bench_native(
+                    "bed-sample BED5 probes (k=10000, input order)",
+                    "moonwater.bed-sample",
+                    [
+                        str(bin_bed_sample),
+                        "--sample-size",
+                        str(sample_k),
+                        "--seed",
+                        str(sample_seed),
+                        "--order",
+                        "input",
+                        str(bed_sample_path),
+                    ],
+                    bed_sample_meta,
+                    bin_bed_sample,
+                    warmup,
+                    reps,
+                    note=bed_sample_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bed_sample = wasm_dir / "moonwater_bed_sample_wasm.wasm"
+                wasm_bed_sample_note = (
+                    f"Single-pass Algorithm R + SplitMix64 (sampleSize={sample_k}, seed={sample_seed}, order=input, "
+                    f"moonwater-abi-v1) over {wasm_bed_sample_meta['records']:,} BED5 probe rows."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bed-sample BED5 probes (k=10000, input order)",
+                        "moonwater.bed-sample",
+                        wasm_bed_sample,
+                        wasm_bed_sample_path,
+                        wasm_bed_sample_meta,
+                        {
+                            "order": "input",
+                            "sampleSize": sample_k,
+                            "seed": sample_seed,
+                            "whenFewer": "keep_all",
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bed_sample_note,
+                    )
+                )
+
+        # --- moonwater.bam-mod-pileup ---
+        if "bam-mod-pileup" in selected:
+            bin_mod_pileup = native_dir / "moonwater-bam-mod-pileup"
+            mod_check = subprocess.check_output(
+                [
+                    str(bin_mod_pileup),
+                    "--base",
+                    "C",
+                    "--mod-codes",
+                    "m,h",
+                    str(mod_bam_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            mod_lines = mod_check.splitlines()
+            if not mod_lines or mod_lines[0].count(b"\t") != 7:
+                raise RuntimeError(
+                    f"moonwater-bam-mod-pileup verification mismatch: lines={len(mod_lines)}"
+                )
+
+            mod_pileup_note = (
+                f"BGZF SAMv1 BAM ({mod_bam_meta['records']:,} alignments with MM:Z:C+m.;C+h.; + ML:B:C, "
+                f"{mod_bam_meta['bytes'] / 1e6:.2f} MB compressed / {mod_bam_meta['decompressedBytes'] / 1e6:.2f} MB decompressed, "
+                f"emitted {len(mod_lines):,} CpG sites); throughput reported on compressed input bytes."
+            )
+            native_results.append(
+                bench_native(
+                    "bam-mod-pileup BGZF BAM (5mC+5hmC MM/ML)",
+                    "moonwater.bam-mod-pileup",
+                    [
+                        str(bin_mod_pileup),
+                        "--base",
+                        "C",
+                        "--mod-codes",
+                        "m,h",
+                        str(mod_bam_path),
+                    ],
+                    mod_bam_meta,
+                    bin_mod_pileup,
+                    warmup,
+                    reps,
+                    note=mod_pileup_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_mod_pileup = wasm_dir / "moonwater_bam_mod_pileup_wasm.wasm"
+                wasm_mod_pileup_note = (
+                    f"BGZF SAMv1 BAM ({wasm_mod_bam_meta['records']:,} alignments with MM:Z:C+m.;C+h.; + ML:B:C, "
+                    f"{wasm_mod_bam_meta['bytes'] / 1e6:.2f} MB compressed / {wasm_mod_bam_meta['decompressedBytes'] / 1e6:.2f} MB decompressed, "
+                    "moonwater-abi-v1); throughput reported on compressed input bytes."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-mod-pileup BGZF BAM (5mC+5hmC MM/ML)",
+                        "moonwater.bam-mod-pileup",
+                        wasm_mod_pileup,
+                        wasm_mod_bam_path,
+                        wasm_mod_bam_meta,
+                        {
+                            "base": "C",
+                            "maxUnmodProbByte": 127,
+                            "minMapq": 0,
+                            "minModProbByte": 128,
+                            "minValidCov": 1,
+                            "modCodes": ["m", "h"],
+                            "primaryOnly": True,
+                            "requireBgzfEof": False,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_mod_pileup_note,
+                    )
+                )
+
+        # --- moonwater.bam-depth ---
+        if "bam-depth" in selected:
+            bin_bam_depth = native_dir / "moonwater-bam-depth"
+            depth_check_raw = subprocess.check_output(
+                [
+                    str(bin_bam_depth),
+                    "-a",
+                    str(bam_path),
+                    "-t",
+                    str(bam_depth_targets_path),
+                ],
+                cwd=REPO_ROOT,
+            )
+            depth_check_obj = json.loads(depth_check_raw.decode("utf-8"))
+            if (
+                not depth_check_obj["bgzfEofPresent"]
+                or depth_check_obj["targetCount"] != bam_depth_targets_meta["records"]
+                or depth_check_obj["totalBaseDepth"] <= 0
+            ):
+                raise RuntimeError(
+                    f"moonwater-bam-depth verification mismatch: targetCount={depth_check_obj['targetCount']} "
+                    f"totalBaseDepth={depth_check_obj['totalBaseDepth']}"
+                )
+
+            bam_depth_note = (
+                f"BGZF SAMv1 BAM ({bam_meta['records']:,} alignments) x {bam_depth_targets_meta['records']:,} BED4 panel targets "
+                f"({bam_depth_targets_meta['bases']:,} target bp, thresholds 1/10/20/30x); throughput reported on combined input bytes."
+            )
+            native_results.append(
+                bench_native(
+                    "bam-depth BGZF BAM x BED4 panel (1x/10x/20x/30x)",
+                    "moonwater.bam-depth",
+                    [
+                        str(bin_bam_depth),
+                        "-a",
+                        str(bam_path),
+                        "-t",
+                        str(bam_depth_targets_path),
+                    ],
+                    bam_depth_meta,
+                    bin_bam_depth,
+                    warmup,
+                    reps,
+                    check_json_stdout=True,
+                    note=bam_depth_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bam_depth = wasm_dir / "moonwater_bam_depth_wasm.wasm"
+                wasm_bam_depth_note = (
+                    f"BGZF SAMv1 BAM ({wasm_bam_meta['records']:,} alignments) x {wasm_bam_depth_targets_meta['records']:,} BED4 panel targets "
+                    f"({wasm_bam_depth_targets_meta['bases']:,} target bp, moonwater-abi-v2); throughput reported on combined input bytes."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-depth BGZF BAM x BED4 panel (1x/10x/20x/30x)",
+                        "moonwater.bam-depth",
+                        wasm_bam_depth,
+                        None,
+                        wasm_bam_depth_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "countDeletions": False,
+                            "depthThresholds": [1, 10, 20, 30],
+                            "minMapq": 0,
+                            "primaryOnly": True,
+                            "requireBgzfEof": False,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=wasm_bam_depth_note,
+                        input_ports={
+                            "alignments": wasm_bam_path,
+                            "targets": wasm_bam_depth_targets_path,
+                        },
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         fanout_comparison: list[dict[str, Any]] = []
@@ -6420,6 +7374,15 @@ def main() -> int:
                 gff_meta=gff_meta,
                 bam_path=bam_path,
                 bam_meta=bam_meta,
+                bed_map_targets_path=bed_map_targets_path,
+                bed_map_values_path=bed_map_values_path,
+                bed_map_meta=bed_map_meta,
+                bed_sample_path=bed_sample_path,
+                bed_sample_meta=bed_sample_meta,
+                mod_bam_path=mod_bam_path,
+                mod_bam_meta=mod_bam_meta,
+                bam_depth_targets_path=bam_depth_targets_path,
+                bam_depth_meta=bam_depth_meta,
             )
 
     report = {

@@ -7,7 +7,7 @@ separation of execution limits, and structured contract exceptions.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,14 +29,21 @@ from .types import (
     Alphabet,
     AmbiguousBasePolicy,
     BamCigarOps,
+    BamDepthResult,
+    BamDepthTarget,
+    BamDepthThreshold,
     BamFlagCounts,
     BamHeaderInfo,
     BamMapqStats,
+    BamModBase,
     BamReadLengthStats,
     BamReferenceStat,
     BamStatsResult,
     BaseCounts,
     BedIntersectMode,
+    BedMapOperation,
+    BedSampleOrder,
+    BedSampleWhenFewer,
     BedStatsResult,
     BgzfFormat,
     ChromBedStats,
@@ -94,7 +101,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -735,18 +742,147 @@ def bam_stats(
     )
 
 
+def bed_map(
+    targets: DataInput,
+    values: DataInput,
+    *,
+    operation: BedMapOperation = "mean",
+    value_column: int = 4,
+    call_threshold: str = "0.5",
+    empty_value: str = ".",
+    drop_empty: bool = False,
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> str:
+    """Map and aggregate numeric BED4+ ``values`` onto BED3+ ``targets`` using exact base-10 arithmetic."""
+    return _DEFAULT_CLIENT.bed_map(
+        targets,
+        values,
+        operation=operation,
+        value_column=value_column,
+        call_threshold=call_threshold,
+        empty_value=empty_value,
+        drop_empty=drop_empty,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bed_sample(
+    input_data: DataInput,
+    *,
+    sample_size: int,
+    seed: int,
+    order: BedSampleOrder = "input",
+    when_fewer: BedSampleWhenFewer = "keep_all",
+    decompress: DecompressCodec | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> str:
+    """Deterministically reservoir-sample plain-text BED3+ intervals without replacement (Algorithm R + SplitMix64)."""
+    return _DEFAULT_CLIENT.bed_sample(
+        input_data,
+        sample_size=sample_size,
+        seed=seed,
+        order=order,
+        when_fewer=when_fewer,
+        decompress=decompress,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bam_mod_pileup(
+    input_data: DataInput,
+    *,
+    base: BamModBase = "C",
+    mod_codes: Sequence[str] = ("m",),
+    min_mapq: int = 0,
+    primary_only: bool = True,
+    min_mod_prob_byte: int = 128,
+    max_unmod_prob_byte: int = 127,
+    min_valid_cov: int = 1,
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> str:
+    """Compute exact streaming SAMv1 §1.7 MM/ML BAM base-modification pileup as 8-column BED3+ TSV."""
+    return _DEFAULT_CLIENT.bam_mod_pileup(
+        input_data,
+        base=base,
+        mod_codes=mod_codes,
+        min_mapq=min_mapq,
+        primary_only=primary_only,
+        min_mod_prob_byte=min_mod_prob_byte,
+        max_unmod_prob_byte=max_unmod_prob_byte,
+        min_valid_cov=min_valid_cov,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bam_depth(
+    alignments: DataInput,
+    targets: DataInput,
+    *,
+    min_mapq: int = 0,
+    primary_only: bool = True,
+    count_deletions: bool = False,
+    depth_thresholds: Sequence[int] = (1, 10, 20, 30),
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> BamDepthResult:
+    """Compute exact streaming SAMv1 §4.2 BAM per-base coverage depth across BED3+ ``targets``."""
+    return _DEFAULT_CLIENT.bam_depth(
+        alignments,
+        targets,
+        min_mapq=min_mapq,
+        primary_only=primary_only,
+        count_deletions=count_deletions,
+        depth_thresholds=depth_thresholds,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
     "BamCigarOps",
+    "BamDepthResult",
+    "BamDepthTarget",
+    "BamDepthThreshold",
     "BamFlagCounts",
     "BamHeaderInfo",
     "BamMapqStats",
+    "BamModBase",
     "BamReadLengthStats",
     "BamReferenceStat",
     "BamStatsResult",
     "BaseCounts",
     "BedIntersectMode",
+    "BedMapOperation",
+    "BedSampleOrder",
+    "BedSampleWhenFewer",
     "BedStatsResult",
     "BgzfFormat",
     "ChromBedStats",
@@ -817,10 +953,14 @@ __all__ = [
     "VendorListEntry",
     "VendorResult",
     "__version__",
+    "bam_depth",
+    "bam_mod_pileup",
     "bam_stats",
     "bed_complement",
     "bed_intersect",
+    "bed_map",
     "bed_merge",
+    "bed_sample",
     "bed_slop",
     "bed_stats",
     "bgzf_compress",

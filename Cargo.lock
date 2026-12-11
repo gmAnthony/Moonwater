@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "moonwater-bam-depth",
  "moonwater-bam-mod-pileup",
