@@ -1,7 +1,7 @@
 # Project Moonwater Roadmap
 
 > **Status note (Constitution Article 2):** This roadmap describes Project
-> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.7.0` foundations,
+> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.8.0` foundations,
 > and planned release horizons through `v1.0.0`. Passing component conformance
 > tests, Lean 4 specification proofs, differential characterization suites, and
 > recipe structural checks (`composition: "compatible"`) do **not** constitute
@@ -120,9 +120,9 @@ both exact agreements and deliberate divergences transparently.
 
 ---
 
-## Shipped Foundations (`v0.1.0` – `v0.7.0`)
+## Shipped Foundations (`v0.1.0` – `v0.8.0`)
 
-Everything below is shipped through `v0.7.0` with `#![forbid(unsafe_code)]`
+Everything below is shipped through `v0.8.0` with `#![forbid(unsafe_code)]`
 across all scientific-core crates and zero external dependencies in the shipped
 scientific core (only `flate2` + pure-Rust backend isolated to the ADR-0004 /
 ADR-0012 optional compression and read-only BAM adapters, enforced by
@@ -242,11 +242,32 @@ Focused on closing the remaining deterministic windowing, sequence-composition, 
 
 ---
 
-### `v1.0.0` — Frozen Contracts & Formal Robustness
+### `v0.8.0` — Streaming Browser WASM (`moonwater-stream-v1`) & Environment-Aware Execution (Shipped)
 
-1. **Frozen `1.0.0` Tool & ABI Contracts:** Graduate core microtools (`seq-*`, `bed-*`, `vcf-*`, `gff-*`, `fastq-pair-check`, `redact`, `chrom-rename`), `moonwater-abi-v1`/`v2`, ADR-0008 provenance receipts, and Error Contract v2 from `experimental` to `released` (`1.0.0`) with strict semantic-versioning guarantees (Constitution Article 12).
-2. **Continuous Fuzzing & Mutation-Testing Gates:** Sustained `cargo-fuzz` corpora across `moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio`, `moonwater-gffio`, and receipt/recipe parsers, plus mutation-testing audits to guarantee zero panics and zero silent parser regressions on adversarial inputs.
-3. **Ecosystem Crate Publication:** Publish individual zero-dependency microtool crates and format parsers to `crates.io` (dual-licensed `MIT OR Apache-2.0`) alongside copy-paste `moonwater vendor` / `moonwater copy`, enabling upstream bioinformatics authors to embed or inspect individual primitives freely.
+Lifts the `16 MiB` contiguous `mw_alloc` linear-memory allocation ceiling and the `64 MiB` single-shot BAM/gzip decompression ceiling in Chrome so real clinical-scale multi-gigabyte FASTQ, VCF, BED, and Nanopore BAM files stream directly from disk via `File.slice()` in `O(1)` RAM per record—while keeping scientific outputs 100% bit-for-bit identical across every device, browser, and chunk size (Constitution Articles 4 & 5):
+
+1. **Additive Zero-Host-Import Streaming WASM ABI ([ADR-0013](decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [moonwater-stream-v1](specs/types/moonwater-stream-v1.md)) — Shipped:**
+   - Adds 6 additive zero-host-import exports (`mw_stream_abi_version`, `mw_stream_port_order`, `mw_stream_begin`, `mw_stream_push`, `mw_stream_end_port`, `mw_stream_finish`) alongside untouched `moonwater-abi-v1`/`v2` (`mw_execute`), backed by `#![forbid(unsafe_code)]` push decoders (`moonwater_bamio::push::PushBamDecoder` and `moonwater_seqio::push::PushSeqDecoder`) with zero new external crates.
+2. **17 Streaming WASM Microtools — Shipped:**
+   - All 4 clinical BAM microtools (`bam-stats`, `bam-depth`, `bam-allele-counts`, `bam-mod-pileup` with default `4 GiB` streaming `maxDecompressedBytes`) plus 13 high-volume FASTQ/FASTA, VCF, BED, contig, and gzip microtools (`seq-stats`, `seq-filter`, `seq-qual`, `seq-revcomp`, `seq-trim`, `seq-kmer`, `vcf-filter`, `vcf-stats`, `vcf-bed-intersect`, `chrom-rename`, `bed-map`, `bed-sample`, `gzip-decompress`) emitting incremental chunked output during `push()` on transforms.
+3. **Environment-Aware Browser & Multi-Port DAG Recipe Streaming — Shipped:**
+   - Resolves chunk size from `navigator.deviceMemory` (`<=2 GiB -> 1 MiB`, `4 GiB -> 2 MiB`, `>=8 GiB -> 4 MiB`, fallback `4 GiB`) strictly as an execution setting (Constitution Article 5), computes CLI-identical ADR-0008 receipts via zero-dependency `IncrementalSha256` (safe `>4 GiB`), and streams zero-copy `File`/`Blob` handles through both single-tool runs and multi-port fan-out DAG recipes (verified in Chrome Playwright E2E with `>17 MiB` FASTQ single-tool and 4-step fan-out DAG runs).
+
+---
+
+### `v0.9.0` — Embeddable JS/TS SDK, BYO-WASM Steps & Tier B Generic Inference Runner (Planned)
+
+1. **Zero-Dependency Embeddable `@moonwater/wasm` JS/TS SDK:** Let scientists drop any Moonwater microtool or multi-port streaming recipe directly into their own static websites or lab portals with a tiny zero-dependency browser/Node runner (`File.slice()` streaming + ADR-0008 receipts out of the box).
+2. **Bring-Your-Own WASM Step in Recipes & Visual Composer:** Allow local/custom user-supplied `moonwater-abi-v1`/`v2`/`moonwater-stream-v1` WASM modules to plug cleanly into DAG recipes and the Visual Recipe Composer with honest provenance tagging.
+3. **Tier B Generic Frozen-Model Inference Runner (`moonwater.mlp-infer`):** Pure zero-dependency deterministic inference over standard `safetensors` weights + optional `lineage.json` metadata with weight SHA-256 pinned directly inside the ADR-0008 receipt—keeping model training, weights, and clinical validation strictly owned by the scientist/lab (Constitution Articles 2 & 7).
+
+---
+
+### `v1.0.0` — Frozen Contracts, Formal Robustness & Portable Workspaces
+
+1. **Frozen `1.0.0` Tool & ABI Contracts:** Graduate core microtools (`seq-*`, `bed-*`, `vcf-*`, `gff-*`, `fastq-pair-check`, `redact`, `chrom-rename`), `moonwater-abi-v1`/`v2`, `moonwater-stream-v1`, ADR-0008 provenance receipts, and Error Contract v2 from `experimental` to `released` (`1.0.0`) with strict semantic-versioning guarantees (Constitution Article 12).
+2. **Continuous Fuzzing & Tier 2b Verification Harnesses:** Sustained `cargo-fuzz` corpora across `moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio`, `moonwater-gffio`, `moonwater-bamio`, and receipt/recipe parsers, plus Tier 2b executable conformance harnesses and mutation-testing audits to guarantee zero panics and zero silent parser regressions on adversarial inputs.
+3. **Ecosystem Publication & Static Workspace Foundation:** Publish individual zero-dependency microtool crates to `crates.io` (`MIT OR Apache-2.0`), Python SDK to PyPI, and `@moonwater/wasm` to npm alongside portable static workspace manifests enabling scientists to host custom WASM pipelines cleanly.
 
 ---
 
@@ -290,7 +311,9 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Real Pipeline Completeness (`moonwater-bamio`, `bed-map`, `bed-sample`, `bam-mod-pileup`, `bam-depth`) | [bed-map-v1](specs/tools/bed-map-v1.md), [bed-sample-v1](specs/tools/bed-sample-v1.md), [bam-mod-pileup-v1](specs/tools/bam-mod-pileup-v1.md), [bam-depth-v1](specs/tools/bam-depth-v1.md), [ADR-0012](decisions/0012-optional-format-adapters-evaluation.md) | **Shipped** | `v0.6.0` |
 | Showcase End-to-End Recipes (`nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`) | [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) | **Shipped** | `v0.6.0` |
 | Multi-Modal Nanopore & Cytogenetics Prep (`bed-windows`, `bed-nuc`, `bam-allele-counts`, `chrom-rename`, Decision 4A port typing, 12 curated recipes) | [bed-windows-v1](specs/tools/bed-windows-v1.md), [bed-nuc-v1](specs/tools/bed-nuc-v1.md), [bam-allele-counts-v1](specs/tools/bam-allele-counts-v1.md), [chrom-rename-v1](specs/tools/chrom-rename-v1.md) | **Shipped** | `v0.7.0` |
-| Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |
+| Streaming Browser WASM (`moonwater-stream-v1`, 17 streaming microtools, environment-aware `File.slice()` & DAG recipe streaming) | [ADR-0013](decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [moonwater-stream-v1](specs/types/moonwater-stream-v1.md) | **Shipped** | `v0.8.0` |
+| Embeddable `@moonwater/wasm` SDK, BYO-WASM Recipe Steps & Tier B `mlp-infer` | Spec pending | **Planned** | `v0.9.0` |
+| Frozen `1.0.0` Contracts, Continuous Fuzzing, Tier 2b Harnesses & Ecosystem Publication | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---
 

@@ -41,7 +41,8 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_bedio::{BedReader, BedRecord, Error as BedIoError, Limits as BedIoLimits};
 use moonwater_vcfio::{Error as VcfIoError, Limits as VcfIoLimits, VcfReader, VcfRecord};
@@ -301,6 +302,193 @@ fn update_min_mismatch(
     }
 }
 
+struct IntersectEngine {
+    config: Config,
+    bed_records: u64,
+    bed_by_chrom: HashMap<String, Vec<(u64, u64)>>,
+    check_mismatch: bool,
+    bed_norm_to_min_chrom: HashMap<String, String>,
+    header_written: bool,
+    shared_exact: bool,
+    min_mismatch: Option<(String, String)>,
+    buffered_excluded: Vec<u8>,
+    vcf_records_kept: u64,
+    vcf_records_dropped: u64,
+}
+
+impl IntersectEngine {
+    fn from_regions<RR: BufRead>(
+        regions_reader: RR,
+        bed_limits: BedIoLimits,
+        config: Config,
+    ) -> Result<Self, Error> {
+        let mut bed_reader = BedReader::with_limits(regions_reader, bed_limits);
+        let mut bed_rec = BedRecord::default();
+        let mut bed_by_chrom: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
+
+        while bed_reader.read_record(&mut bed_rec).map_err(Error::BedIo)? {
+            if let Some(ivs) = bed_by_chrom.get_mut(bed_rec.chrom.as_str()) {
+                ivs.push((bed_rec.start, bed_rec.end));
+            } else {
+                bed_by_chrom.insert(bed_rec.chrom.clone(), vec![(bed_rec.start, bed_rec.end)]);
+            }
+        }
+        let bed_records = bed_reader.records_read();
+
+        // Sort and merge BED intervals per chromosome into canonical strictly disjoint unions.
+        for ivs in bed_by_chrom.values_mut() {
+            ivs.sort_unstable();
+            merge_sorted_in_place(ivs);
+        }
+
+        // Build deterministic normalized -> lexicographically smallest raw BED chrom index
+        // only when the silent-mismatch guardrail is active and BED is non-empty.
+        let check_mismatch =
+            config.chrom_mismatch_policy == ChromMismatchPolicy::Reject && bed_records > 0;
+        let mut bed_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
+        if check_mismatch {
+            for chrom in bed_by_chrom.keys() {
+                let norm = normalize_chrom(chrom);
+                match bed_norm_to_min_chrom.get_mut(&norm) {
+                    Some(existing) => {
+                        if chrom.as_bytes() < existing.as_bytes() {
+                            existing.clear();
+                            existing.push_str(chrom);
+                        }
+                    }
+                    None => {
+                        bed_norm_to_min_chrom.insert(norm, chrom.clone());
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            config,
+            bed_records,
+            bed_by_chrom,
+            check_mismatch,
+            bed_norm_to_min_chrom,
+            header_written: false,
+            shared_exact: false,
+            min_mismatch: None,
+            buffered_excluded: Vec::new(),
+            vcf_records_kept: 0,
+            vcf_records_dropped: 0,
+        })
+    }
+
+    fn on_header_ready<W: Write>(
+        &mut self,
+        header_lines: &[Vec<u8>],
+        writer: &mut W,
+    ) -> Result<(), Error> {
+        // When mismatch rejection cannot trigger, emit header immediately and stream in O(L_max).
+        if !self.check_mismatch && !self.header_written {
+            write_vcf_header(writer, header_lines)?;
+            self.header_written = true;
+        }
+        Ok(())
+    }
+
+    fn observe_record<W: Write>(
+        &mut self,
+        header_lines: &[Vec<u8>],
+        vcf_rec: &VcfRecord,
+        raw_line: &[u8],
+        writer: &mut W,
+    ) -> Result<(), Error> {
+        // Exact 1-based VCF POS + REF.len() -> 0-based half-open [v_start, v_end).
+        let v_start = vcf_rec.pos - 1;
+        let v_end = v_start
+            .checked_add(vcf_rec.ref_allele.len() as u64)
+            .ok_or(Error::Overflow)?;
+
+        let overlaps = match self.bed_by_chrom.get(vcf_rec.chrom.as_str()) {
+            Some(union) => {
+                if self.check_mismatch && !self.shared_exact {
+                    self.shared_exact = true;
+                    self.min_mismatch = None;
+                    if !self.header_written {
+                        write_vcf_header(writer, header_lines)?;
+                        self.header_written = true;
+                    }
+                    if !self.buffered_excluded.is_empty() {
+                        writer
+                            .write_all(&self.buffered_excluded)
+                            .map_err(Error::Io)?;
+                        self.buffered_excluded.clear();
+                        self.buffered_excluded.shrink_to_fit();
+                    }
+                }
+                overlaps_union(union, v_start, v_end)
+            }
+            None => {
+                if self.check_mismatch && !self.shared_exact {
+                    let norm = normalize_chrom(&vcf_rec.chrom);
+                    if let Some(bed_chrom) = self.bed_norm_to_min_chrom.get(&norm) {
+                        update_min_mismatch(&mut self.min_mismatch, &vcf_rec.chrom, bed_chrom);
+                    }
+                }
+                false
+            }
+        };
+
+        let keep = match self.config.mode {
+            Mode::Keep => overlaps,
+            Mode::Exclude => !overlaps,
+        };
+
+        if keep {
+            self.vcf_records_kept += 1;
+            if self.header_written {
+                writer.write_all(raw_line).map_err(Error::Io)?;
+                writer.write_all(b"\n").map_err(Error::Io)?;
+            } else {
+                // Only reachable in Mode::Exclude while check_mismatch && !shared_exact.
+                self.buffered_excluded.extend_from_slice(raw_line);
+                self.buffered_excluded.push(b'\n');
+            }
+        } else {
+            self.vcf_records_dropped += 1;
+        }
+        Ok(())
+    }
+
+    fn finalize<W: Write>(
+        self,
+        header_lines: &[Vec<u8>],
+        vcf_records_read: u64,
+        writer: &mut W,
+    ) -> Result<IntersectReport, Error> {
+        // Finalize mismatch check before writing any deferred header/rows (0 bytes leaked on error).
+        if self.check_mismatch && vcf_records_read > 0 && !self.shared_exact {
+            if let Some((vcf_chrom, bed_chrom)) = self.min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    vcf_chrom,
+                    bed_chrom,
+                });
+            }
+        }
+
+        if !self.header_written {
+            write_vcf_header(writer, header_lines)?;
+            if !self.buffered_excluded.is_empty() {
+                writer
+                    .write_all(&self.buffered_excluded)
+                    .map_err(Error::Io)?;
+            }
+        }
+
+        Ok(IntersectReport {
+            bed_records: self.bed_records,
+            vcf_records_read,
+            vcf_records_kept: self.vcf_records_kept,
+            vcf_records_dropped: self.vcf_records_dropped,
+        })
+    }
+}
+
 /// Filter plain-text VCF 4.x variants (`variants_reader`) against unsorted
 /// plain-text BED3+ intervals (`regions_reader`) using exact `REF`-span
 /// coordinate overlap `[POS - 1, POS - 1 + REF.len())`, writing verbatim VCF
@@ -319,151 +507,592 @@ pub fn intersect_vcf_bed<RV: BufRead, RR: BufRead, W: Write>(
     let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
     let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
 
-    // 1. Parse and validate all BED3+ intervals from `regions`.
-    let mut bed_reader = BedReader::with_limits(regions_reader, bed_limits);
-    let mut bed_rec = BedRecord::default();
-    let mut bed_by_chrom: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
+    let mut engine = IntersectEngine::from_regions(regions_reader, bed_limits, *config)?;
 
-    while bed_reader.read_record(&mut bed_rec).map_err(Error::BedIo)? {
-        if let Some(ivs) = bed_by_chrom.get_mut(bed_rec.chrom.as_str()) {
-            ivs.push((bed_rec.start, bed_rec.end));
-        } else {
-            bed_by_chrom.insert(bed_rec.chrom.clone(), vec![(bed_rec.start, bed_rec.end)]);
-        }
-    }
-    let bed_records = bed_reader.records_read();
-
-    // Sort and merge BED intervals per chromosome into canonical strictly disjoint unions.
-    for ivs in bed_by_chrom.values_mut() {
-        ivs.sort_unstable();
-        merge_sorted_in_place(ivs);
-    }
-
-    // Build deterministic normalized -> lexicographically smallest raw BED chrom index
-    // only when the silent-mismatch guardrail is active and BED is non-empty.
-    let check_mismatch =
-        config.chrom_mismatch_policy == ChromMismatchPolicy::Reject && bed_records > 0;
-    let mut bed_norm_to_min_chrom: HashMap<String, String> = HashMap::new();
-    if check_mismatch {
-        for chrom in bed_by_chrom.keys() {
-            let norm = normalize_chrom(chrom);
-            match bed_norm_to_min_chrom.get_mut(&norm) {
-                Some(existing) => {
-                    if chrom.as_bytes() < existing.as_bytes() {
-                        existing.clear();
-                        existing.push_str(chrom);
-                    }
-                }
-                None => {
-                    bed_norm_to_min_chrom.insert(norm, chrom.clone());
-                }
-            }
-        }
-    }
-
-    // 2. Open and validate VCF 4.x header from `variants`.
     let mut vcf_reader =
         VcfReader::with_limits(variants_reader, vcf_limits).map_err(Error::VcfIo)?;
     let mut vcf_rec = VcfRecord::default();
 
-    let mut header_written = false;
-    let mut shared_exact = false;
-    let mut min_mismatch: Option<(String, String)> = None;
-    let mut buffered_excluded: Vec<u8> = Vec::new();
-
-    // When mismatch rejection cannot trigger, emit header immediately and stream in O(L_max).
-    if !check_mismatch {
-        write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
-        header_written = true;
-    }
-
-    let mut vcf_records_kept: u64 = 0;
-    let mut vcf_records_dropped: u64 = 0;
+    engine.on_header_ready(&vcf_reader.header().header_lines, &mut writer)?;
 
     while vcf_reader.read_record(&mut vcf_rec).map_err(Error::VcfIo)? {
-        // Exact 1-based VCF POS + REF.len() -> 0-based half-open [v_start, v_end).
-        let v_start = vcf_rec.pos - 1;
-        let v_end = v_start
-            .checked_add(vcf_rec.ref_allele.len() as u64)
-            .ok_or(Error::Overflow)?;
-
-        let overlaps = match bed_by_chrom.get(vcf_rec.chrom.as_str()) {
-            Some(union) => {
-                if check_mismatch && !shared_exact {
-                    shared_exact = true;
-                    min_mismatch = None;
-                    if !header_written {
-                        write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
-                        header_written = true;
-                    }
-                    if !buffered_excluded.is_empty() {
-                        writer.write_all(&buffered_excluded).map_err(Error::Io)?;
-                        buffered_excluded.clear();
-                        buffered_excluded.shrink_to_fit();
-                    }
-                }
-                overlaps_union(union, v_start, v_end)
-            }
-            None => {
-                if check_mismatch && !shared_exact {
-                    let norm = normalize_chrom(&vcf_rec.chrom);
-                    if let Some(bed_chrom) = bed_norm_to_min_chrom.get(&norm) {
-                        update_min_mismatch(&mut min_mismatch, &vcf_rec.chrom, bed_chrom);
-                    }
-                }
-                false
-            }
-        };
-
-        let keep = match config.mode {
-            Mode::Keep => overlaps,
-            Mode::Exclude => !overlaps,
-        };
-
-        if keep {
-            vcf_records_kept += 1;
-            if header_written {
-                writer
-                    .write_all(vcf_reader.last_line())
-                    .map_err(Error::Io)?;
-                writer.write_all(b"\n").map_err(Error::Io)?;
-            } else {
-                // Only reachable in Mode::Exclude while check_mismatch && !shared_exact.
-                buffered_excluded.extend_from_slice(vcf_reader.last_line());
-                buffered_excluded.push(b'\n');
-            }
-        } else {
-            vcf_records_dropped += 1;
-        }
+        engine.observe_record(
+            &vcf_reader.header().header_lines,
+            &vcf_rec,
+            vcf_reader.last_line(),
+            &mut writer,
+        )?;
     }
 
     let vcf_records_read = vcf_reader.records_read();
-
-    // 3. Finalize mismatch check before writing any deferred header/rows (0 bytes leaked on error).
-    if check_mismatch && vcf_records_read > 0 && !shared_exact {
-        if let Some((vcf_chrom, bed_chrom)) = min_mismatch {
-            return Err(Error::ChromNamingMismatch {
-                vcf_chrom,
-                bed_chrom,
-            });
-        }
-    }
-
-    if !header_written {
-        write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
-        if !buffered_excluded.is_empty() {
-            writer.write_all(&buffered_excluded).map_err(Error::Io)?;
-        }
-    }
-
-    writer.flush().map_err(Error::Io)?;
-
-    Ok(IntersectReport {
-        bed_records,
+    let report = engine.finalize(
+        &vcf_reader.header().header_lines,
         vcf_records_read,
-        vcf_records_kept,
-        vcf_records_dropped,
+        &mut writer,
+    )?;
+    writer.flush().map_err(Error::Io)?;
+    Ok(report)
+}
+
+const VCF_MAGIC_LEN: usize = 6;
+
+fn vcf_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+fn is_valid_fileformat_line(trimmed: &[u8]) -> bool {
+    trimmed.strip_prefix(b"##fileformat=").is_some_and(|fmt| {
+        fmt.starts_with(b"VCFv")
+            && fmt.len() > b"VCFv".len()
+            && fmt.iter().all(|&b| (0x21..=0x7E).contains(&b))
     })
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self
+                .inbox
+                .lock()
+                .expect("vcf-bed-intersect line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct VcfStreamBody {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: VcfReader<SharedLineFeed>,
+    record: VcfRecord,
+    pending_line: Vec<u8>,
+}
+
+enum VcfIntersectPhase {
+    ReceivingRegions {
+        config: Config,
+        limits: Limits,
+        regions_buf: Vec<u8>,
+    },
+    VariantsHeader {
+        engine: Box<IntersectEngine>,
+        vcf_limits: VcfIoLimits,
+        prefix: [u8; VCF_MAGIC_LEN],
+        prefix_len: usize,
+        magic_checked: bool,
+        seen_fileformat: bool,
+        header_buf: Vec<u8>,
+        pending_line: Vec<u8>,
+    },
+    VariantsBody {
+        engine: Box<IntersectEngine>,
+        vcf_limits: VcfIoLimits,
+        body: Box<VcfStreamBody>,
+    },
+    Finished(IntersectReport),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.vcf-bed-intersect` session (`moonwater-stream-v1`).
+///
+/// Ingests and indexes port `regions` (plain-text BED3+) on [`Self::end_regions`],
+/// then streams port `variants` (plain-text VCF 4.x) line-by-line during
+/// [`Self::push_variants`], emitting the validated header and matching records
+/// incrementally while preserving the 0-byte fail-closed `chromMismatchPolicy`
+/// guardrail.
+pub struct VcfBedIntersectStream {
+    phase: VcfIntersectPhase,
+}
+
+impl VcfBedIntersectStream {
+    /// Construct a push-streaming intersect session.
+    pub fn new(config: Config, limits: Limits) -> Self {
+        Self {
+            phase: VcfIntersectPhase::ReceivingRegions {
+                config,
+                limits,
+                regions_buf: Vec::new(),
+            },
+        }
+    }
+
+    /// Push a chunk of plain-text BED3+ bytes to port `regions`.
+    pub fn push_regions(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        match &mut self.phase {
+            VcfIntersectPhase::ReceivingRegions { regions_buf, .. } => {
+                regions_buf.extend_from_slice(chunk);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `regions` after regions EOF".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `regions`, index merged BED intervals per chromosome,
+    /// drop the raw BED buffer, and prepare to stream port `variants`.
+    pub fn end_regions(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfIntersectPhase::Poisoned);
+        match phase {
+            VcfIntersectPhase::ReceivingRegions {
+                config,
+                limits,
+                regions_buf,
+            } => {
+                let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+                let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
+                let engine =
+                    IntersectEngine::from_regions(regions_buf.as_slice(), bed_limits, config)?;
+                drop(regions_buf);
+                self.phase = VcfIntersectPhase::VariantsHeader {
+                    engine: Box::new(engine),
+                    vcf_limits,
+                    prefix: [0u8; VCF_MAGIC_LEN],
+                    prefix_len: 0,
+                    magic_checked: false,
+                    seen_fileformat: false,
+                    header_buf: Vec::new(),
+                    pending_line: Vec::new(),
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `regions` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    fn drain_body_lines(
+        body: &mut VcfStreamBody,
+        engine: &mut IntersectEngine,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        while body
+            .reader
+            .read_record(&mut body.record)
+            .map_err(Error::VcfIo)?
+        {
+            engine.observe_record(
+                &body.reader.header().header_lines,
+                &body.record,
+                body.reader.last_line(),
+                out,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Push a chunk of plain-text VCF 4.x bytes to port `variants`, appending any
+    /// newly emitted header or matching variant rows directly to `out`.
+    pub fn push_variants(&mut self, mut chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfIntersectPhase::Poisoned);
+        match Self::push_variants_phase(phase, &mut chunk, out) {
+            Ok(next_phase) => {
+                self.phase = next_phase;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn push_variants_phase(
+        mut phase: VcfIntersectPhase,
+        chunk: &mut &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<VcfIntersectPhase, Error> {
+        while !chunk.is_empty() {
+            match phase {
+                VcfIntersectPhase::VariantsHeader {
+                    mut engine,
+                    vcf_limits,
+                    mut prefix,
+                    mut prefix_len,
+                    mut magic_checked,
+                    mut seen_fileformat,
+                    mut header_buf,
+                    mut pending_line,
+                } => {
+                    let max_line = vcf_limits.max_line_bytes;
+                    let mut feed_prefix: Option<[u8; VCF_MAGIC_LEN]> = None;
+                    if !magic_checked {
+                        let need = VCF_MAGIC_LEN - prefix_len;
+                        let take = chunk.len().min(need);
+                        prefix[prefix_len..prefix_len + take].copy_from_slice(&chunk[..take]);
+                        prefix_len += take;
+                        *chunk = &chunk[take..];
+                        if prefix_len < VCF_MAGIC_LEN {
+                            return Ok(VcfIntersectPhase::VariantsHeader {
+                                engine,
+                                vcf_limits,
+                                prefix,
+                                prefix_len,
+                                magic_checked,
+                                seen_fileformat,
+                                header_buf,
+                                pending_line,
+                            });
+                        }
+                        if vcf_looks_compressed(&prefix) {
+                            let err = VcfReader::with_limits(&prefix[..], vcf_limits)
+                                .err()
+                                .expect("compressed magic must fail VcfReader");
+                            return Err(Error::VcfIo(err));
+                        }
+                        magic_checked = true;
+                        feed_prefix = Some(prefix);
+                    }
+
+                    let process_slice = |mut slice: &[u8],
+                                         header_buf: &mut Vec<u8>,
+                                         pending_line: &mut Vec<u8>,
+                                         seen_fileformat: &mut bool,
+                                         engine: &mut IntersectEngine,
+                                         out: &mut Vec<u8>|
+                     -> Result<(usize, Option<Box<VcfStreamBody>>), Error> {
+                        let orig_len = slice.len();
+                        while !slice.is_empty() {
+                            match slice.iter().position(|&b| b == b'\n') {
+                                None => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(slice.len())
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(slice.len());
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(slice);
+                                    return Ok((orig_len, None));
+                                }
+                                Some(nl) => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(nl)
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(nl);
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(&slice[..nl]);
+                                    slice = &slice[nl + 1..];
+
+                                    header_buf.extend_from_slice(pending_line);
+                                    header_buf.push(b'\n');
+
+                                    let trimmed = pending_line
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(pending_line.as_slice());
+
+                                    if !*seen_fileformat {
+                                        if trimmed.is_empty() {
+                                            pending_line.clear();
+                                            continue;
+                                        }
+                                        if !is_valid_fileformat_line(trimmed) {
+                                            let err = VcfReader::with_limits(
+                                                &header_buf[..],
+                                                vcf_limits,
+                                            )
+                                            .err()
+                                            .expect("invalid fileformat must fail VcfReader");
+                                            return Err(Error::VcfIo(err));
+                                        }
+                                        *seen_fileformat = true;
+                                        pending_line.clear();
+                                        continue;
+                                    }
+
+                                    if trimmed.is_empty() {
+                                        let err =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("empty line in header must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    if trimmed.starts_with(b"##") {
+                                        pending_line.clear();
+                                        continue;
+                                    }
+                                    if trimmed.starts_with(b"#") {
+                                        pending_line.clear();
+                                        let inbox =
+                                            Arc::new(Mutex::new(std::mem::take(header_buf)));
+                                        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+                                        let reader = VcfReader::with_limits(feed, vcf_limits)
+                                            .map_err(Error::VcfIo)?;
+                                        engine.on_header_ready(
+                                            &reader.header().header_lines,
+                                            out,
+                                        )?;
+                                        return Ok((
+                                            orig_len - slice.len(),
+                                            Some(Box::new(VcfStreamBody {
+                                                inbox,
+                                                reader,
+                                                record: VcfRecord::default(),
+                                                pending_line: Vec::new(),
+                                            })),
+                                        ));
+                                    }
+
+                                    let err = VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                        .err()
+                                        .expect("missing #CHROM header must fail VcfReader");
+                                    return Err(Error::VcfIo(err));
+                                }
+                            }
+                        }
+                        Ok((orig_len, None))
+                    };
+
+                    if let Some(pref) = feed_prefix {
+                        let (consumed, transition) = process_slice(
+                            &pref[..],
+                            &mut header_buf,
+                            &mut pending_line,
+                            &mut seen_fileformat,
+                            &mut engine,
+                            out,
+                        )?;
+                        if let Some(body) = transition {
+                            phase = VcfIntersectPhase::VariantsBody {
+                                engine,
+                                vcf_limits,
+                                body,
+                            };
+                            let leftover = &pref[consumed..];
+                            if !leftover.is_empty() {
+                                let mut leftover_slice = leftover;
+                                phase = Self::push_variants_phase(phase, &mut leftover_slice, out)?;
+                            }
+                            continue;
+                        }
+                    }
+
+                    if !chunk.is_empty() {
+                        let (consumed, transition) = process_slice(
+                            chunk,
+                            &mut header_buf,
+                            &mut pending_line,
+                            &mut seen_fileformat,
+                            &mut engine,
+                            out,
+                        )?;
+                        *chunk = &chunk[consumed..];
+                        if let Some(body) = transition {
+                            phase = VcfIntersectPhase::VariantsBody {
+                                engine,
+                                vcf_limits,
+                                body,
+                            };
+                            continue;
+                        }
+                    }
+
+                    phase = VcfIntersectPhase::VariantsHeader {
+                        engine,
+                        vcf_limits,
+                        prefix,
+                        prefix_len,
+                        magic_checked,
+                        seen_fileformat,
+                        header_buf,
+                        pending_line,
+                    };
+                }
+
+                VcfIntersectPhase::VariantsBody {
+                    mut engine,
+                    vcf_limits,
+                    mut body,
+                } => {
+                    let max_line = vcf_limits.max_line_bytes;
+                    let bytes = *chunk;
+                    *chunk = &[];
+
+                    let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+                        {
+                            let mut buf = body
+                                .inbox
+                                .lock()
+                                .expect("vcf-bed-intersect line feed poisoned");
+                            buf.extend_from_slice(&body.pending_line);
+                            buf.extend_from_slice(&bytes[..=last_nl]);
+                        }
+                        body.pending_line.clear();
+                        Self::drain_body_lines(&mut body, &mut engine, out)?;
+                        &bytes[last_nl + 1..]
+                    } else {
+                        bytes
+                    };
+
+                    if !tail.is_empty() {
+                        if body
+                            .pending_line
+                            .len()
+                            .checked_add(tail.len())
+                            .is_none_or(|n| n > max_line)
+                        {
+                            let take = max_line
+                                .saturating_sub(body.pending_line.len())
+                                .saturating_add(1)
+                                .min(tail.len());
+                            {
+                                let mut buf = body
+                                    .inbox
+                                    .lock()
+                                    .expect("vcf-bed-intersect line feed poisoned");
+                                buf.extend_from_slice(&body.pending_line);
+                                buf.extend_from_slice(&tail[..take]);
+                            }
+                            body.pending_line.clear();
+                            Self::drain_body_lines(&mut body, &mut engine, out)?;
+                        } else {
+                            body.pending_line.extend_from_slice(tail);
+                        }
+                    }
+
+                    phase = VcfIntersectPhase::VariantsBody {
+                        engine,
+                        vcf_limits,
+                        body,
+                    };
+                }
+
+                _ => {
+                    return Err(Error::InvalidConfig(
+                        "port `variants` is not active".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(phase)
+    }
+
+    /// Signal EOF on port `variants`, validate any trailing line, evaluate the
+    /// chrom-mismatch guardrail before flushing any deferred output into `out`,
+    /// and record the final [`IntersectReport`].
+    pub fn end_variants(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfIntersectPhase::Poisoned);
+        match phase {
+            VcfIntersectPhase::VariantsHeader {
+                engine,
+                vcf_limits,
+                prefix,
+                prefix_len,
+                magic_checked,
+                mut header_buf,
+                pending_line,
+                ..
+            } => {
+                let raw = if !magic_checked {
+                    &prefix[..prefix_len]
+                } else {
+                    header_buf.extend_from_slice(&pending_line);
+                    &header_buf[..]
+                };
+                let reader = VcfReader::with_limits(raw, vcf_limits).map_err(Error::VcfIo)?;
+                let report = engine.finalize(&reader.header().header_lines, 0, out)?;
+                self.phase = VcfIntersectPhase::Finished(report);
+                Ok(())
+            }
+            VcfIntersectPhase::VariantsBody {
+                mut engine,
+                mut body,
+                ..
+            } => {
+                if !body.pending_line.is_empty() {
+                    {
+                        let mut buf = body
+                            .inbox
+                            .lock()
+                            .expect("vcf-bed-intersect line feed poisoned");
+                        buf.extend_from_slice(&body.pending_line);
+                    }
+                    body.pending_line.clear();
+                    Self::drain_body_lines(&mut body, &mut engine, out)?;
+                }
+                let vcf_records_read = body.reader.records_read();
+                let report =
+                    engine.finalize(&body.reader.header().header_lines, vcf_records_read, out)?;
+                self.phase = VcfIntersectPhase::Finished(report);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "port `variants` is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Return the final [`IntersectReport`] after both `regions` and `variants` reached EOF.
+    pub fn finish(self) -> Result<IntersectReport, Error> {
+        match self.phase {
+            VcfIntersectPhase::Finished(report) => Ok(report),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish vcf-bed-intersect stream before both `regions` and `variants` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.vcf-bed-intersect` v0.1.0.
