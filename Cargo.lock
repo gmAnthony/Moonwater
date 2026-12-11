@@ -44,6 +44,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-allele-counts"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "moonwater-bamio",
+ "moonwater-vcfio",
+]
+
+[[package]]
+name = "moonwater-bam-allele-counts-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-allele-counts",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-depth"
 version = "0.1.0"
 dependencies = [
@@ -265,6 +282,7 @@ dependencies = [
 name = "moonwater-cli"
 version = "0.6.0"
 dependencies = [
+ "moonwater-bam-allele-counts",
  "moonwater-bam-depth",
  "moonwater-bam-mod-pileup",
  "moonwater-bam-stats",

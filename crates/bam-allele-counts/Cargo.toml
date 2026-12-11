@@ -1,0 +1,26 @@
+[package]
+name = "moonwater-bam-allele-counts"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact streaming read-only SAMv1 BAM per-site allele counts at VCF SNP sites (ADR-0012 Option 2A / ADR-0004)."
+
+[lib]
+name = "moonwater_bam_allele_counts"
+
+[[bin]]
+name = "moonwater-bam-allele-counts"
+path = "src/main.rs"
+
+# Optional adapter dependency recorded under Constitution Article 10 (ADR-0004 & ADR-0012 Option 2A).
+# Delegates BGZF/gzip + SAMv1 §4.2 binary BAM streaming to `moonwater-bamio` (reusing the exact
+# already-pinned pure-Rust DEFLATE backend `flate2` / `miniz_oxide` + `crc32fast`) and plain-text
+# VCF 4.x site parsing to zero-dependency `moonwater-vcfio`: 0 new external crates in Cargo.lock,
+# 0 C dependencies, portable across native, wasm32-unknown-unknown, and wasm32-wasip1.
+[dependencies]
+moonwater-bamio = { path = "../bamio" }
+moonwater-vcfio = { path = "../vcfio" }
+
+[dev-dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }

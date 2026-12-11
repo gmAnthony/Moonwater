@@ -1,0 +1,407 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-allele-counts",
+      "version": "0.1.0"
+    },
+    "name": "BAM per-site allele counts",
+    "summary": "Exact streaming read-only SAMv1 \u00a74.2 BAM per-site base and deletion allele counts (A/C/G/T/N/del, depth, refCount, altCount, otherCount, exact 6-decimal altFraction and maf) at plain-text VCF 4.x biallelic SNP sites reusing ADR-0004 flate2 with zero new external crates.",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "vcf",
+      "bgzf",
+      "allele-counts",
+      "pileup",
+      "snp",
+      "multi-input",
+      "guardrail",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      },
+      {
+        "name": "sites",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.plain-text-vcf4"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "counts",
+        "type": {
+          "id": "moonwater.bam-allele-counts.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-allele-counts.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-allele-counts.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "minBaseq": 0,
+      "minMapq": 0,
+      "nonSnpPolicy": "reject",
+      "primaryOnly": true,
+      "requireBgzfEof": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-allele-counts.0.1.0",
+    "title": "BAM per-site allele counts 0.1.0",
+    "whenToUse": "Use it to compute exact per-site base and deletion allele counts (a, c, g, t, n, del, depth, refCount, altCount, otherCount, exact 6-decimal round-half-to-even altFraction and maf) at VCF 4.x biallelic SNP sites directly from a BGZF/gzip SAMv1 \u00a74.2 BAM stream without requiring a .bai index, external C libraries, or cloud upload.",
+    "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, uncompressed BAM, or compressed VCF streams directly (rejected fail-closed with exit code 2). Do not use it to count indel alleles or genotype likelihoods; non-biallelic-SNP VCF sites are either rejected (default) or skipped via nonSnpPolicy=skip.",
+    "assumptions": [
+      "Port `alignments` is a BGZF-compressed (SAMv1 \u00a74.1) or RFC 1952 gzip-compressed SAMv1 \u00a74.2 binary BAM stream beginning with exact 4-byte magic BAM\\x01.",
+      "Port `sites` is a plain-text VCF 4.x stream conforming to moonwater-vcfio (compressed input rejected fail-closed with exit code 2); exact input order of retained biallelic SNP sites (including duplicates) is preserved.",
+      "Unmapped reads (0x4), unplaced reads (ref_id < 0), and unpositioned reads (pos < 0) are always excluded. Under primaryOnly=true (default), secondary (0x100), QC-fail (0x200), duplicate (0x400), and supplementary (0x800) alignments are also excluded.",
+      "When minMapq > 0, reads with mapq == 255 (SAMv1 unavailable sentinel) or mapq < minMapq are excluded; when minMapq == 0, reads of any MAPQ including 255 are eligible.",
+      "When minBaseq > 0, aligned query bases (M/=/X) whose Phred quality byte is 0xFF (missing) or < minBaseq are excluded; CIGAR D deletions have no query base quality and are always counted in `del` on eligible reads.",
+      "BAM 4-bit sequence nibble 0 (`=`, SAMv1 match-reference sentinel) resolves to the evaluated site's VCF REF base; IUPAC ambiguity nibbles outside {A,C,G,T,=} increment `n`; empty SEQ (l_seq == 0) provides no base calls on M/=/X while D still increments `del`.",
+      "Under chromMismatchPolicy=reject (default), when retained sites is non-empty, the BAM header has references, 0 site chromosomes match the BAM header verbatim, and UCSC vs Ensembl naming mismatch (e.g. chr1/chrM vs 1/MT) is detected, execution fails closed with exit code 2 (chrom_naming_mismatch) and 0 stdout bytes."
+    ],
+    "limitations": [
+      "Optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-vcfio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A.",
+      "Does not apply BAQ recalibration or read-pair overlap down-weighting; matches samtools mpileup -A -B -d 0 -x semantics (with explicit MAPQ=255 exclusion when minMapq > 0).",
+      "Component conformance is verified against an independent pure-Python Fraction oracle and live samtools mpileup 1.19.2 on synthetic fixtures; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-allele-counts-v1.md",
+        "note": "Approved contract for moonwater.bam-allele-counts 0.1.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools mpileup 1.19.2 parity)."
+      },
+      {
+        "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+        "note": "ADR-0012 Option 2A recording zero-new-crate pure-Rust read-only BAM inspection reusing ADR-0004 flate2."
+      },
+      {
+        "label": "validation/bam-allele-counts/verify_reference.py",
+        "note": "Independent pure-Python Fraction oracle, live samtools mpileup 1.19.2 cross-check, and moonwater-abi-v2 WASM parity verifier."
+      }
+    ],
+    "complexity": {
+      "summary": "Pre-indexes retained VCF biallelic SNP sites per chromosome sorted by 0-based position and binary-searches overlapping sites per eligible read in one streaming BAM pass",
+      "time": "O(B_in + B_out + B_vcf + S log S + R_elig * (log S + C) + H)",
+      "space": "O(N_ref + S)",
+      "variables": [
+        "B_in, B_out = compressed and decompressed BAM bytes (bounded by max_decompressed_bytes)",
+        "B_vcf = plain-text VCF 4.x site bytes",
+        "N_ref = reference sequences in BAM header dictionary (n_ref)",
+        "S = retained VCF biallelic SNP site count (bounded by max_records)",
+        "R_elig = eligible mapped BAM alignment records",
+        "C = average effective CIGAR operations per eligible read",
+        "H = total read-site overlaps across all evaluated sites"
+      ],
+      "note": "Reuses one BamRecordBuf across the BAM stream (zero per-read heap retention) and uses partition_point binary search per eligible read to jump directly to overlapping sites."
+    },
+    "markdown": "Exact streaming read-only SAMv1 \u00a74.2 BAM per-site allele counter (`moonwater-bam-allele-counts`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-vcfio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `sites` (plain-text VCF 4.x).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools mpileup 1.19.2` (`-A -B -d 0 -x`).\n- **Explicit guardrails (`nonSnpPolicy`, `chromMismatchPolicy`)**: fails closed on non-biallelic-SNP records and UCSC/Ensembl contig mismatches by default."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-allele-counts.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minMapq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0
+      },
+      {
+        "name": "minBaseq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 93,
+        "default": 0
+      },
+      {
+        "name": "primaryOnly",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "nonSnpPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "skip"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 \u00a74.2 BAM alignment stream wrapped in BGZF (SAMv1 \u00a74.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.variants.plain-text-vcf4",
+      "summary": "Plain-text VCF 4.x variant stream conforming to moonwater-vcfio (##fileformat=VCFv... and #CHROM headers validated, compressed input rejected)."
+    },
+    {
+      "id": "semantic.alignments.exact-allele-counts-v1",
+      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v0.1.0 (bgzfEofPresent, siteCount, coveredSiteCount, skippedNonSnpCount, totalEvaluatedDepth, and VCF-ordered sites with A/C/G/T/N/del counts and exact 6-decimal altFraction/maf)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.bam-allele-counts.summary",
+      "version": "1",
+      "name": "moonwater.bam-allele-counts.summary",
+      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-allele-counts-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bam-allele-counts -- -a sample.bam -s sites.vcf`, `moonwater bam-allele-counts --alignments sample.bam --sites sites.vcf`, or `moonwater run moonwater.bam-allele-counts --config '{}' --input-port alignments=sample.bam --input-port sites=sites.vcf`, or verify via `python3 validation/bam-allele-counts/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-allele-counts-v1",
+    "version": "1",
+    "name": "bam-allele-counts v1 independent Fraction oracle and samtools mpileup parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python Fraction oracle and live samtools mpileup 1.19.2 in validation/bam-allele-counts/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-allele-counts/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-allele-counts-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_allele_counts_wasm.wasm",
+    "assetName": "moonwater_bam_allele_counts_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-allele-counts-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-allele-counts-default",
+      "label": "Multi-chromosome SNP panel allele counts (default primaryOnly=true, minBaseq=0)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "sites": "fixtures/sites.vcf"
+      },
+      "assetNames": {
+        "alignments": "sample-default.bam",
+        "sites": "sites-default.vcf"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "sites": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-default.json",
+      "expectedAssetName": "expected-default.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-allele-counts-default",
+        "detailsAssetName": "evidence-default.json",
+        "referenceName": "samtools-1.19.2-and-python-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against independent pure-Python Fraction oracle and exact integer parity against live samtools mpileup 1.19.2 (-A -B -d 0 -x --ff 0xF04 -Q 0) in validation/bam-allele-counts/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-allele-counts-min-baseq20",
+      "label": "Base-quality filtered allele counts (minBaseq=20; CIGAR D deletions retained)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "sites": "fixtures/sites.vcf"
+      },
+      "assetNames": {
+        "alignments": "sample-baseq20.bam",
+        "sites": "sites-baseq20.vcf"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "sites": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 20,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-min-baseq20.json",
+      "expectedAssetName": "expected-min-baseq20.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-allele-counts-min-baseq20",
+        "detailsAssetName": "evidence-min-baseq20.json",
+        "referenceName": "samtools-1.19.2-and-python-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against independent pure-Python Fraction oracle and exact integer parity against live samtools mpileup 1.19.2 (-A -B -d 0 -x --ff 0xF04 -Q 20) in validation/bam-allele-counts/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-allele-counts-skip-non-snp",
+      "label": "Mixed SNP/indel/multiallelic VCF with nonSnpPolicy=skip",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "sites": "fixtures/sites-with-indels.vcf"
+      },
+      "assetNames": {
+        "alignments": "sample-skip-non-snp.bam",
+        "sites": "sites-with-indels.vcf"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "sites": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "skip",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-skip-non-snp.json",
+      "expectedAssetName": "expected-skip-non-snp.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-allele-counts-skip-non-snp",
+        "detailsAssetName": "evidence-skip-non-snp.json",
+        "referenceName": "samtools-1.19.2-and-python-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact skipping of indels, multiallelic SNPs, MNVs, and missing-ALT records with skippedNonSnpCount=4. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-allele-counts-empty-sites",
+      "label": "Header-only VCF emits zero sites with full BAM validation",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "sites": "fixtures/header-only.vcf"
+      },
+      "assetNames": {
+        "alignments": "sample-empty.bam",
+        "sites": "header-only.vcf"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "sites": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-empty.json",
+      "expectedAssetName": "expected-empty.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-allele-counts-empty-sites",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "samtools-1.19.2-and-python-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact zero siteCount, zero coveredSiteCount, zero totalEvaluatedDepth, and full BAM validation including bgzfEofPresent=true. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-allele-counts-chrom-mismatch-rejected",
+      "label": "UCSC chr1/chrM BAM vs Ensembl 1/MT VCF sites (rejected fail-closed)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "sites": "fixtures/sites-chrom-mismatch.vcf"
+      },
+      "assetNames": {
+        "alignments": "sample-mismatch.bam",
+        "sites": "sites-chrom-mismatch.vcf"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "sites": "text/plain"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minBaseq": 0,
+        "minMapq": 0,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}
