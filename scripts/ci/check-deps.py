@@ -21,6 +21,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 # Optional adapter crates explicitly permitted to depend on ADR-approved crates.
 APPROVED_ADAPTER_CRATES: dict[str, str] = {
     "moonwater-bamio": "ADR-0012 Option 2A (shared streaming SAMv1 §4.2 BAM binary reader reusing ADR-0004 flate2)",
+    "moonwater-bam-depth": "ADR-0012 Option 2A (read-only SAMv1 BAM per-base target coverage depth adapter reusing moonwater-bamio + moonwater-bedio)",
+    "moonwater-bam-depth-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v2 wrapper for bam-depth)",
     "moonwater-bam-stats": "ADR-0012 Option 2A (read-only SAMv1 BAM adapter reusing ADR-0004 flate2)",
     "moonwater-bam-stats-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v1 wrapper for bam-stats)",
     "moonwater-bgzf-compress": "ADR-0012 Option 1A (SAMv1 BGZF / RFC 1952 gzip compression optional adapter reusing ADR-0004 flate2)",

@@ -233,6 +233,17 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
+        id: "moonwater.bam-depth",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-depth",
+        lib_name: "moonwater_bam_depth",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo, SharedDep::BedIo],
+        cargo_toml: include_str!("../../bam-depth/Cargo.toml"),
+        lib_rs: include_str!("../../bam-depth/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-stats",
         version: "0.1.0",
         crate_name: "moonwater-bam-stats",
@@ -1036,6 +1047,8 @@ mod tests {
     #[test]
     fn list_vendor_formats_all_tools_and_paths() {
         let human = list_vendor_human();
+        assert!(human.contains("moonwater.bam-depth@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-bam-depth/Cargo.toml"));
         assert!(human.contains("moonwater.bam-stats@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-bam-stats/Cargo.toml"));
         assert!(human.contains("moonwater-bamio/Cargo.toml"));
