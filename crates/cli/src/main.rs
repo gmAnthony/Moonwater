@@ -68,15 +68,32 @@ Commands:
         --max-records <COUNT>          Execution limit on record/interval count
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
-        --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress / --decompress gzip)
+        --max-input-bytes <BYTES>      Execution limit on input bytes per port / combined (bed-nuc)
+        --max-output-bytes <BYTES>     Execution limit on output / decompressed bytes
         --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-depth, bam-mod-pileup, bam-stats; default: 4294967296)
+
+  bed-nuc --intervals <BED> --reference <FASTA> [OPTIONS]
+      Profile exact per-interval nucleotide composition (AT/GC fractions, A/C/G/T/N/other/masked counts, seqLen).
+      Options:
+        --intervals <FILE>             Input BED3+ intervals file (or `-` for stdin; alias: -b)
+        --reference <FILE>             Reference FASTA file (or `-` for stdin; alias: -f)
+        --gc-denominator <MODE>        total | acgt (default: total)
+        --chrom-mismatch-policy <POL>  reject | ignore (default: reject)
+        --decompress <CODEC>           Optional opt-in gzip/BGZF decompression of gzip-magic inputs (supported: gzip)
+        --output <FILE>                Output file path (default: stdout, or `-`; alias: -o)
+        --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+        --max-input-bytes <BYTES>      Execution limit on input bytes per port / combined
+        --max-output-bytes <BYTES>     Execution limit on output bytes (default: 1073741824)
+        --max-line-bytes <BYTES>       Execution limit per BED line (default: 1048576)
+        --max-record-bytes <BYTES>     Execution limit per FASTA contig (default: 1073741824)
+        --max-records <COUNT>          Execution limit on record count per stream (default: 50000000)
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear, single-root fan-out, or multi-port acyclic DAG recipe in-process (ADR-0005, ADR-0009, ADR-0011).
-      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
+      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
       Offline-verify a SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe (ADR-0008).
@@ -87,7 +104,7 @@ Commands:
         --output <FILE>                Optional existing output artifact to verify against receipt.output
         --threads <N>                  Explicit worker threads >= 1 (receipts verify cleanly under any thread count)
         --json                         Emit canonical JSON verification report
-        (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-output-bytes, --max-decompressed-bytes)
+        (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-input-bytes, --max-output-bytes, --max-decompressed-bytes)
 
   copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-gffio] [--with-tests] [--force] [--json]
       Copy a microtool's self-contained Rust source (MIT OR Apache-2.0) into your repo.
@@ -113,6 +130,12 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--input"
             | "-i"
             | "--input-port"
+            | "--intervals"
+            | "-b"
+            | "--reference"
+            | "-f"
+            | "--gc-denominator"
+            | "--chrom-mismatch-policy"
             | "--output"
             | "-o"
             | "--receipt"
@@ -122,6 +145,7 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--max-records"
             | "--max-distinct-kmers"
             | "--max-leading-empty-lines"
+            | "--max-input-bytes"
             | "--max-output-bytes"
             | "--max-decompressed-bytes"
             | "--threads"
@@ -199,6 +223,7 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
         "list" => cmd_list(&args[1..]),
         "describe" => cmd_describe(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "bed-nuc" => cmd_bed_nuc(&args[1..]),
         "check-recipe" => cmd_check_recipe(&args[1..]),
         "run-recipe" => cmd_run_recipe(&args[1..]),
         "verify-receipt" => cmd_verify_receipt(&args[1..]),
@@ -461,6 +486,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_leading_empty_lines = raw.parse::<u64>().map_err(|_| {
                     CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
                 })?;
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
             }
             "--max-output-bytes" => {
                 i += 1;
@@ -750,6 +784,399 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     Ok(ExitCode::from(EXIT_OK))
 }
 
+const BED_NUC_USAGE: &str = "\
+Usage: moonwater bed-nuc --intervals <BED> --reference <FASTA> [OPTIONS]
+
+Profile exact per-interval nucleotide composition (AT/GC fractions via exact
+u128 round-half-to-even arithmetic, A/C/G/T/N/other/masked counts, and seqLen)
+for plain-text BED3+ intervals against a plain-text FASTA reference.
+
+Required inputs:
+  -b, --intervals <FILE>             Input BED3+ intervals file (or `-` for stdin)
+  -f, --reference <FILE>             Reference FASTA file (or `-` for stdin)
+
+Scientific configuration:
+  --gc-denominator <total|acgt>      AT/GC fraction denominator (default: total)
+  --chrom-mismatch-policy <pol>      reject | ignore (default: reject)
+
+Execution & boundary options:
+  --decompress <gzip>                Opt-in decompression for gzip/BGZF-prefixed inputs
+  -o, --output <FILE>                Output file path (default: stdout, or `-`)
+  --receipt <FILE>                   Write SHA-256 provenance receipt JSON on success
+  --max-input-bytes <BYTES>          Maximum input bytes per port / combined
+  --max-output-bytes <BYTES>         Maximum output bytes (default: 1073741824)
+  --max-line-bytes <BYTES>           Maximum bytes per BED line (default: 1048576)
+  --max-record-bytes <BYTES>         Maximum bytes per FASTA contig (default: 1073741824)
+  --max-records <COUNT>              Maximum records per stream (default: 50000000)
+  -h, --help                         Show this help message
+";
+
+struct OpenedPort {
+    reader: Box<dyn io::BufRead + Send>,
+    handle: Option<moonwater_cli::sha256::SharedHashHandle>,
+    pre_digest: Option<StreamDigest>,
+}
+
+fn open_port_reader_with_optional_gzip(
+    tool_id: &str,
+    port_name: &str,
+    path: &str,
+    decompress: Option<DecompressCodec>,
+    limits: &ExecLimits,
+    hash_input: bool,
+) -> Result<OpenedPort, CliError> {
+    let raw_reader: Box<dyn io::BufRead + Send> = if path == "-" {
+        Box::new(BufReader::new(io::stdin()))
+    } else {
+        let file = File::open(path).map_err(|e| {
+            CliError::io(format!(
+                "failed to open input port `{port_name}` (`{path}`): {e}"
+            ))
+            .with_tool(tool_id)
+            .with_port(port_name)
+        })?;
+        Box::new(BufReader::new(file))
+    };
+
+    match decompress {
+        None => {
+            if hash_input {
+                let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
+                Ok(OpenedPort {
+                    reader: Box::new(hashing_reader),
+                    handle: Some(handle),
+                    pre_digest: None,
+                })
+            } else {
+                Ok(OpenedPort {
+                    reader: raw_reader,
+                    handle: None,
+                    pre_digest: None,
+                })
+            }
+        }
+        Some(DecompressCodec::Gzip) => {
+            let mut raw_buf = raw_reader;
+            let is_gzip = {
+                let peek = raw_buf.fill_buf().map_err(|e| {
+                    CliError::io(format!(
+                        "failed to read input port `{port_name}` (`{path}`): {e}"
+                    ))
+                    .with_tool(tool_id)
+                    .with_port(port_name)
+                })?;
+                peek.len() >= 2 && peek[0] == 0x1F && peek[1] == 0x8B
+            };
+            if !is_gzip {
+                if hash_input {
+                    let (hashing_reader, handle) = SharedHashingBufReader::new(raw_buf);
+                    Ok(OpenedPort {
+                        reader: Box::new(hashing_reader),
+                        handle: Some(handle),
+                        pre_digest: None,
+                    })
+                } else {
+                    Ok(OpenedPort {
+                        reader: raw_buf,
+                        handle: None,
+                        pre_digest: None,
+                    })
+                }
+            } else {
+                let gz_config = moonwater_gzip_decompress::Config {};
+                let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_input_bytes);
+                let mut decompressed = Vec::new();
+                if hash_input {
+                    let mut hashing_raw = HashingBufReader::new(raw_buf);
+                    moonwater_gzip_decompress::decompress(
+                        &mut hashing_raw,
+                        &mut decompressed,
+                        &gz_config,
+                        &gz_limits,
+                    )
+                    .map_err(|e| {
+                        map_gzip_boundary_err(e)
+                            .with_tool(tool_id)
+                            .with_port(port_name)
+                    })?;
+                    hashing_raw.drain_to_eof().map_err(|e| {
+                        CliError::io(format!(
+                            "failed to finish hashing compressed port `{port_name}`: {e}"
+                        ))
+                        .with_tool(tool_id)
+                        .with_port(port_name)
+                    })?;
+                    let (sha256, bytes) = hashing_raw.finish();
+                    Ok(OpenedPort {
+                        reader: Box::new(Cursor::new(decompressed)),
+                        handle: None,
+                        pre_digest: Some(StreamDigest::new(sha256, bytes)),
+                    })
+                } else {
+                    moonwater_gzip_decompress::decompress(
+                        raw_buf,
+                        &mut decompressed,
+                        &gz_config,
+                        &gz_limits,
+                    )
+                    .map_err(|e| {
+                        map_gzip_boundary_err(e)
+                            .with_tool(tool_id)
+                            .with_port(port_name)
+                    })?;
+                    Ok(OpenedPort {
+                        reader: Box::new(Cursor::new(decompressed)),
+                        handle: None,
+                        pre_digest: None,
+                    })
+                }
+            }
+        }
+    }
+}
+
+fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.bed-nuc")?;
+    let mut intervals_path: Option<String> = None;
+    let mut reference_path: Option<String> = None;
+    let mut gc_denominator = moonwater_bed_nuc::GcDenominator::default();
+    let mut chrom_mismatch_policy = moonwater_bed_nuc::ChromMismatchPolicy::default();
+    let mut decompress: Option<DecompressCodec> = None;
+    let mut output_path: Option<String> = None;
+    let mut receipt_path: Option<String> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{BED_NUC_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--intervals" | "-b" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--intervals requires a file path or `-`"))?;
+                if intervals_path.replace(path.clone()).is_some() {
+                    return Err(
+                        CliError::usage("duplicate `--intervals` option").with_tool(tool.id)
+                    );
+                }
+            }
+            "--reference" | "-f" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--reference requires a file path or `-`"))?;
+                if reference_path.replace(path.clone()).is_some() {
+                    return Err(
+                        CliError::usage("duplicate `--reference` option").with_tool(tool.id)
+                    );
+                }
+            }
+            "--gc-denominator" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--gc-denominator requires `total` or `acgt`")
+                        .with_tool(tool.id)
+                })?;
+                gc_denominator = moonwater_bed_nuc::GcDenominator::parse(raw)
+                    .map_err(|e| CliError::config(e.to_string()).with_tool(tool.id))?;
+            }
+            "--chrom-mismatch-policy" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--chrom-mismatch-policy requires `reject` or `ignore`")
+                        .with_tool(tool.id)
+                })?;
+                chrom_mismatch_policy = moonwater_bed_nuc::ChromMismatchPolicy::parse(raw)
+                    .map_err(|e| CliError::config(e.to_string()).with_tool(tool.id))?;
+            }
+            "--decompress" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--decompress requires a codec (gzip)").with_tool(tool.id)
+                })?;
+                decompress = Some(parse_decompress_codec(raw).map_err(|e| e.with_tool(tool.id))?);
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            "--receipt" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--receipt requires a path"))?;
+                if path.is_empty() {
+                    return Err(CliError::usage("--receipt path must be non-empty"));
+                }
+                receipt_path = Some(path.clone());
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
+            }
+            "--max-output-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-output-bytes requires an integer"))?;
+                limits.max_output_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
+            }
+            "--max-line-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-line-bytes requires an integer"))?;
+                limits.max_line_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-line-bytes `{raw}`")))?;
+            }
+            "--max-record-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-record-bytes requires an integer"))?;
+                limits.max_record_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-record-bytes `{raw}`")))?;
+            }
+            "--max-records" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-records requires an integer"))?;
+                limits.max_records = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            other => {
+                return Err(
+                    CliError::usage(format!("unknown option `{other}` for `bed-nuc`"))
+                        .with_tool(tool.id),
+                );
+            }
+        }
+        i += 1;
+    }
+
+    let intervals_path = intervals_path.ok_or_else(|| {
+        CliError::usage("missing required `--intervals <PATH>` for `bed-nuc`")
+            .with_tool(tool.id)
+            .with_port("intervals")
+    })?;
+    let reference_path = reference_path.ok_or_else(|| {
+        CliError::usage("missing required `--reference <PATH>` for `bed-nuc`")
+            .with_tool(tool.id)
+            .with_port("reference")
+    })?;
+    if intervals_path == "-" && reference_path == "-" {
+        return Err(CliError::usage(
+            "at most one of `--intervals` or `--reference` may read from stdin (`-`)",
+        )
+        .with_tool(tool.id));
+    }
+
+    let config_json = format!(
+        r#"{{"chromMismatchPolicy":"{}","gcDenominator":"{}"}}"#,
+        chrom_mismatch_policy.as_str(),
+        gc_denominator.as_str()
+    );
+    let config_bytes = config_json.as_bytes();
+    validate_tool_config(tool, config_bytes)?;
+
+    let mut input_ports = BTreeMap::new();
+    input_ports.insert("intervals".to_string(), intervals_path);
+    input_ports.insert("reference".to_string(), reference_path);
+
+    let want_receipt = receipt_path.is_some();
+    let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+    let mut handles = BTreeMap::new();
+    let mut precomputed_digests: BTreeMap<String, StreamDigest> = BTreeMap::new();
+
+    for (port_name, path) in &input_ports {
+        let opened = open_port_reader_with_optional_gzip(
+            tool.id,
+            port_name,
+            path,
+            decompress,
+            &limits,
+            want_receipt,
+        )?;
+        readers.insert(port_name.clone(), opened.reader);
+        if let Some(h) = opened.handle {
+            handles.insert(port_name.clone(), h);
+        }
+        if let Some(d) = opened.pre_digest {
+            precomputed_digests.insert(port_name.clone(), d);
+        }
+    }
+
+    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+        Some(path) => {
+            let file = File::create(path).map_err(|e| {
+                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
+            })?;
+            Box::new(BufWriter::new(file))
+        }
+    };
+
+    if let Some(rpath) = receipt_path.as_deref() {
+        let mut hashing_writer = HashingWriter::new(raw_writer);
+        run_tool_multi(
+            tool,
+            config_bytes,
+            &mut readers,
+            &mut hashing_writer,
+            &limits,
+        )?;
+        hashing_writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+        drop(readers);
+
+        let mut input_digests = precomputed_digests;
+        for (port_name, handle) in handles {
+            let (sha256, bytes) = handle.snapshot();
+            input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
+        }
+        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let config_val =
+            parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+        let receipt = Receipt::for_tool(
+            tool.id,
+            tool.version,
+            config_val,
+            decompress.map(DecompressCodec::as_str),
+            input_digests,
+            StreamDigest::new(out_sha256, out_bytes),
+        );
+        write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
+    } else {
+        let mut writer = raw_writer;
+        run_tool_multi(tool, config_bytes, &mut readers, writer.as_mut(), &limits)?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+    }
+
+    Ok(ExitCode::from(EXIT_OK))
+}
+
 fn cmd_check_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut path: Option<&str> = None;
     let mut as_json = false;
@@ -894,6 +1321,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 limits.max_distinct_kmers = raw.parse::<usize>().map_err(|_| {
                     CliError::config(format!("invalid --max-distinct-kmers `{raw}`"))
                 })?;
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
             }
             "--max-output-bytes" => {
                 i += 1;
@@ -1231,6 +1667,15 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
                 })?;
             }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
+            }
             "--max-output-bytes" => {
                 i += 1;
                 let raw = args
@@ -1314,7 +1759,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     ))
                     .with_tool(tool.id));
                 }
-                if decompress.is_some() {
+                if decompress.is_some() && tool.id != "moonwater.bed-nuc" {
                     return Err(CliError::input(
                         "invalid_receipt",
                         format!(
@@ -1372,22 +1817,18 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
 
                 let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
                 let mut handles = BTreeMap::new();
+                let mut precomputed_digests: BTreeMap<String, StreamDigest> = BTreeMap::new();
                 for (port_name, path) in &input_ports {
-                    let raw_reader: Box<dyn io::BufRead + Send> = if path == "-" {
-                        Box::new(BufReader::new(io::stdin()))
-                    } else {
-                        let file = File::open(path).map_err(|e| {
-                            CliError::io(format!(
-                                "failed to open input port `{port_name}` (`{path}`): {e}"
-                            ))
-                            .with_tool(tool.id)
-                            .with_port(port_name)
-                        })?;
-                        Box::new(BufReader::new(file))
-                    };
-                    let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
-                    readers.insert(port_name.clone(), Box::new(hashing_reader));
-                    handles.insert(port_name.clone(), handle);
+                    let opened = open_port_reader_with_optional_gzip(
+                        tool.id, port_name, path, decompress, &limits, true,
+                    )?;
+                    readers.insert(port_name.clone(), opened.reader);
+                    if let Some(h) = opened.handle {
+                        handles.insert(port_name.clone(), h);
+                    }
+                    if let Some(d) = opened.pre_digest {
+                        precomputed_digests.insert(port_name.clone(), d);
+                    }
                 }
 
                 let mut hashing_sink = HashingWriter::new(io::sink());
@@ -1405,7 +1846,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     // Check whether any input port was tampered with before surfacing tool error.
                     for (port_name, path) in &input_ports {
                         let expected = &receipt.inputs[port_name];
-                        let observed = if path == "-" {
+                        let observed = if let Some(d) = precomputed_digests.get(port_name) {
+                            d.clone()
+                        } else if path == "-" {
                             let (sha256, bytes) = handles[port_name].snapshot();
                             StreamDigest::new(sha256, bytes)
                         } else {
@@ -1424,6 +1867,18 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     return Err(err);
                 }
 
+                for (port_name, observed) in precomputed_digests {
+                    let expected = &receipt.inputs[&port_name];
+                    if observed != *expected {
+                        return Err(digest_mismatch_error(
+                            &format!("input port `{port_name}`"),
+                            expected,
+                            &observed,
+                        )
+                        .with_tool(tool.id)
+                        .with_port(&port_name));
+                    }
+                }
                 for (port_name, handle) in handles {
                     let expected = &receipt.inputs[&port_name];
                     let (sha256, bytes) = handle.snapshot();

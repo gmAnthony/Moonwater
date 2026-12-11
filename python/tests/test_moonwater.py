@@ -76,7 +76,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 28)
+            self.assertEqual(len(client.list_tools()), 29)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -134,6 +134,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.bed-intersect",
                 "moonwater.bed-map",
                 "moonwater.bed-merge",
+                "moonwater.bed-nuc",
                 "moonwater.bed-sample",
                 "moonwater.bed-slop",
                 "moonwater.bed-stats",
@@ -165,7 +166,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 28)
+        self.assertEqual(len(entries), 29)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.seq-detect"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.seq-stats"]["layout"], "path-crates")

@@ -1,0 +1,299 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bed-nuc",
+      "version": "0.1.0"
+    },
+    "name": "BED nucleotide composition",
+    "summary": "Exact 2-input genomic interval nucleotide composition profiler (AT/GC fractions via u128 round-half-to-even arithmetic, A/C/G/T/N/other base counts, soft-masked lowercase repeat count, and sequence length) preserving BED3+ row order and verbatim columns.",
+    "domain": "intervals",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "bed",
+      "bed3",
+      "fasta",
+      "nuc",
+      "gc-content",
+      "at-content",
+      "repeat-masking",
+      "multi-input",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "intervals",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      },
+      {
+        "name": "reference",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.sequence.plain-text-fasta"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "nuc",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bed-nuc.0.1.0",
+    "configSchemaRef": "schema.moonwater.bed-nuc.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "gcDenominator": "total"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bed-nuc.0.1.0",
+    "title": "BED nucleotide composition 0.1.0",
+    "whenToUse": "Use it to profile exact per-interval AT/GC fractions, A/C/G/T/N/other base counts, soft-masked lowercase repeat counts, and interval lengths for plain-text BED3+ intervals against a plain-text FASTA reference genome with zero IEEE 754 float drift and fail-closed coordinate/contig checks.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly without explicit boundary decompression, and do not use it when you need strand-specific reverse-complement profiling (-s), raw sequence extraction (-seq), or motif pattern counting (-pattern).",
+    "assumptions": [
+      "Input port intervals is a plain-text BED3+ stream in any order conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC header/comment and blank lines skipped, compressed input rejected); every surviving BED3+ column is preserved verbatim in exact input row order.",
+      "Input port reference is a plain-text FASTA reference conforming to moonwater-seqio (printable ASCII first-token contig names, unique contig IDs, original ASCII case preserved for maskedCount, compressed input rejected; empty FASTA allowed only if intervals is empty).",
+      "Output nuc is headerless BED3+ TSV appending 10 tab-separated columns: atFraction, gcFraction, aCount, cCount, gCount, tCount (strict DNA T/t; U/u counted in otherCount), nCount, otherCount, maskedCount (lowercase ASCII a..=z), and seqLen (a+c+g+t+n+other == seqLen always holds).",
+      "atFraction and gcFraction use exact u128 scaled integer arithmetic with round-half-to-even to 6 decimal places (zero IEEE 754 floats), dividing by seqLen under gcDenominator=total or by aCount+cCount+gCount+tCount under gcDenominator=acgt (emitting . when denominator is 0).",
+      "Missing contigs (unknown_chrom), out-of-bounds intervals (out_of_bounds), and silent naming-convention mismatches under chromMismatchPolicy=reject (chrom_naming_mismatch) fail closed with exit code 2 and 0 stdout bytes."
+    ],
+    "limitations": [
+      "Loads the reference FASTA and buffers formatted output in memory (bounded by max_input_bytes, max_output_bytes, max_record_bytes, max_line_bytes, and max_records) to guarantee 0 stdout bytes on any error.",
+      "Shipped core has 0 external dependencies (internal moonwater-bedio and moonwater-seqio only) and #![forbid(unsafe_code)].",
+      "Component conformance is verified against an independent exact Python Fraction oracle and live bedtools nuc on synthetic and randomized datasets; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bed-nuc-v1.md",
+        "note": "Approved scientific contract for moonwater.bed-nuc 0.1.0 (Exact numerical profile)."
+      },
+      {
+        "label": "specs/types/moonwater-abi-v2.md",
+        "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+      },
+      {
+        "label": "validation/bed-nuc/verify_reference.py",
+        "note": "Independent pure-Python Fraction oracle cross-checking fixtures, exact half-to-even ties, WASM parity, randomized trials, and live bedtools nuc."
+      }
+    ],
+    "complexity": {
+      "summary": "Indexes reference FASTA contigs by name and scans each BED interval slice once in linear time",
+      "time": "O(B_ref + B_iv + B_bases)",
+      "space": "O(B_ref + B_out + L_max)",
+      "variables": [
+        "B_ref = input bytes on port reference (bounded by max_input_bytes)",
+        "B_iv = input bytes on port intervals (combined with B_ref <= max_input_bytes)",
+        "B_bases = sum of (end - start) over all intervals",
+        "B_out = buffered output bytes on port nuc (bounded by max_output_bytes)",
+        "L_max = largest single BED line in bytes (<= max_line_bytes)"
+      ],
+      "note": "Parses reference FASTA preserving original ASCII case for maskedCount, validates and profiles all BED3+ intervals into a bounded output buffer, and emits output only after all intervals succeed so any error leaks 0 bytes."
+    },
+    "markdown": "Exact 2-input BED3+ nucleotide composition profiler (`moonwater-bed-nuc`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `reference` (plain-text FASTA).\n- **Zero external dependencies** (`moonwater-bedio` + `moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Headerless BED3+ TSV (Decision 2A)**: preserves every input BED column verbatim and appends 10 exact tab-separated columns (`atFraction`, `gcFraction`, `aCount`, `cCount`, `gCount`, `tCount`, `nCount`, `otherCount`, `maskedCount`, `seqLen`).\n- **Zero IEEE 754 float drift**: exact `u128` `round-half-to-even` 6-decimal formatting for `gcDenominator: \"total\"` (exact `bedtools nuc` denominator) and `gcDenominator: \"acgt\"` (emitting `.` when `acgt == 0`).\n- **Fail-closed guardrails**: rejects `chrom_naming_mismatch`, `unknown_chrom`, `out_of_bounds`, and limit violations with 0 stdout bytes.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bed-nuc.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "gcDenominator",
+        "kind": "enum",
+        "values": [
+          "total",
+          "acgt"
+        ],
+        "default": "total"
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.sequence.plain-text-fasta",
+      "summary": "Plain-text FASTA nucleotide reference sequences conforming to moonwater-seqio (non-empty reference, printable ASCII first-token contig names, unique contig IDs, compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bed-nuc-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bed-nuc -- --intervals intervals.bed --reference reference.fa` or `moonwater bed-nuc --intervals intervals.bed --reference reference.fa` or `moonwater run moonwater.bed-nuc --config '{\"chromMismatchPolicy\":\"reject\",\"gcDenominator\":\"total\"}' --input-port intervals=intervals.bed --input-port reference=reference.fa`, or verify via `python3 validation/bed-nuc/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bed-nuc-v1",
+    "version": "1",
+    "name": "bed-nuc v1 independent reference & bedtools nuc suite",
+    "note": "Cross-checked byte-for-byte against validation/bed-nuc/verify_reference.py (exact Fraction oracle), WASM moonwater-abi-v2, and live bedtools nuc across gcDenominator=total/acgt, soft-masked repeat counting, exact half-to-even ties, and fail-closed error contracts. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bed-nuc/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bed-nuc-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bed_nuc_wasm.wasm",
+    "assetName": "moonwater_bed_nuc_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bed-nuc-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bed-nuc-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bed-nuc-total",
+      "label": "Exact nucleotide composition with total length denominator (gcDenominator=total)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals.bed",
+        "reference": "fixtures/reference.fa"
+      },
+      "assetNames": {
+        "intervals": "intervals-total.bed",
+        "reference": "reference-total.fa"
+      },
+      "config": {
+        "gcDenominator": "total",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-total.bed",
+      "expectedAssetName": "expected-total.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-nuc-total",
+        "detailsAssetName": "evidence-total.json",
+        "referenceName": "moonwater-bed-nuc-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-nuc/verify_reference.py (exact Fraction oracle) and live bedtools nuc confirming mixed BED3/BED6 verbatim passthrough, soft-masked lowercase counting, strict DNA tCount, and 6-decimal round-half-to-even formatting. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-nuc-acgt",
+      "label": "Exact nucleotide composition over unambiguous ACGT bases (gcDenominator=acgt, all-N emits .)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals.bed",
+        "reference": "fixtures/reference.fa"
+      },
+      "assetNames": {
+        "intervals": "intervals-acgt.bed",
+        "reference": "reference-acgt.fa"
+      },
+      "config": {
+        "gcDenominator": "acgt",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedPath": "fixtures/expected-acgt.bed",
+      "expectedAssetName": "expected-acgt.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-nuc-acgt",
+        "detailsAssetName": "evidence-acgt.json",
+        "referenceName": "moonwater-bed-nuc-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-nuc/verify_reference.py confirming exact ACGT-only denominators and `.` placeholder emission when aCount+cCount+gCount+tCount == 0. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-nuc-chrom-mismatch",
+      "label": "Contig-naming mismatch 1/MT vs chr1/chrM (rejected fail-closed)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals-no-chr.bed",
+        "reference": "fixtures/reference.fa"
+      },
+      "assetNames": {
+        "intervals": "intervals-no-chr.bed",
+        "reference": "reference-mismatch.fa"
+      },
+      "config": {
+        "gcDenominator": "total",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bed-nuc-out-of-bounds",
+      "label": "Out-of-bounds interval end > contig length (rejected fail-closed with 0 bytes)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals-out-of-bounds.bed",
+        "reference": "fixtures/reference.fa"
+      },
+      "assetNames": {
+        "intervals": "intervals-out-of-bounds.bed",
+        "reference": "reference-oob.fa"
+      },
+      "config": {
+        "gcDenominator": "total",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bed-nuc-missing-chrom",
+      "label": "Interval referencing missing contig (rejected fail-closed with 0 bytes)",
+      "inputPaths": {
+        "intervals": "fixtures/intervals-missing-chrom.bed",
+        "reference": "fixtures/reference.fa"
+      },
+      "assetNames": {
+        "intervals": "intervals-missing-chrom.bed",
+        "reference": "reference-missing.fa"
+      },
+      "config": {
+        "gcDenominator": "total",
+        "chromMismatchPolicy": "reject"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

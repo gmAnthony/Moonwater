@@ -24,6 +24,7 @@ moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
 moonwater-bed-map = { path = "../bed-map" }
 moonwater-bed-merge = { path = "../bed-merge" }
+moonwater-bed-nuc = { path = "../bed-nuc" }
 moonwater-bed-sample = { path = "../bed-sample" }
 moonwater-bed-slop = { path = "../bed-slop" }
 moonwater-bed-stats = { path = "../bed-stats" }
