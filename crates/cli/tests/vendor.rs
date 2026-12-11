@@ -68,6 +68,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bed-sample",
         "moonwater.bed-slop",
         "moonwater.bed-stats",
+        "moonwater.bed-windows",
         "moonwater.bgzf-compress",
         "moonwater.fastq-pair-check",
         "moonwater.gff-stats",
@@ -101,6 +102,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-sample/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-slop/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bed-windows/Cargo.toml"));
     assert!(stdout.contains("moonwater-bgzf-compress/Cargo.toml"));
     assert!(stdout.contains("moonwater-fastq-pair-check/Cargo.toml"));
     assert!(stdout.contains("moonwater-gffio/Cargo.toml"));
@@ -125,7 +127,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 28);
+    assert_eq!(arr.len(), 29);
     for adapter_id in [
         "moonwater.bam-depth",
         "moonwater.bam-mod-pileup",

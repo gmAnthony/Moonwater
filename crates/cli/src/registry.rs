@@ -61,6 +61,7 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
                 .to_string(),
         ),
         "limit_exceeded"
+        | "input_too_large"
         | "output_too_large"
         | "decompressed_too_large"
         | "target_bases_too_large"
@@ -290,6 +291,7 @@ pub struct ExecLimits {
     pub max_records: usize,
     pub max_distinct_kmers: usize,
     pub max_leading_empty_lines: u64,
+    pub max_input_bytes: usize,
     pub max_output_bytes: usize,
     pub max_decompressed_bytes: u64,
     /// Explicit intra-tool worker thread count (`>= 1`, default `1`; ADR-0006).
@@ -304,6 +306,7 @@ impl Default for ExecLimits {
             max_records: moonwater_seq_stats::Limits::DEFAULT_MAX_RECORDS,
             max_distinct_kmers: moonwater_seq_kmer::Limits::DEFAULT_MAX_DISTINCT_KMERS,
             max_leading_empty_lines: moonwater_seq_detect::Limits::DEFAULT_MAX_LEADING_EMPTY_LINES,
+            max_input_bytes: moonwater_bed_windows::Limits::DEFAULT_MAX_INPUT_BYTES,
             max_output_bytes: moonwater_gzip_decompress::DEFAULT_MAX_OUTPUT_BYTES,
             max_decompressed_bytes: moonwater_bam_stats::DEFAULT_MAX_DECOMPRESSED_BYTES,
             threads: moonwater_seq_kmer::Limits::DEFAULT_THREADS,
@@ -476,6 +479,16 @@ const BED_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 const BED_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "tests/bed_stats_conformance.rs",
     contents: include_str!("../../bed-stats/tests/stats.rs"),
+}];
+
+const BED_WINDOWS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_windows.rs",
+    contents: include_str!("../../bed-windows/src/lib.rs"),
+}];
+
+const BED_WINDOWS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_windows_conformance.rs",
+    contents: include_str!("../../bed-windows/tests/windows.rs"),
 }];
 
 const BGZF_COMPRESS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -880,6 +893,19 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-stats/moonwater-tool.json"),
         source_files: BED_STATS_SOURCES,
         test_files: BED_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-windows",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-windows",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-windows/moonwater-tool.json"),
+        source_files: BED_WINDOWS_SOURCES,
+        test_files: BED_WINDOWS_TESTS,
     },
     ToolEntry {
         id: "moonwater.bgzf-compress",
@@ -1318,6 +1344,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-windows", "0.1.0") => moonwater_bed_windows::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bgzf-compress", "0.1.0") => moonwater_bgzf_compress::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1477,6 +1506,19 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.bed-windows", "0.1.0") => {
+            let config = moonwater_bed_windows::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let win_limits = moonwater_bed_windows::Limits::new(
+                limits.max_line_bytes,
+                limits.max_records,
+                limits.max_input_bytes,
+                limits.max_output_bytes,
+            );
+            moonwater_bed_windows::generate_windows(reader, writer, &config, &win_limits)
+                .map(|_| ())
+                .map_err(map_bed_windows_err)
         }
         ("moonwater.bgzf-compress", "0.1.0") => {
             let config = moonwater_bgzf_compress::parse_config(config_json)
@@ -2433,6 +2475,20 @@ fn map_bed_stats_err(err: moonwater_bed_stats::Error) -> CliError {
         moonwater_bed_stats::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bed_stats::Error::Overflow => CliError::limit("overflow", err.to_string()),
         moonwater_bed_stats::Error::BedIo(bed_err) => map_bedio_err(bed_err),
+    }
+}
+
+fn map_bed_windows_err(err: moonwater_bed_windows::Error) -> CliError {
+    match err {
+        moonwater_bed_windows::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_windows::Error::InputTooLarge { .. } => {
+            CliError::limit("input_too_large", err.to_string())
+        }
+        moonwater_bed_windows::Error::OutputTooLarge { .. } => {
+            CliError::limit("output_too_large", err.to_string())
+        }
+        moonwater_bed_windows::Error::Io(e) => CliError::io(e.to_string()),
+        moonwater_bed_windows::Error::Genome(source) => map_genome_err(source),
     }
 }
 
