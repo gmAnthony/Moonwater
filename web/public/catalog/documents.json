@@ -30,6 +30,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.bed-nuc",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bed-sample",
       "defaultVersion": "0.1.0"
     },
@@ -419,6 +423,52 @@
         "note": "Reads unsorted plain-text BED3+ input, interns chromosome names, sorts intervals per chromosome in O(N log N) time, and merges in a linear pass; bounded by max_records and max_line_bytes."
       },
       "markdown": "Deterministic genomic interval sorter and merger (`moonwater-bed-merge`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-stats` in the `moonwater.bed-merge-and-stats` recipe."
+    },
+    {
+      "id": "doc.moonwater.bed-nuc.0.1.0",
+      "title": "BED nucleotide composition 0.1.0",
+      "whenToUse": "Use it to profile exact per-interval AT/GC fractions, A/C/G/T/N/other base counts, soft-masked lowercase repeat counts, and interval lengths for plain-text BED3+ intervals against a plain-text FASTA reference genome with zero IEEE 754 float drift and fail-closed coordinate/contig checks.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly without explicit boundary decompression, and do not use it when you need strand-specific reverse-complement profiling (-s), raw sequence extraction (-seq), or motif pattern counting (-pattern).",
+      "assumptions": [
+        "Input port intervals is a plain-text BED3+ stream in any order conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC header/comment and blank lines skipped, compressed input rejected); every surviving BED3+ column is preserved verbatim in exact input row order.",
+        "Input port reference is a plain-text FASTA reference conforming to moonwater-seqio (printable ASCII first-token contig names, unique contig IDs, original ASCII case preserved for maskedCount, compressed input rejected; empty FASTA allowed only if intervals is empty).",
+        "Output nuc is headerless BED3+ TSV appending 10 tab-separated columns: atFraction, gcFraction, aCount, cCount, gCount, tCount (strict DNA T/t; U/u counted in otherCount), nCount, otherCount, maskedCount (lowercase ASCII a..=z), and seqLen (a+c+g+t+n+other == seqLen always holds).",
+        "atFraction and gcFraction use exact u128 scaled integer arithmetic with round-half-to-even to 6 decimal places (zero IEEE 754 floats), dividing by seqLen under gcDenominator=total or by aCount+cCount+gCount+tCount under gcDenominator=acgt (emitting . when denominator is 0).",
+        "Missing contigs (unknown_chrom), out-of-bounds intervals (out_of_bounds), and silent naming-convention mismatches under chromMismatchPolicy=reject (chrom_naming_mismatch) fail closed with exit code 2 and 0 stdout bytes."
+      ],
+      "limitations": [
+        "Loads the reference FASTA and buffers formatted output in memory (bounded by max_input_bytes, max_output_bytes, max_record_bytes, max_line_bytes, and max_records) to guarantee 0 stdout bytes on any error.",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio and moonwater-seqio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent exact Python Fraction oracle and live bedtools nuc on synthetic and randomized datasets; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-nuc-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-nuc 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/bed-nuc/verify_reference.py",
+          "note": "Independent pure-Python Fraction oracle cross-checking fixtures, exact half-to-even ties, WASM parity, randomized trials, and live bedtools nuc."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes reference FASTA contigs by name and scans each BED interval slice once in linear time",
+        "time": "O(B_ref + B_iv + B_bases)",
+        "space": "O(B_ref + B_out + L_max)",
+        "variables": [
+          "B_ref = input bytes on port reference (bounded by max_input_bytes)",
+          "B_iv = input bytes on port intervals (combined with B_ref <= max_input_bytes)",
+          "B_bases = sum of (end - start) over all intervals",
+          "B_out = buffered output bytes on port nuc (bounded by max_output_bytes)",
+          "L_max = largest single BED line in bytes (<= max_line_bytes)"
+        ],
+        "note": "Parses reference FASTA preserving original ASCII case for maskedCount, validates and profiles all BED3+ intervals into a bounded output buffer, and emits output only after all intervals succeed so any error leaks 0 bytes."
+      },
+      "markdown": "Exact 2-input BED3+ nucleotide composition profiler (`moonwater-bed-nuc`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `reference` (plain-text FASTA).\n- **Zero external dependencies** (`moonwater-bedio` + `moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Headerless BED3+ TSV (Decision 2A)**: preserves every input BED column verbatim and appends 10 exact tab-separated columns (`atFraction`, `gcFraction`, `aCount`, `cCount`, `gCount`, `tCount`, `nCount`, `otherCount`, `maskedCount`, `seqLen`).\n- **Zero IEEE 754 float drift**: exact `u128` `round-half-to-even` 6-decimal formatting for `gcDenominator: \"total\"` (exact `bedtools nuc` denominator) and `gcDenominator: \"acgt\"` (emitting `.` when `acgt == 0`).\n- **Fail-closed guardrails**: rejects `chrom_naming_mismatch`, `unknown_chrom`, `out_of_bounds`, and limit violations with 0 stdout bytes.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
     },
     {
       "id": "doc.moonwater.bed-sample.0.1.0",
@@ -1501,6 +1551,30 @@
           "minimum": 0,
           "maximum": 1000000000,
           "default": 0
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bed-nuc.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "gcDenominator",
+          "kind": "enum",
+          "values": [
+            "total",
+            "acgt"
+          ],
+          "default": "total"
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -5200,6 +5274,12 @@
       "note": "Cross-checked byte-for-byte against validation/bed-merge/verify_reference.py and a quadratic fixed-point merge oracle. Component conformance only."
     },
     {
+      "id": "suite.bed-nuc-v1",
+      "version": "1",
+      "name": "bed-nuc v1 independent reference & bedtools nuc suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-nuc/verify_reference.py (exact Fraction oracle), WASM moonwater-abi-v2, and live bedtools nuc across gcDenominator=total/acgt, soft-masked repeat counting, exact half-to-even ties, and fail-closed error contracts. Component conformance only."
+    },
+    {
       "id": "suite.bed-sample-v1",
       "version": "1",
       "name": "bed-sample v1 independent reference suite",
@@ -5356,6 +5436,10 @@
       "summary": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bed-nuc-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-nuc-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bed-sample-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-sample-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -5481,6 +5565,10 @@
       "summary": "Plain-text tab-separated chromosome size table (<chrom>\\t<size>[\\t...], compatible with UCSC .chrom.sizes and SAMtools .fa.fai) with unique printable ASCII chromosome names, positive u64 sizes (>= 1), blank/# comment lines skipped, and compressed input rejected."
     },
     {
+      "id": "semantic.sequence.plain-text-fasta",
+      "summary": "Plain-text FASTA nucleotide reference sequences conforming to moonwater-seqio (non-empty reference, printable ASCII first-token contig names, unique contig IDs, compressed input rejected)."
+    },
+    {
       "id": "semantic.intervals.exact-summary-v1",
       "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
     },
@@ -5543,10 +5631,6 @@
     {
       "id": "semantic.variants.concordance-report-v1",
       "summary": "Canonical JSON variant and genotype concordance report from moonwater.vcf-concordance v0.1.0 (exact TP/FP/FN counts, ASCII-sorted byChrom breakdown, optional genotypeStats, and exact u128 round-half-to-even 6-decimal-place precision/recall/f1/concordanceRate or null)."
-    },
-    {
-      "id": "semantic.sequence.plain-text-fasta",
-      "summary": "Plain-text FASTA nucleotide reference sequences conforming to moonwater-seqio (non-empty reference, printable ASCII first-token contig names, unique contig IDs, compressed input rejected)."
     },
     {
       "id": "semantic.variants.exact-summary-v1",
@@ -5655,6 +5739,10 @@
     {
       "id": "doc.command.bed-merge-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-merge -- --distance 0 < intervals.bed` or `moonwater run moonwater.bed-merge --config '{\"distance\":0}' --input intervals.bed`, or verify via `python3 validation/bed-merge/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bed-nuc-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-nuc -- --intervals intervals.bed --reference reference.fa` or `moonwater bed-nuc --intervals intervals.bed --reference reference.fa` or `moonwater run moonwater.bed-nuc --config '{\"chromMismatchPolicy\":\"reject\",\"gcDenominator\":\"total\"}' --input-port intervals=intervals.bed --input-port reference=reference.fa`, or verify via `python3 validation/bed-nuc/verify_reference.py`."
     },
     {
       "id": "doc.command.bed-sample-v1",
@@ -6571,6 +6659,13 @@
     {
       "subject": {
         "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bed-nuc",
         "version": "0.1.0"
       },
       "state": "not-provided"
