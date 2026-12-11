@@ -58,6 +58,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.chrom-rename",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.fastq-pair-check",
       "defaultVersion": "0.1.0"
     },
@@ -727,6 +731,52 @@
         "note": "Streaming CLI uses a fixed 65,280-byte input block buffer plus a bounded <= 65,536-byte per-block scratch buffer and miniz_oxide compressor state; WASM moonwater-abi-v1 linear memory materializes input and compressed output buffers."
       },
       "markdown": "Deterministic streaming SAMv1 §4.1 BGZF and RFC 1952 gzip boundary adapter (`moonwater-bgzf-compress`).\n\n- **Zero new external crates (ADR-0012 Option 1A)**: reuses the exact [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports, `#![forbid(unsafe_code)]`) while keeping all scientific-core crates strictly zero-dependency.\n- **SAMv1 §4.1 BGZF-compliant**: fixed `65,280`-byte chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF block; passes `bgzip -t`, `bgzip -dc`, `gzip -t`, and `moonwater.gzip-decompress`.\n- **Bit-for-bit reproducible**: zero timestamps (`MTIME=0`), zero filenames, and `OS=255`, preserving end-to-end SHA-256 provenance receipts across Linux, macOS, WASI, and Chrome WASM."
+    },
+    {
+      "id": "doc.moonwater.chrom-rename.0.1.0",
+      "title": "Chromosome / contig renamer 0.1.0",
+      "whenToUse": "Use it to harmonize chromosome/contig naming conventions (for example RefSeq NC_060925.1 or Ensembl 1/MT to UCSC chr1/chrM) across plain-text BED3+, VCF 4.x, GFF3/GTF, or .chrom.sizes/.fa.fai files before downstream interval, variant, or annotation analysis, or copy crates/chrom-rename/src/lib.rs directly into your Rust codebase (zero dependencies).",
+      "whenNotToUse": "Do not feed compressed (.gz, BGZF, .bz2, .xz, .zst) inputs directly without decompressing first (for example via --decompress gzip on `moonwater chrom-rename` or `moonwater.gzip-decompress`), do not use it on binary BAM/CRAM/BCF or FASTA/FASTQ files, and do not expect coordinate liftover across different reference builds.",
+      "assumptions": [
+        "Input port `aliases` is a plain-text 2-column tab-separated mapping (`old_name\\tnew_name`); blank lines and `#` comments are skipped, while wrong column counts, empty/whitespace contig names, binary/compressed inputs, and duplicate `old_name` keys fail closed with exit code 2.",
+        "Input port `input` conforms to the explicitly configured `format` (`bed`, `vcf`, `gff`, or `chrom_sizes`, never sniffed) with CRLF/LF normalized to LF (`\\n`) and all non-contig columns preserved verbatim.",
+        "VCF `##contig=<...,ID=OLD,...>` meta-headers and GFF3 `##sequence-region <old> <start> <end>` directives rewrite mapped contig IDs verbatim; unmapped header entries are dropped under `unmappedPolicy=\"drop\"` and preserved under `\"reject\"`/`\"keep\"` so unused header decoys do not falsely fail `\"reject\"`.",
+        "GFF3 `##FASTA` terminates feature parsing cleanly (EOF, matching moonwater-gffio) without emitting stale un-renamed trailing FASTA headers.",
+        "In `chrom_sizes` mode, both 2-column `.chrom.sizes` and 5-column `.fa.fai` are supported; renaming that yields duplicate output contig names fails closed with `duplicate_output_chrom` (exit code 2, 0 output bytes).",
+        "Under Decision 4A, recipe validation and the Visual Recipe Composer dynamically resolve `input` and `renamed` to `semantic.intervals.plain-text-bed3`, `semantic.variants.plain-text-vcf4`, `semantic.annotations.gff3-or-gtf`, or `semantic.genomics.chrom-sizes` according to `config.format`."
+      ],
+      "limitations": [
+        "Buffers renamed output in memory up to `max_output_bytes` before writing so any `unmapped_chrom`, `duplicate_output_chrom`, malformed input, or limit error guarantees strictly 0 output bytes.",
+        "Shipped core has 0 dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`.",
+        "Component conformance is verified byte-for-byte against an independent pure-Python oracle across all 4 formats, all 3 unmapped policies, CLI, and WASM; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/chrom-rename-v1.md",
+          "note": "Approved scientific contract for moonwater.chrom-rename 0.1.0 (Exact numerical profile, Decision 4A format-resolved port typing)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/chrom-rename/verify_reference.py",
+          "note": "Independent pure-Python reference oracle cross-checking standalone CLI, unified CLI, and WASM moonwater-abi-v2 across all 4 formats and 3 unmapped policies."
+        }
+      ],
+      "complexity": {
+        "summary": "Linear single pass over aliases and input; bounded output buffer guarantees 0 bytes on error",
+        "time": "O(B_a + B_i)",
+        "space": "O(A + B_out + L_max)",
+        "variables": [
+          "B_a, B_i = input bytes on ports aliases and input",
+          "A = number of alias map entries (plus distinct output contigs in chrom_sizes mode)",
+          "B_out = buffered output bytes (<= max_output_bytes)",
+          "L_max = longest single line in bytes (<= max_line_bytes)"
+        ],
+        "note": "Loads aliases into an O(A) hash table, validates and rewrites input in a single pass into an output buffer bounded by max_output_bytes, and flushes only after full validation succeeds."
+      },
+      "markdown": "Exact, zero-dependency chromosome/contig renamer (`moonwater-chrom-rename`).\n\n- **Pure Rust `std` only (0 dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.chrom-rename --out <DIR>`.\n- **Multi-input WebAssembly (`moonwater-abi-v2`, 0 host imports)**: accepts named ports `input` and `aliases`.\n- **Explicit format & fail-closed guardrails**: supports `bed`, `vcf` (rewriting `##contig=<...,ID=OLD,...>`), `gff` (rewriting `##sequence-region` and stopping cleanly at `##FASTA`), and `chrom_sizes` (2-col `.chrom.sizes` and 5-col `.fa.fai`, rejecting duplicate output contigs).\n- **Decision 4A dynamic port typing**: in recipes and the Visual Recipe Composer, `input` and `renamed` resolve directly to BED3+, VCF4, GFF3/GTF, or chrom.sizes based on `config.format`."
     },
     {
       "id": "doc.moonwater.fastq-pair-check.0.1.0",
@@ -1850,6 +1900,33 @@
           "minimum": 0,
           "maximum": 9,
           "default": 6
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.chrom-rename.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "bed",
+            "vcf",
+            "gff",
+            "chrom_sizes"
+          ],
+          "default": "bed"
+        },
+        {
+          "name": "unmappedPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "keep",
+            "drop"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -5492,6 +5569,12 @@
       "note": "Verified for exact BGZF framing invariants, live bgzip/gzip decompression, moonwater.gzip-decompress round-trip, and native-vs-WASM byte identity in validation/bgzf-compress/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.chrom-rename-v1",
+      "version": "1",
+      "name": "chrom-rename v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/chrom-rename/verify_reference.py across BED, VCF, GFF3, and .fa.fai/chrom.sizes, all 3 unmapped policies, CLI, and WASM moonwater-abi-v2. Component conformance only."
+    },
+    {
       "id": "suite.fastq-pair-check-v1",
       "version": "1",
       "name": "fastq-pair-check v1 independent reference suite",
@@ -5652,6 +5735,10 @@
       "summary": "Release build of moonwater-bgzf-compress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0012 Option 1A / ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.chrom-rename-wasm.0.1.0",
+      "summary": "Release build of moonwater-chrom-rename-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.fastq-pair-check-wasm.0.1.0",
       "summary": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -5783,6 +5870,14 @@
     {
       "id": "semantic.io.gzip-stream",
       "summary": "Non-empty RFC 1952 single-member gzip, concatenated multi-member gzip, or BGZF compressed byte stream."
+    },
+    {
+      "id": "semantic.genomics.plain-text-record-v1",
+      "summary": "Plain-text genomics record stream (BED3+, VCF 4.x, GFF3/GTF, or .chrom.sizes/.fa.fai) whose concrete semantic contract is dynamically resolved from config.format under Decision 4A; compressed container signatures rejected."
+    },
+    {
+      "id": "semantic.genomics.chrom-alias-map-v1",
+      "summary": "Plain-text 2-column tab-separated chromosome alias map (old_name\\tnew_name); blank and '#' comment lines skipped, duplicate keys and whitespace/empty names rejected."
     },
     {
       "id": "semantic.sequence.plain-text-fasta-or-fastq",
@@ -5973,6 +6068,10 @@
     {
       "id": "doc.command.bgzf-compress-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bgzf-compress -- sample.fa > sample.fa.bgz` or `moonwater run moonwater.bgzf-compress --config '{\"format\":\"bgzf\",\"compressionLevel\":6}' --input sample.fa > sample.fa.bgz`, or verify via `python3 validation/bgzf-compress/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.chrom-rename-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-chrom-rename -- --format bed --aliases aliases.tsv --input sample.bed`, `moonwater chrom-rename --format bed --aliases aliases.tsv --input sample.bed`, or `moonwater run moonwater.chrom-rename --config '{\"format\":\"bed\",\"unmappedPolicy\":\"reject\"}' --input-port input=sample.bed --input-port aliases=aliases.tsv`, or verify via `python3 validation/chrom-rename/verify_reference.py`."
     },
     {
       "id": "doc.command.fastq-pair-check-v1",
@@ -6922,6 +7021,13 @@
     {
       "subject": {
         "id": "moonwater.bgzf-compress",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.chrom-rename",
         "version": "0.1.0"
       },
       "state": "not-provided"
