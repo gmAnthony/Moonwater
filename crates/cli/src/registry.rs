@@ -41,6 +41,14 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             "Harmonize contig names (for example, chr1 vs 1) or set chromMismatchPolicy to \"ignore\"."
                 .to_string(),
         ),
+        "unmapped_chrom" => Some(
+            "Add missing contigs to the aliases map, or set unmappedPolicy to \"keep\" or \"drop\"."
+                .to_string(),
+        ),
+        "duplicate_output_chrom" => Some(
+            "Ensure each emitted contig in chrom_sizes maps to a unique output contig name."
+                .to_string(),
+        ),
         "non_snp_site" => Some(
             "Provide biallelic ACGT SNP records only, or set nonSnpPolicy to \"skip\" to ignore non-SNP VCF records."
                 .to_string(),
@@ -515,6 +523,16 @@ const BGZF_COMPRESS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bgzf-compress/tests/compress.rs"),
 }];
 
+const CHROM_RENAME_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "chrom_rename.rs",
+    contents: include_str!("../../chrom-rename/src/lib.rs"),
+}];
+
+const CHROM_RENAME_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/chrom_rename_conformance.rs",
+    contents: include_str!("../../chrom-rename/tests/rename.rs"),
+}];
+
 const FASTQ_PAIR_CHECK_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "fastq_pair_check.rs",
     contents: include_str!("../../fastq-pair-check/src/lib.rs"),
@@ -971,6 +989,19 @@ pub const TOOLS: &[ToolEntry] = &[
         test_files: BGZF_COMPRESS_TESTS,
     },
     ToolEntry {
+        id: "moonwater.chrom-rename",
+        version: "0.1.0",
+        crate_name: "moonwater-chrom-rename",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../chrom-rename/moonwater-tool.json"),
+        source_files: CHROM_RENAME_SOURCES,
+        test_files: CHROM_RENAME_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.fastq-pair-check",
         version: "0.1.0",
         crate_name: "moonwater-fastq-pair-check",
@@ -1408,6 +1439,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bgzf-compress", "0.1.0") => moonwater_bgzf_compress::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.chrom-rename", "0.1.0") => moonwater_chrom_rename::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.fastq-pair-check", "0.1.0") => {
             moonwater_fastq_pair_check::parse_config(config_json)
                 .map(|_| ())
@@ -1593,6 +1627,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.chrom-rename", "0.1.0") => Err(CliError::usage(
+            "moonwater.chrom-rename requires multiple named input ports (`input`, `aliases`); pass `--input-port input=<FILE> --input-port aliases=<TSV>`",
+        )),
         ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::usage(
             "moonwater.fastq-pair-check requires multiple named input ports (`r1`, `r2`); pass `--input-port r1=<R1.fq> --input-port r2=<R2.fq>`",
         )),
@@ -1967,6 +2004,31 @@ fn run_tool_multi_inner<W: Write>(
             )
             .map(|_| ())
             .map_err(map_bed_slop_err)
+        }
+        ("moonwater.chrom-rename", "0.1.0") => {
+            let config = moonwater_chrom_rename::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let rename_limits = moonwater_chrom_rename::Limits::new(
+                limits.max_line_bytes,
+                limits.max_records,
+                limits.max_input_bytes,
+                limits.max_output_bytes,
+            );
+            let input_reader = inputs.remove("input").ok_or_else(|| {
+                CliError::usage("missing required input port `input`").with_port("input")
+            })?;
+            let aliases_reader = inputs.remove("aliases").ok_or_else(|| {
+                CliError::usage("missing required input port `aliases`").with_port("aliases")
+            })?;
+            moonwater_chrom_rename::rename_chroms(
+                input_reader,
+                aliases_reader,
+                writer,
+                &config,
+                &rename_limits,
+            )
+            .map(|_| ())
+            .map_err(map_chrom_rename_err)
         }
         ("moonwater.fastq-pair-check", "0.1.0") => {
             let config = moonwater_fastq_pair_check::parse_config(config_json)
@@ -2439,6 +2501,25 @@ fn map_gzip_decompress_err(err: moonwater_gzip_decompress::Error) -> CliError {
     }
 }
 
+fn map_chrom_rename_err(err: moonwater_chrom_rename::Error) -> CliError {
+    let mut cli_err = if err.is_io() {
+        CliError::io(err.to_string())
+    } else if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        let mut e = CliError::limit(err.kind_name(), err.to_string());
+        e.line = err.line();
+        e.record = err.record();
+        e
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    };
+    if let Some(port) = err.port() {
+        cli_err = cli_err.with_port(port);
+    }
+    cli_err
+}
+
 fn map_redact_err(err: moonwater_redact::Error) -> CliError {
     match err {
         moonwater_redact::Error::InvalidConfig(msg) => CliError::config(msg),
@@ -2902,28 +2983,58 @@ struct PortContract {
     semantic: String,
 }
 
+/// Decision 4A: resolve `moonwater.chrom-rename`'s generic
+/// `semantic.genomics.plain-text-record-v1` port contract to the concrete
+/// downstream/upstream semantic contract pinned by its validated `config.format`.
+fn effective_port_semantic<'a>(
+    tool_id: &str,
+    port: &'a PortContract,
+    config: &JsonValue,
+) -> &'a str {
+    if tool_id == "moonwater.chrom-rename"
+        && port.semantic == "semantic.genomics.plain-text-record-v1"
+    {
+        match config
+            .as_object()
+            .and_then(|o| o.get("format"))
+            .and_then(JsonValue::as_str)
+        {
+            Some("bed") => return "semantic.intervals.plain-text-bed3",
+            Some("vcf") => return "semantic.variants.plain-text-vcf4",
+            Some("gff") => return "semantic.annotations.gff3-or-gtf",
+            Some("chrom_sizes") => return "semantic.genomics.chrom-sizes",
+            _ => {}
+        }
+    }
+    port.semantic.as_str()
+}
+
 fn port_contracts_compatible(
+    src_tool_id: &str,
     src: &PortContract,
     src_config: &JsonValue,
+    dst_tool_id: &str,
     dst: &PortContract,
+    dst_config: &JsonValue,
 ) -> bool {
     if src.type_id != dst.type_id || src.type_version != dst.type_version {
         return false;
     }
-    if src.semantic == dst.semantic {
+    let src_sem = effective_port_semantic(src_tool_id, src, src_config);
+    let dst_sem = effective_port_semantic(dst_tool_id, dst, dst_config);
+    if src_sem == dst_sem {
         return true;
     }
     // Any bytes@1 stream (FASTA/FASTQ, BED, VCF, GFF3/GTF, etc.) upcasts cleanly
     // into an opaque `semantic.io.raw-bytes` sink (such as `moonwater.bgzf-compress`).
-    if src.type_id == "bytes" && src.type_version == "1" && dst.semantic == "semantic.io.raw-bytes"
-    {
+    if src.type_id == "bytes" && src.type_version == "1" && dst_sem == "semantic.io.raw-bytes" {
         return true;
     }
     // Config-refined specialization (ADR-0009): a tool emitting
     // `plain-text-fasta-or-fastq` whose validated config pins `format == "fastq"`
     // satisfies a downstream port requiring `plain-text-fastq` (e.g. seq-filter -> seq-qual).
-    if src.semantic == "semantic.sequence.plain-text-fasta-or-fastq"
-        && dst.semantic == "semantic.sequence.plain-text-fastq"
+    if src_sem == "semantic.sequence.plain-text-fasta-or-fastq"
+        && dst_sem == "semantic.sequence.plain-text-fastq"
     {
         return src_config
             .as_object()
@@ -3270,15 +3381,23 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         })?;
 
         let src_config = &step_configs_by_id[from_step];
-        if !port_contracts_compatible(src_contract, src_config, dst_contract) {
+        let dst_config = &step_configs_by_id[to_step];
+        if !port_contracts_compatible(
+            src.tool.id,
+            src_contract,
+            src_config,
+            dst.tool.id,
+            dst_contract,
+            dst_config,
+        ) {
+            let src_sem = effective_port_semantic(src.tool.id, src_contract, src_config);
+            let dst_sem = effective_port_semantic(dst.tool.id, dst_contract, dst_config);
             return Err(CliError::incompatible_recipe(format!(
-                "incompatible edge {from_step}.{from_port} ({} v{}, {}) -> {to_step}.{to_port} ({} v{}, {})",
+                "incompatible edge {from_step}.{from_port} ({} v{}, {src_sem}) -> {to_step}.{to_port} ({} v{}, {dst_sem})",
                 src_contract.type_id,
                 src_contract.type_version,
-                src_contract.semantic,
                 dst_contract.type_id,
                 dst_contract.type_version,
-                dst_contract.semantic
             ))
             .with_step(to_step)
             .with_tool(dst.tool.id)

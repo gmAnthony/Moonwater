@@ -1,0 +1,6 @@
+# Synthetic RefSeq/Ensembl -> UCSC chromosome alias map
+
+NC_060925.1	chr1
+1	chr1
+2	chr2
+MT	chrM

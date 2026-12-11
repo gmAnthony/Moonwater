@@ -159,16 +159,33 @@ export type RunRecipeOptions = {
   onUpdate?: (state: RecipeRunState) => void;
 };
 
+function resolveDynamicSemantic(
+  semantic: string,
+  config: Record<string, unknown>,
+): string {
+  if (semantic === 'semantic.genomics.plain-text-record-v1') {
+    const fmt = typeof config.format === 'string' ? config.format : undefined;
+    if (fmt === 'bed') return 'semantic.intervals.plain-text-bed3';
+    if (fmt === 'vcf') return 'semantic.variants.plain-text-vcf4';
+    if (fmt === 'gff') return 'semantic.annotations.gff3-or-gtf';
+    if (fmt === 'chrom_sizes') return 'semantic.genomics.chrom-sizes';
+  }
+  return semantic;
+}
+
 function compatibleSemanticContract(
   fromSemantic: string,
   fromConfig: Record<string, unknown>,
   toSemantic: string,
+  toConfig: Record<string, unknown>,
 ): boolean {
-  if (fromSemantic === toSemantic) return true;
-  if (toSemantic === 'semantic.io.raw-bytes') return true;
+  const fromResolved = resolveDynamicSemantic(fromSemantic, fromConfig);
+  const toResolved = resolveDynamicSemantic(toSemantic, toConfig);
+  if (fromResolved === toResolved) return true;
+  if (toResolved === 'semantic.io.raw-bytes') return true;
   if (
-    fromSemantic === 'semantic.sequence.plain-text-fasta-or-fastq'
-    && toSemantic === 'semantic.sequence.plain-text-fastq'
+    fromResolved === 'semantic.sequence.plain-text-fasta-or-fastq'
+    && toResolved === 'semantic.sequence.plain-text-fastq'
   ) {
     return fromConfig.format === 'fastq';
   }
@@ -336,6 +353,7 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     const fromTool = toolByStepId.get(edge.fromStep)!;
     const toTool = toolByStepId.get(edge.toStep)!;
     const fromConfig = configByStepId.get(edge.fromStep) ?? {};
+    const toConfig = configByStepId.get(edge.toStep) ?? {};
     const fromPort = fromTool.outputs.find((port) => port.name === edge.fromPort);
     const toPort = toTool.inputs.find((port) => port.name === edge.toPort);
     if (!fromPort || !toPort) {
@@ -347,7 +365,12 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     const compatiblePort =
       fromPort.type.id === toPort.type.id
       && fromPort.type.version === toPort.type.version
-      && compatibleSemanticContract(fromPort.semanticContractRef, fromConfig, toPort.semanticContractRef);
+      && compatibleSemanticContract(
+        fromPort.semanticContractRef,
+        fromConfig,
+        toPort.semanticContractRef,
+        toConfig,
+      );
     if (!compatiblePort) {
       return {
         ok: false,

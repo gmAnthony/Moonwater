@@ -436,6 +436,17 @@ async function evidenceMatchesExample(item: Evidence, example: Example): Promise
   }
 }
 
+function resolveRecipeSemantic(semantic: string, config: Record<string, unknown>): string {
+  if (semantic === 'semantic.genomics.plain-text-record-v1') {
+    const fmt = typeof config.format === 'string' ? config.format : undefined;
+    if (fmt === 'bed') return 'semantic.intervals.plain-text-bed3';
+    if (fmt === 'vcf') return 'semantic.variants.plain-text-vcf4';
+    if (fmt === 'gff') return 'semantic.annotations.gff3-or-gtf';
+    if (fmt === 'chrom_sizes') return 'semantic.genomics.chrom-sizes';
+  }
+  return semantic;
+}
+
 function checkRecipes(catalog: Catalog, errors: string[]) {
   for (const recipe of catalog.documents.recipes) {
     if (!Array.isArray(recipe.steps) || !Array.isArray(recipe.edges)) {
@@ -498,17 +509,20 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
       }
       boundInputPorts.add(portKey);
       const fromConfig = from && fromTool ? { ...fromTool.resolvedDefaults, ...from.config } : {};
+      const toConfig = to && toTool ? { ...toTool.resolvedDefaults, ...to.config } : {};
+      const fromSem = resolveRecipeSemantic(fromPort.semanticContractRef, fromConfig);
+      const toSem = resolveRecipeSemantic(toPort.semanticContractRef, toConfig);
       const sameContract =
         refKey(fromPort.type) === refKey(toPort.type)
         && (
-          fromPort.semanticContractRef === toPort.semanticContractRef
+          fromSem === toSem
           || (
             refKey(toPort.type) === 'bytes@1'
-            && toPort.semanticContractRef === 'semantic.io.raw-bytes'
+            && toSem === 'semantic.io.raw-bytes'
           )
           || (
-            fromPort.semanticContractRef === 'semantic.sequence.plain-text-fasta-or-fastq'
-            && toPort.semanticContractRef === 'semantic.sequence.plain-text-fastq'
+            fromSem === 'semantic.sequence.plain-text-fasta-or-fastq'
+            && toSem === 'semantic.sequence.plain-text-fastq'
             && fromConfig.format === 'fastq'
           )
         );

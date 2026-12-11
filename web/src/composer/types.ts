@@ -8,6 +8,7 @@ export type FormatId =
   | 'vcf4'
   | 'gff3-gtf'
   | 'chrom-sizes'
+  | 'chrom-alias-map'
   | 'gzip'
   | 'genomics-text'
   | 'raw-bytes';

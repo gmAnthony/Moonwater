@@ -1197,6 +1197,96 @@
     },
     {
       "ref": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "name": "Chromosome / contig renamer",
+      "summary": "Exact, zero-dependency chromosome/contig renamer for plain-text BED3+, VCF 4.x (including ##contig headers), GFF3/GTF (including ##sequence-region), and .chrom.sizes/.fa.fai files.",
+      "domain": "io",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "io",
+        "chrom-rename",
+        "contigs",
+        "ucsc",
+        "ensembl",
+        "refseq",
+        "bed",
+        "vcf",
+        "gff",
+        "chrom-sizes",
+        "multi-input",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "input",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.genomics.plain-text-record-v1"
+        },
+        {
+          "name": "aliases",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.genomics.chrom-alias-map-v1"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "renamed",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.genomics.plain-text-record-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.chrom-rename.0.1.0",
+      "configSchemaRef": "schema.moonwater.chrom-rename.v1",
+      "resolvedDefaults": {
+        "format": "bed",
+        "unmappedPolicy": "reject"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.chrom-rename/0.1.0/lib.rs",
+          "sha256": "3fe5957c34207c89bf6952e622bb8ec958f8aaaf90b3d1212a1187a0ee5fd50c",
+          "bytes": 58625,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-chrom-rename-bed-reject",
+        "ex-chrom-rename-vcf-reject",
+        "ex-chrom-rename-gff-drop",
+        "ex-chrom-rename-chrom-sizes-fai",
+        "ex-chrom-rename-unmapped-rejected",
+        "ex-chrom-rename-chrom-sizes-collision"
+      ],
+      "evidenceIds": [
+        "ev-chrom-rename-bed-reject",
+        "ev-chrom-rename-vcf-reject",
+        "ev-chrom-rename-gff-drop",
+        "ev-chrom-rename-chrom-sizes-fai"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-chrom-rename-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.fastq-pair-check",
         "version": "0.1.0"
       },
@@ -2856,6 +2946,25 @@
       },
       "buildManifestRef": "manifest.bgzf-compress-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-chrom-rename-wasm",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/moonwater_chrom_rename_wasm.wasm",
+        "sha256": "a2f68b0a04d12150ddf8688be39e4c0eda35877786eabd0090c025559f6fe8fd",
+        "bytes": 102775,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.chrom-rename-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
     },
     {
       "id": "art-fastq-pair-check-wasm",
@@ -5517,6 +5626,234 @@
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
       "executableArtifactId": "art-bgzf-compress-wasm"
+    },
+    {
+      "id": "ex-chrom-rename-bed-reject",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "label": "Rename BED6 with UCSC headers (format=bed, unmappedPolicy=reject)",
+      "inputs": {
+        "aliases": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/aliases-bed.tsv",
+          "sha256": "03c12145c327fc312f8de6e84fd8e58a713e997d22cfeeacfe314c94c3f1a340",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "input": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/sample-mapped.bed",
+          "sha256": "0647da53dda59fd234bedd80262b8848ccf4c1a3aae0ce0d22d298926e32c970",
+          "bytes": 201,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "bed",
+        "unmappedPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/expected-bed-reject.bed",
+        "sha256": "c4d4a7d7b15704485280d9d3f9725468bbe5389c8151070d01d17ca8d29f153e",
+        "bytes": 199,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-chrom-rename-wasm"
+    },
+    {
+      "id": "ex-chrom-rename-vcf-reject",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "label": "Rename VCF 4.2 records and ##contig headers with unused decoy (format=vcf, unmappedPolicy=reject)",
+      "inputs": {
+        "aliases": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/aliases-vcf.tsv",
+          "sha256": "03c12145c327fc312f8de6e84fd8e58a713e997d22cfeeacfe314c94c3f1a340",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "input": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/sample.vcf",
+          "sha256": "2335ef68a0c66f319faac3faeb6779569024aa9f0e6379ddf9a9e26dcdd76694",
+          "bytes": 411,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "vcf",
+        "unmappedPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/expected-vcf-reject.vcf",
+        "sha256": "ceea079fd284e2a1adde798908f775ec1d26e8fbab2a6a52551c2c9d711536a0",
+        "bytes": 401,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-chrom-rename-wasm"
+    },
+    {
+      "id": "ex-chrom-rename-gff-drop",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "label": "Rename GFF3 features and ##sequence-region dropping unmapped scaffold (format=gff, unmappedPolicy=drop)",
+      "inputs": {
+        "aliases": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/aliases-gff.tsv",
+          "sha256": "03c12145c327fc312f8de6e84fd8e58a713e997d22cfeeacfe314c94c3f1a340",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "input": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/sample.gff3",
+          "sha256": "9f76e4fd8f4ec246262450804941bd2b94aa97d9e6a887146d66a4bbb3b3e1c2",
+          "bytes": 371,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "gff",
+        "unmappedPolicy": "drop"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/expected-gff-drop.gff3",
+        "sha256": "51247ade1477d8d7afd02e32f7704550389d8208c1a03dd681bcaf1e2a4465c9",
+        "bytes": 241,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-chrom-rename-wasm"
+    },
+    {
+      "id": "ex-chrom-rename-chrom-sizes-fai",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "label": "Rename 5-column .fa.fai preserving index columns verbatim (format=chrom_sizes, unmappedPolicy=reject)",
+      "inputs": {
+        "aliases": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/aliases-fai.tsv",
+          "sha256": "03c12145c327fc312f8de6e84fd8e58a713e997d22cfeeacfe314c94c3f1a340",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "input": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/sample.fa.fai",
+          "sha256": "6aec2f3dd788dd2cec87e4c0ec2203e3ab03d4aec1ff41935fd7e3b4d05a3efa",
+          "bytes": 119,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "chrom_sizes",
+        "unmappedPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/expected-chrom-sizes.fa.fai",
+        "sha256": "e8295123427eaaec2be07d5e4918f5ce191421c88ad8c8c32cba871ea83fe532",
+        "bytes": 82,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-chrom-rename-wasm"
+    },
+    {
+      "id": "ex-chrom-rename-unmapped-rejected",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "label": "Unmapped BED contig fails closed under unmappedPolicy=reject (rejected)",
+      "inputs": {
+        "aliases": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/aliases-unmapped-reject.tsv",
+          "sha256": "03c12145c327fc312f8de6e84fd8e58a713e997d22cfeeacfe314c94c3f1a340",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "input": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/sample-unmapped-reject.bed",
+          "sha256": "bf3f9e51399386f95ce573f7a5898f65387ad683c1b1d96a75ee01cceff64ebf",
+          "bytes": 142,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "bed",
+        "unmappedPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-chrom-rename-wasm"
+    },
+    {
+      "id": "ex-chrom-rename-chrom-sizes-collision",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "label": "Duplicate output contig in chrom_sizes fails closed (rejected)",
+      "inputs": {
+        "aliases": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/aliases-collision.tsv",
+          "sha256": "03c12145c327fc312f8de6e84fd8e58a713e997d22cfeeacfe314c94c3f1a340",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "input": {
+          "path": "assets/moonwater.chrom-rename/0.1.0/chrom-sizes-collision.tsv",
+          "sha256": "36c63c51e405218587f1d448b3c54b2976f2cfd338827b652e30a1db5a322238",
+          "bytes": 34,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "chrom_sizes",
+        "unmappedPolicy": "reject"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-chrom-rename-wasm"
     },
     {
       "id": "ex-fastq-pair-check-sync",
@@ -9356,6 +9693,138 @@
         "path": "assets/moonwater.bgzf-compress/0.1.0/evidence-empty.json",
         "sha256": "ce8dbe89ee2fcaab473e4d9232e40c35078e197592b1249be56b78f635530109",
         "bytes": 209,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-chrom-rename-bed-reject",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "a2f68b0a04d12150ddf8688be39e4c0eda35877786eabd0090c025559f6fe8fd",
+      "configSha256": "8952bdd85465227ce0cfa88023b56011478142967ec537072ba4844ed0f3d5d8",
+      "fixtureSha256": "8ac581c664e03d8d7e7c9e16db21a2c1d1fa899d9cd33c9e63aa8afb02784095",
+      "expectedSha256": "c4d4a7d7b15704485280d9d3f9725468bbe5389c8151070d01d17ca8d29f153e",
+      "reference": {
+        "name": "moonwater-chrom-rename-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.chrom-rename-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.chrom-rename-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/evidence-bed-reject.json",
+        "sha256": "c215cd37570d8907488ef9c421fc675487ba8393b6d185ad8ce6b979a70cc77b",
+        "bytes": 197,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-chrom-rename-vcf-reject",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "a2f68b0a04d12150ddf8688be39e4c0eda35877786eabd0090c025559f6fe8fd",
+      "configSha256": "3b2cbb7cb034cf647b9ac044e592a5fd5c2e3b7307e23f6da2b6c7b888640ff1",
+      "fixtureSha256": "4f92c26b858ecee58669d0a316380c422bf75cdcb0b308149d71ce2f23fc86cf",
+      "expectedSha256": "ceea079fd284e2a1adde798908f775ec1d26e8fbab2a6a52551c2c9d711536a0",
+      "reference": {
+        "name": "moonwater-chrom-rename-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.chrom-rename-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.chrom-rename-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/evidence-vcf-reject.json",
+        "sha256": "57a5f9b37510762833ec5169c600f5663c8a0f64e82a8b55c6535d50c89e5d00",
+        "bytes": 221,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-chrom-rename-gff-drop",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "a2f68b0a04d12150ddf8688be39e4c0eda35877786eabd0090c025559f6fe8fd",
+      "configSha256": "901e2210a9c656e4249bb1d4e6579419beea2df148488f212e6ce46cdb167c63",
+      "fixtureSha256": "39dee23b665240348304d3d084caa41d991892c3b2958085546b00d507fc69c8",
+      "expectedSha256": "51247ade1477d8d7afd02e32f7704550389d8208c1a03dd681bcaf1e2a4465c9",
+      "reference": {
+        "name": "moonwater-chrom-rename-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.chrom-rename-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.chrom-rename-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/evidence-gff-drop.json",
+        "sha256": "1c8601fdeac6377451b5e2bea21d7d22f2796c7a878ebbe9823c8a233b66de06",
+        "bytes": 198,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-chrom-rename-chrom-sizes-fai",
+      "subject": {
+        "id": "moonwater.chrom-rename",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "a2f68b0a04d12150ddf8688be39e4c0eda35877786eabd0090c025559f6fe8fd",
+      "configSha256": "fe391f73fd8b32cd686e5480202528489c027274f188d5cc1b2f5cdd3bfa5bfa",
+      "fixtureSha256": "f0f0a22b02097f818e4fd66695afaf6b2a6e73f066f1d73667304f4a3c877ace",
+      "expectedSha256": "e8295123427eaaec2be07d5e4918f5ce191421c88ad8c8c32cba871ea83fe532",
+      "reference": {
+        "name": "moonwater-chrom-rename-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.chrom-rename-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.chrom-rename-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.chrom-rename/0.1.0/evidence-chrom-sizes-fai.json",
+        "sha256": "aa1ad90068a9fd2761977d2b789ff5931f8f06fa2e4835bbc61ea964eb2bd010",
+        "bytes": 199,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

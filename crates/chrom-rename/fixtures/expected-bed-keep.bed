@@ -1,0 +1,5 @@
+# Synthetic BED4 fixture with an unmapped scaffold contig
+track name="mixed"
+chr1	10	50	geneA
+GL000192.1	5	25	unplaced_1
+chrM	0	20	geneM

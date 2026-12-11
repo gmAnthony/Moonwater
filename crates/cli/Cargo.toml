@@ -32,6 +32,7 @@ moonwater-bed-stats = { path = "../bed-stats" }
 moonwater-bed-windows = { path = "../bed-windows" }
 moonwater-bedio = { path = "../bedio" }
 moonwater-bgzf-compress = { path = "../bgzf-compress" }
+moonwater-chrom-rename = { path = "../chrom-rename" }
 moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
 moonwater-gff-stats = { path = "../gff-stats" }
 moonwater-gff-to-bed = { path = "../gff-to-bed" }

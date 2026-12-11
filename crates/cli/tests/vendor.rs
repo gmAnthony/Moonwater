@@ -72,6 +72,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bed-stats",
         "moonwater.bed-windows",
         "moonwater.bgzf-compress",
+        "moonwater.chrom-rename",
         "moonwater.fastq-pair-check",
         "moonwater.gff-stats",
         "moonwater.gff-to-bed",
@@ -92,6 +93,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     ] {
         assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
     }
+    assert!(stdout.contains("chrom_rename.rs"));
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bamio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-allele-counts/Cargo.toml"));
@@ -131,7 +133,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 31);
+    assert_eq!(arr.len(), 32);
     for adapter_id in [
         "moonwater.bam-allele-counts",
         "moonwater.bam-depth",

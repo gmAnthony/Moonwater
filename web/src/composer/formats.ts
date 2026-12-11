@@ -66,6 +66,13 @@ export const FORMAT_DESCRIPTORS: readonly FormatDescriptor[] = [
     semanticContracts: ['semantic.genomics.chrom-sizes'],
   },
   {
+    id: 'chrom-alias-map',
+    label: 'Contig alias map (2-col TSV)',
+    shortLabel: 'Alias Map',
+    sampleFilename: 'aliases.tsv',
+    semanticContracts: ['semantic.genomics.chrom-alias-map-v1'],
+  },
+  {
     id: 'gzip',
     label: 'Gzip / BGZF stream',
     shortLabel: 'GZIP',
@@ -77,7 +84,10 @@ export const FORMAT_DESCRIPTORS: readonly FormatDescriptor[] = [
     label: 'Plain-text genomics record',
     shortLabel: 'Genomics text',
     sampleFilename: 'records.txt',
-    semanticContracts: ['semantic.privacy.plain-text-genomics-record'],
+    semanticContracts: [
+      'semantic.privacy.plain-text-genomics-record',
+      'semantic.genomics.plain-text-record-v1',
+    ],
   },
   {
     id: 'raw-bytes',
@@ -101,13 +111,33 @@ export function formatShortLabel(id: FormatId): string {
 }
 
 /**
+ * Approved Decision 4A: resolve `moonwater.chrom-rename`'s generic
+ * `semantic.genomics.plain-text-record-v1` port contract to the concrete
+ * semantic contract selected by `stepConfig.format`.
+ */
+export function effectiveSemanticContract(
+  port: Port,
+  stepConfig?: Record<string, unknown>,
+): string {
+  if (port.semanticContractRef === 'semantic.genomics.plain-text-record-v1') {
+    const cfgFormat = typeof stepConfig?.format === 'string' ? stepConfig.format : undefined;
+    if (cfgFormat === 'bed') return 'semantic.intervals.plain-text-bed3';
+    if (cfgFormat === 'vcf') return 'semantic.variants.plain-text-vcf4';
+    if (cfgFormat === 'gff') return 'semantic.annotations.gff3-or-gtf';
+    if (cfgFormat === 'chrom_sizes') return 'semantic.genomics.chrom-sizes';
+  }
+  return port.semanticContractRef;
+}
+
+/**
  * Derive a concise human-readable badge label for any catalog tool port.
  */
 export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>): string {
   if (port.type.id !== 'bytes') {
     return 'JSON';
   }
-  switch (port.semanticContractRef) {
+  const semantic = effectiveSemanticContract(port, stepConfig);
+  switch (semantic) {
     case 'semantic.sequence.plain-text-fasta-or-fastq': {
       const cfgFormat = typeof stepConfig?.format === 'string' ? stepConfig.format : undefined;
       if (cfgFormat === 'fasta') return 'FASTA';
@@ -126,6 +156,8 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
       return 'BED3+';
     case 'semantic.genomics.chrom-sizes':
       return 'chrom.sizes';
+    case 'semantic.genomics.chrom-alias-map-v1':
+      return 'Alias Map';
     case 'semantic.variants.plain-text-vcf4':
       return 'VCF4';
     case 'semantic.annotations.gff3-or-gtf':
@@ -135,9 +167,10 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
     case 'semantic.io.raw-bytes':
       return 'Raw bytes';
     case 'semantic.privacy.plain-text-genomics-record':
+    case 'semantic.genomics.plain-text-record-v1':
       return 'Genomics text';
     default:
-      return port.semanticContractRef.split('.').pop() ?? port.type.id;
+      return semantic.split('.').pop() ?? port.type.id;
   }
 }
 
@@ -146,7 +179,8 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
  * and its resolved config.
  */
 export function inferFormatsForPort(port: Port, stepConfig?: Record<string, unknown>): FormatId[] {
-  switch (port.semanticContractRef) {
+  const semantic = effectiveSemanticContract(port, stepConfig);
+  switch (semantic) {
     case 'semantic.sequence.plain-text-fasta-or-fastq': {
       const cfgFormat = typeof stepConfig?.format === 'string' ? stepConfig.format : undefined;
       if (cfgFormat === 'fasta') return ['fasta'];
@@ -167,10 +201,14 @@ export function inferFormatsForPort(port: Port, stepConfig?: Record<string, unkn
       return ['gff3-gtf'];
     case 'semantic.genomics.chrom-sizes':
       return ['chrom-sizes'];
+    case 'semantic.genomics.chrom-alias-map-v1':
+      return ['chrom-alias-map'];
     case 'semantic.io.gzip-stream':
       return ['gzip'];
     case 'semantic.privacy.plain-text-genomics-record':
       return ['genomics-text'];
+    case 'semantic.genomics.plain-text-record-v1':
+      return ['bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes'];
     case 'semantic.sequence.raw-bytes':
     case 'semantic.io.raw-bytes':
     default:
@@ -180,10 +218,12 @@ export function inferFormatsForPort(port: Port, stepConfig?: Record<string, unkn
 
 /**
  * Accepted format tags for a target step input port, accounting for explicit
- * config format pinning (e.g. `seq-filter` pinned to `format: "fastq"`).
+ * config format pinning (e.g. `seq-filter` pinned to `format: "fastq"`, or
+ * `chrom-rename` resolved by `config.format` under Decision 4A).
  */
 export function acceptedFormatsForPort(port: Port, stepConfig?: Record<string, unknown>): FormatId[] {
-  switch (port.semanticContractRef) {
+  const semantic = effectiveSemanticContract(port, stepConfig);
+  switch (semantic) {
     case 'semantic.sequence.plain-text-fasta-or-fastq': {
       const cfgFormat = typeof stepConfig?.format === 'string' ? stepConfig.format : undefined;
       if (cfgFormat === 'fasta') return ['fasta'];
@@ -204,13 +244,29 @@ export function acceptedFormatsForPort(port: Port, stepConfig?: Record<string, u
       return ['gff3-gtf'];
     case 'semantic.genomics.chrom-sizes':
       return ['chrom-sizes'];
+    case 'semantic.genomics.chrom-alias-map-v1':
+      return ['chrom-alias-map'];
     case 'semantic.io.gzip-stream':
       return ['gzip'];
     case 'semantic.privacy.plain-text-genomics-record':
       return ['genomics-text', 'fasta', 'fastq', 'bed3', 'vcf4', 'gff3-gtf'];
+    case 'semantic.genomics.plain-text-record-v1':
+      return ['bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes'];
     case 'semantic.sequence.raw-bytes':
     case 'semantic.io.raw-bytes':
-      return ['raw-bytes', 'fasta', 'fastq', 'bam', 'bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes', 'gzip', 'genomics-text'];
+      return [
+        'raw-bytes',
+        'fasta',
+        'fastq',
+        'bam',
+        'bed3',
+        'vcf4',
+        'gff3-gtf',
+        'chrom-sizes',
+        'chrom-alias-map',
+        'gzip',
+        'genomics-text',
+      ];
     default:
       return ['raw-bytes'];
   }
@@ -240,6 +296,7 @@ export function checkInputToStepPortCompatibility(
     };
   }
 
+  const effectiveTargetSem = effectiveSemanticContract(targetPort, targetConfig);
   const accepted = acceptedFormatsForPort(targetPort, targetConfig);
   const acceptedSet = new Set<FormatId>(accepted);
 
@@ -250,11 +307,13 @@ export function checkInputToStepPortCompatibility(
     const label = inputFormats.map(formatShortLabel).join(' / ');
     return {
       compatible: true,
-      reason: `Input "${inputName}" (${label}) satisfies ${targetStepId}.${targetPort.name} (${targetPort.semanticContractRef}).`,
+      reason: `Input "${inputName}" (${label}) satisfies ${targetStepId}.${targetPort.name} (${effectiveTargetSem}).`,
       note:
         targetPort.semanticContractRef === 'semantic.privacy.plain-text-genomics-record'
           ? 'Format-preserving privacy transform: accepts plain-text FASTA, FASTQ, BED, VCF, or GFF.'
-          : undefined,
+          : targetPort.semanticContractRef === 'semantic.genomics.plain-text-record-v1'
+            ? `Format-resolved contig rename port (${effectiveTargetSem}) via format="${String(targetConfig.format ?? 'unset')}".`
+            : undefined,
     };
   }
 
@@ -262,7 +321,7 @@ export function checkInputToStepPortCompatibility(
   const acceptedLabels = accepted.slice(0, 4).map(formatShortLabel).join(' / ');
   return {
     compatible: false,
-    reason: `Format mismatch: input "${inputName}" supplies ${suppliedLabels}, but ${targetStepId}.${targetPort.name} expects ${acceptedLabels} (${targetPort.semanticContractRef}).`,
+    reason: `Format mismatch: input "${inputName}" supplies ${suppliedLabels}, but ${targetStepId}.${targetPort.name} expects ${acceptedLabels} (${effectiveTargetSem}).`,
   };
 }
 
@@ -288,14 +347,21 @@ export function checkStepToStepPortCompatibility(
     };
   }
 
-  if (fromPort.semanticContractRef === toPort.semanticContractRef) {
+  const fromSemantic = effectiveSemanticContract(fromPort, fromConfig);
+  const toSemantic = effectiveSemanticContract(toPort, toConfig);
+  const dynamicResolved =
+    fromSemantic !== fromPort.semanticContractRef || toSemantic !== toPort.semanticContractRef;
+
+  if (fromSemantic === toSemantic) {
     const note =
       fromTool.ref.id === 'moonwater.redact'
         ? 'Format-preserving redaction step preserves record structure while stripping identifiers.'
-        : undefined;
+        : dynamicResolved
+          ? `Format-resolved semantic port typing (${fromSemantic}) via chrom-rename config.format.`
+          : undefined;
     return {
       compatible: true,
-      reason: `${fromStepId}.${fromPort.name} → ${toStepId}.${toPort.name} share ${fromPort.type.id}@${fromPort.type.version} (${fromPort.semanticContractRef}).`,
+      reason: `${fromStepId}.${fromPort.name} → ${toStepId}.${toPort.name} share ${fromPort.type.id}@${fromPort.type.version} (${fromSemantic}).`,
       note,
     };
   }
@@ -303,11 +369,11 @@ export function checkStepToStepPortCompatibility(
   if (
     fromPort.type.id === 'bytes'
     && fromPort.type.version === '1'
-    && toPort.semanticContractRef === 'semantic.io.raw-bytes'
+    && toSemantic === 'semantic.io.raw-bytes'
   ) {
     return {
       compatible: true,
-      reason: `${fromStepId}.${fromPort.name} emits bytes@1 (${fromPort.semanticContractRef}), which upcasts cleanly to ${toStepId}.${toPort.name} (semantic.io.raw-bytes).`,
+      reason: `${fromStepId}.${fromPort.name} emits bytes@1 (${fromSemantic}), which upcasts cleanly to ${toStepId}.${toPort.name} (semantic.io.raw-bytes).`,
       note: 'Any bytes@1 stream can be passed into a raw-bytes boundary adapter (e.g. bgzf-compress).',
     };
   }
@@ -315,8 +381,8 @@ export function checkStepToStepPortCompatibility(
   // ADR-0009 config-refined specialization:
   // `semantic.sequence.plain-text-fasta-or-fastq` with `format: "fastq"` -> `semantic.sequence.plain-text-fastq`.
   if (
-    fromPort.semanticContractRef === 'semantic.sequence.plain-text-fasta-or-fastq'
-    && toPort.semanticContractRef === 'semantic.sequence.plain-text-fastq'
+    fromSemantic === 'semantic.sequence.plain-text-fasta-or-fastq'
+    && toSemantic === 'semantic.sequence.plain-text-fastq'
   ) {
     if (fromConfig.format === 'fastq') {
       return {
@@ -335,7 +401,7 @@ export function checkStepToStepPortCompatibility(
   if (fromTool.ref.id === 'moonwater.gzip-decompress') {
     return {
       compatible: false,
-      reason: `Semantic contract mismatch: ${fromStepId}.${fromPort.name} emits untyped decompressed bytes (${fromPort.semanticContractRef}), whereas ${toStepId}.${toPort.name} requires ${toPort.semanticContractRef}. For single-input recipes, use the opt-in gzip/BGZF decompression boundary (--decompress gzip) instead of wiring gzip-decompress directly into a typed parser.`,
+      reason: `Semantic contract mismatch: ${fromStepId}.${fromPort.name} emits untyped decompressed bytes (${fromSemantic}), whereas ${toStepId}.${toPort.name} requires ${toSemantic}. For single-input recipes, use the opt-in gzip/BGZF decompression boundary (--decompress gzip) instead of wiring gzip-decompress directly into a typed parser.`,
       note: 'gzip-decompress emits untyped raw bytes; use --decompress gzip for single-input recipes.',
     };
   }
@@ -344,6 +410,6 @@ export function checkStepToStepPortCompatibility(
   const toLabel = portFormatBadge(toPort, toConfig);
   return {
     compatible: false,
-    reason: `Format mismatch: ${fromStepId}.${fromPort.name} emits ${fromLabel} (${fromPort.semanticContractRef}), but ${toStepId}.${toPort.name} (${toTool.name}) expects ${toLabel} (${toPort.semanticContractRef}).`,
+    reason: `Format mismatch: ${fromStepId}.${fromPort.name} emits ${fromLabel} (${fromSemantic}), but ${toStepId}.${toPort.name} (${toTool.name}) expects ${toLabel} (${toSemantic}).`,
   };
 }

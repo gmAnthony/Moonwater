@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/chrom-rename/verify_reference.py confirming ##sequence-region rewrite/drop and clean ##FASTA cutoff. Component conformance only."}
