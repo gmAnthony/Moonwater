@@ -1,0 +1,9 @@
+##gff-version 3
+##sequence-region chr1 1 248956422
+##sequence-region chrM 1 16569
+##sequence-region GL000192.1 1 547496
+# Synthetic GFF3 fixture with ##sequence-region and ##FASTA cutoff
+
+chr1	moonwater	exon	10	50	.	+	.	ID=ex1;Parent=tx1
+GL000192.1	moonwater	exon	1	20	.	-	.	ID=ex_unplaced
+chrM	moonwater	CDS	100	200	.	+	0	ID=cds1

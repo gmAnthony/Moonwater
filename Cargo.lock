@@ -262,6 +262,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-chrom-rename"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-chrom-rename-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-chrom-rename",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-cli"
 version = "0.6.0"
 dependencies = [
@@ -279,6 +291,7 @@ dependencies = [
  "moonwater-bed-windows",
  "moonwater-bedio",
  "moonwater-bgzf-compress",
+ "moonwater-chrom-rename",
  "moonwater-fastq-pair-check",
  "moonwater-gff-stats",
  "moonwater-gff-to-bed",

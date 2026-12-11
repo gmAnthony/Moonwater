@@ -24,8 +24,9 @@ Emit a zero-external-dependency, immediately compilable vendored copy of a
 Moonwater microtool (MIT OR Apache-2.0) into <DIR> without network access.
 
 Layouts:
-  single-file  Pure-std tools (moonwater.seq-detect) emit <DIR>/seq_detect.rs
-               verbatim plus a short README.md showing `mod seq_detect;` usage.
+  single-file  Pure-std tools (moonwater.chrom-rename, moonwater.seq-detect)
+               emit <DIR>/<module>.rs verbatim plus a short README.md showing
+               `mod <module>;` usage.
   path-crates  seqio-, bedio-, vcfio-, gffio-, and bamio-backed tools emit
                standalone Cargo path crates under
                <DIR>/moonwater-{seqio,bedio,vcfio,gffio,bamio}/ and
@@ -376,6 +377,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bgzf-compress/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.chrom-rename",
+        version: "0.1.0",
+        crate_name: "moonwater-chrom-rename",
+        lib_name: "moonwater_chrom_rename",
+        layout: VendorLayout::SingleFile,
+        external_dependencies: 0,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../chrom-rename/Cargo.toml"),
+        lib_rs: include_str!("../../chrom-rename/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.fastq-pair-check",
         version: "0.1.0",
         crate_name: "moonwater-fastq-pair-check",
@@ -650,7 +662,43 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
     result
 }
 
+fn single_file_module_name(tool: &VendorTool) -> &'static str {
+    tool.lib_name
+        .strip_prefix("moonwater_")
+        .unwrap_or(tool.lib_name)
+}
+
 fn single_file_readme(tool: &VendorTool) -> String {
+    let module = single_file_module_name(tool);
+    let example = if tool.id == "moonwater.chrom-rename" {
+        format!(
+            "mod {module};\n\
+             \n\
+             use {module}::{{rename_chroms, Config, Format, Limits}};\n\
+             \n\
+             fn main() -> Result<(), {module}::Error> {{\n\
+                 let bed: &[u8] = b\"1\\t10\\t50\\tgeneA\\n\";\n\
+                 let aliases: &[u8] = b\"1\\tchr1\\n\";\n\
+                 let mut out = Vec::new();\n\
+                 rename_chroms(bed, aliases, &mut out, &Config::new(Format::Bed), &Limits::default())?;\n\
+                 print!(\"{{}}\", String::from_utf8_lossy(&out));\n\
+                 Ok(())\n\
+             }}"
+        )
+    } else {
+        format!(
+            "mod {module};\n\
+             \n\
+             use {module}::{{detect_format, Config, Limits}};\n\
+             \n\
+             fn main() -> Result<(), {module}::Error> {{\n\
+                 let sample: &[u8] = b\">contig1\\nACGT\\n\";\n\
+                 let det = detect_format(sample, &Config::default(), &Limits::default())?;\n\
+                 println!(\"{{}}\", String::from_utf8_lossy(&det.to_canonical_json()));\n\
+                 Ok(())\n\
+             }}"
+        )
+    };
     format!(
         "# Vendored `{id}` (`{version}`)\n\
          \n\
@@ -660,27 +708,18 @@ fn single_file_readme(tool: &VendorTool) -> String {
          \n\
          ## Usage\n\
          \n\
-         Copy `seq_detect.rs` into your Rust crate (for example `src/seq_detect.rs`)\n\
+         Copy `{module}.rs` into your Rust crate (for example `src/{module}.rs`)\n\
          and declare it as a module:\n\
          \n\
          ```rust\n\
-         mod seq_detect;\n\
-         \n\
-         use seq_detect::{{detect_format, Config, Limits}};\n\
-         \n\
-         fn main() -> Result<(), seq_detect::Error> {{\n\
-             let sample: &[u8] = b\">contig1\\nACGT\\n\";\n\
-             let det = detect_format(sample, &Config::default(), &Limits::default())?;\n\
-             println!(\"{{}}\", String::from_utf8_lossy(&det.to_canonical_json()));\n\
-             Ok(())\n\
-         }}\n\
+         {example}\n\
          ```\n\
          \n\
-         Or check it standalone with `rustc --edition 2021 --crate-type lib seq_detect.rs`.\n\
+         Or check it standalone with `rustc --edition 2021 --crate-type lib {module}.rs`.\n\
          \n\
          ## Provenance\n\
          \n\
-         `seq_detect.rs` is emitted verbatim from Moonwater `{id}@{version}`.\n\
+         `{module}.rs` is emitted verbatim from Moonwater `{id}@{version}`.\n\
          If you modify it, update its provenance header—upstream Moonwater\n\
          conformance evidence applies only to the unmodified `{version}` source.\n",
         id = tool.id,
@@ -693,7 +732,7 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
     match tool.layout {
         VendorLayout::SingleFile => vec![
             VendorFile {
-                rel_path: "seq_detect.rs".to_string(),
+                rel_path: format!("{}.rs", single_file_module_name(tool)),
                 contents: tool.lib_rs.to_string(),
             },
             VendorFile {
@@ -965,8 +1004,9 @@ pub fn cmd_vendor(args: &[String]) -> Result<ExitCode, CliError> {
         }
         match tool.layout {
             VendorLayout::SingleFile => {
+                let module = single_file_module_name(tool);
                 println!(
-                    "Next: add `mod seq_detect;` (see {})",
+                    "Next: add `mod {module};` (see {})",
                     dest.join("README.md").display()
                 );
             }
@@ -1028,12 +1068,13 @@ mod tests {
             let files = vendor_files(tool);
             match tool.layout {
                 VendorLayout::SingleFile => {
+                    let module = single_file_module_name(tool);
                     assert_eq!(files.len(), 2);
-                    assert_eq!(files[0].rel_path, "seq_detect.rs");
+                    assert_eq!(files[0].rel_path, format!("{module}.rs"));
                     assert!(files[0].contents.contains("#![forbid(unsafe_code)]"));
                     assert!(files[0].contents.contains("Provenance notice:"));
                     assert_eq!(files[1].rel_path, "README.md");
-                    assert!(files[1].contents.contains("mod seq_detect;"));
+                    assert!(files[1].contents.contains(&format!("mod {module};")));
                 }
                 VendorLayout::PathCrates => {
                     let tool_toml = files
@@ -1090,6 +1131,8 @@ mod tests {
         assert!(human.contains("moonwater.bed-merge@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-bed-merge/Cargo.toml"));
         assert!(human.contains("moonwater-bedio/Cargo.toml"));
+        assert!(human.contains("moonwater.chrom-rename@0.1.0 [single-file]"));
+        assert!(human.contains("chrom_rename.rs"));
         assert!(human.contains("moonwater.fastq-pair-check@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-fastq-pair-check/Cargo.toml"));
         assert!(human.contains("moonwater.gff-stats@0.1.0 [path-crates]"));

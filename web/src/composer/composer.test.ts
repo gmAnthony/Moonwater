@@ -6,6 +6,7 @@ import { findTool } from '../catalog/model.ts';
 import type { Catalog } from '../catalog/types.ts';
 import { validateCatalog } from '../catalog/validate.ts';
 import { resolveRecipePipeline } from '../workbench/recipeRunner.ts';
+import { effectiveSemanticContract, portFormatBadge } from './formats.ts';
 import {
   INPUT_NODE_HEIGHT,
   INPUT_NODE_WIDTH,
@@ -553,5 +554,267 @@ describe('visual recipe composer model', () => {
       }
       expect(cli).toContain('--receipt receipt.json');
     }
+  });
+
+  it('resolves Decision 4A format-driven semantic port typing for moonwater.chrom-rename across Composer, recipeRunner, and validateCatalog', async () => {
+    const manifestPath = fileURLToPath(
+      new URL('../../../crates/chrom-rename/moonwater-tool.json', import.meta.url),
+    );
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+
+    const existing = findTool(catalog, 'moonwater.chrom-rename', '0.1.0');
+    const augCatalog: Catalog = existing
+      ? catalog
+      : {
+          snapshot: {
+            ...catalog.snapshot,
+            tools: [
+              ...catalog.snapshot.tools,
+              {
+                ...manifest.tool,
+                sourceFiles: [],
+                exampleIds: [],
+                evidenceIds: [],
+                benchmarkIds: [],
+                artifactIds: ['art-chrom-rename-wasm'],
+              },
+            ],
+            artifacts: [
+              ...catalog.snapshot.artifacts,
+              {
+                id: 'art-chrom-rename-wasm',
+                subject: manifest.tool.ref,
+                target: 'wasm32-browser',
+                interface: 'moonwater-abi-v2',
+                demoAdapterId: 'moonwater-abi-v2',
+                buildManifestRef: 'manifest.chrom-rename-wasm.0.1.0',
+                asset: {
+                  path: 'assets/moonwater.chrom-rename/0.1.0/moonwater_chrom_rename_wasm.wasm',
+                  sha256: '0'.repeat(64),
+                  bytes: 1024,
+                  mediaType: 'application/wasm',
+                  redistribution: 'allowed',
+                  licenseRef: 'license.moonwater-core',
+                },
+              },
+            ],
+          },
+          documents: {
+            ...catalog.documents,
+            toolIndex: [
+              ...catalog.documents.toolIndex,
+              { id: 'moonwater.chrom-rename', defaultVersion: '0.1.0' },
+            ],
+            documentation: [...catalog.documents.documentation, manifest.documentation],
+            configSchemas: [...catalog.documents.configSchemas, manifest.configSchema],
+            semanticContracts: [...catalog.documents.semanticContracts, ...manifest.semanticContracts],
+            manifests: [
+              ...catalog.documents.manifests,
+              {
+                id: 'manifest.chrom-rename-wasm.0.1.0',
+                summary: 'Synthetic test manifest for Decision 4A composer validation.',
+              },
+            ],
+            scientificValidation: [
+              ...catalog.documents.scientificValidation,
+              { subject: manifest.tool.ref, state: 'not-provided' },
+            ],
+          },
+        };
+
+    const chromRename = findTool(augCatalog, 'moonwater.chrom-rename', '0.1.0')!;
+    const bedMap = findTool(augCatalog, 'moonwater.bed-map', '0.1.0')!;
+    const vcfFilter = findTool(augCatalog, 'moonwater.vcf-filter', '0.1.0')!;
+    const gffToBed = findTool(augCatalog, 'moonwater.gff-to-bed', '0.1.0')!;
+    const bedComplement = findTool(augCatalog, 'moonwater.bed-complement', '0.1.0')!;
+    const bedMerge = findTool(augCatalog, 'moonwater.bed-merge', '0.1.0')!;
+
+    // 1. Live port badges & effective semantic contracts across all 4 formats + aliases.
+    const inputPort = chromRename.inputs.find((p) => p.name === 'input')!;
+    const aliasesPort = chromRename.inputs.find((p) => p.name === 'aliases')!;
+    const renamedPort = chromRename.outputs.find((p) => p.name === 'renamed')!;
+
+    expect(portFormatBadge(aliasesPort)).toBe('Alias Map');
+    expect(effectiveSemanticContract(inputPort, { format: 'bed' })).toBe('semantic.intervals.plain-text-bed3');
+    expect(effectiveSemanticContract(renamedPort, { format: 'bed' })).toBe('semantic.intervals.plain-text-bed3');
+    expect(portFormatBadge(renamedPort, { format: 'bed' })).toBe('BED3+');
+
+    expect(effectiveSemanticContract(renamedPort, { format: 'vcf' })).toBe('semantic.variants.plain-text-vcf4');
+    expect(portFormatBadge(renamedPort, { format: 'vcf' })).toBe('VCF4');
+
+    expect(effectiveSemanticContract(renamedPort, { format: 'gff' })).toBe('semantic.annotations.gff3-or-gtf');
+    expect(portFormatBadge(renamedPort, { format: 'gff' })).toBe('GFF3/GTF');
+
+    expect(effectiveSemanticContract(renamedPort, { format: 'chrom_sizes' })).toBe('semantic.genomics.chrom-sizes');
+    expect(portFormatBadge(renamedPort, { format: 'chrom_sizes' })).toBe('chrom.sizes');
+
+    // 2. Compatible DAG: chrom-rename(format="bed") -> bed-map.targets
+    let bedDag = createEmptyGraph({
+      id: 'moonwater.chrom-rename-bed-map',
+      version: '0.1.0',
+      name: 'Rename BED + Map Values',
+    });
+    bedDag = addInputNode(bedDag, { id: 'raw_targets', formats: ['bed3'] }).graph;
+    bedDag = addInputNode(bedDag, { id: 'aliases', formats: ['chrom-alias-map'] }).graph;
+    bedDag = addInputNode(bedDag, { id: 'values', formats: ['bed3'] }).graph;
+    bedDag = addStepNode(bedDag, chromRename, 'rename_targets').graph;
+    bedDag = addStepNode(bedDag, bedMap, 'map_vals').graph;
+    bedDag = connectEdge(bedDag, {
+      id: makeInputEdgeId('raw_targets', 'rename_targets', 'input'),
+      kind: 'input',
+      fromInputId: 'raw_targets',
+      toStepId: 'rename_targets',
+      toPort: 'input',
+    });
+    bedDag = connectEdge(bedDag, {
+      id: makeInputEdgeId('aliases', 'rename_targets', 'aliases'),
+      kind: 'input',
+      fromInputId: 'aliases',
+      toStepId: 'rename_targets',
+      toPort: 'aliases',
+    });
+    bedDag = connectEdge(bedDag, {
+      id: makeInputEdgeId('values', 'map_vals', 'values'),
+      kind: 'input',
+      fromInputId: 'values',
+      toStepId: 'map_vals',
+      toPort: 'values',
+    });
+    const renameToMapEdge = makeStepEdgeId('rename_targets', 'renamed', 'map_vals', 'targets');
+    bedDag = connectEdge(bedDag, {
+      id: renameToMapEdge,
+      kind: 'step',
+      fromStepId: 'rename_targets',
+      fromPort: 'renamed',
+      toStepId: 'map_vals',
+      toPort: 'targets',
+    });
+
+    const bedVal = validateComposerGraph(augCatalog, bedDag);
+    expect(bedVal.errors).toEqual([]);
+    expect(bedVal.composition).toBe('compatible');
+    expect(bedVal.browserRunnable).toBe(true);
+    expect(bedVal.edgeStatusById[renameToMapEdge]?.compatible).toBe(true);
+
+    const exportedBedRecipe = toCanonicalRecipe(augCatalog, bedDag, bedVal);
+    expect(resolveRecipePipeline(augCatalog, exportedBedRecipe).ok).toBe(true);
+    const catCheck = await validateCatalog(augCatalog.snapshot, {
+      ...augCatalog.documents,
+      recipes: [exportedBedRecipe],
+    });
+    expect(catCheck.ok ? [] : catCheck.errors).toEqual([]);
+    expect(toCliCommand(exportedBedRecipe, bedDag)).toContain('--input-port aliases=aliases.tsv');
+
+    // 3. Switching chrom-rename format to "vcf" breaks edge into bed-map (fails closed!)
+    const mismatchedDag = updateStepConfig(bedDag, 'rename_targets', {
+      format: 'vcf',
+      unmappedPolicy: 'reject',
+    });
+    const mismatchVal = validateComposerGraph(augCatalog, mismatchedDag);
+    expect(mismatchVal.composition).toBe('incompatible');
+    expect(mismatchVal.edgeStatusById[renameToMapEdge]?.compatible).toBe(false);
+    expect(mismatchVal.errors.some((e) => e.code === 'format-mismatch')).toBe(true);
+
+    // 4. Compatible VCF, GFF, chrom_sizes outgoing edges + incoming BED edge into chrom-rename.input.
+    const validPairs: Array<{
+      format: string;
+      inputFmt: 'vcf4' | 'gff3-gtf' | 'chrom-sizes';
+      downstream: typeof vcfFilter;
+      toPort: string;
+      extraInput?: { port: string; fmt: 'bed3' };
+    }> = [
+      { format: 'vcf', inputFmt: 'vcf4', downstream: vcfFilter, toPort: 'variants' },
+      { format: 'gff', inputFmt: 'gff3-gtf', downstream: gffToBed, toPort: 'annotations' },
+      {
+        format: 'chrom_sizes',
+        inputFmt: 'chrom-sizes',
+        downstream: bedComplement,
+        toPort: 'genome',
+        extraInput: { port: 'intervals', fmt: 'bed3' },
+      },
+    ];
+
+    for (const pair of validPairs) {
+      let g = createEmptyGraph({ id: `moonwater.test-rename-${pair.format.replace('_', '-')}`, version: '0.1.0', name: 'Test' });
+      g = addInputNode(g, { id: 'src', formats: [pair.inputFmt] }).graph;
+      g = addInputNode(g, { id: 'aliases', formats: ['chrom-alias-map'] }).graph;
+      g = addStepNode(g, chromRename, 'rename').graph;
+      g = updateStepConfig(g, 'rename', { format: pair.format, unmappedPolicy: 'reject' });
+      g = addStepNode(g, pair.downstream, 'down').graph;
+      g = connectEdge(g, {
+        id: makeInputEdgeId('src', 'rename', 'input'),
+        kind: 'input',
+        fromInputId: 'src',
+        toStepId: 'rename',
+        toPort: 'input',
+      });
+      g = connectEdge(g, {
+        id: makeInputEdgeId('aliases', 'rename', 'aliases'),
+        kind: 'input',
+        fromInputId: 'aliases',
+        toStepId: 'rename',
+        toPort: 'aliases',
+      });
+      if (pair.extraInput) {
+        g = addInputNode(g, { id: 'extra', formats: [pair.extraInput.fmt] }).graph;
+        g = connectEdge(g, {
+          id: makeInputEdgeId('extra', 'down', pair.extraInput.port),
+          kind: 'input',
+          fromInputId: 'extra',
+          toStepId: 'down',
+          toPort: pair.extraInput.port,
+        });
+      }
+      g = connectEdge(g, {
+        id: makeStepEdgeId('rename', 'renamed', 'down', pair.toPort),
+        kind: 'step',
+        fromStepId: 'rename',
+        fromPort: 'renamed',
+        toStepId: 'down',
+        toPort: pair.toPort,
+      });
+
+      const v = validateComposerGraph(augCatalog, g);
+      expect(v.errors, `format=${pair.format}`).toEqual([]);
+      expect(v.composition).toBe('compatible');
+      const rec = toCanonicalRecipe(augCatalog, g, v);
+      expect(resolveRecipePipeline(augCatalog, rec).ok, `plan format=${pair.format}`).toBe(true);
+    }
+
+    // 5. Upstream BED step -> chrom-rename(format="bed").input passes; format="vcf" fails.
+    let incomingG = createEmptyGraph({ id: 'moonwater.merge-then-rename', version: '0.1.0', name: 'Merge Rename' });
+    incomingG = addInputNode(incomingG, { id: 'bed', formats: ['bed3'] }).graph;
+    incomingG = addInputNode(incomingG, { id: 'aliases', formats: ['chrom-alias-map'] }).graph;
+    incomingG = addStepNode(incomingG, bedMerge, 'merge').graph;
+    incomingG = addStepNode(incomingG, chromRename, 'rename').graph;
+    incomingG = connectEdge(incomingG, {
+      id: makeInputEdgeId('bed', 'merge', 'intervals'),
+      kind: 'input',
+      fromInputId: 'bed',
+      toStepId: 'merge',
+      toPort: 'intervals',
+    });
+    incomingG = connectEdge(incomingG, {
+      id: makeInputEdgeId('aliases', 'rename', 'aliases'),
+      kind: 'input',
+      fromInputId: 'aliases',
+      toStepId: 'rename',
+      toPort: 'aliases',
+    });
+    const inEdgeId = makeStepEdgeId('merge', 'merged', 'rename', 'input');
+    incomingG = connectEdge(incomingG, {
+      id: inEdgeId,
+      kind: 'step',
+      fromStepId: 'merge',
+      fromPort: 'merged',
+      toStepId: 'rename',
+      toPort: 'input',
+    });
+    expect(validateComposerGraph(augCatalog, incomingG).composition).toBe('compatible');
+
+    const badIncoming = updateStepConfig(incomingG, 'rename', { format: 'vcf', unmappedPolicy: 'reject' });
+    const badInVal = validateComposerGraph(augCatalog, badIncoming);
+    expect(badInVal.composition).toBe('incompatible');
+    expect(badInVal.edgeStatusById[inEdgeId]?.compatible).toBe(false);
   });
 });
