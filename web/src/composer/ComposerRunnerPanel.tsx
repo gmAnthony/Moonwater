@@ -47,7 +47,14 @@ import {
   type StepStatus,
 } from '../workbench/recipeRunner.ts';
 import { useRecipeRunner } from '../workbench/useRecipeRunner.ts';
-import type { ComposerValidationResult } from './types.ts';
+import {
+  buildCustomRunReport,
+  type ByoWasmModule,
+  type CustomRunReportArtifact,
+} from './byoWasm.ts';
+import { hasCustomWasmSteps, resolveComposerPipeline } from './model.ts';
+import type { ComposerGraph, ComposerStepNode, ComposerValidationResult } from './types.ts';
+import { useMixedComposerRunner } from './useMixedComposerRunner.ts';
 
 type PortBuffer = {
   bytes: Uint8Array;
@@ -60,6 +67,8 @@ type PortBuffer = {
   loadedPresetKey: string | null;
   error: string | null;
 };
+
+type ActiveRunnerHandle = ReturnType<typeof useRecipeRunner>;
 
 async function inspectComposerLocalFile(file: File): Promise<{
   bytes: Uint8Array;
@@ -113,30 +122,102 @@ function stepBadgeKind(status: StepStatus): BadgeKind {
 
 export function ComposerRunnerPanel({
   catalog,
+  graph,
   recipe,
   validation,
+  byoModules,
+  onAttachByoWasm,
 }: {
   catalog: Catalog;
+  graph: ComposerGraph;
   recipe: Recipe;
   validation: ComposerValidationResult;
+  byoModules: ReadonlyMap<string, ByoWasmModule>;
+  onAttachByoWasm?: (stepId: string, file: File) => Promise<string | null>;
 }) {
-  const plan = useMemo(() => resolveRecipePipeline(catalog, recipe), [catalog, recipe]);
-  const planSignature = useMemo(() => canonicalJson(recipe), [recipe]);
+  const hasCustomWasm = hasCustomWasmSteps(graph);
+  const customSteps = useMemo(
+    () => graph.steps.filter((step) => Boolean(step.customArtifact)),
+    [graph.steps],
+  );
+  const missingCustomSteps = useMemo(
+    () =>
+      customSteps.filter(
+        (step) => step.customArtifact && !byoModules.has(step.customArtifact.sha256),
+      ),
+    [customSteps, byoModules],
+  );
 
-  if (validation.composition !== 'compatible' || !plan.ok) {
+  const plan = useMemo(
+    () =>
+      hasCustomWasm
+        ? resolveComposerPipeline(catalog, graph, validation, byoModules)
+        : resolveRecipePipeline(catalog, recipe),
+    [byoModules, catalog, graph, hasCustomWasm, recipe, validation],
+  );
+
+  const loadedByoSignature = useMemo(
+    () =>
+      customSteps
+        .map((s) => `${s.id}:${s.customArtifact?.sha256 ?? ''}:${byoModules.has(s.customArtifact?.sha256 ?? '') ? '1' : '0'}`)
+        .join('|'),
+    [byoModules, customSteps],
+  );
+  const planSignature = useMemo(
+    () => `${canonicalJson(recipe)}::${loadedByoSignature}`,
+    [loadedByoSignature, recipe],
+  );
+
+  if (validation.composition !== 'compatible') {
     return (
       <Alert variant="muted" data-testid="composer-runner-blocked">
         <Info />
         <AlertDescription>
           Live local WASM execution is disabled until the composed graph is structurally compatible.{' '}
-          {validation.errors[0]?.message ?? (!plan.ok ? plan.reason : '')}
+          {validation.errors[0]?.message ?? ''}
         </AlertDescription>
       </Alert>
     );
   }
 
+  if (hasCustomWasm && missingCustomSteps.length > 0) {
+    return (
+      <MissingByoBinariesCard
+        missingSteps={missingCustomSteps}
+        onAttachByoWasm={onAttachByoWasm}
+      />
+    );
+  }
+
+  if (!plan.ok) {
+    return (
+      <Alert variant="muted" data-testid="composer-runner-blocked">
+        <Info />
+        <AlertDescription>
+          Live local WASM execution is unavailable for this graph. {plan.reason}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  if (hasCustomWasm) {
+    return (
+      <ByoComposerRunner
+        key={planSignature}
+        catalog={catalog}
+        recipe={recipe}
+        steps={plan.steps}
+        recipeInputs={plan.recipeInputs}
+        hasExplicitInputs={plan.hasExplicitInputs}
+        sinkStepIds={plan.sinkStepIds}
+        customSteps={customSteps}
+        byoModules={byoModules}
+      />
+    );
+  }
+
   return (
-    <ComposerRunnerActive
+    <CatalogComposerRunner
       key={planSignature}
       catalog={catalog}
       recipe={recipe}
@@ -148,14 +229,105 @@ export function ComposerRunnerPanel({
   );
 }
 
-function ComposerRunnerActive({
-  catalog,
-  recipe,
-  steps,
-  recipeInputs,
-  hasExplicitInputs,
-  sinkStepIds,
+function MissingByoBinariesCard({
+  missingSteps,
+  onAttachByoWasm,
 }: {
+  missingSteps: readonly ComposerStepNode[];
+  onAttachByoWasm?: (stepId: string, file: File) => Promise<string | null>;
+}) {
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [errorsByStep, setErrorsByStep] = useState<Record<string, string>>({});
+
+  async function handleSelectWasm(stepId: string, file: File | undefined) {
+    if (!file || !onAttachByoWasm) return;
+    const err = await onAttachByoWasm(stepId, file);
+    if (err) {
+      setErrorsByStep((prev) => ({ ...prev, [stepId]: err }));
+    } else {
+      setErrorsByStep((prev) => {
+        const next = { ...prev };
+        delete next[stepId];
+        return next;
+      });
+    }
+  }
+
+  return (
+    <Card data-testid="composer-byo-missing-binaries" className="gap-4 py-5">
+      <CardHeader className="px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-sm">
+            Select matching local .wasm module(s) to run
+          </CardTitle>
+          <Badge variant="warning">User-supplied WASM · unverified</Badge>
+        </div>
+        <CardDescription className="text-xs">
+          Imported BYO-WASM recipes store only SHA-256 descriptors (never binary bytes). Re-select each matching <Mono>.wasm</Mono> file locally; Moonwater verifies zero host imports and exact SHA-256 match fail-closed before execution.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 px-5">
+        {missingSteps.map((step) => {
+          const custom = step.customArtifact!;
+          const err = errorsByStep[step.id];
+          return (
+            <div
+              key={step.id}
+              data-testid={`composer-byo-attach-${step.id}`}
+              className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="font-mono font-semibold text-foreground">
+                    {step.id}{' '}
+                    <span className="font-normal text-muted-foreground">
+                      ({step.toolRef.id}@{step.toolRef.version} · {custom.abi})
+                    </span>
+                  </p>
+                  <p className="break-all font-mono text-[11px] text-muted-foreground">
+                    Expected SHA-256: <span className="text-foreground">{custom.sha256}</span>
+                  </p>
+                </div>
+                <div>
+                  <input
+                    ref={(el) => {
+                      inputRefs.current[step.id] = el;
+                    }}
+                    type="file"
+                    accept=".wasm,application/wasm"
+                    aria-label={`Select matching WASM file for ${step.id}`}
+                    className="hidden"
+                    onChange={(event) => {
+                      void handleSelectWasm(step.id, event.target.files?.[0]);
+                      event.target.value = '';
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => inputRefs.current[step.id]?.click()}
+                  >
+                    <FolderOpen className="size-3.5" /> Select .wasm module
+                  </Button>
+                </div>
+              </div>
+              {err ? (
+                <Alert variant="destructive">
+                  <AlertTriangle />
+                  <AlertDescription className="text-xs">{err}</AlertDescription>
+                </Alert>
+              ) : null}
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+}
+
+function CatalogComposerRunner(props: {
   catalog: Catalog;
   recipe: Recipe;
   steps: readonly ResolvedRecipeStep[];
@@ -163,7 +335,55 @@ function ComposerRunnerActive({
   hasExplicitInputs: boolean;
   sinkStepIds: readonly string[];
 }) {
-  const runner = useRecipeRunner(steps, recipe.ref);
+  const runner = useRecipeRunner(props.steps, props.recipe.ref);
+  return <ComposerRunnerActive {...props} runner={runner} customSteps={[]} />;
+}
+
+function ByoComposerRunner(props: {
+  catalog: Catalog;
+  recipe: Recipe;
+  steps: readonly ResolvedRecipeStep[];
+  recipeInputs: readonly ResolvedRecipeInput[];
+  hasExplicitInputs: boolean;
+  sinkStepIds: readonly string[];
+  customSteps: readonly ComposerStepNode[];
+  byoModules: ReadonlyMap<string, ByoWasmModule>;
+}) {
+  const runner = useMixedComposerRunner(props.steps, props.recipe.ref, props.byoModules);
+  return (
+    <ComposerRunnerActive
+      catalog={props.catalog}
+      recipe={props.recipe}
+      steps={props.steps}
+      recipeInputs={props.recipeInputs}
+      hasExplicitInputs={props.hasExplicitInputs}
+      sinkStepIds={props.sinkStepIds}
+      customSteps={props.customSteps}
+      runner={runner}
+    />
+  );
+}
+
+function ComposerRunnerActive({
+  catalog,
+  recipe,
+  steps,
+  recipeInputs,
+  hasExplicitInputs,
+  sinkStepIds,
+  customSteps,
+  runner,
+}: {
+  catalog: Catalog;
+  recipe: Recipe;
+  steps: readonly ResolvedRecipeStep[];
+  recipeInputs: readonly ResolvedRecipeInput[];
+  hasExplicitInputs: boolean;
+  sinkStepIds: readonly string[];
+  customSteps: readonly ComposerStepNode[];
+  runner: ActiveRunnerHandle;
+}) {
+  const hasCustomWasm = customSteps.length > 0;
   const gzipArtifact = useMemo(() => findGzipDecompressArtifact(catalog), [catalog]);
   const canOptInGzip = Boolean(
     !hasExplicitInputs
@@ -421,7 +641,8 @@ function ComposerRunnerActive({
 
   async function handleDownloadReceipt() {
     if (
-      runner.state.phase !== 'completed'
+      hasCustomWasm
+      || runner.state.phase !== 'completed'
       || finalOutputByteLength === undefined
       || !runner.state.finalOutputSha256
       || !runner.state.inputDigests
@@ -449,15 +670,67 @@ function ComposerRunnerActive({
     );
   }
 
+  async function handleDownloadCustomReport() {
+    if (
+      !hasCustomWasm
+      || runner.state.phase !== 'completed'
+      || finalOutputByteLength === undefined
+      || !runner.state.finalOutputSha256
+      || !runner.state.inputDigests
+    ) {
+      return;
+    }
+    const recipeSha256 = await sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
+    const customArtifacts: CustomRunReportArtifact[] = customSteps
+      .filter((s) => Boolean(s.customArtifact))
+      .map((s) => ({
+        stepId: s.id,
+        toolId: s.toolRef.id,
+        sha256: s.customArtifact!.sha256,
+        abi: s.customArtifact!.abi,
+        source: 'user-local',
+      }));
+    const reportText = buildCustomRunReport({
+      recipe: {
+        id: recipe.ref.id,
+        version: recipe.ref.version,
+        sha256: recipeSha256,
+      },
+      customArtifacts,
+      inputs: runner.state.inputDigests,
+      output: {
+        bytes: finalOutputByteLength,
+        sha256: runner.state.finalOutputSha256,
+      },
+    });
+    downloadBytes(
+      `${recipe.ref.id}-${recipe.ref.version}.byo-run-report.json`,
+      new TextEncoder().encode(reportText),
+      'application/json',
+    );
+  }
+
   return (
     <div className="space-y-4">
+      {hasCustomWasm ? (
+        <Alert variant="warning" data-testid="composer-byo-provenance-banner">
+          <AlertTriangle />
+          <AlertDescription className="text-xs">
+            <strong className="font-medium text-foreground">
+              Custom BYO-WASM run — user-supplied module(s) are unverified by the Moonwater catalog;
+            </strong>{' '}
+            catalog ADR-0008 CLI receipts are disabled for unverified steps. Download the browser BYO run report instead for SHA-256 digests of inputs, outputs, and local custom modules.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       <Card className="gap-4 py-5">
         <CardHeader className="px-5">
           <CardTitle className="text-sm">
-            Run composed recipe locally in browser WASM (zero uploads)
+            Run composed recipe locally in browser WASM (offline)
           </CardTitle>
           <CardDescription>
-            Executes each pinned step in deterministic topological order inside an isolated local Web Worker. Streaming-capable modules chunk large local files without uploading or loading them fully into RAM.
+            Executes each step in deterministic topological order locally in your browser. Streaming-capable modules chunk large local files in bounded RAM without transmitting data.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 px-5">
@@ -711,14 +984,37 @@ function ComposerRunnerActive({
                   <Download /> Output
                 </Button>
                 {runner.state.inputDigests && runner.state.finalOutputSha256 ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void handleDownloadReceipt()}
-                  >
-                    <ShieldCheck /> Download receipt (.json)
-                  </Button>
+                  hasCustomWasm ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled
+                        title="Catalog ADR-0008 CLI receipts are disabled for runs containing unverified user-supplied WASM steps."
+                      >
+                        <ShieldCheck /> Download receipt (.json)
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid="composer-download-byo-report"
+                        onClick={() => void handleDownloadCustomReport()}
+                      >
+                        <Download /> Download custom run report (.json)
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleDownloadReceipt()}
+                    >
+                      <ShieldCheck /> Download receipt (.json)
+                    </Button>
+                  )
                 ) : null}
               </div>
             </div>
@@ -736,10 +1032,17 @@ function ComposerRunnerActive({
                   Output SHA-256: <Hash value={runner.state.finalOutputSha256} />
                 </p>
               ) : null}
-              <p>
-                Browser-observed output from local WebAssembly execution (<Mono>composition: compatible</Mono>,{' '}
-                <Mono>scientificValidation: not-provided</Mono>). Structural contract checks do not replace whole-workflow scientific validation.
-              </p>
+              {hasCustomWasm ? (
+                <p>
+                  Browser-observed output from local mixed BYO-WASM execution (<Mono>provenance: browser-byo-wasm</Mono>,{' '}
+                  <Mono>unverifiedByCatalog: true</Mono>). User-supplied modules are unverified by the Moonwater catalog and do not emit sealed ADR-0008 CLI receipts.
+                </p>
+              ) : (
+                <p>
+                  Browser-observed output from local WebAssembly execution (<Mono>composition: compatible</Mono>,{' '}
+                  <Mono>scientificValidation: not-provided</Mono>). Structural contract checks do not replace whole-workflow scientific validation.
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>

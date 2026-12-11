@@ -1,6 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { AlertTriangle, CheckCircle2, RotateCcw, Trash2, Wand2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FolderOpen,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
 import { configErrors } from '../catalog/config.ts';
 import { findTool } from '../catalog/model.ts';
 import type { Catalog, SchemaField } from '../catalog/types.ts';
@@ -13,12 +21,16 @@ import { Checkbox } from '../components/ui/checkbox.tsx';
 import { Input } from '../components/ui/input.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { Separator } from '../components/ui/separator.tsx';
+import { formatByteCount } from '../workbench/recipeRunner.ts';
+import type { ByoWasmModule } from './byoWasm.ts';
 import { FORMAT_DESCRIPTORS, inferFormatsForPort, portFormatBadge } from './formats.ts';
+import { resolveStepTool } from './model.ts';
 import type {
   ComposerGraph,
   ComposerMetadata,
   ComposerSelection,
   ComposerValidationResult,
+  CustomWasmArtifactDescriptor,
   FormatId,
 } from './types.ts';
 
@@ -27,12 +39,15 @@ export function NodeInspector({
   graph,
   validation,
   selection,
+  byoModules,
   onUpdateMeta,
   onRenameInput,
   onUpdateInput,
   onRemoveInput,
   onRenameStep,
   onUpdateStepConfig,
+  onUpdateCustomArtifact,
+  onReplaceByoWasm,
   onRemoveStep,
   onRemoveEdge,
 }: {
@@ -40,16 +55,30 @@ export function NodeInspector({
   graph: ComposerGraph;
   validation: ComposerValidationResult;
   selection: ComposerSelection;
+  byoModules?: ReadonlyMap<string, ByoWasmModule>;
   onUpdateMeta: (patch: Partial<ComposerMetadata>) => void;
   onRenameInput: (oldId: string, newId: string) => void;
   onUpdateInput: (inputId: string, patch: { description?: string; formats?: FormatId[] }) => void;
   onRemoveInput: (inputId: string) => void;
   onRenameStep: (oldId: string, newId: string) => void;
   onUpdateStepConfig: (stepId: string, config: Record<string, unknown>, configText?: string) => void;
+  onUpdateCustomArtifact?: (
+    stepId: string,
+    updater: (prev: CustomWasmArtifactDescriptor) => CustomWasmArtifactDescriptor,
+  ) => void;
+  onReplaceByoWasm?: (
+    stepId: string,
+    file: File,
+    options: { requireSha256Match: boolean },
+  ) => Promise<string | null>;
   onRemoveStep: (stepId: string) => void;
   onRemoveEdge: (edgeId: string) => void;
 }) {
   const [showRawJson, setShowRawJson] = useState(false);
+  const [byoReplaceError, setByoReplaceError] = useState<{ stepId: string; message: string } | null>(null);
+  const [byoPortsDraft, setByoPortsDraft] = useState<{ stepId: string; text: string } | null>(null);
+  const byoFileRef = useRef<HTMLInputElement | null>(null);
+  const byoSwapFileRef = useRef<HTMLInputElement | null>(null);
 
   const selectedInput = selection?.kind === 'input'
     ? graph.inputs.find((n) => n.id === selection.id)
@@ -62,7 +91,10 @@ export function NodeInspector({
     : undefined;
 
   const selectedTool = useMemo(
-    () => (selectedStep ? findTool(catalog, selectedStep.toolRef.id, selectedStep.toolRef.version) : undefined),
+    () =>
+      selectedStep && !selectedStep.customArtifact
+        ? findTool(catalog, selectedStep.toolRef.id, selectedStep.toolRef.version)
+        : undefined,
     [catalog, selectedStep],
   );
   const selectedSchema = useMemo(
@@ -79,9 +111,7 @@ export function NodeInspector({
     const targetStep = connectedEdge
       ? graph.steps.find((s) => s.id === connectedEdge.toStepId)
       : undefined;
-    const targetTool = targetStep
-      ? findTool(catalog, targetStep.toolRef.id, targetStep.toolRef.version)
-      : undefined;
+    const targetTool = targetStep ? resolveStepTool(catalog, targetStep) : undefined;
     const targetPort = connectedEdge
       ? targetTool?.inputs.find((p) => p.name === connectedEdge.toPort)
       : undefined;
@@ -180,7 +210,304 @@ export function NodeInspector({
     );
   }
 
-  // 2. Selected Tool Step Node Inspector
+  // 2A. Selected Custom BYO-WASM Step Node Inspector
+  if (selectedStep && selectedStep.customArtifact) {
+    const custom = selectedStep.customArtifact;
+    const loadedModule = byoModules?.get(custom.sha256);
+    const isStreamingLocked = custom.abi === 'moonwater-stream-v1';
+    const stepIssues = validation.issues.filter((i) => i.nodeId === selectedStep.id);
+    const rawDraft = selectedStep.configText ?? JSON.stringify(selectedStep.config, null, 2);
+    const activePortsText =
+      byoPortsDraft?.stepId === selectedStep.id
+        ? byoPortsDraft.text
+        : custom.inputPorts.join(', ');
+    const activeError =
+      byoReplaceError?.stepId === selectedStep.id ? byoReplaceError.message : null;
+
+    const handleCustomRawJsonChange = (text: string) => {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+          onUpdateStepConfig(selectedStep.id, parsed as Record<string, unknown>, text);
+          return;
+        }
+      } catch {
+        // Keep invalid text draft so validator surfaces exact JSON syntax error.
+      }
+      onUpdateStepConfig(selectedStep.id, selectedStep.config, text);
+    };
+
+    const handleCustomFilePick = async (
+      file: File | undefined,
+      requireSha256Match: boolean,
+    ) => {
+      if (!file || !onReplaceByoWasm) return;
+      const err = await onReplaceByoWasm(selectedStep.id, file, { requireSha256Match });
+      if (err) {
+        setByoReplaceError({ stepId: selectedStep.id, message: err });
+      } else {
+        setByoReplaceError(null);
+        setByoPortsDraft(null);
+      }
+    };
+
+    return (
+      <Card data-testid="inspector-custom-step-node" className="gap-4 py-5">
+        <CardHeader className="px-5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <CardTitle className="truncate text-sm">{selectedStep.toolRef.id}</CardTitle>
+              <CardDescription className="mt-0.5 font-mono text-xs">
+                {selectedStep.toolRef.id}@{selectedStep.toolRef.version}
+              </CardDescription>
+            </div>
+            <Badge variant="warning">BYO-WASM</Badge>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4 px-5">
+          <Alert variant="warning">
+            <AlertTriangle />
+            <AlertDescription className="text-xs">
+              <strong className="font-medium text-foreground">
+                User-supplied WASM · unverified by Moonwater catalog.
+              </strong>{' '}
+              Executes locally in your browser with zero host imports. Sealed catalog ADR-0008 CLI receipts are disabled for runs containing unverified modules.
+            </AlertDescription>
+          </Alert>
+
+          <div className="space-y-2 rounded-lg border bg-muted/20 p-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              {loadedModule ? (
+                <Badge variant="success" className="text-[10px]">
+                  <ShieldCheck className="size-3" /> 0 host imports verified
+                </Badge>
+              ) : (
+                <Badge variant="destructive" className="text-[10px]">
+                  .wasm binary required
+                </Badge>
+              )}
+              <Badge variant="outline" className="text-[10px]">
+                {custom.abi}
+              </Badge>
+            </div>
+
+            {loadedModule ? (
+              <p className="text-[11px] text-muted-foreground">
+                Loaded local module: <Mono className="text-foreground">{loadedModule.filename}</Mono> ({formatByteCount(loadedModule.byteLength)})
+              </p>
+            ) : (
+              <p className="text-[11px] text-destructive">
+                Imported custom step requires selecting the matching local <Mono>.wasm</Mono> file (SHA-256 verified fail-closed) before execution.
+              </p>
+            )}
+
+            <div className="space-y-0.5">
+              <span className="text-[11px] font-medium text-muted-foreground">SHA-256</span>
+              <p className="break-all font-mono text-[10px] leading-relaxed text-foreground">
+                {custom.sha256}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <input
+                ref={byoFileRef}
+                type="file"
+                accept=".wasm,application/wasm"
+                aria-label={`Select WASM module for ${selectedStep.id}`}
+                className="hidden"
+                onChange={(event) => {
+                  void handleCustomFilePick(event.target.files?.[0], !loadedModule);
+                  event.target.value = '';
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => byoFileRef.current?.click()}
+              >
+                <FolderOpen className="size-3.5" />{' '}
+                {loadedModule ? 'Replace .wasm module' : 'Select matching .wasm module'}
+              </Button>
+              {!loadedModule ? (
+                <>
+                  <input
+                    ref={byoSwapFileRef}
+                    type="file"
+                    accept=".wasm,application/wasm"
+                    aria-label={`Replace WASM module for ${selectedStep.id}`}
+                    className="hidden"
+                    onChange={(event) => {
+                      void handleCustomFilePick(event.target.files?.[0], false);
+                      event.target.value = '';
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => byoSwapFileRef.current?.click()}
+                  >
+                    Replace .wasm module
+                  </Button>
+                </>
+              ) : null}
+            </div>
+
+            {activeError ? (
+              <Alert variant="destructive" className="mt-1">
+                <AlertTriangle />
+                <AlertDescription className="text-xs">{activeError}</AlertDescription>
+              </Alert>
+            ) : null}
+          </div>
+
+          <Field label="Step ID" htmlFor="inspector-step-id">
+            <Input
+              id="inspector-step-id"
+              aria-label="Step ID"
+              className="font-mono text-xs"
+              value={selectedStep.id}
+              onChange={(event) => onRenameStep(selectedStep.id, event.target.value)}
+            />
+          </Field>
+
+          {/* Input Ports */}
+          {isStreamingLocked ? (
+            <div className="space-y-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">Input ports</span>
+                <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                  mw_stream_port_order
+                </Badge>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {custom.inputPorts.map((portName) => (
+                  <Badge key={portName} variant="secondary" className="font-mono text-[10px]">
+                    in:{portName}
+                  </Badge>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Locked to the exact port order exported by <Mono>mw_stream_port_order()</Mono>.
+              </p>
+            </div>
+          ) : (
+            <Field
+              label="Input port(s)"
+              htmlFor="inspector-byo-input-ports"
+              hint={
+                custom.abi === 'moonwater-abi-v2'
+                  ? 'Comma-separated ABI v2 named input ports (e.g. a, b).'
+                  : 'Single ABI v1 input port name (e.g. input).'
+              }
+            >
+              <Input
+                id="inspector-byo-input-ports"
+                aria-label="Custom WASM input ports"
+                className="font-mono text-xs"
+                value={activePortsText}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setByoPortsDraft({ stepId: selectedStep.id, text });
+                  const parsed = text
+                    .split(',')
+                    .map((item) => item.trim())
+                    .filter((item) => item.length > 0);
+                  onUpdateCustomArtifact?.(selectedStep.id, (prev) => ({
+                    ...prev,
+                    inputPorts: parsed,
+                  }));
+                }}
+              />
+            </Field>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <Field label="Output port" htmlFor="inspector-byo-output-port">
+              <Input
+                id="inspector-byo-output-port"
+                aria-label="Custom WASM output port"
+                className="font-mono text-xs"
+                value={custom.outputPort}
+                onChange={(event) => {
+                  const nextName = event.target.value;
+                  onUpdateCustomArtifact?.(selectedStep.id, (prev) => ({
+                    ...prev,
+                    outputPort: nextName,
+                  }));
+                }}
+              />
+            </Field>
+
+            <Field label="Output kind" htmlFor="inspector-byo-output-kind">
+              <NativeSelect
+                id="inspector-byo-output-kind"
+                aria-label="Custom WASM output kind"
+                className="h-9 bg-background font-mono text-xs"
+                value={custom.outputKind}
+                onChange={(event) => {
+                  const nextKind = event.target.value === 'json' ? 'json' : 'bytes';
+                  onUpdateCustomArtifact?.(selectedStep.id, (prev) => ({
+                    ...prev,
+                    outputKind: nextKind,
+                  }));
+                }}
+              >
+                <option value="bytes">bytes</option>
+                <option value="json">json</option>
+              </NativeSelect>
+            </Field>
+          </div>
+
+          <div className="space-y-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              Configuration (raw JSON)
+            </span>
+            <textarea
+              aria-label={`Step ${selectedStep.id} config JSON`}
+              rows={5}
+              spellCheck={false}
+              value={rawDraft}
+              onChange={(event) => handleCustomRawJsonChange(event.target.value)}
+              className="w-full rounded-md border border-input bg-background p-2.5 font-mono text-xs leading-relaxed text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          </div>
+
+          {stepIssues.length > 0 ? (
+            <div className="space-y-1.5">
+              {stepIssues.map((issue, idx) => (
+                <Alert
+                  key={`${issue.code}-${idx}`}
+                  variant={issue.severity === 'error' ? 'destructive' : 'warning'}
+                >
+                  <AlertTriangle />
+                  <AlertDescription className="text-xs">{issue.message}</AlertDescription>
+                </Alert>
+              ))}
+            </div>
+          ) : null}
+
+          <Separator />
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-full text-destructive hover:text-destructive"
+            onClick={() => onRemoveStep(selectedStep.id)}
+          >
+            <Trash2 className="size-3.5" /> Remove step
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // 2B. Selected Catalog Tool Step Node Inspector
   if (selectedStep) {
     const stepIssues = validation.issues.filter((i) => i.nodeId === selectedStep.id);
     const liveConfigErrors = selectedSchema ? configErrors(selectedSchema, selectedStep.config) : [];
