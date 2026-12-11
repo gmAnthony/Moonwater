@@ -719,6 +719,16 @@ const GFF_TO_BED_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../gff-to-bed/tests/convert.rs"),
 }];
 
+const BAM_MOD_PILEUP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_mod_pileup.rs",
+    contents: include_str!("../../bam-mod-pileup/src/lib.rs"),
+}];
+
+const BAM_MOD_PILEUP_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bam_mod_pileup_conformance.rs",
+    contents: include_str!("../../bam-mod-pileup/tests/pileup.rs"),
+}];
+
 const BAM_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bam_stats.rs",
     contents: include_str!("../../bam-stats/src/lib.rs"),
@@ -730,6 +740,19 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 }];
 
 pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.bam-mod-pileup",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-mod-pileup",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-mod-pileup/moonwater-tool.json"),
+        source_files: BAM_MOD_PILEUP_SOURCES,
+        test_files: BAM_MOD_PILEUP_TESTS,
+    },
     ToolEntry {
         id: "moonwater.bam-stats",
         version: "0.1.0",
@@ -1237,6 +1260,11 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
+        ("moonwater.bam-mod-pileup", "0.1.0") => {
+            moonwater_bam_mod_pileup::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.bam-stats", "0.1.0") => moonwater_bam_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1356,6 +1384,15 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.bam-mod-pileup", "0.1.0") => {
+            let config = moonwater_bam_mod_pileup::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bam_limits =
+                moonwater_bam_mod_pileup::Limits::new(limits.max_decompressed_bytes);
+            moonwater_bam_mod_pileup::pileup_to_writer(reader, writer, &config, bam_limits)
+                .map(|_| ())
+                .map_err(map_bam_mod_pileup_err)
+        }
         ("moonwater.bam-stats", "0.1.0") => {
             let config = moonwater_bam_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2078,6 +2115,25 @@ fn map_bgzf_compress_err(err: moonwater_bgzf_compress::Error) -> CliError {
     match err {
         moonwater_bgzf_compress::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bgzf_compress::Error::Io(e) => CliError::io(e.to_string()),
+    }
+}
+
+fn map_bam_mod_pileup_err(err: moonwater_bam_mod_pileup::Error) -> CliError {
+    match err {
+        moonwater_bam_mod_pileup::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bam_mod_pileup::Error::DecompressedTooLarge { .. }
+        | moonwater_bam_mod_pileup::Error::TooManyReferences { .. }
+        | moonwater_bam_mod_pileup::Error::RefNameTooLong { .. }
+        | moonwater_bam_mod_pileup::Error::Overflow => {
+            CliError::limit(err.kind_name(), err.to_string())
+        }
+        moonwater_bam_mod_pileup::Error::Io(e) => CliError::io(e.to_string()),
+        other => CliError::input(
+            other.kind_name(),
+            other.to_string(),
+            None,
+            other.record_index(),
+        ),
     }
 }
 

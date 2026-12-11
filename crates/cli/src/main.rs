@@ -69,7 +69,7 @@ Commands:
         --max-distinct-kmers <COUNT>   Execution limit on distinct k-mers (seq-kmer)
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
         --max-output-bytes <BYTES>     Execution limit on decompressed output (gzip-decompress / --decompress gzip)
-        --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-stats, default: 4294967296)
+        --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-stats, bam-mod-pileup; default: 4294967296)
 
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
@@ -696,7 +696,10 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     }
 
     if decompress == Some(DecompressCodec::Gzip)
-        && matches!(tool.id, "moonwater.gzip-decompress" | "moonwater.bam-stats")
+        && matches!(
+            tool.id,
+            "moonwater.gzip-decompress" | "moonwater.bam-stats" | "moonwater.bam-mod-pileup"
+        )
     {
         return Err(
             CliError::config(format!("cannot combine --decompress gzip with {}", tool.id))
