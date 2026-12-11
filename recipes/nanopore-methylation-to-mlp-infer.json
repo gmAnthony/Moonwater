@@ -1,0 +1,172 @@
+{
+  "ref": {
+    "id": "moonwater.nanopore-methylation-to-mlp-infer",
+    "version": "0.1.0"
+  },
+  "name": "Nanopore methylation to frozen-model MLP inference (5mC+5hmC pileup + ±25 bp slop → map → sample → MLP)",
+  "summary": "Five-step multi-port DAG recipe composing Nanopore BAM 5mC+5hmC methylation extraction (moonwater.bam-mod-pileup), +/-25 bp CpG probe windowing clamped to reference .chrom.sizes (moonwater.bed-slop), exact rational threshold calling >= 0.5 onto probe windows (moonwater.bed-map), deterministic genomic-order probe subsampling (moonwater.bed-sample), and zero-dependency frozen-model MLP inference via Decision 4A format=bed_values port typing (moonwater.mlp-infer) in a single self-certifying SHA-256 provenance receipt. Zero clinical weights shipped; scientificValidation is not-provided.",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "alignments",
+      "toStep": "pileup",
+      "toPort": "alignments"
+    },
+    {
+      "name": "probes",
+      "toStep": "expand_probes",
+      "toPort": "intervals"
+    },
+    {
+      "name": "genome",
+      "toStep": "expand_probes",
+      "toPort": "genome"
+    },
+    {
+      "name": "model",
+      "toStep": "infer_mlp",
+      "toPort": "model"
+    }
+  ],
+  "steps": [
+    {
+      "id": "pileup",
+      "tool": {
+        "id": "moonwater.bam-mod-pileup",
+        "version": "0.1.0"
+      },
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m",
+          "h"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "expand_probes",
+      "tool": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "left": 25,
+        "right": 25,
+        "strandAware": false
+      }
+    },
+    {
+      "id": "map_probes",
+      "tool": {
+        "id": "moonwater.bed-map",
+        "version": "0.1.0"
+      },
+      "config": {
+        "callThreshold": "0.5",
+        "chromMismatchPolicy": "reject",
+        "dropEmpty": true,
+        "emptyValue": ".",
+        "operation": "threshold_call",
+        "valueColumn": 4
+      }
+    },
+    {
+      "id": "sample_probes",
+      "tool": {
+        "id": "moonwater.bed-sample",
+        "version": "0.1.0"
+      },
+      "config": {
+        "order": "input",
+        "sampleSize": 10000,
+        "seed": 20261210,
+        "whenFewer": "keep_all"
+      }
+    },
+    {
+      "id": "infer_mlp",
+      "tool": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "config": {
+        "classLabels": [
+          "class_alpha",
+          "class_beta",
+          "class_gamma"
+        ],
+        "duplicateFeaturePolicy": "reject",
+        "featureNameColumn": 4,
+        "featureNames": [
+          "cg000001",
+          "cg000002",
+          "cg000003",
+          "cg_uncovered"
+        ],
+        "format": "bed_values",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "missingFeaturePolicy": "zero",
+        "outputActivation": "softmax",
+        "sampleId": "nanopore_sample_1",
+        "valueColumn": 5
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "expand_probes",
+      "fromPort": "slopped",
+      "toStep": "map_probes",
+      "toPort": "targets"
+    },
+    {
+      "fromStep": "pileup",
+      "fromPort": "pileup",
+      "toStep": "map_probes",
+      "toPort": "values"
+    },
+    {
+      "fromStep": "map_probes",
+      "fromPort": "mapped",
+      "toStep": "sample_probes",
+      "toPort": "intervals"
+    },
+    {
+      "fromStep": "sample_probes",
+      "fromPort": "sampled",
+      "toStep": "infer_mlp",
+      "toPort": "features"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind alignments -> pileup.alignments (semantic.alignments.bam-v1), probes -> expand_probes.intervals (semantic.intervals.plain-text-bed3), genome -> expand_probes.genome (semantic.genomics.chrom-sizes), and model -> infer_mlp.model (semantic.inference.safetensors-v1). Under Decision 4A, infer_mlp (format=\"bed_values\") resolves its features port to semantic.intervals.plain-text-bed3, matching sample_probes.sampled cleanly. Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+  "scientificValidation": "not-provided"
+}

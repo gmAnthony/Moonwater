@@ -8,8 +8,8 @@ Measures representative synthetic FASTA/FASTQ, paired-end FASTQ (R1/R2), BED3+/B
     `moonwater-bed-nuc`, `moonwater-bed-sample`, `moonwater-bed-slop`,
     `moonwater-bed-stats`, `moonwater-bed-windows`, `moonwater-bgzf-compress`,
     `moonwater-chrom-rename`, `moonwater-fastq-pair-check`, `moonwater-gff-stats`,
-    `moonwater-gff-to-bed`, `moonwater-gzip-decompress`, `moonwater-redact`,
-    `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
+    `moonwater-gff-to-bed`, `moonwater-gzip-decompress`, `moonwater-mlp-infer`,
+    `moonwater-redact`, `moonwater-seq-detect`, `moonwater-seq-filter`, `moonwater-seq-kmer`,
     `moonwater-seq-qual`, `moonwater-seq-revcomp`, `moonwater-seq-stats`,
     `moonwater-seq-trim`, `moonwater-vcf-bed-intersect`, `moonwater-vcf-concordance`,
     `moonwater-vcf-filter`, `moonwater-vcf-normalize`, `moonwater-vcf-stats`,
@@ -1821,6 +1821,60 @@ def generate_chrom_aliases(path: Path) -> dict[str, int]:
         "records": len(pairs),
         "bases": len(pairs),
         "bytes": len(payload),
+    }
+
+
+def generate_mlp_workload(
+    model_path: Path,
+    features_path: Path,
+    num_samples: int,
+    seed: int,
+    *,
+    input_dim: int = 128,
+    hidden_dim: int = 64,
+    output_dim: int = 8,
+) -> dict[str, int]:
+    """Generate a deterministic synthetic F32 2-layer MLP safetensors model + TSV feature matrix."""
+    rng = random.Random(seed)
+    tensors = [
+        (
+            "fc1.weight",
+            [hidden_dim, input_dim],
+            [rng.uniform(-0.25, 0.25) for _ in range(hidden_dim * input_dim)],
+        ),
+        ("fc1.bias", [hidden_dim], [rng.uniform(-0.05, 0.05) for _ in range(hidden_dim)]),
+        ("ln1.weight", [hidden_dim], [1.0] * hidden_dim),
+        ("ln1.bias", [hidden_dim], [0.0] * hidden_dim),
+        (
+            "fc2.weight",
+            [output_dim, hidden_dim],
+            [rng.uniform(-0.25, 0.25) for _ in range(output_dim * hidden_dim)],
+        ),
+        ("fc2.bias", [output_dim], [rng.uniform(-0.05, 0.05) for _ in range(output_dim)]),
+    ]
+    header: dict[str, Any] = {
+        "__metadata__": {"moonwater_benchmark": "synthetic_non_clinical_mlp"},
+    }
+    payload = bytearray()
+    for name, shape, vals in tensors:
+        start = len(payload)
+        payload.extend(struct.pack(f"<{len(vals)}f", *vals))
+        end = len(payload)
+        header[name] = {"dtype": "F32", "shape": shape, "data_offsets": [start, end]}
+    hbytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    model_bytes = struct.pack("<Q", len(hbytes)) + hbytes + bytes(payload)
+    model_path.write_bytes(model_bytes)
+
+    header_line = "sample_id\t" + "\t".join(f"f{i}" for i in range(input_dim)) + "\n"
+    with features_path.open("w", encoding="utf-8") as fh:
+        fh.write(header_line)
+        for s in range(num_samples):
+            vals = "\t".join(f"{rng.uniform(-1.5, 1.5):.4f}" for _ in range(input_dim))
+            fh.write(f"s_{s:05d}\t{vals}\n")
+    return {
+        "records": num_samples,
+        "bases": num_samples * input_dim,
+        "bytes": model_path.stat().st_size + features_path.stat().st_size,
     }
 
 
@@ -4268,6 +4322,8 @@ def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
     if tid == "moonwater.chrom-rename":
         unit = "records" if "VCF" in rec["label"] else "intervals"
         return f"{rec['inputBytes'] / 1e6:.2f} MB + aliases ({rec['inputRecords']:,} {unit})"
+    if tid == "moonwater.mlp-infer":
+        return f"{rec['inputBytes'] / 1e6:.2f} MB safetensors + TSV ({rec['inputRecords']:,} samples, {rec['inputBases']:,} feature values)"
     if tid.startswith("moonwater.gff-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB ({rec['inputRecords']:,} features, {rec['inputBases']:,} bp span)"
     if tid.startswith("moonwater.fastq-"):
@@ -4629,7 +4685,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bam-allele-counts,bam-depth,bam-mod-pileup,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-nuc,bed-sample,bed-slop,bed-stats,bed-windows,bgzf-compress,chrom-rename,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: bam-allele-counts,bam-depth,bam-mod-pileup,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-nuc,bed-sample,bed-slop,bed-stats,bed-windows,bgzf-compress,chrom-rename,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,mlp-infer,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -4699,6 +4755,7 @@ def main() -> int:
             "gff-stats",
             "gff-to-bed",
             "gzip-decompress",
+            "mlp-infer",
             "redact",
             "seq-detect",
             "seq-filter",
@@ -7652,6 +7709,98 @@ def main() -> int:
                         input_ports={
                             "aliases": chrom_aliases_path,
                             "input": wasm_vcf_path,
+                        },
+                    )
+                )
+
+        # --- moonwater.mlp-infer ---
+        if "mlp-infer" in selected:
+            bin_mlp_infer = native_dir / "moonwater-mlp-infer"
+            mlp_model_path = tmp_dir / "mlp_bench.safetensors"
+            mlp_tsv_path = tmp_dir / "mlp_bench.tsv"
+            mlp_samples = 1_000 if args.preset == "standard" else 200
+            mlp_meta = generate_mlp_workload(
+                mlp_model_path, mlp_tsv_path, mlp_samples, args.seed + 50
+            )
+            mlp_cfg = {
+                "format": "tsv",
+                "layers": [
+                    {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"},
+                    {"type": "layer_norm", "weight": "ln1.weight", "bias": "ln1.bias", "eps": "1e-5"},
+                    {"type": "activation", "fn": "gelu"},
+                    {"type": "linear", "weight": "fc2.weight", "bias": "fc2.bias"},
+                ],
+                "outputActivation": "softmax",
+            }
+            mlp_cfg_json = json.dumps(mlp_cfg, separators=(",", ":"))
+            mlp_check = json.loads(
+                subprocess.check_output(
+                    [
+                        str(bin_mlp_infer),
+                        "--model",
+                        str(mlp_model_path),
+                        "--features",
+                        str(mlp_tsv_path),
+                        "--config",
+                        mlp_cfg_json,
+                    ],
+                    cwd=REPO_ROOT,
+                ).decode("utf-8")
+            )
+            if mlp_check.get("sampleCount") != mlp_samples:
+                raise RuntimeError(
+                    f"moonwater-mlp-infer verification mismatch: sampleCount={mlp_check.get('sampleCount')} expected={mlp_samples}"
+                )
+            mlp_note = (
+                f"Synthetic 2-layer F32 MLP (128->64 LayerNorm+GELU->8 softmax) x "
+                f"{mlp_samples:,} TSV samples (non-clinical benchmark)."
+            )
+            native_results.append(
+                bench_native(
+                    "mlp-infer 2-layer F32 MLP (128->64->8, GELU+LayerNorm, TSV)",
+                    "moonwater.mlp-infer",
+                    [
+                        str(bin_mlp_infer),
+                        "--model",
+                        str(mlp_model_path),
+                        "--features",
+                        str(mlp_tsv_path),
+                        "--config",
+                        mlp_cfg_json,
+                    ],
+                    mlp_meta,
+                    bin_mlp_infer,
+                    warmup,
+                    reps,
+                    note=mlp_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_mlp_infer = wasm_dir / "moonwater_mlp_infer_wasm.wasm"
+                wasm_mlp_model_path = tmp_dir / "wasm_mlp_bench.safetensors"
+                wasm_mlp_tsv_path = tmp_dir / "wasm_mlp_bench.tsv"
+                wasm_mlp_samples = 250 if args.preset == "standard" else 50
+                wasm_mlp_meta = generate_mlp_workload(
+                    wasm_mlp_model_path, wasm_mlp_tsv_path, wasm_mlp_samples, args.seed + 51
+                )
+                wasm_mlp_note = (
+                    f"Synthetic 2-layer F32 MLP (128->64 LayerNorm+GELU->8 softmax) x "
+                    f"{wasm_mlp_samples:,} TSV samples (moonwater-abi-v2, non-clinical benchmark)."
+                )
+                wasm_results.append(
+                    bench_wasm(
+                        "mlp-infer 2-layer F32 MLP (128->64->8, GELU+LayerNorm, TSV)",
+                        "moonwater.mlp-infer",
+                        wasm_mlp_infer,
+                        None,
+                        wasm_mlp_meta,
+                        mlp_cfg,
+                        wasm_warmup,
+                        reps,
+                        note=wasm_mlp_note,
+                        input_ports={
+                            "features": wasm_mlp_tsv_path,
+                            "model": wasm_mlp_model_path,
                         },
                     )
                 )
