@@ -1,7 +1,7 @@
 """Zero-dependency stdlib unittest suite for the Moonwater Python interface.
 
-Exercises all 24 shipped microtools against the canonical repository fixtures
-and goldens, all 8 pinned recipes (linear, ADR-0009 fan-out bundles, and
+Exercises all 28 shipped microtools against the canonical repository fixtures
+and goldens, all pinned recipes (linear, ADR-0009 fan-out bundles, and
 ADR-0011 multi-port DAGs), discovery/vendoring commands, binary resolution
 precedence, explicit ``None`` preservation on empty inputs, provenance
 receipts, and all structured error classes.
@@ -23,6 +23,9 @@ from moonwater import (
     EXIT_IO,
     EXIT_LIMIT,
     BamCigarOps,
+    BamDepthResult,
+    BamDepthTarget,
+    BamDepthThreshold,
     BamFlagCounts,
     BamHeaderInfo,
     BamMapqStats,
@@ -3200,8 +3203,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_0_5_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "0.5.0")
+    def test_sdk_version_is_0_6_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "0.6.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -3316,6 +3319,429 @@ class BamStatsTests(unittest.TestCase):
             self.assertEqual(res2, res)
             verified2 = moonwater.verify_receipt(receipt_file2, input_path=sample_path)
             self.assertTrue(verified2.verified)
+
+
+class BedMapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-map" / "fixtures"
+
+    def test_bed_map_operations_paths_bytes_and_mixed(self) -> None:
+        targets_path = self.fx / "targets.bed"
+        values_path = self.fx / "values.bed"
+        targets_bytes = targets_path.read_bytes()
+        values_bytes = values_path.read_bytes()
+
+        expected_mean = (self.fx / "expected-mean.bed").read_text(encoding="utf-8")
+        out_path = moonwater.bed_map(targets_path, values_path)
+        self.assertIsInstance(out_path, str)
+        self.assertEqual(out_path, expected_mean)
+        self.assertEqual(self.client.bed_map(targets_bytes, values_bytes), expected_mean)
+        self.assertEqual(moonwater.bed_map(targets_bytes, values_path), expected_mean)
+        self.assertEqual(moonwater.bed_map(targets_path, values_bytes), expected_mean)
+
+        expected_thresh = (
+            self.fx / "expected-threshold-call-drop-empty.bed"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(
+            moonwater.bed_map(
+                targets_path,
+                values_path,
+                operation="threshold_call",
+                call_threshold="0.5",
+                drop_empty=True,
+            ),
+            expected_thresh,
+        )
+
+        expected_count = (self.fx / "expected-count.bed").read_text(encoding="utf-8")
+        self.assertEqual(
+            moonwater.bed_map(targets_path, values_path, operation="count"),
+            expected_count,
+        )
+
+        # Empty targets emits empty string while validating values
+        self.assertEqual(moonwater.bed_map(self.fx / "empty.bed", values_path), "")
+
+    def test_bed_map_receipt_and_fail_closed_errors(self) -> None:
+        targets_path = self.fx / "targets.bed"
+        values_path = self.fx / "values.bed"
+
+        # Fail-closed chrom_naming_mismatch
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.bed_map(self.fx / "targets-no-chr.bed", values_path)
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.bed-map")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Explicit chrom_mismatch_policy="ignore" succeeds with placeholder
+        ignored = moonwater.bed_map(
+            self.fx / "targets-no-chr.bed",
+            values_path,
+            chrom_mismatch_policy="ignore",
+            empty_value="NA",
+        )
+        self.assertIn("\tNA\n", ignored)
+
+        # Malformed numeric value rejected fail-closed with port="values"
+        with self.assertRaises(MoonwaterInputError) as num_ctx:
+            moonwater.bed_map(targets_path, self.fx / "malformed-value.bed")
+        self.assertEqual(num_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(num_ctx.exception.kind, "invalid_numeric_value")
+        self.assertEqual(num_ctx.exception.tool, "moonwater.bed-map")
+        self.assertEqual(num_ctx.exception.port, "values")
+
+        # ExecLimits(max_records=1) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_map(
+                targets_path,
+                values_path,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bed-map")
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.bed_map(str(targets_path), values_path)  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip via `receipt=` and `receipt_path=`
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bed-map.receipt.json"
+            out = moonwater.bed_map(
+                targets_path,
+                values_path,
+                operation="threshold_call",
+                call_threshold="0.5",
+                drop_empty=True,
+                receipt=receipt_file,
+            )
+            self.assertEqual(
+                out,
+                (self.fx / "expected-threshold-call-drop-empty.bed").read_text(
+                    encoding="utf-8"
+                ),
+            )
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"targets": targets_path, "values": values_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bed-map")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"targets", "values"})
+
+
+class BedSampleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bed-sample" / "fixtures"
+
+    def test_bed_sample_modes_paths_bytes_and_gzip(self) -> None:
+        import gzip
+
+        probes_path = self.fx / "probes.bed"
+        probes_bytes = probes_path.read_bytes()
+
+        expected_input = (self.fx / "expected-input-order.bed").read_text(encoding="utf-8")
+        out_path = moonwater.bed_sample(probes_path, sample_size=4, seed=42)
+        self.assertIsInstance(out_path, str)
+        self.assertEqual(out_path, expected_input)
+        self.assertEqual(
+            self.client.bed_sample(probes_bytes, sample_size=4, seed=42),
+            expected_input,
+        )
+
+        # Shuffled order
+        expected_shuffled = (self.fx / "expected-shuffled.bed").read_text(encoding="utf-8")
+        self.assertEqual(
+            moonwater.bed_sample(probes_path, sample_size=4, seed=42, order="shuffled"),
+            expected_shuffled,
+        )
+
+        # when_fewer="keep_all" when sample_size > N
+        expected_keep_all = (self.fx / "expected-keep-all.bed").read_text(encoding="utf-8")
+        self.assertEqual(
+            moonwater.bed_sample(
+                probes_path, sample_size=20, seed=42, when_fewer="keep_all"
+            ),
+            expected_keep_all,
+        )
+
+        # Opt-in decompress="gzip"
+        probes_gz = gzip.compress(probes_bytes, mtime=0)
+        self.assertEqual(
+            moonwater.bed_sample(
+                probes_gz, sample_size=4, seed=42, decompress="gzip"
+            ),
+            expected_input,
+        )
+
+        # Empty input with sample_size=0 succeeds with empty string
+        self.assertEqual(
+            moonwater.bed_sample(self.fx / "empty.bed", sample_size=0, seed=42),
+            "",
+        )
+
+    def test_bed_sample_receipt_and_fail_closed_errors(self) -> None:
+        probes_path = self.fx / "probes.bed"
+
+        # when_fewer="reject" fails closed with insufficient_records (exit 2)
+        with self.assertRaises(MoonwaterInputError) as ins_ctx:
+            moonwater.bed_sample(
+                probes_path, sample_size=20, seed=42, when_fewer="reject"
+            )
+        self.assertEqual(ins_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(ins_ctx.exception.kind, "insufficient_records")
+        self.assertEqual(ins_ctx.exception.tool, "moonwater.bed-sample")
+
+        # Malformed BED fails closed even when sample_size=0
+        with self.assertRaises(MoonwaterInputError) as bad_ctx:
+            moonwater.bed_sample(self.fx / "malformed.bed", sample_size=0, seed=42)
+        self.assertEqual(bad_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(bad_ctx.exception.kind, "empty_or_inverted_interval")
+        self.assertEqual(bad_ctx.exception.tool, "moonwater.bed-sample")
+
+        # ExecLimits(max_records=2) exits 4
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bed_sample(
+                probes_path,
+                sample_size=2,
+                seed=42,
+                limits=ExecLimits(max_records=2),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bed-sample")
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bed-sample.receipt.json"
+            out = moonwater.bed_sample(
+                probes_path,
+                sample_size=4,
+                seed=42,
+                order="shuffled",
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(
+                out,
+                (self.fx / "expected-shuffled.bed").read_text(encoding="utf-8"),
+            )
+            verified = moonwater.verify_receipt(receipt_file, input_path=probes_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bed-sample")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertIn("intervals", verified.inputs)
+
+
+class BamModPileupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bam-mod-pileup" / "fixtures"
+
+    def test_bam_mod_pileup_5mc_5hmc_high_conf_and_no_mods(self) -> None:
+        sample_path = self.fx / "sample-mods.bam"
+        expected_5mc = (self.fx / "expected-5mc.bed").read_text(encoding="utf-8")
+
+        out_path = moonwater.bam_mod_pileup(sample_path)
+        self.assertIsInstance(out_path, str)
+        self.assertEqual(out_path, expected_5mc)
+        self.assertEqual(
+            self.client.bam_mod_pileup(sample_path.read_bytes()),
+            expected_5mc,
+        )
+
+        # Combined 5mC + 5hmC probabilities
+        expected_5mc_5hmc = (self.fx / "expected-5mc-5hmc.bed").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(
+            moonwater.bam_mod_pileup(sample_path, base="C", mod_codes=("m", "h")),
+            expected_5mc_5hmc,
+        )
+
+        # High-confidence thresholds
+        expected_high = (self.fx / "expected-high-conf.bed").read_text(encoding="utf-8")
+        self.assertEqual(
+            moonwater.bam_mod_pileup(
+                sample_path,
+                min_mod_prob_byte=192,
+                max_unmod_prob_byte=63,
+            ),
+            expected_high,
+        )
+
+        # Valid BAM without MM/ML tags emits empty string cleanly
+        self.assertEqual(moonwater.bam_mod_pileup(self.fx / "no-mods.bam"), "")
+
+    def test_bam_mod_pileup_errors_limits_and_receipt(self) -> None:
+        sample_path = self.fx / "sample-mods.bam"
+
+        # Malformed MM/ML tag fails closed with invalid_mod_tag (exit 2)
+        with self.assertRaises(MoonwaterInputError) as mod_ctx:
+            moonwater.bam_mod_pileup(self.fx / "bad-mm.bam")
+        self.assertEqual(mod_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mod_ctx.exception.kind, "invalid_mod_tag")
+        self.assertEqual(mod_ctx.exception.tool, "moonwater.bam-mod-pileup")
+
+        # Plain-text SAM fails closed with invalid_bam_magic (exit 2)
+        with self.assertRaises(MoonwaterInputError) as sam_ctx:
+            moonwater.bam_mod_pileup(self.fx / "not-a-bam.sam")
+        self.assertEqual(sam_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(sam_ctx.exception.kind, "invalid_bam_magic")
+
+        # max_decompressed_bytes=32 fails closed with decompressed_too_large (exit 4)
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bam_mod_pileup(sample_path, max_decompressed_bytes=32)
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "decompressed_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bam-mod-pileup")
+
+        # Raw str for mod_codes rejected with TypeError
+        with self.assertRaises(TypeError):
+            moonwater.bam_mod_pileup(sample_path, mod_codes="mh")
+
+        # Invalid thresholds (max_unmod_prob_byte >= min_mod_prob_byte) exit 3
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.bam_mod_pileup(
+                sample_path, min_mod_prob_byte=100, max_unmod_prob_byte=100
+            )
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.kind, "invalid_config")
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-mod-pileup.receipt.json"
+            out = moonwater.bam_mod_pileup(
+                sample_path,
+                mod_codes=("m", "h"),
+                receipt=receipt_file,
+            )
+            self.assertEqual(
+                out,
+                (self.fx / "expected-5mc-5hmc.bed").read_text(encoding="utf-8"),
+            )
+            verified = moonwater.verify_receipt(receipt_file, input_path=sample_path)
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-mod-pileup")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertIn("alignments", verified.inputs)
+
+
+class BamDepthTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "bam-depth" / "fixtures"
+
+    def test_bam_depth_default_deletions_empty_and_mixed_inputs(self) -> None:
+        bam_path = self.fx / "sample.bam"
+        targets_path = self.fx / "targets.bed"
+        bam_bytes = bam_path.read_bytes()
+        targets_bytes = targets_path.read_bytes()
+
+        expected_default = _load_json(self.fx / "expected-default.json")
+        res = moonwater.bam_depth(bam_path, targets_path)
+        self.assertIsInstance(res, BamDepthResult)
+        self.assertEqual(res.to_dict(), expected_default)
+        self.assertTrue(res.bgzf_eof_present)
+        self.assertEqual(res.target_count, 5)
+        self.assertEqual(res.total_target_bases, 41)
+        self.assertEqual(res.total_base_depth, 114)
+        self.assertEqual(res.mean_depth, "2.780488")
+        self.assertEqual(len(res.thresholds), 4)
+        self.assertIsInstance(res.thresholds[0], BamDepthThreshold)
+        self.assertEqual(res.thresholds[0].depth, 1)
+        self.assertEqual(res.thresholds[0].bases_at_least, 31)
+        self.assertEqual(res.thresholds[0].fraction_at_least, "0.756098")
+        self.assertEqual(len(res.targets), 5)
+        self.assertIsInstance(res.targets[0], BamDepthTarget)
+        self.assertEqual(res.targets[0].name, "BRCA1_ex1")
+        self.assertIsNone(res.targets[3].name)
+        self.assertEqual(res.targets[2].bases_at_least["10"], 5)
+
+        # Bytes and mixed Path/bytes equivalence
+        self.assertEqual(self.client.bam_depth(bam_bytes, targets_bytes), res)
+        self.assertEqual(moonwater.bam_depth(bam_bytes, targets_path), res)
+        self.assertEqual(moonwater.bam_depth(bam_path, targets_bytes), res)
+
+        # count_deletions=True matches golden
+        res_del = moonwater.bam_depth(bam_path, targets_path, count_deletions=True)
+        self.assertEqual(
+            res_del.to_dict(),
+            _load_json(self.fx / "expected-with-deletions.json"),
+        )
+
+        # Empty BED preserves explicit None for mean_depth and fraction_at_least
+        res_empty = moonwater.bam_depth(bam_path, self.fx / "empty.bed")
+        self.assertEqual(
+            res_empty.to_dict(),
+            _load_json(self.fx / "expected-empty.json"),
+        )
+        self.assertIsNone(res_empty.mean_depth)
+        self.assertEqual(res_empty.target_count, 0)
+        self.assertEqual(res_empty.targets, ())
+        for thr in res_empty.thresholds:
+            self.assertIsNone(thr.fraction_at_least)
+
+    def test_bam_depth_errors_limits_and_receipt(self) -> None:
+        bam_path = self.fx / "sample.bam"
+        targets_path = self.fx / "targets.bed"
+
+        # Fail-closed chrom_naming_mismatch
+        with self.assertRaises(MoonwaterInputError) as mm_ctx:
+            moonwater.bam_depth(bam_path, self.fx / "targets-no-chr.bed")
+        self.assertEqual(mm_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mm_ctx.exception.kind, "chrom_naming_mismatch")
+        self.assertEqual(mm_ctx.exception.tool, "moonwater.bam-depth")
+        self.assertIsNotNone(mm_ctx.exception.hint)
+
+        # Explicit chrom_mismatch_policy="ignore" succeeds with zero depth
+        res_ignored = moonwater.bam_depth(
+            bam_path,
+            self.fx / "targets-no-chr.bed",
+            chrom_mismatch_policy="ignore",
+        )
+        self.assertEqual(res_ignored.total_base_depth, 0)
+
+        # max_decompressed_bytes=32 fails closed with decompressed_too_large (exit 4)
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.bam_depth(bam_path, targets_path, max_decompressed_bytes=32)
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "decompressed_too_large")
+        self.assertEqual(lim_ctx.exception.tool, "moonwater.bam-depth")
+
+        # Invalid depth_thresholds (unsorted) exits 3
+        with self.assertRaises(MoonwaterConfigError) as cfg_ctx:
+            moonwater.bam_depth(bam_path, targets_path, depth_thresholds=(20, 10))
+        self.assertEqual(cfg_ctx.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(cfg_ctx.exception.kind, "invalid_config")
+
+        # Type guard: str rejected for alignments/targets
+        with self.assertRaises(TypeError):
+            moonwater.bam_depth(str(bam_path), targets_path)  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-depth.receipt.json"
+            res = moonwater.bam_depth(
+                bam_path,
+                targets_path,
+                count_deletions=True,
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(
+                res.to_dict(),
+                _load_json(self.fx / "expected-with-deletions.json"),
+            )
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"alignments": bam_path, "targets": targets_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-depth")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"alignments", "targets"})
 
 
 if __name__ == "__main__":

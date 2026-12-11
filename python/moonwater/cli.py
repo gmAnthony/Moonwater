@@ -33,8 +33,13 @@ from .errors import (
 from .types import (
     Alphabet,
     AmbiguousBasePolicy,
+    BamDepthResult,
+    BamModBase,
     BamStatsResult,
     BedIntersectMode,
+    BedMapOperation,
+    BedSampleOrder,
+    BedSampleWhenFewer,
     BedStatsResult,
     BgzfFormat,
     ChromMismatchPolicy,
@@ -515,7 +520,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 24 shipped microtools
+    # Typed high-level helpers for all 28 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -1130,25 +1135,24 @@ class Moonwater:
             limits=limits,
         )
 
-    def bam_stats(
-        self,
-        input_data: DataInput,
-        *,
-        require_bgzf_eof: bool = False,
-        max_decompressed_bytes: int | None = None,
-        receipt: str | Path | None = None,
-        receipt_path: str | Path | None = None,
-        limits: ExecLimits | None = None,
-    ) -> BamStatsResult:
-        """Compute exact streaming SAMv1 §4.2 BAM alignment statistics (flagstat, idxstats, MAPQ, CIGAR)."""
+    @staticmethod
+    def _resolve_receipt(
+        receipt: str | Path | None,
+        receipt_path: str | Path | None,
+    ) -> str | Path | None:
         if receipt is not None and receipt_path is not None:
             if os.fspath(receipt) != os.fspath(receipt_path):
                 raise MoonwaterConfigError(
                     "cannot pass conflicting `receipt` and `receipt_path`",
                     exit_code=EXIT_CONFIG,
                 )
-        effective_receipt = receipt if receipt is not None else receipt_path
+        return receipt if receipt is not None else receipt_path
 
+    @staticmethod
+    def _resolve_decompressed_limit(
+        max_decompressed_bytes: int | None,
+        limits: ExecLimits | None,
+    ) -> ExecLimits | None:
         effective_limits = limits
         if max_decompressed_bytes is not None:
             if not isinstance(max_decompressed_bytes, int) or isinstance(
@@ -1174,7 +1178,23 @@ class Moonwater:
                 effective_limits = replace(
                     effective_limits, max_decompressed_bytes=max_decompressed_bytes
                 )
+        return effective_limits
 
+    def bam_stats(
+        self,
+        input_data: DataInput,
+        *,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> BamStatsResult:
+        """Compute exact streaming SAMv1 §4.2 BAM alignment statistics (flagstat, idxstats, MAPQ, CIGAR)."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
         raw = self._run_data(
             "moonwater.bam-stats",
             {"requireBgzfEof": require_bgzf_eof},
@@ -1184,6 +1204,161 @@ class Moonwater:
         )
         payload = _decode_json_output(raw, "moonwater.bam-stats")
         return BamStatsResult.from_dict(payload)
+
+    def bed_map(
+        self,
+        targets: DataInput,
+        values: DataInput,
+        *,
+        operation: BedMapOperation = "mean",
+        value_column: int = 4,
+        call_threshold: str = "0.5",
+        empty_value: str = ".",
+        drop_empty: bool = False,
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> str:
+        """Map and aggregate numeric BED4+ ``values`` onto BED3+ ``targets`` using exact base-10 arithmetic."""
+        _split_data_input(targets)
+        _split_data_input(values)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        raw = self.run_multi(
+            "moonwater.bed-map",
+            {
+                "operation": operation,
+                "valueColumn": value_column,
+                "callThreshold": call_threshold,
+                "emptyValue": empty_value,
+                "dropEmpty": drop_empty,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"targets": targets, "values": values},
+            receipt_path=effective_receipt,
+            limits=limits,
+        )
+        return raw.decode("utf-8")
+
+    def bed_sample(
+        self,
+        input_data: DataInput,
+        *,
+        sample_size: int,
+        seed: int,
+        order: BedSampleOrder = "input",
+        when_fewer: BedSampleWhenFewer = "keep_all",
+        decompress: DecompressCodec | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> str:
+        """Deterministically reservoir-sample plain-text BED3+ intervals without replacement (Algorithm R + SplitMix64)."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        raw = self._run_data(
+            "moonwater.bed-sample",
+            {
+                "sampleSize": sample_size,
+                "seed": seed,
+                "order": order,
+                "whenFewer": when_fewer,
+            },
+            input_data,
+            decompress=decompress,
+            receipt_path=effective_receipt,
+            limits=limits,
+        )
+        return raw.decode("utf-8")
+
+    def bam_mod_pileup(
+        self,
+        input_data: DataInput,
+        *,
+        base: BamModBase = "C",
+        mod_codes: Sequence[str] = ("m",),
+        min_mapq: int = 0,
+        primary_only: bool = True,
+        min_mod_prob_byte: int = 128,
+        max_unmod_prob_byte: int = 127,
+        min_valid_cov: int = 1,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> str:
+        """Compute exact streaming SAMv1 §1.7 MM/ML BAM base-modification pileup as 8-column BED3+ TSV."""
+        if isinstance(mod_codes, (str, bytes)):
+            raise TypeError(
+                "mod_codes must be a sequence of modification code strings (e.g. ('m',)), "
+                f"not {type(mod_codes).__name__}"
+            )
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        raw = self._run_data(
+            "moonwater.bam-mod-pileup",
+            {
+                "base": base,
+                "modCodes": list(mod_codes),
+                "minMapq": min_mapq,
+                "primaryOnly": primary_only,
+                "minModProbByte": min_mod_prob_byte,
+                "maxUnmodProbByte": max_unmod_prob_byte,
+                "minValidCov": min_valid_cov,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        return raw.decode("utf-8")
+
+    def bam_depth(
+        self,
+        alignments: DataInput,
+        targets: DataInput,
+        *,
+        min_mapq: int = 0,
+        primary_only: bool = True,
+        count_deletions: bool = False,
+        depth_thresholds: Sequence[int] = (1, 10, 20, 30),
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> BamDepthResult:
+        """Compute exact streaming SAMv1 §4.2 BAM per-base coverage depth across BED3+ ``targets``."""
+        _split_data_input(alignments)
+        _split_data_input(targets)
+        if isinstance(depth_thresholds, (str, bytes)):
+            raise TypeError(
+                "depth_thresholds must be a sequence of integers (e.g. (1, 10, 20, 30)), "
+                f"not {type(depth_thresholds).__name__}"
+            )
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        raw = self.run_multi(
+            "moonwater.bam-depth",
+            {
+                "minMapq": min_mapq,
+                "primaryOnly": primary_only,
+                "countDeletions": count_deletions,
+                "depthThresholds": list(depth_thresholds),
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_ports={"alignments": alignments, "targets": targets},
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.bam-depth")
+        return BamDepthResult.from_dict(payload)
 
 
 __all__ = [

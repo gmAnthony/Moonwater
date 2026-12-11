@@ -45,7 +45,7 @@ test('runs moonwater.bgzf-compress BGZF, gzip, and empty examples in Chrome WASM
       config: { format: string; compressionLevel: number };
       output: { bytes: number; sha256: string };
     };
-    expect(parsed.moonwaterVersion).toBe('0.5.0');
+    expect(parsed.moonwaterVersion).toBe('0.6.0');
     expect(parsed.tool).toEqual({ id: 'moonwater.bgzf-compress', version: '0.1.0' });
     expect(parsed.config).toEqual({ format: item.expectedFormat, compressionLevel: 6 });
     expect(parsed.output).toEqual({

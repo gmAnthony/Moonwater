@@ -5,6 +5,34 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] — Unreleased
+
+Expands Project Moonwater from 24 to **28 microtools** across **7 domains**
+and from 8 to **10 curated recipes** with **zero new external crates** in
+`Cargo.lock` (reusing `moonwater-bedio` and the pure-Rust ADR-0004 / ADR-0012
+`flate2` boundary), extracts the shared read-only SAMv1 §4.2 BAM streaming
+crate (`moonwater-bamio`), ships `moonwater.bed-map`, `moonwater.bed-sample`,
+`moonwater.bam-mod-pileup`, and `moonwater.bam-depth`, and brings the
+`moonwater` CLI, typed Python SDK (`python/moonwater` v0.6.0), benchmark
+harness (`benchmarks/run_benchmarks.py`), and browser ADR-0008 receipts to full
+28-tool parity. All individual sealed microtool contracts remain
+backwards-compatible at `0.1.0` with maturity `experimental` and
+`scientificValidation: "not-provided"`.
+
+### Added
+
+#### Shared SAMv1 BAM Foundation & 4 New Microtools (24 → 28 Tools, Zero New External Crates)
+- `moonwater-bamio` (`crates/bamio`): shared streaming, `#![forbid(unsafe_code)]` read-only SAMv1 §4.2 BAM header, record, CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`, `Mm`/`Ml`) reader reusing ADR-0004 pure-Rust `flate2` (`0` new external crates in `Cargo.lock`, `0` WASM host imports) powering `bam-stats`, `bam-mod-pileup`, and `bam-depth`.
+- `moonwater.bed-map` (`crates/bed-map`, `crates/bed-map-wasm`, `moonwater-abi-v2`, domain `intervals`): deterministic 2-input (`targets`, `values`) interval value mapping and aggregation (`count`, `sum`, `mean`, `median`, `min`, `max`, and exact rational `threshold_call` evaluating `sum / count >= callThreshold`) using exact base-10 decimal arithmetic (zero IEEE 754 drift), verbatim BED3+ target passthrough, optional `dropEmpty`, and fail-closed `chromMismatchPolicy` guardrails (`0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bed-sample` (`crates/bed-sample`, `crates/bed-sample-wasm`, `moonwater-abi-v1`, domain `intervals`): exact deterministic single-pass reservoir sampler (Algorithm R + `SplitMix64` + Lemire unbiased `u128` rejection, zero floating-point arithmetic) with explicit `sampleSize` and `seed`, `order` (`input` / `shuffled`), `whenFewer` (`keep_all` / `reject`), and verbatim BED3+ column passthrough (`0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bam-mod-pileup` (`crates/bam-mod-pileup`, `crates/bam-mod-pileup-wasm`, `moonwater-abi-v1`, domain `alignments`, ADR-0012 Option 2A): streaming read-only SAMv1 §1.7 `MM`/`ML` (and legacy `Mm`/`Ml`) BAM base-modification pileup (5mC, combined 5mC+5hmC, 6mA) projecting per-read calls through CIGAR alignments onto 0-based genomic coordinates and emitting 8-column BED3+ TSV (`modFraction`, `validCov`, `modCount`, `unmodCount`, `strand`) composable directly with `moonwater.bed-map`.
+- `moonwater.bam-depth` (`crates/bam-depth`, `crates/bam-depth-wasm`, `moonwater-abi-v2`, domain `alignments`, ADR-0012 Option 2A): streaming 2-input (`alignments`, `targets`) read-only SAMv1 §4.2 BAM per-base coverage depth across BED3+ clinical panels without requiring a `.bai` index, emitting exact `meanDepth`/`minDepth`/`maxDepth`, configurable `depthThresholds` (`basesAtLeast`/`fractionAtLeast`), `countDeletions` (`samtools depth -J` parity), `CG:B,I` long CIGAR support, and fail-closed `chromMismatchPolicy` guardrails.
+
+#### Full 28-Tool Python SDK, Benchmark Harness, & Distribution Parity
+- Python SDK (`python/moonwater` v0.6.0): added typed `bed_map`, `bed_sample`, `bam_mod_pileup`, and `bam_depth` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamDepthThreshold`, `BamDepthTarget`, `BamDepthResult`), typed literals (`BedMapOperation`, `BedSampleOrder`, `BedSampleWhenFewer`, `BamModBase`), and thorough `unittest` coverage across happy paths, fail-closed errors (`chrom_naming_mismatch`, `insufficient_records`, `invalid_mod_tag`), `max_decompressed_bytes` limits, and ADR-0008 receipt verification.
+- Benchmark harness (`benchmarks/run_benchmarks.py`): added deterministic synthetic workload generators (including zero-dependency BGZF SAMv1 §1.7 `MM`/`ML` BAM generation), pre-timing output verification, native + WASM (`moonwater-abi-v1`/`v2`) benchmarks, pure-Python stdlib baselines, and `catalogBenchmarks` emission across all 28 microtools.
+- Updated distribution version to `0.6.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts`), and synced `README.md`, `python/README.md`, `skills/moonwater/SKILL.md`, and `docs/roadmap.md`.
+
 ## [0.5.0] — 2026-12-10
 
 Expands Project Moonwater from 22 to **24 microtools** across **7 domains**
