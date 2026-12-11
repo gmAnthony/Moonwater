@@ -528,7 +528,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 10)
+        self.assertEqual(len(recipe_files), 12)
 
         cases = [
             (
@@ -882,6 +882,74 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["recordCount"], 3)
         self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["snpCount"], 2)
         self.assertEqual(bam_vcf_parsed["outputs"]["variant_qc"]["indelCount"], 1)
+
+        # 11th curated recipe: ADR-0009/0011 3-sink single-pass BAM fan-out DAG
+        multimodal_recipe = RECIPES_DIR / "nanopore-multimodal-bam-prep.json"
+        multimodal_check = moonwater.check_recipe(multimodal_recipe)
+        self.assertTrue(multimodal_check["ok"])
+        self.assertEqual(multimodal_check["composition"], "compatible")
+        self.assertEqual(
+            multimodal_check["recipe"]["id"], "moonwater.nanopore-multimodal-bam-prep"
+        )
+        self.assertEqual(multimodal_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(multimodal_check["steps"]), 5)
+        self.assertEqual(multimodal_check.get("topology"), "dag")
+
+        allele_bam = (
+            CRATES_DIR / "bam-allele-counts" / "fixtures" / "sample.bam"
+        ).read_bytes()
+        allele_sites = (
+            CRATES_DIR / "bam-allele-counts" / "fixtures" / "sites-with-indels.vcf"
+        ).read_bytes()
+        multimodal_out = moonwater.run_recipe(
+            multimodal_recipe,
+            input_ports={
+                "alignments": allele_bam,
+                "genome": b"chr1\t200000\nchr2\t50000\n",
+                "repeats": b"chr1\t100000\t200000\n",
+                "sites": allele_sites,
+            },
+        )
+        multimodal_parsed = json.loads(multimodal_out.decode("utf-8"))
+        self.assertEqual(
+            multimodal_parsed["recipe"],
+            {"id": "moonwater.nanopore-multimodal-bam-prep", "version": "0.1.0"},
+        )
+        self.assertEqual(
+            set(multimodal_parsed["outputs"].keys()),
+            {"allele_counts", "bam_qc", "binned_depth"},
+        )
+        self.assertEqual(multimodal_parsed["outputs"]["binned_depth"]["targetCount"], 2)
+        self.assertGreater(multimodal_parsed["outputs"]["bam_qc"]["qcPass"]["total"], 0)
+        self.assertGreater(
+            multimodal_parsed["outputs"]["allele_counts"]["skippedNonSnpCount"], 0
+        )
+
+        # 12th curated recipe: Decision 4A chrom-rename -> bed-windows -> bed-intersect -> bed-nuc
+        harmonized_recipe = RECIPES_DIR / "harmonized-window-gc-profile.json"
+        harmonized_check = moonwater.check_recipe(harmonized_recipe)
+        self.assertTrue(harmonized_check["ok"])
+        self.assertEqual(harmonized_check["composition"], "compatible")
+        self.assertEqual(
+            harmonized_check["recipe"]["id"], "moonwater.harmonized-window-gc-profile"
+        )
+        self.assertEqual(harmonized_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(harmonized_check["steps"]), 4)
+        self.assertEqual(harmonized_check.get("topology"), "dag")
+
+        harmonized_out = moonwater.run_recipe(
+            harmonized_recipe,
+            input_ports={
+                "genome": b"NC_060925.1\t20\n2\t10\n",
+                "aliases": b"NC_060925.1\tchr1\n2\tchr2\n",
+                "repeats": b"chr2\t0\t10\n",
+                "reference": b">chr1\nACGTacgtNNNNACGTACGT\n>chr2\nGGGGGGGGGG\n",
+            },
+        )
+        self.assertEqual(
+            harmonized_out.decode("utf-8"),
+            "chr1\t0\t20\t0.400000\t0.400000\t4\t4\t4\t4\t4\t0\t4\t20\n",
+        )
 
         # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
         vcf_raw = vcf_path.read_bytes()
