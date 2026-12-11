@@ -32,7 +32,7 @@ use std::io::BufRead;
 
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord, FastqReader,
-    FastqRecord, ReaderLimits,
+    FastqRecord, Format as PushFormat, PushSeqDecoder, PushSeqError, ReaderLimits,
 };
 
 /// Input sequence format. Explicit scientific choice—never guessed.
@@ -736,6 +736,54 @@ pub fn compute_stats<R: BufRead>(
     }
 
     Ok(acc.finish())
+}
+
+fn map_push_error(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(seq_err) => Error::SeqIo(seq_err),
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+/// Push-based incremental FASTA/FASTQ statistics session (`moonwater-stream-v1`).
+///
+/// Shares [`Accumulator`] and exact N50/L50 logic with [`compute_stats`], producing
+/// bit-for-bit identical [`Stats`] across arbitrary push chunk boundaries.
+pub struct StatsStream {
+    decoder: PushSeqDecoder,
+    acc: Accumulator,
+}
+
+impl StatsStream {
+    /// Construct a new push-streaming statistics session with explicit config and limits.
+    pub fn new(config: &Config, limits: &Limits) -> Self {
+        let format = match config.format {
+            Format::Fasta => PushFormat::Fasta,
+            Format::Fastq => PushFormat::Fastq,
+        };
+        let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+        Self {
+            decoder: PushSeqDecoder::with_limits(format, reader_limits),
+            acc: Accumulator::new(limits.max_records),
+        }
+    }
+
+    /// Push the next chunk of plain-text FASTA/FASTQ bytes.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .push(chunk, &mut |rec| acc.push(rec.seq()))
+            .map_err(map_push_error)
+    }
+
+    /// Signal EOF, validate any trailing record, and return exact [`Stats`].
+    pub fn finish(mut self) -> Result<Stats, Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .finish(&mut |rec| acc.push(rec.seq()))
+            .map_err(map_push_error)?;
+        Ok(self.acc.finish())
+    }
 }
 
 /// Parse scientific configuration JSON (`{"format":"fasta"}` or `{"format":"fastq"}`).
