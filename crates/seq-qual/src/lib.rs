@@ -32,7 +32,8 @@ use std::fmt::{self, Write as _};
 use std::io::BufRead;
 
 use moonwater_seqio::{
-    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, FastqRecord, ReaderLimits,
+    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, FastqRecord,
+    Format as PushFormat, PushSeqDecoder, PushSeqError, ReaderLimits,
 };
 
 /// Phred ASCII quality encoding. Explicit scientific choice—never guessed.
@@ -619,6 +620,62 @@ pub fn compute_qual_summary<R: BufRead>(
     }
 
     acc.finish()
+}
+
+fn map_push_error(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(seq_err) => Error::SeqIo(seq_err),
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+/// Push-based incremental FASTQ Phred quality summary session (`moonwater-stream-v1`).
+///
+/// Shares [`QualAccumulator`] with [`compute_qual_summary`], producing bit-for-bit
+/// identical [`QualSummary`] across arbitrary push chunk boundaries in `O(1)` RAM.
+pub struct QualStream {
+    decoder: PushSeqDecoder,
+    acc: QualAccumulator,
+}
+
+impl QualStream {
+    /// Construct a push-streaming FASTQ quality summary session.
+    pub fn new(config: &Config, limits: &Limits) -> Self {
+        let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+        Self {
+            decoder: PushSeqDecoder::with_limits(PushFormat::Fastq, reader_limits),
+            acc: QualAccumulator::new(config.encoding),
+        }
+    }
+
+    /// Push the next chunk of plain-text FASTQ bytes.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .push(chunk, &mut |rec| {
+                let record_idx = acc.record_count;
+                let qual = rec
+                    .qual()
+                    .expect("FASTQ push decoder always emits FASTQ records");
+                acc.push_record_at(qual, record_idx)
+            })
+            .map_err(map_push_error)
+    }
+
+    /// Signal EOF, validate any trailing record, and return exact [`QualSummary`].
+    pub fn finish(mut self) -> Result<QualSummary, Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .finish(&mut |rec| {
+                let record_idx = acc.record_count;
+                let qual = rec
+                    .qual()
+                    .expect("FASTQ push decoder always emits FASTQ records");
+                acc.push_record_at(qual, record_idx)
+            })
+            .map_err(map_push_error)?;
+        self.acc.finish()
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.seq-qual`.

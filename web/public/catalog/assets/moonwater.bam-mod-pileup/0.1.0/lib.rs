@@ -40,7 +40,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Read, Write};
 
-use moonwater_bamio::{AuxValue, BamError, BamReader, BamRecordBuf, CigarOp};
+use moonwater_bamio::{
+    AuxValue, BamError, BamHeader, BamReader, BamRecordBuf, CigarOp, PushBamDecoder, PushBamError,
+};
 
 pub use moonwater_bamio::{
     BGZF_EOF_BLOCK, DEFAULT_MAX_DECOMPRESSED_BYTES, DEFAULT_MAX_REF_NAME_BYTES,
@@ -994,15 +996,8 @@ fn decode_mod_calls(
     Ok((implicit_plus, implicit_minus))
 }
 
-/// Stream a SAMv1 §4.2 BAM stream (BGZF or RFC 1952 gzip) and compute exact
-/// genomic base-modification pileup counts from SAMv1 §1.7 `MM`/`ML` (or legacy
-/// `Mm`/`Ml`) tags.
-pub fn pileup<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<PileupResult, Error> {
-    config.validate()?;
-
-    let mut bam = BamReader::new(reader, limits.to_bamio())?;
-    let ref_names: Vec<String> = bam
-        .header()
+fn validate_ref_names(header: &BamHeader) -> Result<Vec<String>, Error> {
+    header
         .references
         .iter()
         .map(|r| {
@@ -1013,49 +1008,86 @@ pub fn pileup<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<Pil
             }
             Ok(r.name.clone())
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
 
-    let mod_lut = config.mod_code_lookup();
-    let target_base = config.base.as_byte();
-    let target_comp = config.base.complement_byte();
+/// Shared incremental base-modification pileup accumulator used by both [`pileup`]
+/// and [`BamModPileupStream`].
+struct PileupAccumulator {
+    config: Config,
+    mod_lut: [bool; 128],
+    target_base: u8,
+    target_comp: u8,
+    ref_names: Option<Vec<String>>,
+    sites_map: BTreeMap<(u32, u64, Strand), SiteCounts>,
+    scratch: ReadScratch,
+}
 
-    let mut sites_map: BTreeMap<(u32, u64, Strand), SiteCounts> = BTreeMap::new();
-    let mut rec = BamRecordBuf::new();
-    let mut scratch = ReadScratch::default();
+impl PileupAccumulator {
+    fn new(config: Config) -> Self {
+        let mod_lut = config.mod_code_lookup();
+        let target_base = config.base.as_byte();
+        let target_comp = config.base.complement_byte();
+        Self {
+            config,
+            mod_lut,
+            target_base,
+            target_comp,
+            ref_names: None,
+            sites_map: BTreeMap::new(),
+            scratch: ReadScratch::default(),
+        }
+    }
 
-    while bam.next_record(&mut rec)? {
+    #[inline]
+    fn is_header_initialized(&self) -> bool {
+        self.ref_names.is_some()
+    }
+
+    fn init_bam_header(&mut self, header: &BamHeader) -> Result<(), Error> {
+        if self.ref_names.is_none() {
+            self.ref_names = Some(validate_ref_names(header)?);
+        }
+        Ok(())
+    }
+
+    fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        if self.ref_names.is_none() {
+            self.init_bam_header(header)?;
+        }
+
         // Unmapped or unplaced reads are always skipped.
         if rec.is_unmapped() || rec.ref_id() < 0 || rec.pos() < 0 {
-            continue;
+            return Ok(());
         }
 
         // Optional primary-only alignment filter.
-        if config.primary_only
+        if self.config.primary_only
             && (rec.is_secondary()
                 || rec.is_qc_fail()
                 || rec.is_duplicate()
                 || rec.is_supplementary())
         {
-            continue;
+            return Ok(());
         }
 
         // MAPQ filter: when minMapq > 0, unavailable MAPQ (255) and mapq < minMapq are excluded.
-        if config.min_mapq > 0 && (rec.mapq() == 255 || rec.mapq() < config.min_mapq) {
-            continue;
+        if self.config.min_mapq > 0 && (rec.mapq() == 255 || rec.mapq() < self.config.min_mapq) {
+            return Ok(());
         }
 
         // Extract MM/ML (or legacy Mm/Ml); skip reads cleanly if absent.
-        let Some(tags) = extract_mod_tags(&rec)? else {
-            continue;
+        let Some(tags) = extract_mod_tags(rec)? else {
+            return Ok(());
         };
 
         // Validate and decode MM/ML completely before touching the pileup map (fail-closed).
         let (implicit_plus, implicit_minus) =
-            decode_mod_calls(&rec, tags, config, &mod_lut, &mut scratch)?;
+            decode_mod_calls(rec, tags, &self.config, &self.mod_lut, &mut self.scratch)?;
 
         let l_seq = usize::try_from(rec.l_seq()).map_err(|_| Error::Overflow)?;
         if l_seq == 0 {
-            continue;
+            return Ok(());
         }
 
         // Resolve effective CIGAR (inline or SAMv1 §4.2.2 CG:B,I long CIGAR) and project to reference.
@@ -1071,11 +1103,11 @@ pub fn pileup<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<Pil
                 CigarOp::Match | CigarOp::Equal | CigarOp::Diff => {
                     for _ in 0..len_usize {
                         if q_bam < l_seq {
-                            let called_flags = scratch.called[q_bam];
+                            let called_flags = self.scratch.called[q_bam];
                             let called_plus = (called_flags & 1) != 0
-                                || (implicit_plus && rec.seq_base(q_bam) == target_base);
+                                || (implicit_plus && rec.seq_base(q_bam) == self.target_base);
                             let called_minus = (called_flags & 2) != 0
-                                || (implicit_minus && rec.seq_base(q_bam) == target_comp);
+                                || (implicit_minus && rec.seq_base(q_bam) == self.target_comp);
 
                             let strand_opt = if called_plus {
                                 Some(Strand::Plus)
@@ -1086,15 +1118,19 @@ pub fn pileup<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<Pil
                             };
 
                             if let Some(strand) = strand_opt {
-                                let prob = scratch.probs[q_bam];
-                                if prob >= config.min_mod_prob_byte {
-                                    let entry =
-                                        sites_map.entry((ref_id, ref_pos, strand)).or_default();
+                                let prob = self.scratch.probs[q_bam];
+                                if prob >= self.config.min_mod_prob_byte {
+                                    let entry = self
+                                        .sites_map
+                                        .entry((ref_id, ref_pos, strand))
+                                        .or_default();
                                     entry.mod_count =
                                         entry.mod_count.checked_add(1).ok_or(Error::Overflow)?;
-                                } else if prob <= config.max_unmod_prob_byte {
-                                    let entry =
-                                        sites_map.entry((ref_id, ref_pos, strand)).or_default();
+                                } else if prob <= self.config.max_unmod_prob_byte {
+                                    let entry = self
+                                        .sites_map
+                                        .entry((ref_id, ref_pos, strand))
+                                        .or_default();
                                     entry.unmod_count =
                                         entry.unmod_count.checked_add(1).ok_or(Error::Overflow)?;
                                 }
@@ -1113,34 +1149,113 @@ pub fn pileup<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<Pil
                 CigarOp::HardClip | CigarOp::Pad => {}
             }
         }
+        Ok(())
+    }
+
+    fn finish(self, header: &BamHeader, bgzf_eof_present: bool) -> Result<PileupResult, Error> {
+        let ref_names = match self.ref_names {
+            Some(names) => names,
+            None => validate_ref_names(header)?,
+        };
+
+        let mut sites = Vec::with_capacity(self.sites_map.len());
+        for ((ref_id, start, strand), counts) in self.sites_map {
+            let valid_cov = counts
+                .mod_count
+                .checked_add(counts.unmod_count)
+                .ok_or(Error::Overflow)?;
+            if valid_cov < self.config.min_valid_cov {
+                continue;
+            }
+            let end = start.checked_add(1).ok_or(Error::Overflow)?;
+            sites.push(PileupSite {
+                chrom: ref_names[ref_id as usize].clone(),
+                start,
+                end,
+                mod_count: counts.mod_count,
+                unmod_count: counts.unmod_count,
+                strand,
+            });
+        }
+
+        Ok(PileupResult {
+            sites,
+            bgzf_eof_present,
+        })
+    }
+}
+
+fn map_push_error(err: PushBamError<Error>) -> Error {
+    match err {
+        PushBamError::Bam(bam_err) => Error::from(bam_err),
+        PushBamError::Callback(cb_err) => cb_err,
+    }
+}
+
+/// Push-based incremental `moonwater.bam-mod-pileup` session (`ADR-0013` / `moonwater-stream-v1`).
+///
+/// Streams arbitrarily chunked BGZF/gzip BAM bytes via [`Self::push`] and finalizes
+/// via [`Self::finish`], sharing 100% of SAMv1 §1.7 `MM`/`ML` decoding, CIGAR projection,
+/// and BED3+ serialization logic with [`pileup`].
+pub struct BamModPileupStream {
+    decoder: PushBamDecoder,
+    acc: PileupAccumulator,
+}
+
+impl BamModPileupStream {
+    /// Create a new push-streaming base-modification pileup session after validating `config`.
+    pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
+        config.validate()?;
+        let decoder =
+            PushBamDecoder::with_require_bgzf_eof(limits.to_bamio(), config.require_bgzf_eof);
+        let acc = PileupAccumulator::new(config);
+        Ok(Self { decoder, acc })
+    }
+
+    /// Push the next chunk of compressed BAM bytes and accumulate any decoded records.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .push(chunk, &mut |header, rec| acc.observe_record(header, rec))
+            .map_err(map_push_error)?;
+        if !self.acc.is_header_initialized() {
+            if let Some(header) = self.decoder.header() {
+                self.acc.init_bam_header(header)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Signal EOF on the BAM stream, verify trailers and `requireBgzfEof`, and
+    /// return the deterministic [`PileupResult`].
+    pub fn finish(mut self) -> Result<PileupResult, Error> {
+        let acc = &mut self.acc;
+        let (header, bgzf_eof_present) = self
+            .decoder
+            .finish(&mut |hdr, rec| acc.observe_record(hdr, rec))
+            .map_err(map_push_error)?;
+        self.acc.finish(&header, bgzf_eof_present)
+    }
+}
+
+/// Stream a SAMv1 §4.2 BAM stream (BGZF or RFC 1952 gzip) and compute exact
+/// genomic base-modification pileup counts from SAMv1 §1.7 `MM`/`ML` (or legacy
+/// `Mm`/`Ml`) tags.
+pub fn pileup<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<PileupResult, Error> {
+    config.validate()?;
+
+    let mut bam = BamReader::new(reader, limits.to_bamio())?;
+    let header = bam.header().clone();
+    let mut acc = PileupAccumulator::new(config.clone());
+    acc.init_bam_header(&header)?;
+
+    let mut rec = BamRecordBuf::new();
+    while bam.next_record(&mut rec)? {
+        acc.observe_record(&header, &rec)?;
     }
 
     let bgzf_eof_present = bam.finish(config.require_bgzf_eof)?;
-
-    let mut sites = Vec::with_capacity(sites_map.len());
-    for ((ref_id, start, strand), counts) in sites_map {
-        let valid_cov = counts
-            .mod_count
-            .checked_add(counts.unmod_count)
-            .ok_or(Error::Overflow)?;
-        if valid_cov < config.min_valid_cov {
-            continue;
-        }
-        let end = start.checked_add(1).ok_or(Error::Overflow)?;
-        sites.push(PileupSite {
-            chrom: ref_names[ref_id as usize].clone(),
-            start,
-            end,
-            mod_count: counts.mod_count,
-            unmod_count: counts.unmod_count,
-            strand,
-        });
-    }
-
-    Ok(PileupResult {
-        sites,
-        bgzf_eof_present,
-    })
+    acc.finish(&header, bgzf_eof_present)
 }
 
 /// Stream a BAM input, compute exact base-modification pileup, and write 8-column BED3+ TSV

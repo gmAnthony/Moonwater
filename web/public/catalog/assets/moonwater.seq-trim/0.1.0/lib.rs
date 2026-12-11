@@ -38,7 +38,7 @@ use std::io::{BufRead, Write};
 
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, FastqRecord, FastqWriter,
-    ReaderLimits,
+    Format as PushFormat, PushSeqDecoder, PushSeqError, ReaderLimits,
 };
 
 /// Quality trimming algorithm applied in Stage 4. Explicit scientific choice—never guessed.
@@ -913,6 +913,39 @@ fn trim_reads_parallel<R: BufRead, W: Write>(
     Ok(report)
 }
 
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn trim_fastq_record<W: Write>(
+    header: &[u8],
+    seq: &[u8],
+    qual: &[u8],
+    config: &Config,
+    adapter_upper: Option<&[u8]>,
+    max_records: usize,
+    writer: &mut FastqWriter<W>,
+    report: &mut TrimReport,
+) -> Result<(), Error> {
+    if report.records_read >= max_records as u64 {
+        return Err(Error::TooManyRecords { limit: max_records });
+    }
+    let record_idx = report.records_read;
+    report.records_read += 1;
+    report.bases_read += seq.len() as u64;
+
+    if let Some((lo, hi)) =
+        trim_read_bounds_validated(seq, qual, config, adapter_upper, record_idx)?
+    {
+        let trimmed_seq = &seq[lo..hi];
+        let trimmed_qual = &qual[lo..hi];
+        writer.write_record(header, trimmed_seq, trimmed_qual)?;
+        report.records_kept += 1;
+        report.bases_kept += trimmed_seq.len() as u64;
+    } else {
+        report.records_dropped += 1;
+    }
+    Ok(())
+}
+
 /// Stream-trim plain-text FASTQ records deterministically with `O(1)` record
 /// memory (single-threaded) or bounded ADR-0006 parallel batches (`threads > 1`).
 pub fn trim_reads<R: BufRead, W: Write>(
@@ -936,37 +969,110 @@ pub fn trim_reads<R: BufRead, W: Write>(
     let mut w = FastqWriter::new(writer);
     let mut rec = FastqRecord::default();
     let mut report = TrimReport::default();
-    let max_records_u64 = limits.max_records as u64;
 
     while fq.read_record(&mut rec)? {
-        if report.records_read >= max_records_u64 {
-            return Err(Error::TooManyRecords {
-                limit: limits.max_records,
-            });
-        }
-        let record_idx = report.records_read;
-        report.records_read += 1;
-        report.bases_read += rec.seq.len() as u64;
-
-        if let Some((lo, hi)) = trim_read_bounds_validated(
+        trim_fastq_record(
+            &rec.header,
             &rec.seq,
             &rec.qual,
             config,
             adapter_upper.as_deref(),
-            record_idx,
-        )? {
-            let trimmed_seq = &rec.seq[lo..hi];
-            let trimmed_qual = &rec.qual[lo..hi];
-            w.write_record(&rec.header, trimmed_seq, trimmed_qual)?;
-            report.records_kept += 1;
-            report.bases_kept += trimmed_seq.len() as u64;
-        } else {
-            report.records_dropped += 1;
-        }
+            limits.max_records,
+            &mut w,
+            &mut report,
+        )?;
     }
     w.flush()?;
 
     Ok(report)
+}
+
+fn map_push_error(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(seq_err) => Error::SeqIo(seq_err),
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+/// Push-based incremental FASTQ trimming session (`moonwater-stream-v1`).
+///
+/// Shares all 5 deterministic trimming stages and canonical FASTQ formatting with
+/// [`trim_reads`], emitting kept reads incrementally on each [`Self::push`] call
+/// so peak memory remains `O(1)` in record count.
+pub struct TrimStream {
+    config: Config,
+    adapter_upper: Option<Vec<u8>>,
+    max_records: usize,
+    decoder: PushSeqDecoder,
+    report: TrimReport,
+}
+
+impl TrimStream {
+    /// Validate `config` and construct a push-streaming FASTQ trimming session.
+    pub fn new(config: Config, limits: &Limits) -> Result<Self, Error> {
+        let adapter_upper = config.validate_and_normalize_adapter()?;
+        let reader_limits = ReaderLimits::new(limits.max_record_bytes);
+        Ok(Self {
+            config,
+            adapter_upper,
+            max_records: limits.max_records,
+            decoder: PushSeqDecoder::with_limits(PushFormat::Fastq, reader_limits),
+            report: TrimReport::default(),
+        })
+    }
+
+    /// Push the next FASTQ byte chunk, appending newly trimmed records directly to `out`.
+    pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let config = &self.config;
+        let adapter_upper = self.adapter_upper.as_deref();
+        let max_records = self.max_records;
+        let report = &mut self.report;
+        let mut writer = FastqWriter::new(out);
+        self.decoder
+            .push(chunk, &mut |rec| {
+                let fq = rec
+                    .as_fastq()
+                    .expect("FASTQ push decoder always emits FASTQ records");
+                trim_fastq_record(
+                    &fq.header,
+                    &fq.seq,
+                    &fq.qual,
+                    config,
+                    adapter_upper,
+                    max_records,
+                    &mut writer,
+                    report,
+                )
+            })
+            .map_err(map_push_error)
+    }
+
+    /// Signal EOF, flush any trailing pending record into `out`, and return [`TrimReport`].
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<TrimReport, Error> {
+        let config = &self.config;
+        let adapter_upper = self.adapter_upper.as_deref();
+        let max_records = self.max_records;
+        let report = &mut self.report;
+        let mut writer = FastqWriter::new(out);
+        self.decoder
+            .finish(&mut |rec| {
+                let fq = rec
+                    .as_fastq()
+                    .expect("FASTQ push decoder always emits FASTQ records");
+                trim_fastq_record(
+                    &fq.header,
+                    &fq.seq,
+                    &fq.qual,
+                    config,
+                    adapter_upper,
+                    max_records,
+                    &mut writer,
+                    report,
+                )
+            })
+            .map_err(map_push_error)?;
+        Ok(self.report)
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.seq-trim`.

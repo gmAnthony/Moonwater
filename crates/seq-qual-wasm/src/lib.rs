@@ -1,20 +1,77 @@
-//! WebAssembly `moonwater-abi-v1` entry point for `moonwater.seq-qual`.
+//! WebAssembly `moonwater-abi-v1` and `moonwater-stream-v1` entry points for
+//! `moonwater.seq-qual`.
 //!
 //! All scientific logic lives in `moonwater-seq-qual` (`#![forbid(unsafe_code)]`),
 //! and all linear-memory FFI lives in `moonwater-wasm-abi`.
 
-use moonwater_seq_qual::{compute_qual_summary, parse_config, Error, Limits};
+use moonwater_seq_qual::{
+    compute_qual_summary, parse_config, Error, Limits, QualStream, QualSummary,
+};
 use moonwater_seqio::ErrorKind as SeqIoErrorKind;
-use moonwater_wasm_abi::{export_moonwater_abi_v1, AbiError};
+use moonwater_wasm_abi::{
+    export_moonwater_abi_v1, export_moonwater_stream_v1, AbiError, StreamMeta, StreamSession,
+};
 
-/// Defensive per-record limit for browser WASM runs (never alters valid results).
+/// Defensive per-record limit for whole-buffer browser WASM runs (never alters valid results).
 const WASM_MAX_RECORD_BYTES: usize = 5 * 1024 * 1024;
+
+/// Declared streaming input port order (`moonwater-stream-v1`).
+pub const STREAM_PORT_ORDER: &[&str] = &["reads"];
+
+fn saturate_usize(v: u64) -> usize {
+    usize::try_from(v).unwrap_or(usize::MAX)
+}
 
 pub fn execute_seq_qual(input: &[u8], config_bytes: &[u8]) -> Result<Vec<u8>, AbiError> {
     let config = parse_config(config_bytes).map_err(|e| AbiError::config(e.to_string()))?;
     let limits = Limits::new(WASM_MAX_RECORD_BYTES);
     let summary = compute_qual_summary(input, &config, &limits).map_err(map_error)?;
     Ok(summary.to_canonical_json())
+}
+
+struct SeqQualStreamSession {
+    stream: Option<QualStream>,
+    finished: Option<QualSummary>,
+}
+
+impl StreamSession for SeqQualStreamSession {
+    fn push(&mut self, _port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| AbiError::config("streaming port `reads` already ended"))?;
+        stream.push(chunk).map_err(map_error)?;
+        Ok(Vec::new())
+    }
+
+    fn end_port(&mut self, _port: &str) -> Result<Vec<u8>, AbiError> {
+        let stream = self
+            .stream
+            .take()
+            .ok_or_else(|| AbiError::config("streaming port `reads` already ended"))?;
+        let summary = stream.finish().map_err(map_error)?;
+        self.finished = Some(summary);
+        Ok(Vec::new())
+    }
+
+    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+        let summary = self
+            .finished
+            .ok_or_else(|| AbiError::config("streaming port `reads` has not reached EOF"))?;
+        Ok(summary.to_canonical_json())
+    }
+}
+
+pub fn begin_seq_qual_stream(
+    config_bytes: &[u8],
+    meta: StreamMeta,
+) -> Result<Box<dyn StreamSession>, AbiError> {
+    let config = parse_config(config_bytes).map_err(|e| AbiError::config(e.to_string()))?;
+    let limits = Limits::new(saturate_usize(meta.effective_max_record_bytes()));
+    Ok(Box::new(SeqQualStreamSession {
+        stream: Some(QualStream::new(&config, &limits)),
+        finished: None,
+    }))
 }
 
 fn map_error(err: Error) -> AbiError {
@@ -58,11 +115,47 @@ fn seqio_kind_name(kind: SeqIoErrorKind) -> &'static str {
 }
 
 export_moonwater_abi_v1!(execute_seq_qual);
+export_moonwater_stream_v1!(STREAM_PORT_ORDER, begin_seq_qual_stream);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moonwater_wasm_abi::{STATUS_CONFIG, STATUS_INPUT};
+    use moonwater_wasm_abi::{
+        output_bytes, stream_begin_slice, stream_end_port_slice, stream_finish_abi,
+        stream_port_order_abi, stream_push_slice, STATUS_CONFIG, STATUS_INPUT, STATUS_LIMIT,
+        STATUS_OK,
+    };
+
+    fn run_stream(
+        input: &[u8],
+        config: &[u8],
+        meta: &[u8],
+        chunk_size: usize,
+    ) -> Result<Vec<u8>, (u32, String)> {
+        let st = stream_begin_slice(STREAM_PORT_ORDER, config, meta, begin_seq_qual_stream);
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap()));
+        }
+        let mut out = Vec::new();
+        for chunk in input.chunks(chunk_size.max(1)) {
+            let st = stream_push_slice(b"reads", chunk);
+            if st != STATUS_OK {
+                return Err((st, String::from_utf8(output_bytes()).unwrap()));
+            }
+            out.extend_from_slice(&output_bytes());
+        }
+        let st = stream_end_port_slice(b"reads");
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap()));
+        }
+        out.extend_from_slice(&output_bytes());
+        let st = stream_finish_abi();
+        if st != STATUS_OK {
+            return Err((st, String::from_utf8(output_bytes()).unwrap()));
+        }
+        out.extend_from_slice(&output_bytes());
+        Ok(out)
+    }
 
     #[test]
     fn summarizes_phred33_fastq_to_canonical_json() {
@@ -87,5 +180,40 @@ mod tests {
                 .status,
             STATUS_INPUT
         );
+    }
+
+    #[test]
+    fn stream_port_order_matches_manifest() {
+        assert_eq!(stream_port_order_abi(STREAM_PORT_ORDER), STATUS_OK);
+        assert_eq!(output_bytes(), br#"["reads"]"#);
+    }
+
+    #[test]
+    fn stream_parity_across_chunk_sizes() {
+        let fastq = b"@r1\nACGT\n+\n!5?I\n@r2\r\nGGCCAA\r\n+\r\nIIIIII\r\n@r3\n\n+\n\n";
+        let cfg = br#"{"encoding":"phred33"}"#;
+        let single = execute_seq_qual(fastq, cfg).unwrap();
+        assert_eq!(run_stream(fastq, cfg, b"{}", 13).unwrap(), single);
+        assert_eq!(run_stream(fastq, cfg, b"{}", 65536).unwrap(), single);
+    }
+
+    #[test]
+    fn stream_error_and_limit_parity() {
+        let bad = b"@r1\nAC\n+\n!I\n";
+        let cfg64 = br#"{"encoding":"phred64"}"#;
+        let single_err = execute_seq_qual(bad, cfg64).unwrap_err();
+        let (st, body) = run_stream(bad, cfg64, b"{}", 13).unwrap_err();
+        assert_eq!(st, single_err.status);
+        assert_eq!(body.as_bytes(), single_err.to_canonical_json());
+
+        let (st, body) = run_stream(
+            b"@r1\nACGTACGT\n+\nIIIIIIII\n",
+            br#"{"encoding":"phred33"}"#,
+            br#"{"maxRecordBytes":10}"#,
+            13,
+        )
+        .unwrap_err();
+        assert_eq!(st, STATUS_LIMIT);
+        assert!(body.contains(r#""kind":"record_too_large""#));
     }
 }

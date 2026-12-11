@@ -44,7 +44,8 @@
 #![forbid(unsafe_code)]
 
 use std::fmt;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_vcfio::{Error as VcfIoError, Limits as VcfIoLimits, VcfReader, VcfRecord};
 
@@ -947,6 +948,32 @@ fn filter_vcf_parallel<R: BufRead, W: Write>(
     Ok(report)
 }
 
+#[inline]
+fn filter_vcf_record<W: Write>(
+    record: &VcfRecord,
+    line_no: u64,
+    rec_idx: u64,
+    raw_line: &[u8],
+    config: &Config,
+    writer: &mut W,
+    report: &mut FilterReport,
+) -> Result<(), Error> {
+    let keep = keep_record(record, config).map_err(|_| Error::InvalidQual {
+        line: line_no,
+        record: rec_idx,
+        value: record.qual.clone(),
+    })?;
+    report.records_read += 1;
+    if keep {
+        writer.write_all(raw_line)?;
+        writer.write_all(b"\n")?;
+        report.records_kept += 1;
+    } else {
+        report.records_dropped += 1;
+    }
+    Ok(())
+}
+
 /// Stream-filter plain-text VCF 4.x records in `O(H + L_max)` memory.
 ///
 /// Preserves all original `##` meta-information lines and the `#CHROM\t...`
@@ -983,23 +1010,475 @@ pub fn filter_vcf<R: BufRead, W: Write>(
     while vcf_reader.read_record(&mut record)? {
         let line_no = vcf_reader.lines_read();
         let rec_idx = vcf_reader.records_read() - 1;
-        let keep = keep_record(&record, config).map_err(|_| Error::InvalidQual {
-            line: line_no,
-            record: rec_idx,
-            value: record.qual.clone(),
-        })?;
-        report.records_read += 1;
-        if keep {
-            writer.write_all(vcf_reader.last_line())?;
-            writer.write_all(b"\n")?;
-            report.records_kept += 1;
-        } else {
-            report.records_dropped += 1;
-        }
+        filter_vcf_record(
+            &record,
+            line_no,
+            rec_idx,
+            vcf_reader.last_line(),
+            config,
+            &mut writer,
+            &mut report,
+        )?;
     }
 
     writer.flush()?;
     Ok(report)
+}
+
+const VCF_MAGIC_LEN: usize = 6;
+
+fn vcf_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+fn is_valid_fileformat_line(trimmed: &[u8]) -> bool {
+    trimmed.strip_prefix(b"##fileformat=").is_some_and(|fmt| {
+        fmt.starts_with(b"VCFv")
+            && fmt.len() > b"VCFv".len()
+            && fmt.iter().all(|&b| (0x21..=0x7E).contains(&b))
+    })
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self.inbox.lock().expect("vcf line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct VcfFilterBody {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: VcfReader<SharedLineFeed>,
+    record: VcfRecord,
+    pending_line: Vec<u8>,
+}
+
+enum VcfFilterPhase {
+    Header {
+        prefix: [u8; VCF_MAGIC_LEN],
+        prefix_len: usize,
+        magic_checked: bool,
+        seen_fileformat: bool,
+        header_buf: Vec<u8>,
+        pending_line: Vec<u8>,
+    },
+    Body(Box<VcfFilterBody>),
+    Done,
+}
+
+/// Push-based incremental plain-text VCF 4.x filter session (`moonwater-stream-v1`).
+///
+/// Buffers header lines only until `#CHROM` is validated by [`VcfReader`] (guaranteeing
+/// zero output on invalid headers), emits the validated header verbatim, and then
+/// streams matching variant rows incrementally on each [`Self::push`] call in
+/// `O(L_max)` memory.
+pub struct VcfFilterStream {
+    config: Config,
+    vcf_limits: VcfIoLimits,
+    phase: VcfFilterPhase,
+    report: FilterReport,
+}
+
+impl VcfFilterStream {
+    /// Validate `config` and construct a push-streaming VCF filter session.
+    pub fn new(config: Config, limits: &Limits) -> Result<Self, Error> {
+        config.validate()?;
+        Ok(Self {
+            config,
+            vcf_limits: VcfIoLimits::new(limits.max_line_bytes, limits.max_records),
+            phase: VcfFilterPhase::Header {
+                prefix: [0u8; VCF_MAGIC_LEN],
+                prefix_len: 0,
+                magic_checked: false,
+                seen_fileformat: false,
+                header_buf: Vec::new(),
+                pending_line: Vec::new(),
+            },
+            report: FilterReport::default(),
+        })
+    }
+
+    fn drain_body_lines(
+        reader: &mut VcfReader<SharedLineFeed>,
+        record: &mut VcfRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        report: &mut FilterReport,
+    ) -> Result<(), Error> {
+        while reader.read_record(record)? {
+            let line_no = reader.lines_read();
+            let rec_idx = reader.records_read() - 1;
+            filter_vcf_record(
+                record,
+                line_no,
+                rec_idx,
+                reader.last_line(),
+                config,
+                out,
+                report,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Push the next chunk of plain-text VCF bytes, appending newly emitted header
+    /// or matching variant lines directly to `out`.
+    pub fn push(&mut self, mut chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfFilterPhase::Done);
+        match self.push_phase(phase, &mut chunk, out) {
+            Ok(next_phase) => {
+                self.phase = next_phase;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn push_phase(
+        &mut self,
+        mut phase: VcfFilterPhase,
+        chunk: &mut &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<VcfFilterPhase, Error> {
+        let max_line = self.vcf_limits.max_line_bytes;
+
+        while !chunk.is_empty() {
+            match &mut phase {
+                VcfFilterPhase::Header {
+                    prefix,
+                    prefix_len,
+                    magic_checked,
+                    seen_fileformat,
+                    header_buf,
+                    pending_line,
+                } => {
+                    let mut feed_prefix: Option<[u8; VCF_MAGIC_LEN]> = None;
+                    if !*magic_checked {
+                        let need = VCF_MAGIC_LEN - *prefix_len;
+                        let take = chunk.len().min(need);
+                        prefix[*prefix_len..*prefix_len + take].copy_from_slice(&chunk[..take]);
+                        *prefix_len += take;
+                        *chunk = &chunk[take..];
+                        if *prefix_len < VCF_MAGIC_LEN {
+                            return Ok(phase);
+                        }
+                        if vcf_looks_compressed(prefix) {
+                            let err = VcfReader::with_limits(&prefix[..], self.vcf_limits)
+                                .err()
+                                .expect("compressed magic must fail VcfReader");
+                            return Err(Error::VcfIo(err));
+                        }
+                        *magic_checked = true;
+                        feed_prefix = Some(*prefix);
+                    }
+
+                    let process_slice = |mut slice: &[u8],
+                                         header_buf: &mut Vec<u8>,
+                                         pending_line: &mut Vec<u8>,
+                                         seen_fileformat: &mut bool,
+                                         out: &mut Vec<u8>|
+                     -> Result<(usize, Option<Box<VcfFilterBody>>), Error> {
+                        let orig_len = slice.len();
+                        while !slice.is_empty() {
+                            match slice.iter().position(|&b| b == b'\n') {
+                                None => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(slice.len())
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(slice.len());
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err = VcfReader::with_limits(
+                                            &header_buf[..],
+                                            self.vcf_limits,
+                                        )
+                                        .err()
+                                        .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(slice);
+                                    return Ok((orig_len, None));
+                                }
+                                Some(nl) => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(nl)
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(nl);
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err = VcfReader::with_limits(
+                                            &header_buf[..],
+                                            self.vcf_limits,
+                                        )
+                                        .err()
+                                        .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(&slice[..nl]);
+                                    slice = &slice[nl + 1..];
+
+                                    header_buf.extend_from_slice(pending_line);
+                                    header_buf.push(b'\n');
+
+                                    let trimmed = pending_line
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(pending_line.as_slice());
+
+                                    if !*seen_fileformat {
+                                        if trimmed.is_empty() {
+                                            pending_line.clear();
+                                            continue;
+                                        }
+                                        if !is_valid_fileformat_line(trimmed) {
+                                            let err = VcfReader::with_limits(
+                                                &header_buf[..],
+                                                self.vcf_limits,
+                                            )
+                                            .err()
+                                            .expect("invalid fileformat must fail VcfReader");
+                                            return Err(Error::VcfIo(err));
+                                        }
+                                        *seen_fileformat = true;
+                                        pending_line.clear();
+                                        continue;
+                                    }
+
+                                    if trimmed.is_empty() {
+                                        let err = VcfReader::with_limits(
+                                            &header_buf[..],
+                                            self.vcf_limits,
+                                        )
+                                        .err()
+                                        .expect("empty line in header must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    if trimmed.starts_with(b"##") {
+                                        pending_line.clear();
+                                        continue;
+                                    }
+                                    if trimmed.starts_with(b"#") {
+                                        pending_line.clear();
+                                        let inbox =
+                                            Arc::new(Mutex::new(std::mem::take(header_buf)));
+                                        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+                                        let reader = VcfReader::with_limits(feed, self.vcf_limits)?;
+                                        for line in &reader.header().header_lines {
+                                            out.extend_from_slice(line);
+                                            out.push(b'\n');
+                                        }
+                                        return Ok((
+                                            orig_len - slice.len(),
+                                            Some(Box::new(VcfFilterBody {
+                                                inbox,
+                                                reader,
+                                                record: VcfRecord::default(),
+                                                pending_line: Vec::new(),
+                                            })),
+                                        ));
+                                    }
+
+                                    let err =
+                                        VcfReader::with_limits(&header_buf[..], self.vcf_limits)
+                                            .err()
+                                            .expect("missing #CHROM header must fail VcfReader");
+                                    return Err(Error::VcfIo(err));
+                                }
+                            }
+                        }
+                        Ok((orig_len, None))
+                    };
+
+                    if let Some(pref) = feed_prefix {
+                        let (consumed, transition) = process_slice(
+                            &pref[..],
+                            header_buf,
+                            pending_line,
+                            seen_fileformat,
+                            out,
+                        )?;
+                        if let Some(body) = transition {
+                            phase = VcfFilterPhase::Body(body);
+                            let leftover = &pref[consumed..];
+                            if !leftover.is_empty() {
+                                let mut leftover_slice = leftover;
+                                phase = self.push_phase(phase, &mut leftover_slice, out)?;
+                            }
+                            continue;
+                        }
+                    }
+
+                    if !chunk.is_empty() {
+                        let (consumed, transition) =
+                            process_slice(chunk, header_buf, pending_line, seen_fileformat, out)?;
+                        *chunk = &chunk[consumed..];
+                        if let Some(body) = transition {
+                            phase = VcfFilterPhase::Body(body);
+                        }
+                    }
+                }
+
+                VcfFilterPhase::Body(body) => {
+                    let bytes = *chunk;
+                    *chunk = &[];
+
+                    let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+                        {
+                            let mut buf = body.inbox.lock().expect("vcf line feed poisoned");
+                            buf.extend_from_slice(&body.pending_line);
+                            buf.extend_from_slice(&bytes[..=last_nl]);
+                        }
+                        body.pending_line.clear();
+                        Self::drain_body_lines(
+                            &mut body.reader,
+                            &mut body.record,
+                            &self.config,
+                            out,
+                            &mut self.report,
+                        )?;
+                        &bytes[last_nl + 1..]
+                    } else {
+                        bytes
+                    };
+
+                    if !tail.is_empty() {
+                        if body
+                            .pending_line
+                            .len()
+                            .checked_add(tail.len())
+                            .is_none_or(|n| n > max_line)
+                        {
+                            let take = max_line
+                                .saturating_sub(body.pending_line.len())
+                                .saturating_add(1)
+                                .min(tail.len());
+                            {
+                                let mut buf = body.inbox.lock().expect("vcf line feed poisoned");
+                                buf.extend_from_slice(&body.pending_line);
+                                buf.extend_from_slice(&tail[..take]);
+                            }
+                            body.pending_line.clear();
+                            Self::drain_body_lines(
+                                &mut body.reader,
+                                &mut body.record,
+                                &self.config,
+                                out,
+                                &mut self.report,
+                            )?;
+                        } else {
+                            body.pending_line.extend_from_slice(tail);
+                        }
+                    }
+                }
+
+                VcfFilterPhase::Done => {
+                    return Err(Error::VcfIo(
+                        VcfReader::with_limits(&b""[..], self.vcf_limits)
+                            .err()
+                            .expect("empty buffer fails VcfReader"),
+                    ));
+                }
+            }
+        }
+
+        Ok(phase)
+    }
+
+    /// Signal EOF, validate any trailing unterminated header or data line, flush any
+    /// remaining output into `out`, and return [`FilterReport`].
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<FilterReport, Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfFilterPhase::Done);
+        match phase {
+            VcfFilterPhase::Header {
+                prefix,
+                prefix_len,
+                magic_checked,
+                mut header_buf,
+                pending_line,
+                ..
+            } => {
+                let raw = if !magic_checked {
+                    &prefix[..prefix_len]
+                } else {
+                    header_buf.extend_from_slice(&pending_line);
+                    &header_buf[..]
+                };
+                let reader = VcfReader::with_limits(raw, self.vcf_limits)?;
+                for line in &reader.header().header_lines {
+                    out.extend_from_slice(line);
+                    out.push(b'\n');
+                }
+                Ok(self.report)
+            }
+            VcfFilterPhase::Body(mut body) => {
+                if !body.pending_line.is_empty() {
+                    {
+                        let mut buf = body.inbox.lock().expect("vcf line feed poisoned");
+                        buf.extend_from_slice(&body.pending_line);
+                    }
+                    Self::drain_body_lines(
+                        &mut body.reader,
+                        &mut body.record,
+                        &self.config,
+                        out,
+                        &mut self.report,
+                    )?;
+                }
+                Ok(self.report)
+            }
+            VcfFilterPhase::Done => Ok(self.report),
+        }
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.vcf-filter` v0.1.0.

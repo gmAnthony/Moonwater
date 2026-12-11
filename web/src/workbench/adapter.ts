@@ -1,10 +1,54 @@
 import { canonicalJson } from '../catalog/hash.ts';
+import {
+  DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+  MAX_STREAM_CHUNK_BYTES,
+  STREAM_INLINE_OUTPUT_LIMIT_BYTES,
+  resolveBrowserExecutionProfile,
+} from './environment.ts';
 import { WorkbenchError } from './errors.ts';
+import { sitePolicy } from './policy.ts';
+import type { StreamDigest } from './receipt.ts';
+import { IncrementalSha256 } from './sha256.ts';
 
 export type AdapterResult = {
   outputBytes: ArrayBuffer;
   preview: unknown;
   warnings: string[];
+};
+
+export type StreamInputSource = Uint8Array | Blob;
+
+export type StreamProgressEvent = {
+  port: string;
+  bytesProcessed: number;
+  totalBytes: number;
+  chunkBytes: number;
+};
+
+export type StreamExecutionMeta = {
+  maxDecompressedBytes?: number;
+  [key: string]: unknown;
+};
+
+export type ExecuteStreamParams = {
+  inputs: Record<string, StreamInputSource>;
+  config: unknown;
+  meta?: StreamExecutionMeta;
+  chunkBytes?: number;
+  inlineOutputLimitBytes?: number;
+  onProgress?: (event: StreamProgressEvent) => void;
+};
+
+export type StreamAdapterResult = {
+  outputBytes?: Uint8Array;
+  outputBlob: Blob;
+  previewBytes: Uint8Array;
+  preview: unknown;
+  warnings: string[];
+  inputDigests: Record<string, StreamDigest>;
+  outputDigest: StreamDigest;
+  portOrder: string[];
+  chunkBytes: number;
 };
 
 export interface DemoAdapter {
@@ -13,6 +57,9 @@ export interface DemoAdapter {
   prepare(moduleBytes: ArrayBuffer): Promise<void>;
   execute(inputBytes: ArrayBuffer, config: unknown): Promise<AdapterResult>;
   executeMulti?(inputs: Record<string, ArrayBuffer>, config: unknown): Promise<AdapterResult>;
+  supportsStreaming?(): boolean;
+  streamPortOrder?(): string[];
+  executeStream?(params: ExecuteStreamParams): Promise<StreamAdapterResult>;
   dispose(): void;
 }
 
@@ -85,6 +132,304 @@ type MoonwaterAbiV1Exports = {
   mw_output_len: () => number;
 };
 
+export type MoonwaterStreamV1Exports = MoonwaterAbiV1Exports & {
+  mw_stream_abi_version: () => number;
+  mw_stream_port_order: () => number;
+  mw_stream_begin: (configPtr: number, configLen: number, metaPtr: number, metaLen: number) => number;
+  mw_stream_push: (portPtr: number, portLen: number, chunkPtr: number, chunkLen: number) => number;
+  mw_stream_end_port: (portPtr: number, portLen: number) => number;
+  mw_stream_finish: () => number;
+};
+
+export function supportsStreaming(exports: unknown): exports is MoonwaterStreamV1Exports {
+  if (!exports || typeof exports !== 'object') return false;
+  const candidate = exports as Partial<MoonwaterStreamV1Exports>;
+  if (
+    !candidate.memory
+    || typeof candidate.mw_alloc !== 'function'
+    || typeof candidate.mw_dealloc !== 'function'
+    || typeof candidate.mw_output_ptr !== 'function'
+    || typeof candidate.mw_output_len !== 'function'
+    || typeof candidate.mw_stream_abi_version !== 'function'
+    || typeof candidate.mw_stream_port_order !== 'function'
+    || typeof candidate.mw_stream_begin !== 'function'
+    || typeof candidate.mw_stream_push !== 'function'
+    || typeof candidate.mw_stream_end_port !== 'function'
+    || typeof candidate.mw_stream_finish !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    return candidate.mw_stream_abi_version() === 1;
+  } catch {
+    return false;
+  }
+}
+
+export function readStreamPortOrder(exports: MoonwaterStreamV1Exports): string[] {
+  let status: number;
+  try {
+    status = exports.mw_stream_port_order();
+  } catch {
+    throw new WorkbenchError('trap', 'WASM trap while reading stream port order. This is not a scientific input error.');
+  }
+  const output = readModuleOutputSlice(exports);
+  const text = new TextDecoder().decode(output);
+  if (status !== 0) {
+    throwStatusError(status, text, 'mw_stream_port_order');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new WorkbenchError('preparation', 'Module returned invalid JSON from mw_stream_port_order. Execution was not started.');
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    throw new WorkbenchError('preparation', 'Module returned an empty or non-array stream port order. Execution was not started.');
+  }
+  const seen = new Set<string>();
+  const ports: string[] = [];
+  for (const item of parsed) {
+    if (typeof item !== 'string' || item.length === 0) {
+      throw new WorkbenchError('preparation', 'Module stream port order contains an invalid port name. Execution was not started.');
+    }
+    if (seen.has(item)) {
+      throw new WorkbenchError('preparation', `Module stream port order contains duplicate port "${item}". Execution was not started.`);
+    }
+    seen.add(item);
+    ports.push(item);
+  }
+  return ports;
+}
+
+export async function executeStream(
+  exports: MoonwaterStreamV1Exports,
+  params: ExecuteStreamParams,
+): Promise<StreamAdapterResult> {
+  if (!supportsStreaming(exports)) {
+    throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v1. Execution was not started.');
+  }
+
+  const profile = resolveBrowserExecutionProfile();
+  let chunkBytes: number;
+  if (params.chunkBytes !== undefined) {
+    if (!Number.isSafeInteger(params.chunkBytes) || params.chunkBytes <= 0) {
+      throw new WorkbenchError('config', 'Streaming chunkBytes must be a positive safe integer.');
+    }
+    if (params.chunkBytes > MAX_STREAM_CHUNK_BYTES) {
+      throw new WorkbenchError(
+        'limit',
+        `Streaming chunkBytes (${params.chunkBytes}) exceeds the ${MAX_STREAM_CHUNK_BYTES}-byte safe ceiling.`,
+      );
+    }
+    chunkBytes = params.chunkBytes;
+  } else {
+    chunkBytes = profile.chunkBytes;
+  }
+
+  const inlineOutputLimitBytes =
+    params.inlineOutputLimitBytes !== undefined
+      ? Math.max(0, Math.floor(params.inlineOutputLimitBytes))
+      : STREAM_INLINE_OUTPUT_LIMIT_BYTES;
+
+  const portOrder = readStreamPortOrder(exports);
+  const expectedPorts = new Set(portOrder);
+  for (const port of portOrder) {
+    if (!Object.prototype.hasOwnProperty.call(params.inputs, port)) {
+      throw new WorkbenchError('config', `Missing required streaming input port "${port}".`);
+    }
+  }
+  for (const suppliedPort of Object.keys(params.inputs)) {
+    if (!expectedPorts.has(suppliedPort)) {
+      throw new WorkbenchError('config', `Unexpected streaming input port "${suppliedPort}".`);
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const configBytes = encoder.encode(canonicalJson(params.config));
+  const resolvedMeta: StreamExecutionMeta = {
+    maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+    ...params.meta,
+  };
+  const metaBytes = encoder.encode(canonicalJson(resolvedMeta));
+
+  const outputHasher = new IncrementalSha256();
+  const outputChunks: Uint8Array<ArrayBuffer>[] = [];
+  let outputTotalBytes = 0;
+
+  const previewChunks: Uint8Array<ArrayBuffer>[] = [];
+  let previewCollectedBytes = 0;
+  const previewBudget = sitePolicy.previewBudgetBytes;
+
+  const collectOutputChunk = () => {
+    const chunk = readModuleOutputSlice(exports);
+    if (chunk.byteLength === 0) return;
+    outputHasher.update(chunk);
+    outputChunks.push(chunk);
+    outputTotalBytes += chunk.byteLength;
+    if (previewCollectedBytes < previewBudget) {
+      const remaining = previewBudget - previewCollectedBytes;
+      const take = chunk.byteLength <= remaining ? chunk : chunk.slice(0, remaining);
+      previewChunks.push(take);
+      previewCollectedBytes += take.byteLength;
+    }
+  };
+
+  // 1. mw_stream_begin(config, meta)
+  const configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
+  if (configBytes.byteLength > 0 && configPtr === 0) {
+    throw new WorkbenchError('limit', 'Module refused to allocate config buffer. Execution was not started.');
+  }
+  let metaPtr = 0;
+  try {
+    metaPtr = metaBytes.byteLength > 0 ? exports.mw_alloc(metaBytes.byteLength) : 0;
+    if (metaBytes.byteLength > 0 && metaPtr === 0) {
+      throw new WorkbenchError('limit', 'Module refused to allocate stream metadata buffer. Execution was not started.');
+    }
+    if (configBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
+    }
+    if (metaBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.byteLength).set(metaBytes);
+    }
+
+    let beginStatus: number;
+    try {
+      beginStatus = exports.mw_stream_begin(configPtr, configBytes.byteLength, metaPtr, metaBytes.byteLength);
+    } catch {
+      throw new WorkbenchError('trap', 'WASM trap during mw_stream_begin. The module aborted. This is not a scientific input error.');
+    }
+    if (beginStatus !== 0) {
+      const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+      throwStatusError(beginStatus, errText, 'mw_stream_begin');
+    }
+    collectOutputChunk();
+  } finally {
+    if (metaPtr !== 0 && metaBytes.byteLength > 0) exports.mw_dealloc(metaPtr, metaBytes.byteLength);
+    if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
+  }
+
+  // 2. Push ordered input ports chunk-by-chunk, hashing inputs incrementally in O(1) RAM.
+  const inputDigests: Record<string, StreamDigest> = {};
+  for (const port of portOrder) {
+    const source = params.inputs[port];
+    const isBlob = !(source instanceof Uint8Array);
+    const totalBytes = isBlob ? source.size : source.byteLength;
+    const portNameBytes = encoder.encode(port);
+    const portHasher = new IncrementalSha256();
+
+    const portPtr = exports.mw_alloc(portNameBytes.byteLength);
+    if (portNameBytes.byteLength > 0 && portPtr === 0) {
+      throw new WorkbenchError('limit', `Module refused to allocate port name buffer for "${port}". Execution was not started.`);
+    }
+    const chunkBufLen = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
+    let chunkPtr = 0;
+    try {
+      if (chunkBufLen > 0) {
+        chunkPtr = exports.mw_alloc(chunkBufLen);
+        if (chunkPtr === 0) {
+          throw new WorkbenchError('limit', `Module refused to allocate ${chunkBufLen}-byte stream chunk buffer.`);
+        }
+      }
+
+      // Write port name after both allocations so linear memory growth cannot invalidate the view.
+      new Uint8Array(exports.memory.buffer, portPtr, portNameBytes.byteLength).set(portNameBytes);
+
+      if (totalBytes === 0) {
+        params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
+      } else {
+        for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+          const end = Math.min(totalBytes, offset + chunkBytes);
+          const chunk = isBlob
+            ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+            : source.subarray(offset, end);
+
+          if (chunk.byteLength > chunkBufLen) {
+            throw new WorkbenchError('limit', `Stream chunk (${chunk.byteLength} bytes) exceeded allocated buffer (${chunkBufLen} bytes).`);
+          }
+          portHasher.update(chunk);
+
+          // Re-read memory.buffer before copying in case previous push grew linear memory.
+          if (chunk.byteLength > 0) {
+            new Uint8Array(exports.memory.buffer, chunkPtr, chunk.byteLength).set(chunk);
+          }
+
+          let pushStatus: number;
+          try {
+            pushStatus = exports.mw_stream_push(portPtr, portNameBytes.byteLength, chunkPtr, chunk.byteLength);
+          } catch {
+            throw new WorkbenchError('trap', `WASM trap during mw_stream_push on port "${port}". This is not a scientific input error.`);
+          }
+          if (pushStatus !== 0) {
+            const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+            throwStatusError(pushStatus, errText, 'mw_stream_push');
+          }
+          collectOutputChunk();
+          params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
+        }
+      }
+
+      let endStatus: number;
+      try {
+        endStatus = exports.mw_stream_end_port(portPtr, portNameBytes.byteLength);
+      } catch {
+        throw new WorkbenchError('trap', `WASM trap during mw_stream_end_port on port "${port}". This is not a scientific input error.`);
+      }
+      if (endStatus !== 0) {
+        const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+        throwStatusError(endStatus, errText, 'mw_stream_end_port');
+      }
+      collectOutputChunk();
+    } finally {
+      if (chunkPtr !== 0 && chunkBufLen > 0) exports.mw_dealloc(chunkPtr, chunkBufLen);
+      if (portPtr !== 0 && portNameBytes.byteLength > 0) exports.mw_dealloc(portPtr, portNameBytes.byteLength);
+    }
+
+    inputDigests[port] = {
+      bytes: portHasher.totalBytes(),
+      sha256: portHasher.digestHex(),
+    };
+  }
+
+  // 3. mw_stream_finish()
+  let finishStatus: number;
+  try {
+    finishStatus = exports.mw_stream_finish();
+  } catch {
+    throw new WorkbenchError('trap', 'WASM trap during mw_stream_finish. The module aborted. This is not a scientific input error.');
+  }
+  if (finishStatus !== 0) {
+    const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+    throwStatusError(finishStatus, errText, 'mw_stream_finish');
+  }
+  collectOutputChunk();
+
+  const outputBlob = new Blob(outputChunks, { type: 'application/octet-stream' });
+  const outputBytes =
+    outputTotalBytes <= inlineOutputLimitBytes
+      ? concatChunks(outputChunks, outputTotalBytes)
+      : undefined;
+  const previewBytes = concatChunks(previewChunks, previewCollectedBytes);
+  const previewText = new TextDecoder().decode(previewBytes);
+  const preview = outputTotalBytes <= previewBudget ? parsePreview(previewText) : previewText;
+
+  return {
+    outputBytes,
+    outputBlob,
+    previewBytes,
+    preview,
+    warnings: [],
+    inputDigests,
+    outputDigest: {
+      bytes: outputHasher.totalBytes(),
+      sha256: outputHasher.digestHex(),
+    },
+    portOrder,
+    chunkBytes,
+  };
+}
+
 export class MoonwaterAbiV1Adapter implements DemoAdapter {
   readonly id = 'moonwater-abi-v1';
   readonly supportedAbi = 'moonwater-abi-v1';
@@ -114,6 +459,24 @@ export class MoonwaterAbiV1Adapter implements DemoAdapter {
       throw new WorkbenchError('preparation', 'Module ABI version does not match moonwater-abi-v1. Execution was not started.');
     }
     this.exports = exports as MoonwaterAbiV1Exports;
+  }
+
+  supportsStreaming(): boolean {
+    return supportsStreaming(this.exports);
+  }
+
+  streamPortOrder(): string[] {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v1. Execution was not started.');
+    }
+    return readStreamPortOrder(this.exports);
+  }
+
+  async executeStream(params: ExecuteStreamParams): Promise<StreamAdapterResult> {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v1. Execution was not started.');
+    }
+    return executeStream(this.exports, params);
   }
 
   async execute(inputBytes: ArrayBuffer, config: unknown): Promise<AdapterResult> {
@@ -252,6 +615,24 @@ export class MoonwaterAbiV2Adapter implements DemoAdapter {
     this.exports = exports as MoonwaterAbiV1Exports;
   }
 
+  supportsStreaming(): boolean {
+    return supportsStreaming(this.exports);
+  }
+
+  streamPortOrder(): string[] {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v1. Execution was not started.');
+    }
+    return readStreamPortOrder(this.exports);
+  }
+
+  async executeStream(params: ExecuteStreamParams): Promise<StreamAdapterResult> {
+    if (!supportsStreaming(this.exports)) {
+      throw new WorkbenchError('preparation', 'Module does not support moonwater-stream-v1. Execution was not started.');
+    }
+    return executeStream(this.exports, params);
+  }
+
   async execute(inputBytes: ArrayBuffer, config: unknown): Promise<AdapterResult> {
     return this.executeEnvelope(new Uint8Array(inputBytes), config);
   }
@@ -322,6 +703,38 @@ export function createAdapter(adapterId: string): DemoAdapter {
   if (adapterId === 'moonwater-abi-v1') return new MoonwaterAbiV1Adapter();
   if (adapterId === 'moonwater-abi-v2') return new MoonwaterAbiV2Adapter();
   throw new WorkbenchError('preparation', `No browser adapter is registered for ${adapterId}. Execution was not started.`);
+}
+
+function readModuleOutputSlice(exports: {
+  memory: WebAssembly.Memory;
+  mw_output_ptr: () => number;
+  mw_output_len: () => number;
+}): Uint8Array<ArrayBuffer> {
+  const outLen = exports.mw_output_len();
+  if (outLen <= 0) return new Uint8Array(0);
+  const outPtr = exports.mw_output_ptr();
+  return new Uint8Array(exports.memory.buffer, outPtr, outLen).slice();
+}
+
+function throwStatusError(status: number, text: string, context: string): never {
+  if (status === 2) throw new WorkbenchError('input', `Scientific input error. ${formatErrorDetail(text)}`);
+  if (status === 3) throw new WorkbenchError('config', `The module rejected the configuration. ${formatErrorDetail(text)}`);
+  if (status === 4) throw new WorkbenchError('limit', `Execution limit exceeded. ${formatErrorDetail(text)}`);
+  throw new WorkbenchError('preparation', `Module returned status ${status} during ${context}. Execution was not started.`);
+}
+
+function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array<ArrayBuffer> {
+  if (totalBytes === 0 || chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1 && chunks[0].byteLength === totalBytes) {
+    return chunks[0].slice();
+  }
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 function parsePreview(text: string): unknown {
