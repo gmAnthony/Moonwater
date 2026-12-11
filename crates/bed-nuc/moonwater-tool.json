@@ -292,7 +292,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bed-nuc-native-bed6-x-fasta-gcdenominator-total",
+      "workload": "bed-nuc BED6 x FASTA (gcDenominator=total) (preset=standard)",
+      "inputSize": "18.64 MB BED6 + FASTA (500,000 intervals, 137,367,714 bp span)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 1150.37 ms, IQR 23.04 ms (min 1133.13 ms, max 1210.16 ms)",
+      "result": "1150.37 ms median (16.2 MB/s (10^6 B/s), 434,641 rec/s)",
+      "peakMemory": "40.6 MiB (42,598,400 B) median RSS (max 40.6 MiB (42,598,400 B))",
+      "artifactSize": "431.5 KiB (441,904 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Unsorted BED6 (500,000 intervals, 137,367,714 bp span) x 4-contig mixed-case FASTA (1.06 MB, gcDenominator=total); exact u128 round-half-to-even arithmetic.",
+      "metrics": {
+        "target": "native",
+        "case": "BED6 x FASTA (gcDenominator=total)",
+        "inputBytes": 18638488,
+        "inputRecords": 500000,
+        "medianNanoseconds": 1150374700,
+        "iqrNanoseconds": 23040500,
+        "peakMemoryBytes": 42598400,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 441904,
+        "runs": 7,
+        "throughputBytesPerSecond": 16202102
+      }
+    },
+    {
+      "id": "bench-bed-nuc-wasm-bed6-x-fasta-gcdenominator-total",
+      "workload": "bed-nuc BED6 x FASTA (gcDenominator=total) [WASM moonwater-abi-v2] (preset=standard)",
+      "inputSize": "3.96 MB BED6 + FASTA (100,000 intervals, 27,619,159 bp span)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 287.14 ms (IQR 0.20 ms); total median 288.88 ms (IQR 0.30 ms)",
+      "result": "13.8 MB/s core; 13.71 MB/s end-to-end; compile 0.15 ms, copy-in 0.60 ms, copy-out 0.96 ms",
+      "peakMemory": "33.5 MiB (35,127,296 B) WASM linear memory",
+      "artifactSize": "113.1 KiB (115,800 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Unsorted BED6 (100,000 intervals, 27,619,159 bp span) x 4-contig mixed-case FASTA (0.53 MB, moonwater-abi-v2, gcDenominator=total).",
+      "metrics": {
+        "target": "wasm",
+        "case": "BED6 x FASTA (gcDenominator=total)",
+        "inputBytes": 3961664,
+        "inputRecords": 100000,
+        "medianNanoseconds": 288877700,
+        "iqrNanoseconds": 296100,
+        "peakMemoryBytes": 35127296,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 115800,
+        "runs": 7,
+        "throughputBytesPerSecond": 13713983
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

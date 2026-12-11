@@ -315,24 +315,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 109.42 ms, IQR 1.58 ms (min 108.20 ms, max 110.90 ms)",
-      "result": "109.42 ms median (729.98 MB/s (10^6 B/s), 1,142,382 rec/s)",
+      "variability": "median 110.45 ms, IQR 0.23 ms (min 109.80 ms, max 110.56 ms)",
+      "result": "110.45 ms median (723.17 MB/s (10^6 B/s), 1,131,726 rec/s)",
       "peakMemory": "1.5 MiB (1,556,480 B) median RSS (max 1.5 MiB (1,556,480 B))",
       "artifactSize": "424.9 KiB (435,056 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Synchronized paired-end FASTQ (125,000 pairs: r1=39.94 MB, r2=39.94 MB; mixed Casava 1.8+ and legacy /1 & /2 headers).",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Synchronized paired-end FASTQ (125,000 pairs: r1=39.94 MB, r2=39.94 MB; mixed Casava 1.8+ and legacy /1 & /2 headers).",
       "metrics": {
         "target": "native",
         "case": "paired FASTQ (illumina, report)",
         "inputBytes": 79874574,
         "inputRecords": 125000,
-        "medianNanoseconds": 109420500,
-        "iqrNanoseconds": 1581200,
+        "medianNanoseconds": 110450800,
+        "iqrNanoseconds": 230800,
         "peakMemoryBytes": 1556480,
         "peakMemoryKind": "rss",
         "artifactBytes": 435056,
         "runs": 7,
-        "throughputBytesPerSecond": 729978149
+        "throughputBytesPerSecond": 723168814
       }
     },
     {
@@ -344,24 +344,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 108.58 ms, IQR 0.24 ms (min 108.31 ms, max 109.08 ms)",
-      "result": "108.58 ms median (735.63 MB/s (10^6 B/s), 1,151,227 rec/s)",
+      "variability": "median 110.02 ms, IQR 0.53 ms (min 109.64 ms, max 110.67 ms)",
+      "result": "110.02 ms median (725.98 MB/s (10^6 B/s), 1,136,124 rec/s)",
       "peakMemory": "1.5 MiB (1,556,480 B) median RSS (max 1.5 MiB (1,556,480 B))",
       "artifactSize": "424.9 KiB (435,056 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Synchronized paired-end FASTQ (125,000 pairs: r1=39.94 MB, r2=39.94 MB; mixed Casava 1.8+ and legacy /1 & /2 headers).",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Synchronized paired-end FASTQ (125,000 pairs: r1=39.94 MB, r2=39.94 MB; mixed Casava 1.8+ and legacy /1 & /2 headers).",
       "metrics": {
         "target": "native",
         "case": "paired FASTQ (illumina, reject)",
         "inputBytes": 79874574,
         "inputRecords": 125000,
-        "medianNanoseconds": 108579800,
-        "iqrNanoseconds": 235900,
+        "medianNanoseconds": 110023200,
+        "iqrNanoseconds": 528800,
         "peakMemoryBytes": 1556480,
         "peakMemoryKind": "rss",
         "artifactBytes": 435056,
         "runs": 7,
-        "throughputBytesPerSecond": 735630145
+        "throughputBytesPerSecond": 725979375
       }
     },
     {
@@ -373,24 +373,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 13.13 ms (IQR 0.03 ms); total median 14.23 ms (IQR 0.61 ms)",
-      "result": "729.75 MB/s core; 673.66 MB/s end-to-end; compile 0.12 ms, copy-in 1.09 ms, copy-out 0.01 ms",
+      "variability": "core median 13.35 ms (IQR 0.02 ms); total median 14.63 ms (IQR 0.50 ms)",
+      "result": "717.78 MB/s core; 655.06 MB/s end-to-end; compile 0.14 ms, copy-in 1.28 ms, copy-out 0.02 ms",
       "peakMemory": "10.2 MiB (10,747,904 B) WASM linear memory",
       "artifactSize": "70.3 KiB (71,994 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Synchronized paired-end FASTQ (15,000 pairs: r1=4.79 MB, r2=4.79 MB; moonwater-abi-v2, mixed Casava 1.8+ and legacy /1 & /2 headers).",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Synchronized paired-end FASTQ (15,000 pairs: r1=4.79 MB, r2=4.79 MB; moonwater-abi-v2, mixed Casava 1.8+ and legacy /1 & /2 headers).",
       "metrics": {
         "target": "wasm",
         "case": "paired FASTQ (illumina, report)",
         "inputBytes": 9584610,
         "inputRecords": 15000,
-        "medianNanoseconds": 14227600,
-        "iqrNanoseconds": 607200,
+        "medianNanoseconds": 14631500,
+        "iqrNanoseconds": 501800,
         "peakMemoryBytes": 10747904,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 71994,
         "runs": 7,
-        "throughputBytesPerSecond": 673663162
+        "throughputBytesPerSecond": 655066808
       }
     },
     {
@@ -402,24 +402,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 13.34 ms (IQR 0.06 ms); total median 14.17 ms (IQR 0.43 ms)",
-      "result": "718.6 MB/s core; 676.38 MB/s end-to-end; compile 0.15 ms, copy-in 0.84 ms, copy-out 0.01 ms",
+      "variability": "core median 13.34 ms (IQR 0.02 ms); total median 14.46 ms (IQR 0.26 ms)",
+      "result": "718.29 MB/s core; 662.63 MB/s end-to-end; compile 0.15 ms, copy-in 1.08 ms, copy-out 0.01 ms",
       "peakMemory": "10.2 MiB (10,747,904 B) WASM linear memory",
       "artifactSize": "70.3 KiB (71,994 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Synchronized paired-end FASTQ (15,000 pairs: r1=4.79 MB, r2=4.79 MB; moonwater-abi-v2, mixed Casava 1.8+ and legacy /1 & /2 headers).",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Synchronized paired-end FASTQ (15,000 pairs: r1=4.79 MB, r2=4.79 MB; moonwater-abi-v2, mixed Casava 1.8+ and legacy /1 & /2 headers).",
       "metrics": {
         "target": "wasm",
         "case": "paired FASTQ (illumina, reject)",
         "inputBytes": 9584610,
         "inputRecords": 15000,
-        "medianNanoseconds": 14170400,
-        "iqrNanoseconds": 429800,
+        "medianNanoseconds": 14464500,
+        "iqrNanoseconds": 255600,
         "peakMemoryBytes": 10747904,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 71994,
         "runs": 7,
-        "throughputBytesPerSecond": 676382459
+        "throughputBytesPerSecond": 662629887
       }
     }
   ],

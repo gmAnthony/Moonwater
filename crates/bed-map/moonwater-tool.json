@@ -364,24 +364,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 269.61 ms, IQR 2.29 ms (min 268.18 ms, max 279.40 ms)",
-      "result": "269.61 ms median (88.76 MB/s (10^6 B/s), 2,781,753 rec/s)",
+      "variability": "median 279.48 ms, IQR 1.67 ms (min 277.89 ms, max 281.77 ms)",
+      "result": "279.48 ms median (85.62 MB/s (10^6 B/s), 2,683,508 rec/s)",
       "peakMemory": "45.9 MiB (48,119,808 B) median RSS (max 45.9 MiB (48,119,808 B))",
       "artifactSize": "456.0 KiB (466,976 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Unsorted BED6 targets (250,000) x BED4 values (500,000); exact base-10 decimal arithmetic.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Unsorted BED6 targets (250,000) x BED4 values (500,000); exact base-10 decimal arithmetic.",
       "metrics": {
         "target": "native",
         "case": "BED6 probes x values (mean)",
         "inputBytes": 23930688,
         "inputRecords": 750000,
-        "medianNanoseconds": 269614200,
-        "iqrNanoseconds": 2289100,
+        "medianNanoseconds": 279484900,
+        "iqrNanoseconds": 1667100,
         "peakMemoryBytes": 48119808,
         "peakMemoryKind": "rss",
         "artifactBytes": 466976,
         "runs": 7,
-        "throughputBytesPerSecond": 88759005
+        "throughputBytesPerSecond": 85624261
       }
     },
     {
@@ -393,24 +393,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 258.12 ms, IQR 1.83 ms (min 255.14 ms, max 259.26 ms)",
-      "result": "258.12 ms median (92.71 MB/s (10^6 B/s), 2,905,571 rec/s)",
+      "variability": "median 267.00 ms, IQR 3.27 ms (min 264.34 ms, max 353.28 ms)",
+      "result": "267.00 ms median (89.63 MB/s (10^6 B/s), 2,808,999 rec/s)",
       "peakMemory": "45.9 MiB (48,136,192 B) median RSS (max 45.9 MiB (48,136,192 B))",
       "artifactSize": "456.0 KiB (466,976 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Unsorted BED6 targets (250,000) x BED4 values (500,000); exact base-10 decimal arithmetic.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Unsorted BED6 targets (250,000) x BED4 values (500,000); exact base-10 decimal arithmetic.",
       "metrics": {
         "target": "native",
         "case": "BED6 probes x values (threshold_call, dropEmpty)",
         "inputBytes": 23930688,
         "inputRecords": 750000,
-        "medianNanoseconds": 258124800,
-        "iqrNanoseconds": 1831600,
+        "medianNanoseconds": 266999000,
+        "iqrNanoseconds": 3269100,
         "peakMemoryBytes": 48136192,
         "peakMemoryKind": "rss",
         "artifactBytes": 466976,
         "runs": 7,
-        "throughputBytesPerSecond": 92709759
+        "throughputBytesPerSecond": 89628381
       }
     },
     {
@@ -422,24 +422,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 55.74 ms (IQR 0.41 ms); total median 56.40 ms (IQR 0.65 ms)",
-      "result": "82.0 MB/s core; 81.05 MB/s end-to-end; compile 0.22 ms, copy-in 0.53 ms, copy-out 0.20 ms",
+      "variability": "core median 56.68 ms (IQR 0.44 ms); total median 57.79 ms (IQR 0.81 ms)",
+      "result": "80.64 MB/s core; 79.1 MB/s end-to-end; compile 0.19 ms, copy-in 0.67 ms, copy-out 0.19 ms",
       "peakMemory": "23.6 MiB (24,707,072 B) WASM linear memory",
       "artifactSize": "137.0 KiB (140,238 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Unsorted BED6 targets (50,000) x BED4 values (100,000, moonwater-abi-v2); exact base-10 arithmetic.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Unsorted BED6 targets (50,000) x BED4 values (100,000, moonwater-abi-v2); exact base-10 arithmetic.",
       "metrics": {
         "target": "wasm",
         "case": "BED6 probes x values (mean)",
         "inputBytes": 4570903,
         "inputRecords": 150000,
-        "medianNanoseconds": 56396800,
-        "iqrNanoseconds": 649400,
+        "medianNanoseconds": 57787500,
+        "iqrNanoseconds": 814100,
         "peakMemoryBytes": 24707072,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 140238,
         "runs": 7,
-        "throughputBytesPerSecond": 81048978
+        "throughputBytesPerSecond": 79098473
       }
     },
     {
@@ -451,24 +451,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 52.05 ms (IQR 0.17 ms); total median 52.67 ms (IQR 0.48 ms)",
-      "result": "87.82 MB/s core; 86.78 MB/s end-to-end; compile 0.19 ms, copy-in 0.50 ms, copy-out 0.12 ms",
+      "variability": "core median 52.10 ms (IQR 0.23 ms); total median 52.84 ms (IQR 0.28 ms)",
+      "result": "87.74 MB/s core; 86.51 MB/s end-to-end; compile 0.18 ms, copy-in 0.58 ms, copy-out 0.12 ms",
       "peakMemory": "23.6 MiB (24,707,072 B) WASM linear memory",
       "artifactSize": "137.0 KiB (140,238 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Unsorted BED6 targets (50,000) x BED4 values (100,000, moonwater-abi-v2); exact base-10 arithmetic.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. Unsorted BED6 targets (50,000) x BED4 values (100,000, moonwater-abi-v2); exact base-10 arithmetic.",
       "metrics": {
         "target": "wasm",
         "case": "BED6 probes x values (threshold_call, dropEmpty)",
         "inputBytes": 4570903,
         "inputRecords": 150000,
-        "medianNanoseconds": 52674600,
-        "iqrNanoseconds": 483700,
+        "medianNanoseconds": 52835400,
+        "iqrNanoseconds": 279200,
         "peakMemoryBytes": 24707072,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 140238,
         "runs": 7,
-        "throughputBytesPerSecond": 86776226
+        "throughputBytesPerSecond": 86512130
       }
     }
   ],
