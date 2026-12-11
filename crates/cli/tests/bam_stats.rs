@@ -302,6 +302,8 @@ fn vendor_and_describe_support_bam_stats() {
         "stderr: {}",
         String::from_utf8_lossy(&vend.stderr)
     );
+    assert!(out_dir.join("moonwater-bamio/Cargo.toml").is_file());
+    assert!(out_dir.join("moonwater-bamio/src/lib.rs").is_file());
     assert!(out_dir.join("moonwater-bam-stats/Cargo.toml").is_file());
     assert!(out_dir.join("moonwater-bam-stats/src/lib.rs").is_file());
 }

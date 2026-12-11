@@ -14,8 +14,12 @@ name = "moonwater-bam-stats"
 path = "src/main.rs"
 
 # Optional adapter dependency recorded under Constitution Article 10 (ADR-0004 & ADR-0012 Option 2A).
-# Reuses exact already-pinned pure-Rust DEFLATE backend (`miniz_oxide` + `crc32fast`):
+# Delegates BGZF/gzip + SAMv1 §4.2 binary BAM streaming to `moonwater-bamio`, reusing the exact
+# already-pinned pure-Rust DEFLATE backend (`flate2` / `miniz_oxide` + `crc32fast`):
 # 0 new external crates in Cargo.lock, 0 C dependencies, portable across native,
 # wasm32-unknown-unknown, and wasm32-wasip1.
 [dependencies]
+moonwater-bamio = { path = "../bamio" }
+
+[dev-dependencies]
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
