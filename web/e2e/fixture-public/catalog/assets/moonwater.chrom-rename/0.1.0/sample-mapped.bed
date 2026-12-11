@@ -1,0 +1,7 @@
+# Synthetic BED6 fixture with UCSC headers
+browser position NC_060925.1:10-50
+track name="targets" description="synthetic panel"
+
+NC_060925.1	10	50	geneA	100	+
+2	100	250	geneB	200	-
+MT	0	20	geneM	50	+
