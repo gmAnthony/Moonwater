@@ -43,8 +43,8 @@ use std::fmt::{self, Write as _};
 use std::io::{self, BufRead, Read};
 
 use moonwater_bamio::{
-    BamError, BamReader, BamRecordBuf, CigarOp, FLAG_DUPLICATE, FLAG_QC_FAIL, FLAG_SECONDARY,
-    FLAG_SUPPLEMENTARY,
+    BamError, BamHeader, BamReader, BamRecordBuf, CigarOp, PushBamDecoder, PushBamError,
+    FLAG_DUPLICATE, FLAG_QC_FAIL, FLAG_SECONDARY, FLAG_SUPPLEMENTARY,
 };
 use moonwater_bedio::{
     BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind, Limits as BedIoLimits,
@@ -661,17 +661,10 @@ fn extract_bed_name(
     Ok(Some(name.to_string()))
 }
 
-/// Compute exact per-base coverage depth from a BGZF/gzip-compressed SAMv1 §4.2 BAM
-/// stream (`alignments`) across plain-text BED3+ intervals (`targets`).
-pub fn compute_depth<RB: Read, RT: BufRead>(
-    alignments: RB,
+fn parse_targets<RT: BufRead>(
     targets_reader: RT,
-    config: &Config,
     limits: &Limits,
-) -> Result<DepthSummary, Error> {
-    config.validate()?;
-
-    // 1. Parse all BED3+ target intervals in exact input order while enforcing `max_total_target_bases`.
+) -> Result<(Vec<TargetSpec>, u64), Error> {
     let mut bed_reader = BedReader::with_limits(targets_reader, limits.to_bedio());
     let mut bed_rec = BedRecord::default();
     let mut targets: Vec<TargetSpec> = Vec::new();
@@ -705,102 +698,147 @@ pub fn compute_depth<RB: Read, RT: BufRead>(
         });
     }
 
-    // 2. Open BAM reader and inspect the reference sequence dictionary.
-    let mut bam_reader = BamReader::new(alignments, limits.to_bamio()).map_err(Error::BamIo)?;
-    let n_ref = bam_reader.header().references.len();
+    Ok((targets, total_target_bases))
+}
 
-    let mut ref_name_to_id: HashMap<&str, usize> = HashMap::with_capacity(n_ref);
-    for (idx, r) in bam_reader.header().references.iter().enumerate() {
-        ref_name_to_id.entry(r.name.as_str()).or_insert(idx);
-    }
+struct IndexedDepthState {
+    targets_by_ref: Vec<Vec<TargetEntry>>,
+    diff: Vec<i64>,
+}
 
-    // 3. Map targets to BAM ref_ids and enforce `chromMismatchPolicy` before allocating or streaming.
-    let mut targets_by_ref: Vec<Vec<TargetEntry>> = (0..n_ref).map(|_| Vec::new()).collect();
-    let mut total_diff_slots: usize = 0;
-    let mut any_exact_chrom_match = false;
+/// Shared incremental depth accumulator used by both [`compute_depth`] and [`BamDepthStream`].
+struct DepthAccumulator {
+    config: Config,
+    targets: Vec<TargetSpec>,
+    total_target_bases: u64,
+    indexed: Option<IndexedDepthState>,
+}
 
-    for target in &mut targets {
-        if let Some(&ref_id) = ref_name_to_id.get(target.chrom.as_str()) {
-            any_exact_chrom_match = true;
-            let len_usize =
-                usize::try_from(target.end - target.start).map_err(|_| Error::Overflow)?;
-            let slots = len_usize.checked_add(1).ok_or(Error::Overflow)?;
-            let offset = total_diff_slots;
-            total_diff_slots = total_diff_slots.checked_add(slots).ok_or(Error::Overflow)?;
-            target.diff_offset = Some(offset);
-            targets_by_ref[ref_id].push(TargetEntry {
-                start: target.start,
-                end: target.end,
-                subtree_max_end: 0,
-                diff_offset: offset,
-            });
+impl DepthAccumulator {
+    fn new(config: Config, targets: Vec<TargetSpec>, total_target_bases: u64) -> Self {
+        Self {
+            config,
+            targets,
+            total_target_bases,
+            indexed: None,
         }
     }
 
-    if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
-        && !targets.is_empty()
-        && n_ref > 0
-        && !any_exact_chrom_match
-    {
-        let mut bam_norm_to_min: HashMap<String, &str> = HashMap::with_capacity(n_ref);
-        for r in &bam_reader.header().references {
-            let norm = normalize_chrom(&r.name);
-            match bam_norm_to_min.get_mut(&norm) {
-                Some(existing) => {
-                    if r.name.as_bytes() < existing.as_bytes() {
-                        *existing = r.name.as_str();
+    #[inline]
+    fn is_header_initialized(&self) -> bool {
+        self.indexed.is_some()
+    }
+
+    fn init_bam_header(&mut self, header: &BamHeader) -> Result<(), Error> {
+        if self.indexed.is_some() {
+            return Ok(());
+        }
+
+        let n_ref = header.references.len();
+        let mut ref_name_to_id: HashMap<&str, usize> = HashMap::with_capacity(n_ref);
+        for (idx, r) in header.references.iter().enumerate() {
+            ref_name_to_id.entry(r.name.as_str()).or_insert(idx);
+        }
+
+        // Map targets to BAM ref_ids and enforce `chromMismatchPolicy` before allocating or streaming.
+        let mut targets_by_ref: Vec<Vec<TargetEntry>> = (0..n_ref).map(|_| Vec::new()).collect();
+        let mut total_diff_slots: usize = 0;
+        let mut any_exact_chrom_match = false;
+
+        for target in &mut self.targets {
+            if let Some(&ref_id) = ref_name_to_id.get(target.chrom.as_str()) {
+                any_exact_chrom_match = true;
+                let len_usize =
+                    usize::try_from(target.end - target.start).map_err(|_| Error::Overflow)?;
+                let slots = len_usize.checked_add(1).ok_or(Error::Overflow)?;
+                let offset = total_diff_slots;
+                total_diff_slots = total_diff_slots.checked_add(slots).ok_or(Error::Overflow)?;
+                target.diff_offset = Some(offset);
+                targets_by_ref[ref_id].push(TargetEntry {
+                    start: target.start,
+                    end: target.end,
+                    subtree_max_end: 0,
+                    diff_offset: offset,
+                });
+            }
+        }
+
+        if self.config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
+            && !self.targets.is_empty()
+            && n_ref > 0
+            && !any_exact_chrom_match
+        {
+            let mut bam_norm_to_min: HashMap<String, &str> = HashMap::with_capacity(n_ref);
+            for r in &header.references {
+                let norm = normalize_chrom(&r.name);
+                match bam_norm_to_min.get_mut(&norm) {
+                    Some(existing) => {
+                        if r.name.as_bytes() < existing.as_bytes() {
+                            *existing = r.name.as_str();
+                        }
+                    }
+                    None => {
+                        bam_norm_to_min.insert(norm, r.name.as_str());
                     }
                 }
-                None => {
-                    bam_norm_to_min.insert(norm, r.name.as_str());
+            }
+            let mut min_mismatch: Option<(String, String)> = None;
+            for target in &self.targets {
+                let norm = normalize_chrom(&target.chrom);
+                if let Some(&bam_chrom) = bam_norm_to_min.get(&norm) {
+                    update_min_mismatch(&mut min_mismatch, bam_chrom, &target.chrom);
                 }
             }
-        }
-        let mut min_mismatch: Option<(String, String)> = None;
-        for target in &targets {
-            let norm = normalize_chrom(&target.chrom);
-            if let Some(&bam_chrom) = bam_norm_to_min.get(&norm) {
-                update_min_mismatch(&mut min_mismatch, bam_chrom, &target.chrom);
+            if let Some((bam_chrom, target_chrom)) = min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    bam_chrom,
+                    target_chrom,
+                });
             }
         }
-        if let Some((bam_chrom, target_chrom)) = min_mismatch {
-            return Err(Error::ChromNamingMismatch {
-                bam_chrom,
-                target_chrom,
-            });
+
+        // Build per-ref_id implicit static augmented interval trees.
+        for entries in &mut targets_by_ref {
+            if !entries.is_empty() {
+                entries.sort_unstable_by_key(|e| (e.start, e.end));
+                build_interval_tree(entries);
+            }
         }
+
+        // Single contiguous flat difference array across all matched targets.
+        let diff: Vec<i64> = vec![0i64; total_diff_slots];
+        self.indexed = Some(IndexedDepthState {
+            targets_by_ref,
+            diff,
+        });
+        Ok(())
     }
 
-    // Build per-ref_id implicit static augmented interval trees.
-    for entries in &mut targets_by_ref {
-        if !entries.is_empty() {
-            entries.sort_unstable_by_key(|e| (e.start, e.end));
-            build_interval_tree(entries);
+    fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        if self.indexed.is_none() {
+            self.init_bam_header(header)?;
         }
-    }
 
-    // Single contiguous flat difference array across all matched targets.
-    let mut diff: Vec<i64> = vec![0i64; total_diff_slots];
-
-    // 4. Stream BAM alignment records with zero per-read heap allocations.
-    let mut rec = BamRecordBuf::new();
-    while bam_reader.next_record(&mut rec).map_err(Error::BamIo)? {
         // Always exclude unmapped (`0x4`), unplaced (`ref_id < 0`), or unpositioned (`pos < 0`).
         if rec.is_unmapped() || rec.ref_id() < 0 || rec.pos() < 0 {
-            continue;
+            return Ok(());
         }
-        if config.primary_only && (rec.flag() & PRIMARY_ONLY_EXCLUDE_MASK) != 0 {
-            continue;
+        if self.config.primary_only && (rec.flag() & PRIMARY_ONLY_EXCLUDE_MASK) != 0 {
+            return Ok(());
         }
-        if config.min_mapq > 0 && (rec.mapq() == 255 || rec.mapq() < config.min_mapq) {
-            continue;
+        if self.config.min_mapq > 0 && (rec.mapq() == 255 || rec.mapq() < self.config.min_mapq) {
+            return Ok(());
         }
 
         // Validate effective CIGAR (including SAMv1 §4.2.2 `CG:B,I` long CIGARs) consistently.
         let cigar_ops = rec.effective_cigar_ops().map_err(Error::BamIo)?;
-        let tree = &targets_by_ref[rec.ref_id() as usize];
+        let indexed = self
+            .indexed
+            .as_mut()
+            .expect("BAM header indexed before record accumulation");
+        let tree = &indexed.targets_by_ref[rec.ref_id() as usize];
         if tree.is_empty() {
-            continue;
+            return Ok(());
         }
 
         let mut ref_pos = rec.pos() as u64;
@@ -822,19 +860,19 @@ pub fn compute_depth<RB: Read, RT: BufRead>(
                 }
                 CigarOp::Del => {
                     let seg_end = ref_pos.checked_add(len_u64).ok_or(Error::Overflow)?;
-                    if config.count_deletions {
+                    if self.config.count_deletions {
                         pending = Some(match pending {
                             Some((s, _)) => (s, seg_end),
                             None => (ref_pos, seg_end),
                         });
                     } else if let Some((s, e)) = pending.take() {
-                        accumulate_segment(tree, &mut diff, s, e)?;
+                        accumulate_segment(tree, &mut indexed.diff, s, e)?;
                     }
                     ref_pos = seg_end;
                 }
                 CigarOp::RefSkip => {
                     if let Some((s, e)) = pending.take() {
-                        accumulate_segment(tree, &mut diff, s, e)?;
+                        accumulate_segment(tree, &mut indexed.diff, s, e)?;
                     }
                     ref_pos = ref_pos.checked_add(len_u64).ok_or(Error::Overflow)?;
                 }
@@ -842,8 +880,303 @@ pub fn compute_depth<RB: Read, RT: BufRead>(
             }
         }
         if let Some((s, e)) = pending {
-            accumulate_segment(tree, &mut diff, s, e)?;
+            accumulate_segment(tree, &mut indexed.diff, s, e)?;
         }
+        Ok(())
+    }
+
+    fn finish(self, bgzf_eof_present: bool) -> Result<DepthSummary, Error> {
+        let diff = self.indexed.map(|st| st.diff).unwrap_or_default();
+        let thresholds = &self.config.depth_thresholds;
+        let mut global_total_base_depth: u64 = 0;
+        let mut global_thr_counts = vec![0u64; thresholds.len()];
+        let mut target_results: Vec<TargetDepth> = Vec::with_capacity(self.targets.len());
+
+        for target in self.targets {
+            let len = target.end - target.start;
+            let mut target_sum: u64 = 0;
+            let mut min_d: u64;
+            let mut max_d: u64 = 0;
+            let mut thr_counts = vec![0u64; thresholds.len()];
+
+            if let Some(offset) = target.diff_offset {
+                let len_usize = len as usize;
+                min_d = u64::MAX;
+                let mut running: i64 = 0;
+                for &delta in &diff[offset..offset + len_usize] {
+                    running += delta;
+                    debug_assert!(running >= 0);
+                    let d = running as u64;
+                    target_sum = target_sum.checked_add(d).ok_or(Error::Overflow)?;
+                    if d < min_d {
+                        min_d = d;
+                    }
+                    if d > max_d {
+                        max_d = d;
+                    }
+                    for (j, &k) in thresholds.iter().enumerate() {
+                        if d >= k {
+                            thr_counts[j] += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                min_d = 0;
+                for (j, &k) in thresholds.iter().enumerate() {
+                    if k == 0 {
+                        thr_counts[j] = len;
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            global_total_base_depth = global_total_base_depth
+                .checked_add(target_sum)
+                .ok_or(Error::Overflow)?;
+            for (j, &cnt) in thr_counts.iter().enumerate() {
+                global_thr_counts[j] = global_thr_counts[j]
+                    .checked_add(cnt)
+                    .ok_or(Error::Overflow)?;
+            }
+
+            let mean_depth =
+                format_fixed6_ratio(target_sum, len).expect("valid BED interval has length >= 1");
+            let bases_at_least: Vec<(u64, u64)> =
+                thresholds.iter().copied().zip(thr_counts).collect();
+
+            target_results.push(TargetDepth {
+                chrom: target.chrom,
+                start: target.start,
+                end: target.end,
+                length: len,
+                name: target.name,
+                total_base_depth: target_sum,
+                min_depth: min_d,
+                max_depth: max_d,
+                mean_depth,
+                bases_at_least,
+            });
+        }
+
+        let target_count = target_results.len() as u64;
+        let global_mean_depth = if target_count == 0 {
+            None
+        } else {
+            format_fixed6_ratio(global_total_base_depth, self.total_target_bases)
+        };
+        let threshold_summaries: Vec<ThresholdSummary> = thresholds
+            .iter()
+            .copied()
+            .zip(global_thr_counts)
+            .map(|(depth, bases_at_least)| ThresholdSummary {
+                depth,
+                bases_at_least,
+                fraction_at_least: format_fixed6_ratio(bases_at_least, self.total_target_bases),
+            })
+            .collect();
+
+        Ok(DepthSummary {
+            bgzf_eof_present,
+            target_count,
+            total_target_bases: self.total_target_bases,
+            total_base_depth: global_total_base_depth,
+            mean_depth: global_mean_depth,
+            thresholds: threshold_summaries,
+            targets: target_results,
+        })
+    }
+}
+
+fn map_push_error(err: PushBamError<Error>) -> Error {
+    match err {
+        PushBamError::Bam(bam_err) => Error::BamIo(bam_err),
+        PushBamError::Callback(cb_err) => cb_err,
+    }
+}
+
+enum DepthStreamPhase {
+    ReceivingTargets {
+        config: Config,
+        limits: Limits,
+        targets_buf: Vec<u8>,
+    },
+    StreamingAlignments {
+        decoder: Box<PushBamDecoder>,
+        acc: DepthAccumulator,
+    },
+    AlignmentsEnded {
+        acc: DepthAccumulator,
+        bgzf_eof_present: bool,
+    },
+}
+
+/// Push-based incremental `moonwater.bam-depth` session (`ADR-0013` / `moonwater-stream-v1`).
+///
+/// Ingests port `targets` (plain-text BED3+) first, indexes the targets on
+/// [`Self::end_targets`], then streams port `alignments` (BGZF/gzip BAM) record-by-record
+/// in `O(1)` memory per record via [`PushBamDecoder`], sharing 100% of parsing,
+/// interval-tree accumulation, and canonical JSON logic with [`compute_depth`].
+pub struct BamDepthStream {
+    phase: DepthStreamPhase,
+}
+
+impl BamDepthStream {
+    /// Create a new push-streaming depth session after validating `config`.
+    pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
+        config.validate()?;
+        Ok(Self {
+            phase: DepthStreamPhase::ReceivingTargets {
+                config,
+                limits,
+                targets_buf: Vec::new(),
+            },
+        })
+    }
+
+    /// Push a chunk of plain-text BED3+ bytes to port `targets`.
+    pub fn push_targets(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        match &mut self.phase {
+            DepthStreamPhase::ReceivingTargets { targets_buf, .. } => {
+                targets_buf.extend_from_slice(chunk);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `targets` after targets EOF".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `targets`, parse and validate BED3+ intervals, free the
+    /// raw BED buffer, and initialize the BAM push decoder.
+    pub fn end_targets(&mut self) -> Result<(), Error> {
+        let placeholder = DepthStreamPhase::ReceivingTargets {
+            config: Config::default(),
+            limits: Limits::default(),
+            targets_buf: Vec::new(),
+        };
+        let phase = std::mem::replace(&mut self.phase, placeholder);
+        match phase {
+            DepthStreamPhase::ReceivingTargets {
+                config,
+                limits,
+                targets_buf,
+            } => {
+                let (targets, total_target_bases) = parse_targets(targets_buf.as_slice(), &limits)?;
+                drop(targets_buf);
+                let decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
+                    limits.to_bamio(),
+                    config.require_bgzf_eof,
+                ));
+                let acc = DepthAccumulator::new(config, targets, total_target_bases);
+                self.phase = DepthStreamPhase::StreamingAlignments { decoder, acc };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `targets` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Push a chunk of compressed BAM bytes to port `alignments`.
+    pub fn push_alignments(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let DepthStreamPhase::StreamingAlignments { decoder, acc } = &mut self.phase else {
+            return Err(Error::InvalidConfig(
+                "port `alignments` is not active".to_string(),
+            ));
+        };
+        decoder
+            .push(chunk, &mut |header, rec| acc.observe_record(header, rec))
+            .map_err(map_push_error)?;
+        if !acc.is_header_initialized() {
+            if let Some(header) = decoder.header() {
+                acc.init_bam_header(header)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Signal EOF on port `alignments`, verify trailers and `requireBgzfEof`, and
+    /// drop the BAM decoder before final prefix-sum summary generation.
+    pub fn end_alignments(&mut self) -> Result<(), Error> {
+        let placeholder = DepthStreamPhase::ReceivingTargets {
+            config: Config::default(),
+            limits: Limits::default(),
+            targets_buf: Vec::new(),
+        };
+        let phase = std::mem::replace(&mut self.phase, placeholder);
+        match phase {
+            DepthStreamPhase::StreamingAlignments {
+                mut decoder,
+                mut acc,
+            } => {
+                let (header, bgzf_eof_present) = decoder
+                    .finish(&mut |hdr, rec| acc.observe_record(hdr, rec))
+                    .map_err(map_push_error)?;
+                if !acc.is_header_initialized() {
+                    acc.init_bam_header(&header)?;
+                }
+                drop(decoder);
+                self.phase = DepthStreamPhase::AlignmentsEnded {
+                    acc,
+                    bgzf_eof_present,
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `alignments` is not active".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Compute and return the final exact [`DepthSummary`] after both ports reached EOF.
+    pub fn finish(self) -> Result<DepthSummary, Error> {
+        match self.phase {
+            DepthStreamPhase::AlignmentsEnded {
+                acc,
+                bgzf_eof_present,
+            } => acc.finish(bgzf_eof_present),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish bam-depth stream before both `targets` and `alignments` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
+}
+
+/// Compute exact per-base coverage depth from a BGZF/gzip-compressed SAMv1 §4.2 BAM
+/// stream (`alignments`) across plain-text BED3+ intervals (`targets`).
+pub fn compute_depth<RB: Read, RT: BufRead>(
+    alignments: RB,
+    targets_reader: RT,
+    config: &Config,
+    limits: &Limits,
+) -> Result<DepthSummary, Error> {
+    config.validate()?;
+
+    // 1. Parse all BED3+ target intervals in exact input order while enforcing `max_total_target_bases`.
+    let (targets, total_target_bases) = parse_targets(targets_reader, limits)?;
+
+    // 2. Open BAM reader and inspect the reference sequence dictionary.
+    let mut bam_reader = BamReader::new(alignments, limits.to_bamio()).map_err(Error::BamIo)?;
+    let header = bam_reader.header().clone();
+
+    // 3. Map targets to BAM ref_ids and enforce `chromMismatchPolicy` before allocating or streaming.
+    let mut acc = DepthAccumulator::new(config.clone(), targets, total_target_bases);
+    acc.init_bam_header(&header)?;
+
+    // 4. Stream BAM alignment records with zero per-read heap allocations.
+    let mut rec = BamRecordBuf::new();
+    while bam_reader.next_record(&mut rec).map_err(Error::BamIo)? {
+        acc.observe_record(&header, &rec)?;
     }
 
     let bgzf_eof_present = bam_reader
@@ -851,105 +1184,7 @@ pub fn compute_depth<RB: Read, RT: BufRead>(
         .map_err(Error::BamIo)?;
 
     // 5. Prefix-sum each target's difference array in exact BED input order.
-    let thresholds = &config.depth_thresholds;
-    let mut global_total_base_depth: u64 = 0;
-    let mut global_thr_counts = vec![0u64; thresholds.len()];
-    let mut target_results: Vec<TargetDepth> = Vec::with_capacity(targets.len());
-
-    for target in targets {
-        let len = target.end - target.start;
-        let mut target_sum: u64 = 0;
-        let mut min_d: u64;
-        let mut max_d: u64 = 0;
-        let mut thr_counts = vec![0u64; thresholds.len()];
-
-        if let Some(offset) = target.diff_offset {
-            let len_usize = len as usize;
-            min_d = u64::MAX;
-            let mut running: i64 = 0;
-            for &delta in &diff[offset..offset + len_usize] {
-                running += delta;
-                debug_assert!(running >= 0);
-                let d = running as u64;
-                target_sum = target_sum.checked_add(d).ok_or(Error::Overflow)?;
-                if d < min_d {
-                    min_d = d;
-                }
-                if d > max_d {
-                    max_d = d;
-                }
-                for (j, &k) in thresholds.iter().enumerate() {
-                    if d >= k {
-                        thr_counts[j] += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-        } else {
-            min_d = 0;
-            for (j, &k) in thresholds.iter().enumerate() {
-                if k == 0 {
-                    thr_counts[j] = len;
-                } else {
-                    break;
-                }
-            }
-        }
-
-        global_total_base_depth = global_total_base_depth
-            .checked_add(target_sum)
-            .ok_or(Error::Overflow)?;
-        for (j, &cnt) in thr_counts.iter().enumerate() {
-            global_thr_counts[j] = global_thr_counts[j]
-                .checked_add(cnt)
-                .ok_or(Error::Overflow)?;
-        }
-
-        let mean_depth =
-            format_fixed6_ratio(target_sum, len).expect("valid BED interval has length >= 1");
-        let bases_at_least: Vec<(u64, u64)> = thresholds.iter().copied().zip(thr_counts).collect();
-
-        target_results.push(TargetDepth {
-            chrom: target.chrom,
-            start: target.start,
-            end: target.end,
-            length: len,
-            name: target.name,
-            total_base_depth: target_sum,
-            min_depth: min_d,
-            max_depth: max_d,
-            mean_depth,
-            bases_at_least,
-        });
-    }
-
-    let target_count = target_results.len() as u64;
-    let global_mean_depth = if target_count == 0 {
-        None
-    } else {
-        format_fixed6_ratio(global_total_base_depth, total_target_bases)
-    };
-    let threshold_summaries: Vec<ThresholdSummary> = thresholds
-        .iter()
-        .copied()
-        .zip(global_thr_counts)
-        .map(|(depth, bases_at_least)| ThresholdSummary {
-            depth,
-            bases_at_least,
-            fraction_at_least: format_fixed6_ratio(bases_at_least, total_target_bases),
-        })
-        .collect();
-
-    Ok(DepthSummary {
-        bgzf_eof_present,
-        target_count,
-        total_target_bases,
-        total_base_depth: global_total_base_depth,
-        mean_depth: global_mean_depth,
-        thresholds: threshold_summaries,
-        targets: target_results,
-    })
+    acc.finish(bgzf_eof_present)
 }
 
 /// Parse strict scientific configuration JSON for `moonwater.bam-depth` v0.1.0.

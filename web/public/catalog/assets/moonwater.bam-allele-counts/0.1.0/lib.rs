@@ -43,8 +43,8 @@ use std::fmt::{self, Write as _};
 use std::io::{self, BufRead, Read};
 
 use moonwater_bamio::{
-    BamError, BamReader, BamRecordBuf, CigarOp, FLAG_DUPLICATE, FLAG_QC_FAIL, FLAG_SECONDARY,
-    FLAG_SUPPLEMENTARY,
+    BamError, BamHeader, BamReader, BamRecordBuf, CigarOp, PushBamDecoder, PushBamError,
+    FLAG_DUPLICATE, FLAG_QC_FAIL, FLAG_SECONDARY, FLAG_SUPPLEMENTARY,
 };
 use moonwater_vcfio::{
     Error as VcfIoError, ErrorKind as VcfIoErrorKind, Limits as VcfIoLimits, VcfReader, VcfRecord,
@@ -632,17 +632,11 @@ fn update_min_mismatch(
     }
 }
 
-/// Compute exact per-site base and deletion allele counts from a BGZF/gzip-compressed
-/// SAMv1 §4.2 BAM stream (`alignments`) across plain-text VCF 4.x biallelic SNP sites (`sites`).
-pub fn compute_allele_counts<RB: Read, RS: BufRead>(
-    alignments: RB,
+fn parse_sites<RS: BufRead>(
     sites_reader: RS,
     config: &Config,
     limits: &Limits,
-) -> Result<AlleleCountsSummary, Error> {
-    config.validate()?;
-
-    // 1. Parse all VCF 4.x sites in exact input order while enforcing biallelic SNP policy.
+) -> Result<(Vec<SiteSpec>, u64), Error> {
     let mut vcf_reader =
         VcfReader::with_limits(sites_reader, limits.to_vcfio()).map_err(Error::VcfIo)?;
     let mut vcf_rec = VcfRecord::default();
@@ -679,103 +673,150 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
         }
     }
 
-    // 2. Open BAM reader and inspect the reference sequence dictionary.
-    let mut bam_reader = BamReader::new(alignments, limits.to_bamio()).map_err(Error::BamIo)?;
-    let n_ref = bam_reader.header().references.len();
+    Ok((sites, skipped_non_snp_count))
+}
 
-    let mut ref_name_to_id: HashMap<&str, usize> = HashMap::with_capacity(n_ref);
-    for (idx, r) in bam_reader.header().references.iter().enumerate() {
-        ref_name_to_id.entry(r.name.as_str()).or_insert(idx);
-    }
+struct IndexedSitesState {
+    sites_by_ref: Vec<Vec<IndexedSite>>,
+    counters: Vec<SiteCounters>,
+}
 
-    // 3. Index retained SNP sites per BAM `ref_id` sorted by `(pos0, site_idx)` and enforce `chromMismatchPolicy`.
-    let mut sites_by_ref: Vec<Vec<IndexedSite>> = (0..n_ref).map(|_| Vec::new()).collect();
-    let mut any_exact_chrom_match = false;
+/// Shared incremental allele-count accumulator used by both [`compute_allele_counts`]
+/// and [`BamAlleleCountsStream`].
+struct AlleleCountsAccumulator {
+    config: Config,
+    sites: Vec<SiteSpec>,
+    skipped_non_snp_count: u64,
+    indexed: Option<IndexedSitesState>,
+}
 
-    for (site_idx, site) in sites.iter().enumerate() {
-        if let Some(&ref_id) = ref_name_to_id.get(site.chrom.as_str()) {
-            any_exact_chrom_match = true;
-            sites_by_ref[ref_id].push(IndexedSite {
-                pos0: site.pos - 1,
-                site_idx,
-                ref_base: site.ref_base,
-            });
+impl AlleleCountsAccumulator {
+    fn new(config: Config, sites: Vec<SiteSpec>, skipped_non_snp_count: u64) -> Self {
+        Self {
+            config,
+            sites,
+            skipped_non_snp_count,
+            indexed: None,
         }
     }
 
-    if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
-        && !sites.is_empty()
-        && n_ref > 0
-        && !any_exact_chrom_match
-    {
-        let mut bam_norm_to_min: HashMap<String, &str> = HashMap::with_capacity(n_ref);
-        for r in &bam_reader.header().references {
-            let norm = normalize_chrom(&r.name);
-            match bam_norm_to_min.get_mut(&norm) {
-                Some(existing) => {
-                    if r.name.as_bytes() < existing.as_bytes() {
-                        *existing = r.name.as_str();
+    #[inline]
+    fn is_header_initialized(&self) -> bool {
+        self.indexed.is_some()
+    }
+
+    fn init_bam_header(&mut self, header: &BamHeader) -> Result<(), Error> {
+        if self.indexed.is_some() {
+            return Ok(());
+        }
+
+        let n_ref = header.references.len();
+        let mut ref_name_to_id: HashMap<&str, usize> = HashMap::with_capacity(n_ref);
+        for (idx, r) in header.references.iter().enumerate() {
+            ref_name_to_id.entry(r.name.as_str()).or_insert(idx);
+        }
+
+        // Index retained SNP sites per BAM `ref_id` sorted by `(pos0, site_idx)` and enforce `chromMismatchPolicy`.
+        let mut sites_by_ref: Vec<Vec<IndexedSite>> = (0..n_ref).map(|_| Vec::new()).collect();
+        let mut any_exact_chrom_match = false;
+
+        for (site_idx, site) in self.sites.iter().enumerate() {
+            if let Some(&ref_id) = ref_name_to_id.get(site.chrom.as_str()) {
+                any_exact_chrom_match = true;
+                sites_by_ref[ref_id].push(IndexedSite {
+                    pos0: site.pos - 1,
+                    site_idx,
+                    ref_base: site.ref_base,
+                });
+            }
+        }
+
+        if self.config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
+            && !self.sites.is_empty()
+            && n_ref > 0
+            && !any_exact_chrom_match
+        {
+            let mut bam_norm_to_min: HashMap<String, &str> = HashMap::with_capacity(n_ref);
+            for r in &header.references {
+                let norm = normalize_chrom(&r.name);
+                match bam_norm_to_min.get_mut(&norm) {
+                    Some(existing) => {
+                        if r.name.as_bytes() < existing.as_bytes() {
+                            *existing = r.name.as_str();
+                        }
+                    }
+                    None => {
+                        bam_norm_to_min.insert(norm, r.name.as_str());
                     }
                 }
-                None => {
-                    bam_norm_to_min.insert(norm, r.name.as_str());
+            }
+            let mut min_mismatch: Option<(String, String)> = None;
+            for site in &self.sites {
+                let norm = normalize_chrom(&site.chrom);
+                if let Some(&bam_chrom) = bam_norm_to_min.get(&norm) {
+                    update_min_mismatch(&mut min_mismatch, bam_chrom, &site.chrom);
                 }
             }
-        }
-        let mut min_mismatch: Option<(String, String)> = None;
-        for site in &sites {
-            let norm = normalize_chrom(&site.chrom);
-            if let Some(&bam_chrom) = bam_norm_to_min.get(&norm) {
-                update_min_mismatch(&mut min_mismatch, bam_chrom, &site.chrom);
+            if let Some((bam_chrom, site_chrom)) = min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    bam_chrom,
+                    site_chrom,
+                });
             }
         }
-        if let Some((bam_chrom, site_chrom)) = min_mismatch {
-            return Err(Error::ChromNamingMismatch {
-                bam_chrom,
-                site_chrom,
-            });
+
+        for ref_sites in &mut sites_by_ref {
+            if ref_sites.len() > 1 {
+                ref_sites.sort_unstable_by_key(|s| (s.pos0, s.site_idx));
+            }
         }
+
+        let counters = vec![SiteCounters::default(); self.sites.len()];
+        self.indexed = Some(IndexedSitesState {
+            sites_by_ref,
+            counters,
+        });
+        Ok(())
     }
 
-    for ref_sites in &mut sites_by_ref {
-        if ref_sites.len() > 1 {
-            ref_sites.sort_unstable_by_key(|s| (s.pos0, s.site_idx));
+    fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        if self.indexed.is_none() {
+            self.init_bam_header(header)?;
         }
-    }
 
-    // 4. Stream BAM alignment records with zero per-read heap allocations.
-    let mut counters = vec![SiteCounters::default(); sites.len()];
-    let mut rec = BamRecordBuf::new();
-    while bam_reader.next_record(&mut rec).map_err(Error::BamIo)? {
         // Always exclude unmapped (`0x4`), unplaced (`ref_id < 0`), or unpositioned (`pos < 0`).
         if rec.is_unmapped() || rec.ref_id() < 0 || rec.pos() < 0 {
-            continue;
+            return Ok(());
         }
-        if config.primary_only && (rec.flag() & PRIMARY_ONLY_EXCLUDE_MASK) != 0 {
-            continue;
+        if self.config.primary_only && (rec.flag() & PRIMARY_ONLY_EXCLUDE_MASK) != 0 {
+            return Ok(());
         }
-        if config.min_mapq > 0 && (rec.mapq() == 255 || rec.mapq() < config.min_mapq) {
-            continue;
+        if self.config.min_mapq > 0 && (rec.mapq() == 255 || rec.mapq() < self.config.min_mapq) {
+            return Ok(());
         }
 
         // Validate effective CIGAR (including SAMv1 §4.2.2 `CG:B,I` long CIGARs) consistently.
         let cigar_ops = rec.effective_cigar_ops().map_err(Error::BamIo)?;
-        let ref_sites = &sites_by_ref[rec.ref_id() as usize];
+        let indexed = self
+            .indexed
+            .as_mut()
+            .expect("BAM header indexed before record accumulation");
+        let ref_sites = &indexed.sites_by_ref[rec.ref_id() as usize];
         if ref_sites.is_empty() {
-            continue;
+            return Ok(());
         }
 
         let mut ref_pos = rec.pos() as u64;
         let mut s_idx = ref_sites.partition_point(|s| s.pos0 < ref_pos);
         if s_idx >= ref_sites.len() {
-            continue;
+            return Ok(());
         }
 
         let mut q_pos: u64 = 0;
         let l_seq = u64::from(rec.l_seq());
         let seq_packed = rec.seq_packed();
         let qual_bytes = rec.qual_bytes();
-        let min_baseq = config.min_baseq;
+        let min_baseq = self.config.min_baseq;
 
         for (op, len) in cigar_ops {
             if len == 0 {
@@ -799,7 +840,7 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
                                 } else {
                                     byte & 0x0F
                                 };
-                                let c = &mut counters[site.site_idx];
+                                let c = &mut indexed.counters[site.site_idx];
                                 match nibble {
                                     1 => c.a = c.a.checked_add(1).ok_or(Error::Overflow)?,
                                     2 => c.c = c.c.checked_add(1).ok_or(Error::Overflow)?,
@@ -819,7 +860,7 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
                     let seg_end = ref_pos.checked_add(len_u64).ok_or(Error::Overflow)?;
                     while s_idx < ref_sites.len() && ref_sites[s_idx].pos0 < seg_end {
                         let site = ref_sites[s_idx];
-                        let c = &mut counters[site.site_idx];
+                        let c = &mut indexed.counters[site.site_idx];
                         c.del = c.del.checked_add(1).ok_or(Error::Overflow)?;
                         s_idx += 1;
                     }
@@ -841,6 +882,263 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
                 break;
             }
         }
+        Ok(())
+    }
+
+    fn finish(self, bgzf_eof_present: bool) -> Result<AlleleCountsSummary, Error> {
+        let counters = self
+            .indexed
+            .map(|st| st.counters)
+            .unwrap_or_else(|| vec![SiteCounters::default(); self.sites.len()]);
+
+        // Assemble exact per-site results in exact VCF input order.
+        let mut site_results: Vec<SiteAlleleCounts> = Vec::with_capacity(self.sites.len());
+        let mut covered_site_count: u64 = 0;
+        let mut total_evaluated_depth: u64 = 0;
+
+        for (site, c) in self.sites.into_iter().zip(counters) {
+            let depth =
+                c.a.checked_add(c.c)
+                    .and_then(|v| v.checked_add(c.g))
+                    .and_then(|v| v.checked_add(c.t))
+                    .and_then(|v| v.checked_add(c.n))
+                    .and_then(|v| v.checked_add(c.del))
+                    .ok_or(Error::Overflow)?;
+
+            if depth > 0 {
+                covered_site_count = covered_site_count.checked_add(1).ok_or(Error::Overflow)?;
+            }
+            total_evaluated_depth = total_evaluated_depth
+                .checked_add(depth)
+                .ok_or(Error::Overflow)?;
+
+            let ref_count = c.get_base(site.ref_base);
+            let alt_count = c.get_base(site.alt_base);
+            let biallelic = ref_count.checked_add(alt_count).ok_or(Error::Overflow)?;
+            let other_count = depth - biallelic;
+            let alt_fraction = format_fixed6_ratio(alt_count, biallelic);
+            let maf = format_fixed6_ratio(ref_count.min(alt_count), biallelic);
+
+            site_results.push(SiteAlleleCounts {
+                chrom: site.chrom,
+                pos: site.pos,
+                ref_base: site.ref_base.as_str().to_string(),
+                alt_base: site.alt_base.as_str().to_string(),
+                depth,
+                a: c.a,
+                c: c.c,
+                g: c.g,
+                t: c.t,
+                n: c.n,
+                del: c.del,
+                ref_count,
+                alt_count,
+                other_count,
+                alt_fraction,
+                maf,
+            });
+        }
+
+        let site_count = site_results.len() as u64;
+        Ok(AlleleCountsSummary {
+            bgzf_eof_present,
+            site_count,
+            covered_site_count,
+            skipped_non_snp_count: self.skipped_non_snp_count,
+            total_evaluated_depth,
+            sites: site_results,
+        })
+    }
+}
+
+fn map_push_error(err: PushBamError<Error>) -> Error {
+    match err {
+        PushBamError::Bam(bam_err) => Error::BamIo(bam_err),
+        PushBamError::Callback(cb_err) => cb_err,
+    }
+}
+
+enum AlleleCountsStreamPhase {
+    ReceivingSites {
+        config: Config,
+        limits: Limits,
+        sites_buf: Vec<u8>,
+    },
+    StreamingAlignments {
+        decoder: Box<PushBamDecoder>,
+        acc: AlleleCountsAccumulator,
+    },
+    AlignmentsEnded {
+        acc: AlleleCountsAccumulator,
+        bgzf_eof_present: bool,
+    },
+}
+
+/// Push-based incremental `moonwater.bam-allele-counts` session (`ADR-0013` / `moonwater-stream-v1`).
+///
+/// Ingests port `sites` (plain-text VCF 4.x) first, indexes retained biallelic SNP sites
+/// on [`Self::end_sites`], then streams port `alignments` (BGZF/gzip BAM) record-by-record
+/// in `O(1)` memory per record via [`PushBamDecoder`], sharing 100% of parsing,
+/// site-indexing, allele counting, and canonical JSON logic with [`compute_allele_counts`].
+pub struct BamAlleleCountsStream {
+    phase: AlleleCountsStreamPhase,
+}
+
+impl BamAlleleCountsStream {
+    /// Create a new push-streaming allele-counts session after validating `config`.
+    pub fn new(config: Config, limits: Limits) -> Result<Self, Error> {
+        config.validate()?;
+        Ok(Self {
+            phase: AlleleCountsStreamPhase::ReceivingSites {
+                config,
+                limits,
+                sites_buf: Vec::new(),
+            },
+        })
+    }
+
+    /// Push a chunk of plain-text VCF 4.x bytes to port `sites`.
+    pub fn push_sites(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        match &mut self.phase {
+            AlleleCountsStreamPhase::ReceivingSites { sites_buf, .. } => {
+                sites_buf.extend_from_slice(chunk);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `sites` after sites EOF".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `sites`, parse and validate VCF biallelic SNP sites, free
+    /// the raw VCF buffer, and initialize the BAM push decoder.
+    pub fn end_sites(&mut self) -> Result<(), Error> {
+        let placeholder = AlleleCountsStreamPhase::ReceivingSites {
+            config: Config::default(),
+            limits: Limits::default(),
+            sites_buf: Vec::new(),
+        };
+        let phase = std::mem::replace(&mut self.phase, placeholder);
+        match phase {
+            AlleleCountsStreamPhase::ReceivingSites {
+                config,
+                limits,
+                sites_buf,
+            } => {
+                let (sites, skipped_non_snp_count) =
+                    parse_sites(sites_buf.as_slice(), &config, &limits)?;
+                drop(sites_buf);
+                let decoder = Box::new(PushBamDecoder::with_require_bgzf_eof(
+                    limits.to_bamio(),
+                    config.require_bgzf_eof,
+                ));
+                let acc = AlleleCountsAccumulator::new(config, sites, skipped_non_snp_count);
+                self.phase = AlleleCountsStreamPhase::StreamingAlignments { decoder, acc };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `sites` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Push a chunk of compressed BAM bytes to port `alignments`.
+    pub fn push_alignments(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let AlleleCountsStreamPhase::StreamingAlignments { decoder, acc } = &mut self.phase else {
+            return Err(Error::InvalidConfig(
+                "port `alignments` is not active".to_string(),
+            ));
+        };
+        decoder
+            .push(chunk, &mut |header, rec| acc.observe_record(header, rec))
+            .map_err(map_push_error)?;
+        if !acc.is_header_initialized() {
+            if let Some(header) = decoder.header() {
+                acc.init_bam_header(header)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Signal EOF on port `alignments`, verify trailers and `requireBgzfEof`, and
+    /// drop the BAM decoder before final summary assembly.
+    pub fn end_alignments(&mut self) -> Result<(), Error> {
+        let placeholder = AlleleCountsStreamPhase::ReceivingSites {
+            config: Config::default(),
+            limits: Limits::default(),
+            sites_buf: Vec::new(),
+        };
+        let phase = std::mem::replace(&mut self.phase, placeholder);
+        match phase {
+            AlleleCountsStreamPhase::StreamingAlignments {
+                mut decoder,
+                mut acc,
+            } => {
+                let (header, bgzf_eof_present) = decoder
+                    .finish(&mut |hdr, rec| acc.observe_record(hdr, rec))
+                    .map_err(map_push_error)?;
+                if !acc.is_header_initialized() {
+                    acc.init_bam_header(&header)?;
+                }
+                drop(decoder);
+                self.phase = AlleleCountsStreamPhase::AlignmentsEnded {
+                    acc,
+                    bgzf_eof_present,
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `alignments` is not active".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Assemble and return the final exact [`AlleleCountsSummary`] after both ports reached EOF.
+    pub fn finish(self) -> Result<AlleleCountsSummary, Error> {
+        match self.phase {
+            AlleleCountsStreamPhase::AlignmentsEnded {
+                acc,
+                bgzf_eof_present,
+            } => acc.finish(bgzf_eof_present),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish bam-allele-counts stream before both `sites` and `alignments` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
+}
+
+/// Compute exact per-site base and deletion allele counts from a BGZF/gzip-compressed
+/// SAMv1 §4.2 BAM stream (`alignments`) across plain-text VCF 4.x biallelic SNP sites (`sites`).
+pub fn compute_allele_counts<RB: Read, RS: BufRead>(
+    alignments: RB,
+    sites_reader: RS,
+    config: &Config,
+    limits: &Limits,
+) -> Result<AlleleCountsSummary, Error> {
+    config.validate()?;
+
+    // 1. Parse all VCF 4.x sites in exact input order while enforcing biallelic SNP policy.
+    let (sites, skipped_non_snp_count) = parse_sites(sites_reader, config, limits)?;
+
+    // 2. Open BAM reader and inspect the reference sequence dictionary.
+    let mut bam_reader = BamReader::new(alignments, limits.to_bamio()).map_err(Error::BamIo)?;
+    let header = bam_reader.header().clone();
+
+    // 3. Index retained SNP sites per BAM `ref_id` sorted by `(pos0, site_idx)` and enforce `chromMismatchPolicy`.
+    let mut acc = AlleleCountsAccumulator::new(config.clone(), sites, skipped_non_snp_count);
+    acc.init_bam_header(&header)?;
+
+    // 4. Stream BAM alignment records with zero per-read heap allocations.
+    let mut rec = BamRecordBuf::new();
+    while bam_reader.next_record(&mut rec).map_err(Error::BamIo)? {
+        acc.observe_record(&header, &rec)?;
     }
 
     let bgzf_eof_present = bam_reader
@@ -848,62 +1146,7 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
         .map_err(Error::BamIo)?;
 
     // 5. Assemble exact per-site results in exact VCF input order.
-    let mut site_results: Vec<SiteAlleleCounts> = Vec::with_capacity(sites.len());
-    let mut covered_site_count: u64 = 0;
-    let mut total_evaluated_depth: u64 = 0;
-
-    for (site, c) in sites.into_iter().zip(counters) {
-        let depth =
-            c.a.checked_add(c.c)
-                .and_then(|v| v.checked_add(c.g))
-                .and_then(|v| v.checked_add(c.t))
-                .and_then(|v| v.checked_add(c.n))
-                .and_then(|v| v.checked_add(c.del))
-                .ok_or(Error::Overflow)?;
-
-        if depth > 0 {
-            covered_site_count = covered_site_count.checked_add(1).ok_or(Error::Overflow)?;
-        }
-        total_evaluated_depth = total_evaluated_depth
-            .checked_add(depth)
-            .ok_or(Error::Overflow)?;
-
-        let ref_count = c.get_base(site.ref_base);
-        let alt_count = c.get_base(site.alt_base);
-        let biallelic = ref_count.checked_add(alt_count).ok_or(Error::Overflow)?;
-        let other_count = depth - biallelic;
-        let alt_fraction = format_fixed6_ratio(alt_count, biallelic);
-        let maf = format_fixed6_ratio(ref_count.min(alt_count), biallelic);
-
-        site_results.push(SiteAlleleCounts {
-            chrom: site.chrom,
-            pos: site.pos,
-            ref_base: site.ref_base.as_str().to_string(),
-            alt_base: site.alt_base.as_str().to_string(),
-            depth,
-            a: c.a,
-            c: c.c,
-            g: c.g,
-            t: c.t,
-            n: c.n,
-            del: c.del,
-            ref_count,
-            alt_count,
-            other_count,
-            alt_fraction,
-            maf,
-        });
-    }
-
-    let site_count = site_results.len() as u64;
-    Ok(AlleleCountsSummary {
-        bgzf_eof_present,
-        site_count,
-        covered_site_count,
-        skipped_non_snp_count,
-        total_evaluated_depth,
-        sites: site_results,
-    })
+    acc.finish(bgzf_eof_present)
 }
 
 /// Parse strict scientific configuration JSON for `moonwater.bam-allele-counts` v0.1.0.

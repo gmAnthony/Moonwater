@@ -1,0 +1,195 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+
+function sha256Hex(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function buildSyntheticFastq(recordCount: number, seqUnit: string, qualChar: string): Buffer {
+  const seq = seqUnit;
+  const qual = qualChar.repeat(seq.length);
+  const chunks: string[] = [];
+  for (let i = 0; i < recordCount; i += 1) {
+    const id = String(i).padStart(6, '0');
+    chunks.push(`@r${id}\n${seq}\n+\n${qual}\n`);
+  }
+  return Buffer.from(chunks.join(''), 'utf8');
+}
+
+test('streams a >17 MiB local FASTQ through File.slice() into moonwater.seq-stats (breaking the 16 MiB WASM alloc ceiling) with verified ADR-0008 receipt', async ({ page }) => {
+  // 85,000 records * 213 bytes = 18,105,000 bytes (~17.27 MiB) > 16 MiB MAX_ALLOC_BYTES and > 5 MiB legacy browser cap.
+  const recordCount = 85_000;
+  const fastqBytes = buildSyntheticFastq(recordCount, 'ACGT'.repeat(25), 'I');
+  expect(fastqBytes.byteLength).toBe(18_105_000);
+  expect(fastqBytes.byteLength).toBeGreaterThan(16 * 1024 * 1024);
+  const expectedInputSha256 = sha256Hex(fastqBytes);
+
+  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=examples');
+  await expect(page.getByRole('heading', { name: 'Sequence stats' })).toBeVisible();
+  await page.locator('#example-select').selectOption('ex-seq-stats-fastq');
+
+  await page.getByLabel('Select local input file').setInputFiles({
+    name: 'large-17mib.fastq',
+    mimeType: 'text/plain',
+    buffer: fastqBytes,
+  });
+
+  // Large local files stay as a raw File handle (preview disabled above 1 MiB, never loaded eagerly).
+  await expect(page.getByText(/preview disabled above 1 MiB/i)).toBeVisible();
+  await expect(page.getByText('18105000 bytes')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Completed\./, { timeout: 60_000 });
+
+  // Streaming badge & execution-setting-only disclosure (Constitution Article 5).
+  const streamingStatus = page.getByTestId('tool-streaming-status');
+  await expect(streamingStatus).toBeVisible();
+  await expect(streamingStatus).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(streamingStatus).toContainText('port sequences');
+  await expect(streamingStatus).toContainText('100%');
+
+  const observedText = (await page.getByLabel('Observed output').textContent()) ?? '';
+  const stats = JSON.parse(observedText) as {
+    recordCount: number;
+    totalBases: number;
+    calledBases: number;
+    gcBases: number;
+    minLength: number;
+    maxLength: number;
+    n50: number;
+  };
+  expect(stats.recordCount).toBe(recordCount);
+  expect(stats.totalBases).toBe(recordCount * 100);
+  expect(stats.calledBases).toBe(recordCount * 100);
+  expect(stats.gcBases).toBe(recordCount * 50);
+  expect(stats.minLength).toBe(100);
+  expect(stats.maxLength).toBe(100);
+  expect(stats.n50).toBe(100);
+
+  // Download ADR-0008 provenance receipt and verify IncrementalSha256 matches Node SHA-256 on the 18.1 MB file.
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download receipt (.json)' }).click();
+  const download = await downloadPromise;
+  const receiptPath = await download.path();
+  expect(receiptPath).not.toBeNull();
+  const rawReceipt = readFileSync(receiptPath!, 'utf8');
+  const receipt = JSON.parse(rawReceipt) as {
+    inputs: Record<string, { bytes: number; sha256: string }>;
+    output: { bytes: number; sha256: string };
+    tool: { id: string; version: string };
+  };
+  expect(receipt.tool).toEqual({ id: 'moonwater.seq-stats', version: '0.1.0' });
+  expect(receipt.inputs.sequences).toEqual({
+    bytes: fastqBytes.byteLength,
+    sha256: expectedInputSha256,
+  });
+  expect(receipt.output.bytes).toBeGreaterThan(0);
+  expect(receipt.output.sha256).toMatch(/^[a-f0-9]{64}$/);
+
+  // Verify receipt locally inside the page.
+  await page.getByRole('button', { name: 'Verify receipt' }).click();
+  await page.getByRole('textbox', { name: 'Receipt JSON' }).fill(rawReceipt);
+  await page.getByRole('button', { name: 'Verify against current run' }).click();
+  await expect(page.getByTestId('receipt-verification-result')).toContainText('Receipt verified');
+});
+
+test('streams a >6 MiB transform through moonwater.seq-filter with incremental Blob output and exact SHA-256 receipt', async ({ page }) => {
+  // 40,000 alternating 100 bp (kept) and 40 bp (filtered) records -> ~6.14 MiB (>5 MiB legacy cap).
+  const keptSeq = 'ACGT'.repeat(25); // 100 bp
+  const keptQual = 'I'.repeat(100);
+  const droppedSeq = 'ACGT'.repeat(10); // 40 bp
+  const droppedQual = 'I'.repeat(40);
+  const inputChunks: string[] = [];
+  const expectedOutChunks: string[] = [];
+  for (let i = 0; i < 20_000; i += 1) {
+    const kId = String(i * 2).padStart(6, '0');
+    const dId = String(i * 2 + 1).padStart(6, '0');
+    const keptRec = `@r${kId}\n${keptSeq}\n+\n${keptQual}\n`;
+    const droppedRec = `@r${dId}\n${droppedSeq}\n+\n${droppedQual}\n`;
+    inputChunks.push(keptRec, droppedRec);
+    expectedOutChunks.push(keptRec);
+  }
+  const inputBytes = Buffer.from(inputChunks.join(''), 'utf8');
+  const expectedOutputBytes = Buffer.from(expectedOutChunks.join(''), 'utf8');
+  expect(inputBytes.byteLength).toBeGreaterThan(5 * 1024 * 1024);
+
+  await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=examples');
+  await expect(page.getByRole('heading', { name: 'Sequence filter' })).toBeVisible();
+  await page.locator('#example-select').selectOption('ex-seq-filter-fastq');
+
+  await page.getByLabel('Select local input file').setInputFiles({
+    name: 'mixed-lengths.fastq',
+    mimeType: 'text/plain',
+    buffer: inputBytes,
+  });
+
+  // Set minLength = 80 so only 100 bp reads pass.
+  const minLengthInput = page.getByLabel(/minLength/i);
+  await minLengthInput.fill('80');
+
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Completed\./, { timeout: 60_000 });
+  await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+
+  // Verify Download streamed output button is available and yields exact filtered bytes.
+  const outDownloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download streamed output' }).click();
+  const outDownload = await outDownloadPromise;
+  const outPath = await outDownload.path();
+  expect(outPath).not.toBeNull();
+  const downloadedBytes = readFileSync(outPath!);
+  expect(downloadedBytes.byteLength).toBe(expectedOutputBytes.byteLength);
+  expect(sha256Hex(downloadedBytes)).toBe(sha256Hex(expectedOutputBytes));
+
+  // Verify ADR-0008 receipt binds both full input and full streamed output digests.
+  const receiptDownloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download receipt (.json)' }).click();
+  const receiptDownload = await receiptDownloadPromise;
+  const receiptPath = await receiptDownload.path();
+  const receipt = JSON.parse(readFileSync(receiptPath!, 'utf8')) as {
+    inputs: Record<string, { bytes: number; sha256: string }>;
+    output: { bytes: number; sha256: string };
+  };
+  expect(receipt.inputs.sequences).toEqual({
+    bytes: inputBytes.byteLength,
+    sha256: sha256Hex(inputBytes),
+  });
+  expect(receipt.output).toEqual({
+    bytes: expectedOutputBytes.byteLength,
+    sha256: sha256Hex(expectedOutputBytes),
+  });
+});
+
+test('streams single-port moonwater.bam-stats and 2-port moonwater.bam-depth and moonwater.bam-allele-counts in Chrome', async ({ page }) => {
+  // 1. Single-port BAM: moonwater.bam-stats
+  await page.goto('/tools/moonwater.bam-stats/versions/0.1.0?tab=examples');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(page.getByTestId('tool-streaming-status')).toContainText('port alignments');
+
+  // 2. Two-port BAM: moonwater.bam-depth (port order: targets -> alignments)
+  await page.goto('/tools/moonwater.bam-depth/versions/0.1.0?tab=examples');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(page.getByTestId('tool-streaming-status')).toContainText('port alignments');
+
+  // 3. Two-port BAM: moonwater.bam-allele-counts (port order: sites -> alignments)
+  await page.goto('/tools/moonwater.bam-allele-counts/versions/0.1.0?tab=examples');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
+  await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
+  await expect(page.getByTestId('tool-streaming-status')).toContainText('port alignments');
+});
+
+test('publishes ADR-0013 on the /about/decisions page', async ({ page }) => {
+  await page.goto('/about/decisions');
+  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  const adrLink = page.getByRole('link', { name: /ADR-0013/i });
+  await expect(adrLink).toBeVisible();
+  await adrLink.click();
+  await expect(page.getByRole('heading', { level: 1, name: /moonwater-stream-v1/i })).toBeVisible();
+  await expect(page.getByText('ADR-0013').first()).toBeVisible();
+});

@@ -305,6 +305,220 @@ pub fn decompress_to_vec(
     Ok((out, report))
 }
 
+/// Compressed sub-chunk size fed per inflate step during push decompression (8 KiB).
+const PUSH_FEED_STEP: usize = 8 * 1024;
+
+struct PushDecompSink {
+    out: Vec<u8>,
+    output_bytes: u64,
+    max_output_bytes: u64,
+    limit_exceeded: bool,
+}
+
+impl PushDecompSink {
+    fn new(max_output_bytes: u64) -> Self {
+        Self {
+            out: Vec::new(),
+            output_bytes: 0,
+            max_output_bytes,
+            limit_exceeded: false,
+        }
+    }
+}
+
+impl Write for PushDecompSink {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        match self.output_bytes.checked_add(data.len() as u64) {
+            Some(next) if next <= self.max_output_bytes => {
+                self.output_bytes = next;
+                self.out.extend_from_slice(data);
+                Ok(data.len())
+            }
+            _ => {
+                self.limit_exceeded = true;
+                Err(io::Error::other(
+                    "decompressed output exceeds max_output_bytes limit",
+                ))
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Push-based incremental RFC 1952 gzip and BGZF decompressor (`moonwater-stream-v1`).
+///
+/// Decodes arbitrarily chunked single-member gzip, concatenated multi-member gzip,
+/// and BGZF streams via `flate2::write::MultiGzDecoder`, draining decompressed bytes
+/// on every [`Self::push`] call so memory stays `O(chunk)` while enforcing a `u64`
+/// `max_output_bytes` ceiling (supporting `>= 4 GiB` streams on 32-bit WebAssembly).
+pub struct PushDecompressor {
+    max_output_bytes: u64,
+    input_bytes: u64,
+    prefix: [u8; 2],
+    prefix_len: usize,
+    decoder: Option<flate2::write::MultiGzDecoder<PushDecompSink>>,
+    failed: bool,
+    finished: bool,
+}
+
+impl PushDecompressor {
+    /// Construct a push decompressor with an explicit `u64` decompressed-byte ceiling.
+    pub fn new(max_output_bytes: u64) -> Self {
+        Self {
+            max_output_bytes,
+            input_bytes: 0,
+            prefix: [0u8; 2],
+            prefix_len: 0,
+            decoder: None,
+            failed: false,
+            finished: false,
+        }
+    }
+
+    /// Construct a push decompressor from [`Limits`].
+    pub fn with_limits(limits: &Limits) -> Self {
+        Self::new(limits.max_output_bytes as u64)
+    }
+
+    fn limit_error(&self) -> Error {
+        Error::OutputTooLarge {
+            limit: usize::try_from(self.max_output_bytes).unwrap_or(usize::MAX),
+        }
+    }
+
+    fn feed_compressed(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let limit_err = self.limit_error();
+        let decoder = self
+            .decoder
+            .as_mut()
+            .expect("MultiGzDecoder initialized before feeding");
+
+        for sub in bytes.chunks(PUSH_FEED_STEP) {
+            let mut offset = 0usize;
+            while offset < sub.len() {
+                match decoder.write(&sub[offset..]) {
+                    Ok(0) => {
+                        self.failed = true;
+                        return Err(Error::InvalidGzip(
+                            "unexpected zero-byte progress while decoding gzip stream".to_string(),
+                        ));
+                    }
+                    Ok(n) => {
+                        offset += n;
+                    }
+                    Err(err) => {
+                        self.failed = true;
+                        if decoder.get_ref().limit_exceeded {
+                            return Err(limit_err);
+                        }
+                        return Err(Error::InvalidGzip(err.to_string()));
+                    }
+                }
+            }
+            if decoder.header().is_some() {
+                if let Err(err) = decoder.flush() {
+                    self.failed = true;
+                    if decoder.get_ref().limit_exceeded {
+                        return Err(limit_err);
+                    }
+                    return Err(Error::InvalidGzip(err.to_string()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Push the next compressed byte chunk and return all newly decompressed bytes.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<u8>, Error> {
+        if self.failed || self.finished {
+            return Err(Error::InvalidGzip(
+                "gzip push decompressor has already finished or failed".to_string(),
+            ));
+        }
+        if chunk.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.input_bytes = self.input_bytes.saturating_add(chunk.len() as u64);
+
+        let mut remaining = chunk;
+        if self.decoder.is_none() {
+            let need = 2 - self.prefix_len;
+            let take = remaining.len().min(need);
+            self.prefix[self.prefix_len..self.prefix_len + take]
+                .copy_from_slice(&remaining[..take]);
+            self.prefix_len += take;
+            remaining = &remaining[take..];
+
+            if self.prefix_len < 2 {
+                return Ok(Vec::new());
+            }
+            if self.prefix != [0x1f, 0x8b] {
+                self.failed = true;
+                return Err(Error::InvalidGzip(
+                    "input does not start with RFC 1952 gzip magic bytes 0x1f 0x8b".to_string(),
+                ));
+            }
+            let sink = PushDecompSink::new(self.max_output_bytes);
+            self.decoder = Some(flate2::write::MultiGzDecoder::new(sink));
+            let prefix = self.prefix;
+            self.feed_compressed(&prefix)?;
+        }
+
+        if !remaining.is_empty() {
+            self.feed_compressed(remaining)?;
+        }
+
+        let decoder = self.decoder.as_mut().expect("decoder initialized");
+        Ok(std::mem::take(&mut decoder.get_mut().out))
+    }
+
+    /// Signal EOF, verify final CRC32/ISIZE trailers and absence of trailing garbage,
+    /// and return any remaining decompressed bytes alongside [`Report`].
+    pub fn finish(mut self) -> Result<(Vec<u8>, Report), Error> {
+        if self.failed || self.finished {
+            return Err(Error::InvalidGzip(
+                "gzip push decompressor has already finished or failed".to_string(),
+            ));
+        }
+        if self.decoder.is_none() {
+            self.failed = true;
+            if self.prefix_len == 0 {
+                return Err(Error::EmptyInput);
+            }
+            return Err(Error::InvalidGzip(
+                "input does not start with RFC 1952 gzip magic bytes 0x1f 0x8b".to_string(),
+            ));
+        }
+
+        let limit_err = self.limit_error();
+        let decoder = self.decoder.as_mut().expect("decoder initialized");
+        if let Err(err) = decoder.try_finish() {
+            self.failed = true;
+            if decoder.get_ref().limit_exceeded {
+                return Err(limit_err);
+            }
+            return Err(Error::InvalidGzip(err.to_string()));
+        }
+
+        let remaining = std::mem::take(&mut decoder.get_mut().out);
+        let output_bytes = decoder.get_ref().output_bytes;
+        self.finished = true;
+        Ok((
+            remaining,
+            Report {
+                input_bytes: self.input_bytes,
+                output_bytes,
+            },
+        ))
+    }
+}
+
 /// Parse the strict JSON configuration object for `moonwater.gzip-decompress` v0.1.0.
 ///
 /// Only `{}` (an empty JSON object with optional JSON whitespace) is accepted.

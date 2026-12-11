@@ -40,7 +40,9 @@
 use std::fmt::{self, Write as _};
 use std::io::{self, Read};
 
-use moonwater_bamio::{BamError, BamReader, BamRecordBuf, CigarOp};
+use moonwater_bamio::{
+    BamError, BamHeader, BamReader, BamRecordBuf, CigarOp, PushBamDecoder, PushBamError,
+};
 
 pub use moonwater_bamio::{
     BGZF_EOF_BLOCK, DEFAULT_MAX_DECOMPRESSED_BYTES, DEFAULT_MAX_REF_NAME_BYTES,
@@ -638,6 +640,142 @@ impl std::error::Error for Error {
     }
 }
 
+fn build_reference_stats(header: &BamHeader) -> Vec<ReferenceStats> {
+    header
+        .references
+        .iter()
+        .map(|r| ReferenceStats {
+            name: r.name.clone(),
+            length: u64::from(r.length),
+            mapped: 0,
+            unmapped: 0,
+        })
+        .collect()
+}
+
+/// Shared incremental record accumulator used by both [`analyze`] and [`BamStatsStream`].
+#[derive(Default)]
+struct StatsAccumulator {
+    references: Option<Vec<ReferenceStats>>,
+    qc_pass: FlagStats,
+    qc_fail: FlagStats,
+    unplaced_unmapped: u64,
+    read_length: ReadLengthStats,
+    mapq: MapqStats,
+    cigar_ops: CigarOpsStats,
+}
+
+impl StatsAccumulator {
+    fn ensure_references(&mut self, header: &BamHeader) -> &mut [ReferenceStats] {
+        self.references
+            .get_or_insert_with(|| build_reference_stats(header))
+            .as_mut_slice()
+    }
+
+    fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        for (op, len) in rec.effective_cigar_ops()? {
+            self.cigar_ops.add_op(op, len)?;
+        }
+
+        if rec.is_qc_fail() {
+            self.qc_fail.record(rec)?;
+        } else {
+            self.qc_pass.record(rec)?;
+        }
+
+        let is_mapped = !rec.is_unmapped();
+        let ref_id = rec.ref_id();
+        if ref_id >= 0 {
+            let references = self.ensure_references(header);
+            let entry = &mut references[ref_id as usize];
+            if is_mapped {
+                inc(&mut entry.mapped)?;
+            } else {
+                inc(&mut entry.unmapped)?;
+            }
+        } else {
+            inc(&mut self.unplaced_unmapped)?;
+        }
+
+        self.read_length.observe(u64::from(rec.l_seq()))?;
+        if is_mapped {
+            self.mapq.observe_mapped(rec.mapq())?;
+        }
+        Ok(())
+    }
+
+    fn finish(self, header: &BamHeader, bgzf_eof_present: bool) -> BamStats {
+        let references = self
+            .references
+            .unwrap_or_else(|| build_reference_stats(header));
+        BamStats {
+            header: HeaderSummary {
+                bgzf_eof_present,
+                header_text_bytes: header.header_text_bytes,
+                reference_count: header.references.len() as u64,
+                sort_order: header.sort_order.clone(),
+            },
+            qc_pass: self.qc_pass,
+            qc_fail: self.qc_fail,
+            references,
+            unplaced_unmapped: self.unplaced_unmapped,
+            read_length: self.read_length,
+            mapq: self.mapq,
+            cigar_ops: self.cigar_ops,
+        }
+    }
+}
+
+fn map_push_error(err: PushBamError<Error>) -> Error {
+    match err {
+        PushBamError::Bam(bam_err) => Error::from(bam_err),
+        PushBamError::Callback(cb_err) => cb_err,
+    }
+}
+
+/// Push-based incremental `moonwater.bam-stats` session (`ADR-0013` / `moonwater-stream-v1`).
+///
+/// Streams arbitrarily chunked BGZF/gzip BAM bytes via [`Self::push`] and finalizes
+/// via [`Self::finish`], sharing 100% of record accumulation and canonical JSON logic
+/// with [`analyze`] while keeping working memory bounded to `O(n_ref)`.
+pub struct BamStatsStream {
+    decoder: PushBamDecoder,
+    acc: StatsAccumulator,
+}
+
+impl BamStatsStream {
+    /// Create a new push-streaming BAM statistics session with explicit scientific
+    /// [`Config`] and execution [`Limits`].
+    pub fn new(config: Config, limits: Limits) -> Self {
+        Self {
+            decoder: PushBamDecoder::with_require_bgzf_eof(
+                limits.to_bamio(),
+                config.require_bgzf_eof,
+            ),
+            acc: StatsAccumulator::default(),
+        }
+    }
+
+    /// Push the next chunk of compressed BAM bytes and accumulate any decoded records.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let acc = &mut self.acc;
+        self.decoder
+            .push(chunk, &mut |header, rec| acc.observe_record(header, rec))
+            .map_err(map_push_error)
+    }
+
+    /// Signal EOF on the BAM stream, validate trailers and `requireBgzfEof`, and
+    /// return the exact [`BamStats`] summary.
+    pub fn finish(mut self) -> Result<BamStats, Error> {
+        let acc = &mut self.acc;
+        let (header, bgzf_eof_present) = self
+            .decoder
+            .finish(&mut |header, rec| acc.observe_record(header, rec))
+            .map_err(map_push_error)?;
+        Ok(self.acc.finish(&header, bgzf_eof_present))
+    }
+}
+
 /// Stream-analyze a SAMv1 §4.2 BAM stream (BGZF or RFC 1952 gzip) and return
 /// exact integer alignment summary statistics.
 ///
@@ -649,76 +787,17 @@ impl std::error::Error for Error {
 /// - Enforces [`Limits::max_decompressed_bytes`] incrementally per chunk.
 pub fn analyze<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<BamStats, Error> {
     let mut bam = BamReader::new(reader, limits.to_bamio())?;
-    let header_text_bytes = bam.header().header_text_bytes;
-    let reference_count = bam.header().references.len() as u64;
-    let sort_order = bam.header().sort_order.clone();
-    let mut references: Vec<ReferenceStats> = bam
-        .header()
-        .references
-        .iter()
-        .map(|r| ReferenceStats {
-            name: r.name.clone(),
-            length: u64::from(r.length),
-            mapped: 0,
-            unmapped: 0,
-        })
-        .collect();
-
-    let mut qc_pass = FlagStats::default();
-    let mut qc_fail = FlagStats::default();
-    let mut unplaced_unmapped: u64 = 0;
-    let mut read_length = ReadLengthStats::default();
-    let mut mapq_stats = MapqStats::default();
-    let mut cigar_ops = CigarOpsStats::default();
+    let header = bam.header().clone();
+    let mut acc = StatsAccumulator::default();
+    acc.ensure_references(&header);
 
     let mut rec = BamRecordBuf::new();
     while bam.next_record(&mut rec)? {
-        for (op, len) in rec.effective_cigar_ops()? {
-            cigar_ops.add_op(op, len)?;
-        }
-
-        if rec.is_qc_fail() {
-            qc_fail.record(&rec)?;
-        } else {
-            qc_pass.record(&rec)?;
-        }
-
-        let is_mapped = !rec.is_unmapped();
-        let ref_id = rec.ref_id();
-        if ref_id >= 0 {
-            let entry = &mut references[ref_id as usize];
-            if is_mapped {
-                inc(&mut entry.mapped)?;
-            } else {
-                inc(&mut entry.unmapped)?;
-            }
-        } else {
-            inc(&mut unplaced_unmapped)?;
-        }
-
-        read_length.observe(u64::from(rec.l_seq()))?;
-        if is_mapped {
-            mapq_stats.observe_mapped(rec.mapq())?;
-        }
+        acc.observe_record(&header, &rec)?;
     }
 
     let bgzf_eof_present = bam.finish(config.require_bgzf_eof)?;
-
-    Ok(BamStats {
-        header: HeaderSummary {
-            bgzf_eof_present,
-            header_text_bytes,
-            reference_count,
-            sort_order,
-        },
-        qc_pass,
-        qc_fail,
-        references,
-        unplaced_unmapped,
-        read_length,
-        mapq: mapq_stats,
-        cigar_ops,
-    })
+    Ok(acc.finish(&header, bgzf_eof_present))
 }
 
 /// Strict zero-dependency JSON configuration parser for `moonwater.bam-stats` v0.1.0.
