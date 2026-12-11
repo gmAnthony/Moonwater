@@ -26,9 +26,10 @@ Moonwater microtool (MIT OR Apache-2.0) into <DIR> without network access.
 Layouts:
   single-file  Pure-std tools (moonwater.seq-detect) emit <DIR>/seq_detect.rs
                verbatim plus a short README.md showing `mod seq_detect;` usage.
-  path-crates  seqio-, bedio-, vcfio-, and gffio-backed tools emit standalone
-               Cargo path crates under <DIR>/moonwater-{seqio,bedio,vcfio,gffio}/
-               and <DIR>/<crate>/ that build with `cargo check` / `cargo test`
+  path-crates  seqio-, bedio-, vcfio-, gffio-, and bamio-backed tools emit
+               standalone Cargo path crates under
+               <DIR>/moonwater-{seqio,bedio,vcfio,gffio,bamio}/ and
+               <DIR>/<crate>/ that build with `cargo check` / `cargo test`
                outside the Moonwater workspace.
 
 Options:
@@ -65,6 +66,7 @@ enum SharedDep {
     BedIo,
     VcfIo,
     GffIo,
+    BamIo,
 }
 
 /// One embedded file relative to a vendored crate root.
@@ -207,6 +209,27 @@ const GFFIO_SOURCES: &[EmbeddedSource] = &[
     },
 ];
 
+const BAMIO_CARGO_TOML: &str = include_str!("../../bamio/Cargo.toml");
+
+const BAMIO_SOURCES: &[EmbeddedSource] = &[
+    EmbeddedSource {
+        rel_path: "src/lib.rs",
+        contents: include_str!("../../bamio/src/lib.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/error.rs",
+        contents: include_str!("../../bamio/src/error.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/reader.rs",
+        contents: include_str!("../../bamio/src/reader.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/record.rs",
+        contents: include_str!("../../bamio/src/record.rs"),
+    },
+];
+
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
@@ -216,7 +239,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_name: "moonwater_bam_stats",
         layout: VendorLayout::PathCrates,
         external_dependencies: 1,
-        shared_deps: &[],
+        shared_deps: &[SharedDep::BamIo],
         cargo_toml: include_str!("../../bam-stats/Cargo.toml"),
         lib_rs: include_str!("../../bam-stats/src/lib.rs"),
     },
@@ -556,6 +579,9 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
             "moonwater-gffio = { path = \"../gffio\" }" => {
                 "moonwater-gffio = { path = \"../moonwater-gffio\" }".to_string()
             }
+            "moonwater-bamio = { path = \"../bamio\" }" => {
+                "moonwater-bamio = { path = \"../moonwater-bamio\" }".to_string()
+            }
             _ => line.to_string(),
         };
         out_lines.push(rewritten);
@@ -628,6 +654,7 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
                     SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
                     SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
                     SharedDep::GffIo => ("moonwater-gffio", GFFIO_CARGO_TOML, GFFIO_SOURCES),
+                    SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
                 };
                 files.push(VendorFile {
                     rel_path: format!("{dep_dir}/Cargo.toml"),
@@ -933,6 +960,7 @@ mod tests {
             BEDIO_CARGO_TOML,
             VCFIO_CARGO_TOML,
             GFFIO_CARGO_TOML,
+            BAMIO_CARGO_TOML,
         ] {
             let manifest = standalone_cargo_toml(dep_toml);
             assert!(!manifest.contains(".workspace"));
@@ -977,6 +1005,9 @@ mod tests {
                             SharedDep::GffIo => assert!(tool_toml
                                 .contents
                                 .contains("moonwater-gffio = { path = \"../moonwater-gffio\" }")),
+                            SharedDep::BamIo => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-bamio = { path = \"../moonwater-bamio\" }")),
                         }
                     }
 
@@ -994,6 +1025,9 @@ mod tests {
     #[test]
     fn list_vendor_formats_all_tools_and_paths() {
         let human = list_vendor_human();
+        assert!(human.contains("moonwater.bam-stats@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-bam-stats/Cargo.toml"));
+        assert!(human.contains("moonwater-bamio/Cargo.toml"));
         assert!(human.contains("moonwater.bed-merge@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-bed-merge/Cargo.toml"));
         assert!(human.contains("moonwater-bedio/Cargo.toml"));

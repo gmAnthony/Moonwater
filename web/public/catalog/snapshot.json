@@ -53,8 +53,8 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-stats/0.1.0/lib.rs",
-          "sha256": "4dededb20dd3beac433ec96d57c3a6dfa8555bcee6a156ce6f2970f5055353c6",
-          "bytes": 56210,
+          "sha256": "f6a95e5baa56de2ffc98c35ed1d72c065b01af87194e34832ec050913b7db613",
+          "bytes": 33511,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -2057,8 +2057,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.bam-stats/0.1.0/moonwater_bam_stats_wasm.wasm",
-        "sha256": "c96fea0d0ce2132ae86ec861b8e7e52080564fc648e54d68dc80937f5f1c2a6e",
-        "bytes": 147594,
+        "sha256": "fec6bc847c1c08aa9e79286f725e458a4074c2872ef53e77152a5619163eab2e",
+        "bytes": 152436,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -6140,7 +6140,7 @@
         "id": "moonwater.bam-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "c96fea0d0ce2132ae86ec861b8e7e52080564fc648e54d68dc80937f5f1c2a6e",
+      "artifactSha256": "fec6bc847c1c08aa9e79286f725e458a4074c2872ef53e77152a5619163eab2e",
       "configSha256": "198aa912a9a795c4860eb86cd9cea7e5d9eb54bb0b4ef78cd95a7568d37b39b4",
       "fixtureSha256": "c2100b543c5bca559cf8c520e637b53b677d8451620a959f4fa88de4f30eb8c2",
       "expectedSha256": "4d9502deaf8238592b5c3640dd878b4d3a6d32d6c1028eaf487eba10cc7ed0e1",
@@ -6173,7 +6173,7 @@
         "id": "moonwater.bam-stats",
         "version": "0.1.0"
       },
-      "artifactSha256": "c96fea0d0ce2132ae86ec861b8e7e52080564fc648e54d68dc80937f5f1c2a6e",
+      "artifactSha256": "fec6bc847c1c08aa9e79286f725e458a4074c2872ef53e77152a5619163eab2e",
       "configSha256": "198aa912a9a795c4860eb86cd9cea7e5d9eb54bb0b4ef78cd95a7568d37b39b4",
       "fixtureSha256": "d7affa5831056ad03cd4bf01ea8e45a4e081e7d7e4c018975f37f570db3b695e",
       "expectedSha256": "b7c61742ef818d11d53c2cbba387cedf2100c29f2719114edb00f3599543e0c9",

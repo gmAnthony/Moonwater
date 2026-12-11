@@ -48,6 +48,7 @@ name = "moonwater-bam-stats"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "moonwater-bamio",
 ]
 
 [[package]]
@@ -56,6 +57,13 @@ version = "0.1.0"
 dependencies = [
  "moonwater-bam-stats",
  "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bamio"
+version = "0.1.0"
+dependencies = [
+ "flate2",
 ]
 
 [[package]]
