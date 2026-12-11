@@ -302,24 +302,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 353.67 ms, IQR 1.20 ms (min 352.13 ms, max 386.43 ms)",
-      "result": "353.67 ms median (225.49 MB/s (10^6 B/s), 706,877 rec/s)",
+      "variability": "median 361.22 ms, IQR 5.51 ms (min 358.53 ms, max 414.16 ms)",
+      "result": "361.22 ms median (220.78 MB/s (10^6 B/s), 692,102 rec/s)",
       "peakMemory": "1.5 MiB (1,589,248 B) median RSS (max 1.5 MiB (1,589,248 B))",
       "artifactSize": "522.9 KiB (535,408 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. 150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. 150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30.",
       "metrics": {
         "target": "native",
         "case": "FASTQ (3' adapter + Mott Q20)",
         "inputBytes": 79750000,
         "inputRecords": 250000,
-        "medianNanoseconds": 353668300,
-        "iqrNanoseconds": 1199600,
+        "medianNanoseconds": 361218300,
+        "iqrNanoseconds": 5512900,
         "peakMemoryBytes": 1589248,
         "peakMemoryKind": "rss",
         "artifactBytes": 535408,
         "runs": 7,
-        "throughputBytesPerSecond": 225493775
+        "throughputBytesPerSecond": 220780619
       }
     },
     {
@@ -331,24 +331,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 46.12 ms (IQR 0.08 ms); total median 47.50 ms (IQR 0.24 ms)",
-      "result": "207.49 MB/s core; 201.48 MB/s end-to-end; compile 0.15 ms, copy-in 0.33 ms, copy-out 0.93 ms",
+      "variability": "core median 46.92 ms (IQR 0.09 ms); total median 48.09 ms (IQR 0.14 ms)",
+      "result": "203.95 MB/s core; 199.02 MB/s end-to-end; compile 0.16 ms, copy-in 0.39 ms, copy-out 0.73 ms",
       "peakMemory": "57.4 MiB (60,162,048 B) WASM linear memory",
       "artifactSize": "74.5 KiB (76,238 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. 150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. 150 bp Phred+33 FASTQ with full/partial 3' AGATCGGAAG adapter + low-Q 3' tails; exact adapter cut (minOverlap=5) + global argmax Mott Q20 + minLength=30.",
       "metrics": {
         "target": "wasm",
         "case": "FASTQ (3' adapter + Mott Q20)",
         "inputBytes": 9570000,
         "inputRecords": 30000,
-        "medianNanoseconds": 47498200,
-        "iqrNanoseconds": 238000,
+        "medianNanoseconds": 48086700,
+        "iqrNanoseconds": 135400,
         "peakMemoryBytes": 60162048,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 76238,
         "runs": 7,
-        "throughputBytesPerSecond": 201481319
+        "throughputBytesPerSecond": 199015528
       }
     }
   ],

@@ -397,24 +397,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 76.80 ms, IQR 0.05 ms (min 76.78 ms, max 77.06 ms)",
-      "result": "76.80 ms median (89.99 MB/s (10^6 B/s), 651,069 rec/s)",
+      "variability": "median 79.52 ms, IQR 0.16 ms (min 79.34 ms, max 80.06 ms)",
+      "result": "79.52 ms median (86.9 MB/s (10^6 B/s), 628,743 rec/s)",
       "peakMemory": "5.6 MiB (5,881,856 B) median RSS (max 5.6 MiB (5,898,240 B))",
       "artifactSize": "550.9 KiB (564,160 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. BGZF SAMv1 BAM (50,000 alignments) x 2,000 BED4 panel targets (353,703 target bp, thresholds 1/10/20/30x); throughput reported on combined input bytes.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. BGZF SAMv1 BAM (50,000 alignments) x 2,000 BED4 panel targets (353,703 target bp, thresholds 1/10/20/30x); throughput reported on combined input bytes.",
       "metrics": {
         "target": "native",
         "case": "BGZF BAM x BED4 panel (1x/10x/20x/30x)",
         "inputBytes": 6910773,
         "inputRecords": 50000,
-        "medianNanoseconds": 76796800,
-        "iqrNanoseconds": 50500,
+        "medianNanoseconds": 79523800,
+        "iqrNanoseconds": 155100,
         "peakMemoryBytes": 5881856,
         "peakMemoryKind": "rss",
         "artifactBytes": 564160,
         "runs": 7,
-        "throughputBytesPerSecond": 89987773
+        "throughputBytesPerSecond": 86901946
       }
     },
     {
@@ -426,24 +426,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 34.86 ms (IQR 0.12 ms); total median 35.12 ms (IQR 0.13 ms)",
-      "result": "59.61 MB/s core; 59.18 MB/s end-to-end; compile 0.24 ms, copy-in 0.29 ms, copy-out 0.02 ms",
+      "variability": "core median 35.44 ms (IQR 0.17 ms); total median 35.76 ms (IQR 0.26 ms)",
+      "result": "58.64 MB/s core; 58.11 MB/s end-to-end; compile 0.30 ms, copy-in 0.32 ms, copy-out 0.03 ms",
       "peakMemory": "6.1 MiB (6,356,992 B) WASM linear memory",
       "artifactSize": "228.1 KiB (233,624 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. BGZF SAMv1 BAM (15,000 alignments) x 1,000 BED4 panel targets (174,467 target bp, moonwater-abi-v2); throughput reported on combined input bytes.",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. BGZF SAMv1 BAM (15,000 alignments) x 1,000 BED4 panel targets (174,467 target bp, moonwater-abi-v2); throughput reported on combined input bytes.",
       "metrics": {
         "target": "wasm",
         "case": "BGZF BAM x BED4 panel (1x/10x/20x/30x)",
         "inputBytes": 2078359,
         "inputRecords": 15000,
-        "medianNanoseconds": 35120100,
-        "iqrNanoseconds": 133800,
+        "medianNanoseconds": 35763200,
+        "iqrNanoseconds": 257800,
         "peakMemoryBytes": 6356992,
         "peakMemoryKind": "wasm-linear-memory",
         "artifactBytes": 233624,
         "runs": 7,
-        "throughputBytesPerSecond": 59178619
+        "throughputBytesPerSecond": 58114458
       }
     }
   ],

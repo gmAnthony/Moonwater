@@ -400,7 +400,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bam-allele-counts-native-bgzf-bam-x-vcf-snp-panel",
+      "workload": "bam-allele-counts BGZF BAM x VCF SNP panel (preset=standard)",
+      "inputSize": "6.92 MB BGZF BAM + VCF SNP sites (50,000 alignments, 6,625,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 72.65 ms, IQR 0.11 ms (min 72.34 ms, max 72.83 ms)",
+      "result": "72.65 ms median (95.29 MB/s (10^6 B/s), 688,238 rec/s)",
+      "peakMemory": "2.9 MiB (3,063,808 B) median RSS (max 2.9 MiB (3,080,192 B))",
+      "artifactSize": "552.8 KiB (566,048 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. BGZF SAMv1 BAM (50,000 alignments) x 2,000 VCF 4.2 biallelic SNP sites (1,302 covered, totalEvaluatedDepth=1,325); throughput reported on combined input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "BGZF BAM x VCF SNP panel",
+        "inputBytes": 6923074,
+        "inputRecords": 50000,
+        "medianNanoseconds": 72649300,
+        "iqrNanoseconds": 108500,
+        "peakMemoryBytes": 3063808,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 566048,
+        "runs": 7,
+        "throughputBytesPerSecond": 95294435
+      }
+    },
+    {
+      "id": "bench-bam-allele-counts-wasm-bgzf-bam-x-vcf-snp-panel",
+      "workload": "bam-allele-counts BGZF BAM x VCF SNP panel [WASM moonwater-abi-v2] (preset=standard)",
+      "inputSize": "2.08 MB BGZF BAM + VCF SNP sites (15,000 alignments, 1,987,500 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 33.42 ms (IQR 0.11 ms); total median 33.73 ms (IQR 0.12 ms)",
+      "result": "62.37 MB/s core; 61.81 MB/s end-to-end; compile 0.25 ms, copy-in 0.29 ms, copy-out 0.02 ms",
+      "peakMemory": "4.2 MiB (4,390,912 B) WASM linear memory",
+      "artifactSize": "219.1 KiB (224,362 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. BGZF SAMv1 BAM (15,000 alignments) x 1,000 VCF 4.2 SNP sites (moonwater-abi-v2); throughput reported on combined input bytes.",
+      "metrics": {
+        "target": "wasm",
+        "case": "BGZF BAM x VCF SNP panel",
+        "inputBytes": 2084661,
+        "inputRecords": 15000,
+        "medianNanoseconds": 33727000,
+        "iqrNanoseconds": 118200,
+        "peakMemoryBytes": 4390912,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 224362,
+        "runs": 7,
+        "throughputBytesPerSecond": 61809856
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }
