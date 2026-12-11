@@ -1,0 +1,16 @@
+[package]
+name = "moonwater-bed-windows-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 cdylib wrapper for moonwater-bed-windows."
+
+[lib]
+name = "moonwater_bed_windows_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-bed-windows = { path = "../bed-windows" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

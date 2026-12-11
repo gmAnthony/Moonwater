@@ -617,92 +617,6 @@
     },
     {
       "ref": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "name": "BED nucleotide composition",
-      "summary": "Exact 2-input genomic interval nucleotide composition profiler (AT/GC fractions via u128 round-half-to-even arithmetic, A/C/G/T/N/other base counts, soft-masked lowercase repeat count, and sequence length) preserving BED3+ row order and verbatim columns.",
-      "domain": "intervals",
-      "kind": "transform",
-      "maturity": "experimental",
-      "tags": [
-        "intervals",
-        "bed",
-        "bed3",
-        "fasta",
-        "nuc",
-        "gc-content",
-        "at-content",
-        "repeat-masking",
-        "multi-input",
-        "genomics",
-        "wasm"
-      ],
-      "inputs": [
-        {
-          "name": "intervals",
-          "type": {
-            "id": "bytes",
-            "version": "1"
-          },
-          "required": true,
-          "semanticContractRef": "semantic.intervals.plain-text-bed3"
-        },
-        {
-          "name": "reference",
-          "type": {
-            "id": "bytes",
-            "version": "1"
-          },
-          "required": true,
-          "semanticContractRef": "semantic.sequence.plain-text-fasta"
-        }
-      ],
-      "outputs": [
-        {
-          "name": "nuc",
-          "type": {
-            "id": "bytes",
-            "version": "1"
-          },
-          "required": true,
-          "semanticContractRef": "semantic.intervals.plain-text-bed3"
-        }
-      ],
-      "documentationRef": "doc.moonwater.bed-nuc.0.1.0",
-      "configSchemaRef": "schema.moonwater.bed-nuc.v1",
-      "resolvedDefaults": {
-        "chromMismatchPolicy": "reject",
-        "gcDenominator": "total"
-      },
-      "sourceFiles": [
-        {
-          "path": "assets/moonwater.bed-nuc/0.1.0/lib.rs",
-          "sha256": "1c5df056fe62be11aef326d5a05388f9e2a063cd8ffc86834f4e19f68ba7fcbe",
-          "bytes": 38095,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.moonwater-core"
-        }
-      ],
-      "exampleIds": [
-        "ex-bed-nuc-total",
-        "ex-bed-nuc-acgt",
-        "ex-bed-nuc-chrom-mismatch",
-        "ex-bed-nuc-out-of-bounds",
-        "ex-bed-nuc-missing-chrom"
-      ],
-      "evidenceIds": [
-        "ev-bed-nuc-total",
-        "ev-bed-nuc-acgt"
-      ],
-      "benchmarkIds": [],
-      "artifactIds": [
-        "art-bed-nuc-wasm"
-      ]
-    },
-    {
-      "ref": {
         "id": "moonwater.bed-sample",
         "version": "0.1.0"
       },
@@ -945,6 +859,86 @@
       ],
       "artifactIds": [
         "art-bed-stats-wasm"
+      ]
+    },
+    {
+      "ref": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "name": "BED genome windows",
+      "summary": "Exact deterministic genomic window generator producing contiguous tiling, sliding (Decision 1A terminal clamping), or gapped 0-based half-open BED3/BED4 windows from .chrom.sizes or .fa.fai genome tables.",
+      "domain": "intervals",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "intervals",
+        "bed",
+        "bed3",
+        "bed4",
+        "windows",
+        "makewindows",
+        "chrom-sizes",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "genome",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.genomics.chrom-sizes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "windows",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bed-windows.0.1.0",
+      "configSchemaRef": "schema.moonwater.bed-windows.v1",
+      "resolvedDefaults": {
+        "emitName": false,
+        "minWindowSize": 1,
+        "stepSize": 50,
+        "windowSize": 50
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bed-windows/0.1.0/lib.rs",
+          "sha256": "76997c8fe65ea63bdb06a7875d1db2a003a8a7e4b06e0c368764c6ea4c295801",
+          "bytes": 26127,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bed-windows-tiling",
+        "ex-bed-windows-sliding",
+        "ex-bed-windows-min-window",
+        "ex-bed-windows-named",
+        "ex-bed-windows-empty",
+        "ex-bed-windows-invalid-zero-length"
+      ],
+      "evidenceIds": [
+        "ev-bed-windows-tiling",
+        "ev-bed-windows-sliding",
+        "ev-bed-windows-min-window",
+        "ev-bed-windows-named"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bed-windows-wasm"
       ]
     },
     {
@@ -2553,25 +2547,6 @@
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
-      "id": "art-bed-nuc-wasm",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "target": "wasm32-browser",
-      "interface": "moonwater-abi-v2",
-      "asset": {
-        "path": "assets/moonwater.bed-nuc/0.1.0/moonwater_bed_nuc_wasm.wasm",
-        "sha256": "c44bb8e7804ffd5bbd519bbdc026752041bc9ff21a9a18e416a5b060d969c193",
-        "bytes": 115800,
-        "mediaType": "application/wasm",
-        "redistribution": "allowed",
-        "licenseRef": "license.moonwater-core"
-      },
-      "buildManifestRef": "manifest.bed-nuc-wasm.0.1.0",
-      "demoAdapterId": "moonwater-abi-v2"
-    },
-    {
       "id": "art-bed-sample-wasm",
       "subject": {
         "id": "moonwater.bed-sample",
@@ -2626,6 +2601,25 @@
         "licenseRef": "license.moonwater-core"
       },
       "buildManifestRef": "manifest.bed-stats-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-bed-windows-wasm",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v1",
+      "asset": {
+        "path": "assets/moonwater.bed-windows/0.1.0/moonwater_bed_windows_wasm.wasm",
+        "sha256": "5f309976251cc3a06f1ba60c1020cb70fe34fcf242e6261dc6fd882fa8a118c8",
+        "bytes": 90881,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bed-windows-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -4161,184 +4155,6 @@
       "executableArtifactId": "art-bed-merge-wasm"
     },
     {
-      "id": "ex-bed-nuc-total",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "label": "Exact nucleotide composition with total length denominator (gcDenominator=total)",
-      "inputs": {
-        "intervals": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/intervals-total.bed",
-          "sha256": "e902cfe7ef2788b6e858bf06235743625b79d6f76be55330ddf2e8d88936b87d",
-          "bytes": 283,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "reference": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/reference-total.fa",
-          "sha256": "602a22c9bb01c6cf2798b5e0d78c8a1d70645829854218bc9a6b48903710d839",
-          "bytes": 175,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
-      },
-      "config": {
-        "gcDenominator": "total",
-        "chromMismatchPolicy": "reject"
-      },
-      "fixtureProvenanceRef": "prov.development-fixtures",
-      "expected": {
-        "path": "assets/moonwater.bed-nuc/0.1.0/expected-total.bed",
-        "sha256": "d0bcb0b1a00bbaffc2ce0142ed38b61e8f6e13f863506e48a5b5178cbe8d7e6c",
-        "bytes": 290,
-        "mediaType": "text/plain",
-        "redistribution": "allowed",
-        "licenseRef": "license.fixture-text"
-      },
-      "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "executableArtifactId": "art-bed-nuc-wasm"
-    },
-    {
-      "id": "ex-bed-nuc-acgt",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "label": "Exact nucleotide composition over unambiguous ACGT bases (gcDenominator=acgt, all-N emits .)",
-      "inputs": {
-        "intervals": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/intervals-acgt.bed",
-          "sha256": "e902cfe7ef2788b6e858bf06235743625b79d6f76be55330ddf2e8d88936b87d",
-          "bytes": 283,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "reference": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/reference-acgt.fa",
-          "sha256": "602a22c9bb01c6cf2798b5e0d78c8a1d70645829854218bc9a6b48903710d839",
-          "bytes": 175,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
-      },
-      "config": {
-        "gcDenominator": "acgt",
-        "chromMismatchPolicy": "reject"
-      },
-      "fixtureProvenanceRef": "prov.development-fixtures",
-      "expected": {
-        "path": "assets/moonwater.bed-nuc/0.1.0/expected-acgt.bed",
-        "sha256": "f59b591123efc054277a87da01617d5dc169dd16599a2c2f6ef26b45fd4ddbee",
-        "bytes": 276,
-        "mediaType": "text/plain",
-        "redistribution": "allowed",
-        "licenseRef": "license.fixture-text"
-      },
-      "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "executableArtifactId": "art-bed-nuc-wasm"
-    },
-    {
-      "id": "ex-bed-nuc-chrom-mismatch",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "label": "Contig-naming mismatch 1/MT vs chr1/chrM (rejected fail-closed)",
-      "inputs": {
-        "intervals": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/intervals-no-chr.bed",
-          "sha256": "dc0d3fde6a4b0f1e3068ddcc7c4d8d92334445f13f4fecf0c735cd8e4939fae5",
-          "bytes": 51,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "reference": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/reference-mismatch.fa",
-          "sha256": "602a22c9bb01c6cf2798b5e0d78c8a1d70645829854218bc9a6b48903710d839",
-          "bytes": 175,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
-      },
-      "config": {
-        "gcDenominator": "total",
-        "chromMismatchPolicy": "reject"
-      },
-      "fixtureProvenanceRef": "prov.development-fixtures",
-      "executableArtifactId": "art-bed-nuc-wasm"
-    },
-    {
-      "id": "ex-bed-nuc-out-of-bounds",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "label": "Out-of-bounds interval end > contig length (rejected fail-closed with 0 bytes)",
-      "inputs": {
-        "intervals": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/intervals-out-of-bounds.bed",
-          "sha256": "83fa9be2ecb0813b5ef0a22a9b9e3019bcb926d53c286b0de59ebf30d6cede4a",
-          "bytes": 52,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "reference": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/reference-oob.fa",
-          "sha256": "602a22c9bb01c6cf2798b5e0d78c8a1d70645829854218bc9a6b48903710d839",
-          "bytes": 175,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
-      },
-      "config": {
-        "gcDenominator": "total",
-        "chromMismatchPolicy": "reject"
-      },
-      "fixtureProvenanceRef": "prov.development-fixtures",
-      "executableArtifactId": "art-bed-nuc-wasm"
-    },
-    {
-      "id": "ex-bed-nuc-missing-chrom",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "label": "Interval referencing missing contig (rejected fail-closed with 0 bytes)",
-      "inputs": {
-        "intervals": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/intervals-missing-chrom.bed",
-          "sha256": "0ee2b5d36a9bd696029718b4ea81574ba43c424fe9dc75b93701f7189dc75c32",
-          "bytes": 62,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        },
-        "reference": {
-          "path": "assets/moonwater.bed-nuc/0.1.0/reference-missing.fa",
-          "sha256": "602a22c9bb01c6cf2798b5e0d78c8a1d70645829854218bc9a6b48903710d839",
-          "bytes": 175,
-          "mediaType": "text/plain",
-          "redistribution": "allowed",
-          "licenseRef": "license.fixture-text"
-        }
-      },
-      "config": {
-        "gcDenominator": "total",
-        "chromMismatchPolicy": "reject"
-      },
-      "fixtureProvenanceRef": "prov.development-fixtures",
-      "executableArtifactId": "art-bed-nuc-wasm"
-    },
-    {
       "id": "ex-bed-sample-input-order",
       "subject": {
         "id": "moonwater.bed-sample",
@@ -4818,6 +4634,186 @@
       "config": {},
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-bed-stats-wasm"
+    },
+    {
+      "id": "ex-bed-windows-tiling",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "label": "Contiguous 50 bp tiling across .chrom.sizes and .fa.fai contigs",
+      "input": {
+        "path": "assets/moonwater.bed-windows/0.1.0/genome.chrom.sizes",
+        "sha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+        "bytes": 108,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "emitName": false,
+        "minWindowSize": 1,
+        "stepSize": 50,
+        "windowSize": 50
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-windows/0.1.0/expected-tiling.bed",
+        "sha256": "8f465bfc3bb48df4c5c8d0df8ff9c7771667e6aca70553185548d34bbb5b21a7",
+        "bytes": 53,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-windows-wasm"
+    },
+    {
+      "id": "ex-bed-windows-sliding",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "label": "Sliding 50 bp windows with 25 bp step (Decision 1A terminal clamping)",
+      "input": {
+        "path": "assets/moonwater.bed-windows/0.1.0/genome-sliding.chrom.sizes",
+        "sha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+        "bytes": 108,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "emitName": false,
+        "minWindowSize": 1,
+        "stepSize": 25,
+        "windowSize": 50
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-windows/0.1.0/expected-sliding.bed",
+        "sha256": "fe2d46930fc5125e3c021220c7a8bf507b4ef399d581e6ff3298c9d3d8e73b9c",
+        "bytes": 64,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-windows-wasm"
+    },
+    {
+      "id": "ex-bed-windows-min-window",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "label": "Drop short tail windows and contigs below minWindowSize=40",
+      "input": {
+        "path": "assets/moonwater.bed-windows/0.1.0/genome-min-window.chrom.sizes",
+        "sha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+        "bytes": 108,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "emitName": false,
+        "minWindowSize": 40,
+        "stepSize": 50,
+        "windowSize": 50
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-windows/0.1.0/expected-min-window.bed",
+        "sha256": "223798dc36442b032c022b907ef97a15ac9a72efa87f4a8e60e0135f72576eea",
+        "bytes": 32,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-windows-wasm"
+    },
+    {
+      "id": "ex-bed-windows-named",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "label": "Emit BED4 windows with 1-based per-contig {chrom}_{idx} names",
+      "input": {
+        "path": "assets/moonwater.bed-windows/0.1.0/genome-named.chrom.sizes",
+        "sha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+        "bytes": 108,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "emitName": true,
+        "minWindowSize": 1,
+        "stepSize": 50,
+        "windowSize": 50
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-windows/0.1.0/expected-named.bed",
+        "sha256": "c9312586bf2436a44241959f921e3d71f119dcfa029105e8193265866ee8d7fe",
+        "bytes": 88,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-windows-wasm"
+    },
+    {
+      "id": "ex-bed-windows-empty",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "label": "Empty comment-only genome file (rejected fail-closed)",
+      "input": {
+        "path": "assets/moonwater.bed-windows/0.1.0/empty.chrom.sizes",
+        "sha256": "a015afbd41e99046366474941e78805614341ecbfdd407c6d72b1c9db9a63001",
+        "bytes": 39,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "emitName": false,
+        "minWindowSize": 1,
+        "stepSize": 50,
+        "windowSize": 50
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-windows-wasm"
+    },
+    {
+      "id": "ex-bed-windows-invalid-zero-length",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "label": "Zero-length contig in genome file (rejected fail-closed)",
+      "input": {
+        "path": "assets/moonwater.bed-windows/0.1.0/invalid-zero-length.chrom.sizes",
+        "sha256": "8ab5ce3231f0e47dddbb2a86d02fb22efef0428469e34bab537b20107baf06b4",
+        "bytes": 16,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "config": {
+        "emitName": false,
+        "minWindowSize": 1,
+        "stepSize": 50,
+        "windowSize": 50
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-windows-wasm"
     },
     {
       "id": "ex-bgzf-compress-sample-fa",
@@ -8030,72 +8026,6 @@
       }
     },
     {
-      "id": "ev-bed-nuc-total",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "artifactSha256": "c44bb8e7804ffd5bbd519bbdc026752041bc9ff21a9a18e416a5b060d969c193",
-      "configSha256": "165513f0ee1be60cc15e011962872bceb517d3935cbeb614d8d93dacc5a17211",
-      "fixtureSha256": "92d184e88700de696d34f7fece3b8ff97fabce624aa47fb794de6210ea8e0aac",
-      "expectedSha256": "d0bcb0b1a00bbaffc2ce0142ed38b61e8f6e13f863506e48a5b5178cbe8d7e6c",
-      "reference": {
-        "name": "moonwater-bed-nuc-python-ref",
-        "version": "1",
-        "commandRef": "doc.command.bed-nuc-v1"
-      },
-      "target": "wasm32-browser",
-      "suite": {
-        "id": "suite.bed-nuc-v1",
-        "version": "1"
-      },
-      "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-08T14:40:00.000Z",
-      "outcome": "passed",
-      "provenance": "publisher-recorded",
-      "details": {
-        "path": "assets/moonwater.bed-nuc/0.1.0/evidence-total.json",
-        "sha256": "0cf6fce189bb18cee920a21aa312405010f2fccf4df3e61ec54fb5c2303cf2a3",
-        "bytes": 316,
-        "mediaType": "application/json",
-        "redistribution": "allowed",
-        "licenseRef": "license.fixture-text"
-      }
-    },
-    {
-      "id": "ev-bed-nuc-acgt",
-      "subject": {
-        "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
-      },
-      "artifactSha256": "c44bb8e7804ffd5bbd519bbdc026752041bc9ff21a9a18e416a5b060d969c193",
-      "configSha256": "823288ce8f3ed3466ff4731b8eee127335614d9650f0bc62f9898e52bed39177",
-      "fixtureSha256": "92d184e88700de696d34f7fece3b8ff97fabce624aa47fb794de6210ea8e0aac",
-      "expectedSha256": "f59b591123efc054277a87da01617d5dc169dd16599a2c2f6ef26b45fd4ddbee",
-      "reference": {
-        "name": "moonwater-bed-nuc-python-ref",
-        "version": "1",
-        "commandRef": "doc.command.bed-nuc-v1"
-      },
-      "target": "wasm32-browser",
-      "suite": {
-        "id": "suite.bed-nuc-v1",
-        "version": "1"
-      },
-      "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-08T14:40:00.000Z",
-      "outcome": "passed",
-      "provenance": "publisher-recorded",
-      "details": {
-        "path": "assets/moonwater.bed-nuc/0.1.0/evidence-acgt.json",
-        "sha256": "d9c51d74778ab05d3b417c315956944e783095fa34fcc002eb162705b317febf",
-        "bytes": 233,
-        "mediaType": "application/json",
-        "redistribution": "allowed",
-        "licenseRef": "license.fixture-text"
-      }
-    },
-    {
       "id": "ev-bed-sample-input-order",
       "subject": {
         "id": "moonwater.bed-sample",
@@ -8387,6 +8317,138 @@
         "path": "assets/moonwater.bed-stats/0.1.0/evidence-empty.json",
         "sha256": "d8c3ffaf4d566c20bf7c64f14f95532475b1060680501560d8573dcbdd1033c5",
         "bytes": 199,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-windows-tiling",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "5f309976251cc3a06f1ba60c1020cb70fe34fcf242e6261dc6fd882fa8a118c8",
+      "configSha256": "13b9f0f7fb6e5595efc7fa1acb852205bc58e402c37efa4b34d06419f86bc520",
+      "fixtureSha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+      "expectedSha256": "8f465bfc3bb48df4c5c8d0df8ff9c7771667e6aca70553185548d34bbb5b21a7",
+      "reference": {
+        "name": "moonwater-bed-windows-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-windows-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-windows-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-windows/0.1.0/evidence-tiling.json",
+        "sha256": "0a8577957bab7a0d2f442fc093be203c70c8a29c492eca002017ddd9b4e1875b",
+        "bytes": 232,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-windows-sliding",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "5f309976251cc3a06f1ba60c1020cb70fe34fcf242e6261dc6fd882fa8a118c8",
+      "configSha256": "fe76be859951a5b280ca8e425d8002710970d8cb6bfab64bb6aa2a25a354dd5a",
+      "fixtureSha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+      "expectedSha256": "fe2d46930fc5125e3c021220c7a8bf507b4ef399d581e6ff3298c9d3d8e73b9c",
+      "reference": {
+        "name": "moonwater-bed-windows-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-windows-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-windows-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-windows/0.1.0/evidence-sliding.json",
+        "sha256": "788da918a450b106926e13b95b308c82a527008d0b814897d728f9a4cea94595",
+        "bytes": 345,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-windows-min-window",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "5f309976251cc3a06f1ba60c1020cb70fe34fcf242e6261dc6fd882fa8a118c8",
+      "configSha256": "717707ea0fafd293550aa65f4c64015c38b86178cc1d7307d52e2c64d1227fc2",
+      "fixtureSha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+      "expectedSha256": "223798dc36442b032c022b907ef97a15ac9a72efa87f4a8e60e0135f72576eea",
+      "reference": {
+        "name": "moonwater-bed-windows-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-windows-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-windows-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-windows/0.1.0/evidence-min-window.json",
+        "sha256": "7f49b249bd3f6f0616747b5523b8e560dfcc888d5f8e6960084c2db6a38edb7e",
+        "bytes": 208,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-windows-named",
+      "subject": {
+        "id": "moonwater.bed-windows",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "5f309976251cc3a06f1ba60c1020cb70fe34fcf242e6261dc6fd882fa8a118c8",
+      "configSha256": "860cb6023db3aa1a461251559a1d2e5f6c2c3d7432c4cd80935509e528486dd5",
+      "fixtureSha256": "d9c5309e28b800f49b7a8d3006ab5bde8cffe1c186ea37779cb135348adee9d9",
+      "expectedSha256": "c9312586bf2436a44241959f921e3d71f119dcfa029105e8193265866ee8d7fe",
+      "reference": {
+        "name": "moonwater-bed-windows-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-windows-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-windows-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-windows/0.1.0/evidence-named.json",
+        "sha256": "0a66d5033fabe0ab2281463ff71a649bd5f2405ef9fe4e3b3ad501c8928e1176",
+        "bytes": 181,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

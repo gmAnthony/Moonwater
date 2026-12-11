@@ -1,0 +1,4 @@
+# Synthetic reference genome mixing 2-col .chrom.sizes and 5-col .fa.fai
+chr1	100
+chr2	75	101	60	61
+chr3	30

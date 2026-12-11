@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-windows/verify_reference.py confirming Approved Decision 1A sliding-window termination (stops when end == chrom_len rather than emitting redundant proper-subset trailing windows as bedtools makewindows v2.31.1 does when stepSize < windowSize). Component conformance only."}

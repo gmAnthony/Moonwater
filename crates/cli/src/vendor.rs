@@ -354,6 +354,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bed-stats/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bed-windows",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-windows",
+        lib_name: "moonwater_bed_windows",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo],
+        cargo_toml: include_str!("../../bed-windows/Cargo.toml"),
+        lib_rs: include_str!("../../bed-windows/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bgzf-compress",
         version: "0.1.0",
         crate_name: "moonwater-bgzf-compress",

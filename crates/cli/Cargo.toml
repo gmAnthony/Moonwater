@@ -28,6 +28,7 @@ moonwater-bed-nuc = { path = "../bed-nuc" }
 moonwater-bed-sample = { path = "../bed-sample" }
 moonwater-bed-slop = { path = "../bed-slop" }
 moonwater-bed-stats = { path = "../bed-stats" }
+moonwater-bed-windows = { path = "../bed-windows" }
 moonwater-bedio = { path = "../bedio" }
 moonwater-bgzf-compress = { path = "../bgzf-compress" }
 moonwater-fastq-pair-check = { path = "../fastq-pair-check" }
