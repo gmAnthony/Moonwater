@@ -181,13 +181,30 @@ Focused on exact clinical-grade variant normalization/concordance, lifting recip
 Focused on proving robustness against large public genomics corpora, visual offline workflow authoring, and carefully gated format boundaries without adding a single new external crate to `Cargo.lock`:
 
 1. **Public Real-Data Differential Corpus — Shipped:**
-   - Reproducible download + differential characterization scripts (`validation/differential/fetch_real_corpus.py`, `validation/differential/run_real_corpus.py`) covering public real genomics slices (GIAB, ClinVar, GENCODE, public reads) and multi-megabyte scale stress workloads alongside synthetic fixtures, with updated agreement/divergence tables published at `/about/validation/differential`.
+   - Reproducible download + differential characterization scripts (`validation/differential/fetch_public_corpus.py`, `validation/differential/run_real_corpus.py`) covering public real genomics slices (GIAB, ClinVar, GENCODE, public reads) and multi-megabyte scale stress workloads alongside synthetic fixtures, with updated agreement/divergence tables published at `/about/validation/differential`.
 2. **Offline Visual Recipe Composer on `moonwater.dev` — Shipped:**
    - Client-side node-graph editor (`/recipes/composer`) that connects microtools visually into linear, fan-out (ADR-0009), and multi-port DAG (ADR-0011) workflows, runs live port and semantic-contract compatibility checks in browser memory, executes directly in Chrome WASM on local files, and exports canonical recipe JSON + ready-to-run `moonwater run-recipe` CLI commands (100% offline, zero accounts, zero uploads).
 3. **Article-10-Gated Optional Format Adapters ([ADR-0012 (Accepted)](decisions/0012-optional-format-adapters-evaluation.md)) — Shipped (0 New External Crates):**
-   - Strictly isolated pure-Rust boundary adapters reusing the ADR-0004 `flate2` (`miniz_oxide` + `crc32fast`) backend under `#![forbid(unsafe_code)]`, keeping all 47 scientific-core crates at 0 external dependencies:
+   - Strictly isolated pure-Rust boundary adapters reusing the ADR-0004 `flate2` (`miniz_oxide` + `crc32fast`) backend under `#![forbid(unsafe_code)]`, keeping all scientific-core crates at 0 external dependencies:
      - **`moonwater.bgzf-compress` ([bgzf-compress-v1](specs/tools/bgzf-compress-v1.md), ADR-0012 Option 1A):** deterministic SAMv1 §4.1 BGZF (`65,280`-byte chunking + 28-byte EOF marker) and single-member RFC 1952 gzip compression (`MTIME=0`, `OS=255`).
      - **`moonwater.bam-stats` ([bam-stats-v1](specs/tools/bam-stats-v1.md), ADR-0012 Option 2A):** single-pass $O(n_{\text{ref}})$-memory streaming read-only SAMv1 §4.2 BAM alignment summary with exact `samtools 1.19.2` `flagstat` and `idxstats` parity, header metadata, read lengths, MAPQ, and all 9 CIGAR ops (including `CG:B,I` long CIGARs) across native CLI, WASI, and zero-upload Chrome WASM.
+
+---
+
+### `v0.6.0` — Real Pipeline Completeness (In Progress)
+
+Focused on closing the remaining deterministic preprocessing and alignment-summarization gaps required to run end-to-end real genomics workflows—from raw nanopore modification-tagged BAMs to probe-level classification tables and clinical targeted-panel QC—with **zero new external crates** (reusing `moonwater-bedio` and the pure-Rust ADR-0004/ADR-0012 `flate2` boundary):
+
+1. **Shared Read-Only SAMv1 BAM Foundation (`moonwater-bamio`) — In Progress:**
+   - Extracts the streaming, `#![forbid(unsafe_code)]` SAMv1 §4.2 BAM reader (including header parsing, CIGAR/long-CIGAR `CG:B,I` decoding, and auxiliary tag parsing such as `MM`/`ML` base-modification tags) into a shared internal workspace crate (`crates/bamio`) powering `bam-stats`, `bam-mod-pileup`, and `bam-depth` without adding any external dependency.
+2. **Four Approved Zero-New-Crate Microtools — In Progress:**
+   - **`moonwater.bed-map` ([bed-map-v1](specs/tools/bed-map-v1.md)):** 2-input `moonwater-abi-v2` interval value mapping (`targets` × `values`) supporting exact `count`, `sum`, `mean`, `median`, `min`, `max`, and exact rational `threshold_call` (`sum / count >= callThreshold`) via scaled base-10 decimal arithmetic (zero IEEE 754 float drift), verbatim BED3+ target passthrough, `dropEmpty`, and fail-closed `chromMismatchPolicy` guardrails.
+   - **`moonwater.bed-sample`:** deterministic, seed-pinned BED3+ interval downsampling (`SplitMix64` exact reservoir / Bernoulli sampling with explicit seed and count/fraction contracts) preserving reproducibility across native CLI, WASI, and browser WASM.
+   - **`moonwater.bam-mod-pileup`:** streaming read-only SAMv1 BAM base-modification (`MM`/`ML` tag) pileup into deterministic bedMethyl-compatible BED output, reusing `moonwater-bamio` with exact integer probability thresholds and zero external crates beyond the ADR-0004 `flate2` boundary.
+   - **`moonwater.bam-depth`:** streaming read-only SAMv1 BAM per-base / target-window coverage summarization reusing `moonwater-bamio` for clinical panel QC and depth-threshold auditing.
+3. **Two End-to-End Showcase Multi-Port DAG Recipes (`scientificValidation: "not-provided"`) — Planned for `v0.6.0`:**
+   - **`nanopore-methylation-probe-prep`:** composes `bam-mod-pileup` → `bed-map` (with `threshold_call` and `dropEmpty: true` over ±25 bp probe windows) to perform deterministic, self-certifying upstream data preparation compatible with public nanopore methylation classifiers such as `UMCUGenetics/tucan` and `sturgeon`—keeping classifier model weights and biological/clinical validation strictly separate (Constitution Articles 2 & 7).
+   - **`clinical-panel-bam-vcf-qc`:** multi-port DAG combining `bam-stats`, `bam-depth`, `bed-merge`/`bed-slop`, and `vcf-bed-intersect`/`vcf-stats` into one offline, PHI-safe, single-receipt clinical panel QC bundle.
 
 ---
 
@@ -236,6 +253,8 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Lean 4 Formal Verification Pilot (20 Tier 2a Theorems + Proof UI) | [Formal Verification](formal-verification.md) | **Shipped** | `v0.4.0` |
 | Public Real-Data Differential Corpus & Offline Visual Recipe Composer | [Differential Characterization](differential-characterization.md), `/recipes/composer` | **Shipped** | `v0.5.0` |
 | Optional Format Adapters (`bgzf-compress` & `bam-stats`, 0 new external crates) | [ADR-0012 (Accepted)](decisions/0012-optional-format-adapters-evaluation.md), [bgzf-compress-v1](specs/tools/bgzf-compress-v1.md), [bam-stats-v1](specs/tools/bam-stats-v1.md) | **Shipped** | `v0.5.0` |
+| Real Pipeline Completeness (`moonwater-bamio`, `bed-map`, `bed-sample`, `bam-mod-pileup`, `bam-depth`) | [bed-map-v1](specs/tools/bed-map-v1.md), [ADR-0012](decisions/0012-optional-format-adapters-evaluation.md) | **In Progress** | `v0.6.0` |
+| Showcase End-to-End Recipes (`nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`) | [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) | **Planned** | `v0.6.0` |
 | Frozen `1.0.0` Contracts, Continuous Fuzzing & `crates.io` Release | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---

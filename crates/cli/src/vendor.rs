@@ -243,6 +243,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bed-intersect/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bed-map",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-map",
+        lib_name: "moonwater_bed_map",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo],
+        cargo_toml: include_str!("../../bed-map/Cargo.toml"),
+        lib_rs: include_str!("../../bed-map/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bed-merge",
         version: "0.1.0",
         crate_name: "moonwater-bed-merge",
