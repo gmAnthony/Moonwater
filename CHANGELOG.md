@@ -5,19 +5,25 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.0] — Unreleased
+## [0.6.0] — 2026-12-10
 
 Expands Project Moonwater from 24 to **28 microtools** across **7 domains**
-and from 8 to **10 curated recipes** with **zero new external crates** in
-`Cargo.lock` (reusing `moonwater-bedio` and the pure-Rust ADR-0004 / ADR-0012
-`flate2` boundary), extracts the shared read-only SAMv1 §4.2 BAM streaming
-crate (`moonwater-bamio`), ships `moonwater.bed-map`, `moonwater.bed-sample`,
-`moonwater.bam-mod-pileup`, and `moonwater.bam-depth`, and brings the
+and from 8 to **10 curated recipes** with **0 external dependencies** across
+all 51 scientific-core crates and **zero new external crates** in `Cargo.lock`
+(reusing `moonwater-bedio` and the pure-Rust ADR-0004 / ADR-0012 `flate2`
+boundary), extracts the shared read-only SAMv1 §4.2 BAM streaming crate
+(`moonwater-bamio`), ships `moonwater.bed-map`, `moonwater.bed-sample`,
+`moonwater.bam-mod-pileup`, and `moonwater.bam-depth`, adds two end-to-end
+real-pipeline multi-port DAG showcase recipes (Nanopore methylation probe prep
+following `UMCUGenetics/tucan` / `sturgeon` upstream conventions and dual-sink
+clinical panel BAM + VCF QC), expands the live real-tool differential suite to
+**54 / 54 passing cases** across **19** characterized tools, publishes **91
+unified Apple M1 benchmark entries across all 28 microtools**, and brings the
 `moonwater` CLI, typed Python SDK (`python/moonwater` v0.6.0), benchmark
-harness (`benchmarks/run_benchmarks.py`), and browser ADR-0008 receipts to full
-28-tool parity. All individual sealed microtool contracts remain
-backwards-compatible at `0.1.0` with maturity `experimental` and
-`scientificValidation: "not-provided"`.
+harness (`benchmarks/run_benchmarks.py`), Chrome WASM E2E suite, and browser
+ADR-0008 receipts to full 28-tool parity. All individual sealed microtool
+contracts remain backwards-compatible at `0.1.0` with maturity `experimental`
+and `scientificValidation: "not-provided"`.
 
 ### Added
 
@@ -28,8 +34,17 @@ backwards-compatible at `0.1.0` with maturity `experimental` and
 - `moonwater.bam-mod-pileup` (`crates/bam-mod-pileup`, `crates/bam-mod-pileup-wasm`, `moonwater-abi-v1`, domain `alignments`, ADR-0012 Option 2A): streaming read-only SAMv1 §1.7 `MM`/`ML` (and legacy `Mm`/`Ml`) BAM base-modification pileup (5mC, combined 5mC+5hmC, 6mA) projecting per-read calls through CIGAR alignments onto 0-based genomic coordinates and emitting 8-column BED3+ TSV (`modFraction`, `validCov`, `modCount`, `unmodCount`, `strand`) composable directly with `moonwater.bed-map`.
 - `moonwater.bam-depth` (`crates/bam-depth`, `crates/bam-depth-wasm`, `moonwater-abi-v2`, domain `alignments`, ADR-0012 Option 2A): streaming 2-input (`alignments`, `targets`) read-only SAMv1 §4.2 BAM per-base coverage depth across BED3+ clinical panels without requiring a `.bai` index, emitting exact `meanDepth`/`minDepth`/`maxDepth`, configurable `depthThresholds` (`basesAtLeast`/`fractionAtLeast`), `countDeletions` (`samtools depth -J` parity), `CG:B,I` long CIGAR support, and fail-closed `chromMismatchPolicy` guardrails.
 
-#### Full 28-Tool Python SDK, Benchmark Harness, & Distribution Parity
-- Python SDK (`python/moonwater` v0.6.0): added typed `bed_map`, `bed_sample`, `bam_mod_pileup`, and `bam_depth` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamDepthThreshold`, `BamDepthTarget`, `BamDepthResult`), typed literals (`BedMapOperation`, `BedSampleOrder`, `BedSampleWhenFewer`, `BamModBase`), and thorough `unittest` coverage across happy paths, fail-closed errors (`chrom_naming_mismatch`, `insufficient_records`, `invalid_mod_tag`), `max_decompressed_bytes` limits, and ADR-0008 receipt verification.
+#### Real-Pipeline Multi-Port DAG Showcase Recipes (8 → 10 Curated Recipes)
+- `recipes/nanopore-methylation-probe-prep.json` (`moonwater.nanopore-methylation-probe-prep`): 3-input (`alignments`, `probes`, `genome`), 4-step DAG (`bam-mod-pileup → bed-slop (±25 bp) → bed-map (threshold_call >= 0.5, dropEmpty) → bed-sample (k=10,000, input order)`) implementing deterministic upstream methylation probe preparation matching `UMCUGenetics/tucan` / `sturgeon` data-prep conventions.
+- `recipes/clinical-panel-bam-vcf-qc.json` (`moonwater.clinical-panel-bam-vcf-qc`): 4-input (`alignments`, `panel`, `variants`, `reference`), 6-step dual-sink DAG combining `bed-merge → bam-depth` and `vcf-normalize → vcf-filter → vcf-bed-intersect → vcf-stats` into one canonical ADR-0009 JSON bundle and ADR-0008 provenance receipt.
+- Added CLI integration tests (`crates/cli/tests/v060_recipes.rs`), Python SDK recipe checks (`python/tests/test_moonwater.py`), and Chrome WASM E2E coverage (`web/e2e/v060-tools.spec.ts`) across all four `v0.6.0` microtools and Visual Recipe Composer recipe imports.
+
+#### Expanded 54-Case Live Real-Tool Differential Suite
+- Expanded `validation/differential/run_differential.py` and `docs/differential-characterization.md` to **54 / 54 passing live cases** (`33` exact agreements, `21` deliberate divergences, `0` failures) across **19** characterized tools, adding live `bedtools map v2.31.1` checks for `moonwater.bed-map` and live `samtools depth 1.19.2` checks for `moonwater.bam-depth` (characterizing `MAPQ=255` unavailable-sentinel handling and fail-closed contig-mismatch detection vs. silent zero-depth output).
+
+#### Unified Apple M1 Benchmarks & Full 28-Tool SDK / Distribution Parity
+- Refreshed **91 unified measured benchmark entries across all 28 microtools** on a single Apple M1 reference machine (16 GiB RAM, Darwin 25.6.0, `rustc 1.97.0`, `opt-level=z`, `lto=true`, Node v23.5.0), including native + WASM measurements for `bed-sample` (`283.74 MB/s` native / `264.46 MB/s` WASM core, `74.0 KiB .wasm`), `bed-map` (`92.71 MB/s` native / `87.82 MB/s` WASM core, `137.0 KiB .wasm`), `bam-depth` (`89.99 MB/s` native / `59.61 MB/s` WASM core, `228.1 KiB .wasm`), and `bam-mod-pileup` (`16.27 MB/s` native / `9.95 MB/s` WASM core, `186.7 KiB .wasm`).
+- Python SDK (`python/moonwater` v0.6.0): added typed `bed_map`, `bed_sample`, `bam_mod_pileup`, and `bam_depth` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamDepthThreshold`, `BamDepthTarget`, `BamDepthResult`), typed literals (`BedMapOperation`, `BedSampleOrder`, `BedSampleWhenFewer`, `BamModBase`), and thorough `unittest` coverage (`92` passing tests) across happy paths, fail-closed errors (`chrom_naming_mismatch`, `insufficient_records`, `invalid_mod_tag`), `max_decompressed_bytes` limits, and ADR-0008 receipt verification.
 - Benchmark harness (`benchmarks/run_benchmarks.py`): added deterministic synthetic workload generators (including zero-dependency BGZF SAMv1 §1.7 `MM`/`ML` BAM generation), pre-timing output verification, native + WASM (`moonwater-abi-v1`/`v2`) benchmarks, pure-Python stdlib baselines, and `catalogBenchmarks` emission across all 28 microtools.
 - Updated distribution version to `0.6.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts`), and synced `README.md`, `python/README.md`, `skills/moonwater/SKILL.md`, and `docs/roadmap.md`.
 
