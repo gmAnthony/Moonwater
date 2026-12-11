@@ -1,0 +1,368 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-mod-pileup",
+      "version": "0.1.0"
+    },
+    "name": "BAM base-modification pileup",
+    "summary": "Exact streaming SAMv1 \u00a71.7 MM/ML BAM base-modification pileup (5mC, combined 5mC+5hmC, 6mA) projecting per-read calls through CIGAR alignments into 8-column BED3+ TSV composable with moonwater.bed-map.",
+    "domain": "alignments",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bgzf",
+      "methylation",
+      "5mc",
+      "5hmc",
+      "epigenetics",
+      "mm-ml",
+      "pileup",
+      "bed3",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "pileup",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-mod-pileup.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-mod-pileup.v1",
+    "resolvedDefaults": {
+      "base": "C",
+      "maxUnmodProbByte": 127,
+      "minMapq": 0,
+      "minModProbByte": 128,
+      "minValidCov": 1,
+      "modCodes": [
+        "m"
+      ],
+      "primaryOnly": true,
+      "requireBgzfEof": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-mod-pileup.0.1.0",
+    "title": "BAM base-modification pileup 0.1.0",
+    "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 \u00a74.2 BAM files carrying SAMv1 \u00a71.7 MM:Z:/ML:B:C (or legacy Mm:Z:/Ml:B:C) base-modification tags, combine one or more requested modification codes per read/position (for example [\"m\"] for 5mC or [\"m\",\"h\"] for 5mC+5hmC), project calls through CIGAR alignments (including CG:B,I long CIGARs) onto exact 0-based genomic coordinates, and emit 8-column BED3+ TSV that pipes directly into moonwater.bed-map.",
+    "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2), and do not use it when you need motif-specific filtering against a reference FASTA, strand collapsing, or adaptive threshold estimation (use explicit minModProbByte/maxUnmodProbByte thresholds).",
+    "assumptions": [
+      "Input is a BGZF-compressed (SAMv1 \u00a74.1) or RFC 1952 gzip-compressed SAMv1 \u00a74.2 binary BAM stream starting with decompressed magic BAM\\x01.",
+      "SAMv1 \u00a71.7 MM/ML tags (falling back to legacy Mm/Ml when MM is absent) index the original sequenced molecule: reverse-aligned reads (flag & 0x10 != 0) map q_orig to q_bam = l_seq - 1 - q_orig on the complemented base and flipped genomic strand, and opposite-strand ('-') series flip the genomic strand and complement the canonical base.",
+      "Multiple requested modCodes within one or more matching series on the same read sum ML probability bytes via saturating_add (clamped at 255); implicit '.' (or omitted) mode treats skipped canonical bases as p = 0 while explicit '?' mode ignores skipped bases.",
+      "Inserted (I) and soft-clipped (S) bases have no reference coordinate and are excluded; emitted sites are sorted deterministically by (ref_id, start, strand) with '+' < '-' and exact u128 6-decimal round-half-to-even modFraction."
+    ],
+    "limitations": [
+      "Optional read-only format adapter reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (miniz_oxide 0.9.1 + crc32fast 1.5.6; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A.",
+      "Retains aggregated per-site counters in a deterministic BTreeMap (O(S) space where S is the number of distinct called genomic sites) to support unsorted BAM streams and deterministic output order.",
+      "Component conformance is verified byte-for-byte against an independent pure-Python SAMv1 \u00a71.7 MM/ML + BAM binary parser oracle across native CLI and WASM; whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-mod-pileup-v1.md",
+        "note": "Approved contract for moonwater.bam-mod-pileup 0.1.0 (Exact numerical profile, SAMv1 \u00a71.7 MM/ML semantics)."
+      },
+      {
+        "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
+        "note": "ADR-0012 Option 2A recording zero-new-crate pure-Rust read-only BAM inspection reusing ADR-0004 flate2."
+      },
+      {
+        "label": "validation/bam-mod-pileup/verify_reference.py",
+        "note": "Independent pure-Python SAMv1 \u00a71.7 MM/ML + BAM binary oracle cross-checking goldens, native CLI, moonwater run, and WASM parity."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass streaming BAM scan accumulating exact per-site modification counts in deterministic genomic order",
+      "time": "O(B_in + B_out + C log S)",
+      "space": "O(R + L_max + S)",
+      "variables": [
+        "B_in = compressed BAM input bytes",
+        "B_out = decompressed BAM bytes (bounded by max_decompressed_bytes)",
+        "R = reference sequences in BAM header dictionary (n_ref)",
+        "L_max = longest single alignment read sequence length (reused per-read scratch)",
+        "C = total called base positions projected onto the reference",
+        "S = distinct called genomic (ref_id, start, strand) sites"
+      ],
+      "note": "Streams compressed BGZF/gzip blocks and alignment records reusing one BamRecordBuf and one per-read probability scratch buffer (zero steady-state per-read heap churn), accumulating exact u64 counts in a deterministic BTreeMap."
+    },
+    "markdown": "Exact streaming SAMv1 \u00a71.7 `MM`/`ML` BAM base-modification pileup adapter (`moonwater-bam-mod-pileup`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds on `moonwater-bamio` reusing pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Exact SAMv1 \u00a71.7 semantics**: handles forward (`+`) and reverse (`flag & 0x10`) molecule orientation, opposite-strand (`-`) tags, legacy `Mm`/`Ml` fallback, implicit `.` vs explicit `?` modes, multi-mod `C+mh.` and multi-series `C+m.;C+h.` probability summation (`modCodes: [\"m\", \"h\"]`), non-matching ChEBI/other-base series, and CIGAR projection (`M`/`=`/`X`/`I`/`D`/`N`/`S`/`H`/`P` + `CG:B,I`).\n- **Direct BED3+ composition**: column 4 is exact 6-decimal `round-half-to-even` `modFraction` (via `u128` arithmetic, zero float drift), piping directly into `moonwater.bed-map` (`valueColumn: 4`)."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-mod-pileup.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "base",
+        "kind": "enum",
+        "values": [
+          "A",
+          "C",
+          "G",
+          "T"
+        ],
+        "default": "C"
+      },
+      {
+        "name": "modCodes",
+        "kind": "unsupported",
+        "construct": "string-array",
+        "note": "Non-empty array of unique single-character ASCII SAMv1 modification codes (e.g. [\"m\"] for 5mC or [\"m\",\"h\"] for combined 5mC+5hmC).",
+        "default": [
+          "m"
+        ]
+      },
+      {
+        "name": "minMapq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0
+      },
+      {
+        "name": "primaryOnly",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "minModProbByte",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 128
+      },
+      {
+        "name": "maxUnmodProbByte",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 127
+      },
+      {
+        "name": "minValidCov",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 1
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 \u00a74.2 BAM alignment stream wrapped in BGZF (SAMv1 \u00a74.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text 0-based half-open BED3+ interval stream (tab-delimited chrom, start, end, plus optional columns)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-mod-pileup-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bam-mod-pileup -- sample-mods.bam` or `moonwater run moonwater.bam-mod-pileup --config '{\"base\":\"C\",\"modCodes\":[\"m\"]}' --input sample-mods.bam`, or verify via `python3 validation/bam-mod-pileup/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-mod-pileup-v1",
+    "version": "1",
+    "name": "bam-mod-pileup v1 independent SAMv1 MM/ML oracle suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python SAMv1 \u00a71.7 MM/ML + BAM binary parser oracle across standalone CLI, moonwater run, and WASM in validation/bam-mod-pileup/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-mod-pileup/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-mod-pileup-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_mod_pileup_wasm.wasm",
+    "assetName": "moonwater_bam_mod_pileup_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-mod-pileup-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-mod-pileup-5mc",
+      "label": "5mC pileup across forward/reverse reads, indels/soft-clips, implicit/explicit modes, and opposite-strand G-m",
+      "inputPath": "fixtures/sample-mods.bam",
+      "assetName": "sample-mods-5mc.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-5mc.bed",
+      "expectedAssetName": "expected-5mc.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bam-mod-pileup-5mc",
+        "detailsAssetName": "evidence-5mc.json",
+        "referenceName": "python-samv1-mm-ml-oracle",
+        "referenceVersion": "samv1-1.7",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against independent pure-Python SAMv1 \u00a71.7 MM/ML + BAM binary parser oracle across native CLI and WASM in validation/bam-mod-pileup/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-mod-pileup-5mc-5hmc",
+      "label": "Combined 5mC + 5hmC pileup summing ML probabilities per read/position (modCodes=[\"m\",\"h\"])",
+      "inputPath": "fixtures/sample-mods.bam",
+      "assetName": "sample-mods-5mc-5hmc.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m",
+          "h"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-5mc-5hmc.bed",
+      "expectedAssetName": "expected-5mc-5hmc.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bam-mod-pileup-5mc-5hmc",
+        "detailsAssetName": "evidence-5mc-5hmc.json",
+        "referenceName": "python-samv1-mm-ml-oracle",
+        "referenceVersion": "samv1-1.7",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte combined 5mC+5hmC probability summation across both separate series (C+m.;C+h.) and multi-mod series (C+mh.) against independent Python oracle. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-mod-pileup-high-conf",
+      "label": "High-confidence 5mC pileup filtering ambiguous probabilities in (63, 192)",
+      "inputPath": "fixtures/sample-mods.bam",
+      "assetName": "sample-mods-high-conf.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 63,
+        "minMapq": 0,
+        "minModProbByte": 192,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-high-conf.bed",
+      "expectedAssetName": "expected-high-conf.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bam-mod-pileup-high-conf",
+        "detailsAssetName": "evidence-high-conf.json",
+        "referenceName": "python-samv1-mm-ml-oracle",
+        "referenceVersion": "samv1-1.7",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte exclusion of ambiguous ML calls strictly inside (63, 192) against independent Python oracle. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-mod-pileup-bad-mm-rejected",
+      "label": "Malformed MM/ML length mismatch (rejected fail-closed with PHI-safe error)",
+      "inputPath": "fixtures/bad-mm.bam",
+      "assetName": "bad-mm.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bam-mod-pileup-plain-sam-rejected",
+      "label": "Plain-text SAM input (rejected fail-closed)",
+      "inputPath": "fixtures/not-a-bam.sam",
+      "assetName": "not-a-bam.sam",
+      "inputMediaType": "text/plain",
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}
