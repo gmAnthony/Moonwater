@@ -14,6 +14,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.bed-map",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bed-merge",
       "defaultVersion": "0.1.0"
     },
@@ -238,6 +242,51 @@
         "note": "Reads unsorted plain-text BED3+ from ports a and b, interns chromosomes, sorts per-chromosome intervals, merges union(B) (and union(A) in intersect mode), and runs a linear two-pointer sweep; bounded per stream by max_records and max_line_bytes."
       },
       "markdown": "Exact 2-input genomic interval intersection and overlap filter (`moonwater-bed-intersect`).\n\n- **First multi-input microtool (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `a` and `b`.\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Three exact modes**: `intersect` (`union(A) ∩ union(B)`), `keep-a` (matching `A` records emitted once in deterministic order), and `exclude-a` (non-overlapping `A` records; exact conservation `sort(keep-a ∪ exclude-a) == sort(A)`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
+    },
+    {
+      "id": "doc.moonwater.bed-map.0.1.0",
+      "title": "BED interval map 0.1.0",
+      "whenToUse": "Use it to deterministically map and aggregate numeric column values from an unsorted plain-text BED3+/BED4+ values stream onto unsorted plain-text BED3+ target windows (such as +/-25 bp methylation probe windows or capture regions) with exact base-10 decimal arithmetic, verbatim target column passthrough, exact rational threshold calling, and fail-closed chromosome-naming checks.",
+      "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you require simultaneous multi-column aggregation, strand-specific overlap matching (-s/-S), fractional overlap thresholds (-f/-F), or string collapse operations.",
+      "assumptions": [
+        "Input port targets is a plain-text BED3+ stream in any order conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC header/comment and blank lines skipped, compressed input rejected); all target BED3+ columns are preserved verbatim in input row order.",
+        "Input port values is a plain-text BED3+ (when operation=count) or BED4+ (all other operations) stream in any order carrying a strict base-10 numeric value in 1-based column valueColumn.",
+        "Half-open overlap [t.start, t.end) intersects [v.start, v.end) iff t.chrom == v.chrom && t.start < v.end && v.start < t.end; book-ended intervals do not overlap and duplicate/overlapping values rows are all included.",
+        "Numeric outputs (sum, mean, median, min, max) use exact base-10 arithmetic formatted to fixed 6 decimal places (round-half-to-even, canonical 0.000000 with no negative zero); threshold_call evaluates exact sum / count >= callThreshold without IEEE 754 float drift.",
+        "Under chromMismatchPolicy=reject, if targets and values both contain intervals, share 0 exact chromosomes, and match after canonical normalization (chr1 vs 1, chrM vs MT), execution fails closed with chrom_naming_mismatch and 0 stdout bytes."
+      ],
+      "limitations": [
+        "Indexes values intervals in memory per chromosome using an implicit static augmented interval tree (O(M) memory, bounded independently per stream by max_records and max_line_bytes).",
+        "Shipped core has 0 external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+        "Component conformance is verified against an independent exact Python Fraction/Decimal oracle and live bedtools map on synthetic and randomized datasets; whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bed-map-v1.md",
+          "note": "Approved scientific contract for moonwater.bed-map 0.1.0 (Exact numerical profile)."
+        },
+        {
+          "label": "specs/types/moonwater-abi-v2.md",
+          "note": "Approved multi-input WebAssembly ABI (ADR-0007)."
+        },
+        {
+          "label": "validation/bed-map/verify_reference.py",
+          "note": "Independent pure-Python Fraction/Decimal oracle cross-checking all 7 operations, fixtures, randomized datasets, WASM parity, and live bedtools map."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes values per chromosome in an implicit augmented interval tree and queries each target in O((k + 1) log M)",
+        "time": "O(B_t + B_v + M log M + sum_i ((k_i + 1) log M_c))",
+        "space": "O(M + L_max + k_max)",
+        "variables": [
+          "B_t, B_v = input bytes on ports targets and values",
+          "M = number of BED intervals on port values (M_c on target chromosome c)",
+          "k_i = overlapping values count for target i (k_max = max_i k_i; median adds O(k_i log k_i))",
+          "L_max = largest single input line in bytes (<= max_line_bytes)"
+        ],
+        "note": "Reads and validates all values records, builds an in-place implicit augmented interval tree per chromosome, then streams targets in exact input order (deferring unmatched prefix rows only until the first exact chrom match under chromMismatchPolicy=reject)."
+      },
+      "markdown": "Exact 2-input genomic interval value mapping and aggregation (`moonwater-bed-map`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `targets` (BED3+) and `values` (BED3+/BED4+).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero IEEE 754 float drift**: exact base-10 decimal arithmetic formatted to fixed 6 decimal places (`round-half-to-even`) for `sum`, `mean`, `median`, `min`, `max`, exact integer `count`, and exact rational `threshold_call` (`sum / count >= callThreshold`).\n- **Fail-closed guardrails**: rejects missing `valueColumn`, non-numeric values (PHI-safe diagnostics), and silent contig mismatches (`chr1` vs `1`, `chrM` vs `MT`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
     },
     {
       "id": "doc.moonwater.bed-merge.0.1.0",
@@ -1219,6 +1268,61 @@
             "exclude-a"
           ],
           "default": "intersect"
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bed-map.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "operation",
+          "kind": "enum",
+          "values": [
+            "count",
+            "sum",
+            "mean",
+            "median",
+            "min",
+            "max",
+            "threshold_call"
+          ],
+          "default": "mean"
+        },
+        {
+          "name": "valueColumn",
+          "kind": "integer",
+          "minimum": 4,
+          "maximum": 1000000,
+          "default": 4
+        },
+        {
+          "name": "callThreshold",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "default": "0.5"
+        },
+        {
+          "name": "emptyValue",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "default": "."
+        },
+        {
+          "name": "dropEmpty",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
         }
       ]
     },
@@ -4643,6 +4747,12 @@
       "note": "Cross-checked byte-for-byte against validation/bed-intersect/verify_reference.py and an exact coordinate-set oracle across all three modes. Component conformance only."
     },
     {
+      "id": "suite.bed-map-v1",
+      "version": "1",
+      "name": "bed-map v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bed-map/verify_reference.py (exact Fraction/Decimal oracle), WASM moonwater-abi-v2, and live bedtools map across count, sum, mean, median, min, max, and threshold_call. Component conformance only."
+    },
+    {
       "id": "suite.bed-merge-v1",
       "version": "1",
       "name": "bed-merge v1 independent reference suite",
@@ -4793,6 +4903,10 @@
     {
       "id": "manifest.bed-intersect-wasm.0.1.0",
       "summary": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.bed-map-wasm.0.1.0",
+      "summary": "Release build of moonwater-bed-map-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bed-merge-wasm.0.1.0",
@@ -5115,6 +5229,10 @@
     {
       "id": "doc.command.bed-intersect-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bed-intersect -- -a a.bed -b b.bed --mode intersect` or `moonwater run moonwater.bed-intersect --config '{\"mode\":\"intersect\"}' --input-port a=a.bed --input-port b=b.bed`, or verify via `python3 validation/bed-intersect/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bed-map-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bed-map -- -a targets.bed -b values.bed -o mean -c 4` or `moonwater run moonwater.bed-map --config '{\"callThreshold\":\"0.5\",\"chromMismatchPolicy\":\"reject\",\"dropEmpty\":false,\"emptyValue\":\".\",\"operation\":\"mean\",\"valueColumn\":4}' --input-port targets=targets.bed --input-port values=values.bed`, or verify via `python3 validation/bed-map/verify_reference.py`."
     },
     {
       "id": "doc.command.bed-merge-v1",
@@ -5816,6 +5934,13 @@
     {
       "subject": {
         "id": "moonwater.bed-intersect",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bed-map",
         "version": "0.1.0"
       },
       "state": "not-provided"

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-map/verify_reference.py (exact Fraction/Decimal oracle) and live bedtools map confirming target-order BED6 passthrough, duplicate inclusion, book-ended non-overlap, and 6-decimal round-half-to-even formatting. Component conformance only."}
