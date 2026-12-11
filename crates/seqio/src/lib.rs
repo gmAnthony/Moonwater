@@ -29,12 +29,14 @@ mod error;
 mod fasta;
 mod fastq;
 mod line;
+mod push;
 mod record;
 mod write;
 
 pub use error::{Error, ErrorKind};
 pub use fasta::FastaReader;
 pub use fastq::FastqReader;
+pub use push::{Format, PushSeqDecoder, PushSeqError, Record};
 pub use record::{FastaRecord, FastqRecord};
 pub use write::{FastaWriter, FastqWriter, LineWidth};
 

@@ -37,10 +37,12 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod push;
 mod reader;
 mod record;
 
 pub use error::BamError;
+pub use push::{PushBamDecoder, PushBamError};
 pub use reader::BamReader;
 pub use record::{
     AuxField, AuxIter, AuxValue, BamRecordBuf, CigarOp, CigarOpsIter, FLAG_DUPLICATE,

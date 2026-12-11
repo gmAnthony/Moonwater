@@ -1,8 +1,10 @@
-//! Isolated linear-memory FFI runtime for `moonwater-abi-v1` and `moonwater-abi-v2`.
+//! Isolated linear-memory FFI runtime for `moonwater-abi-v1`, `moonwater-abi-v2`,
+//! and `moonwater-stream-v1`.
 //!
 //! Contracts:
 //! - `specs/types/moonwater-abi-v1.md` (approved in ADR-0002)
 //! - `specs/types/moonwater-abi-v2.md` (approved in ADR-0007)
+//! - `specs/types/moonwater-stream-v1.md` (approved in ADR-0013)
 //!
 //! License: `MIT OR Apache-2.0`.
 //!
@@ -18,6 +20,8 @@ use std::fmt::Write as _;
 pub const ABI_VERSION: u32 = 1;
 /// `moonwater-abi-v2` version identifier returned by `mw_abi_version`.
 pub const ABI_VERSION_V2: u32 = 2;
+/// `moonwater-stream-v1` version identifier returned by `mw_stream_abi_version`.
+pub const STREAM_ABI_VERSION: u32 = 1;
 
 /// Execution succeeded; output buffer holds canonical result bytes.
 pub const STATUS_OK: u32 = 0;
@@ -119,6 +123,7 @@ fn json_string(value: &str) -> String {
 
 thread_local! {
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static STREAM_SESSION: RefCell<Option<ActiveStreamSession>> = const { RefCell::new(None) };
 }
 
 fn set_output(bytes: Vec<u8>) {
@@ -127,7 +132,13 @@ fn set_output(bytes: Vec<u8>) {
     });
 }
 
-/// Pointer to the most recent output buffer. Stable until the next `execute_abi` call.
+fn clear_stream_session() {
+    STREAM_SESSION.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+/// Pointer to the most recent output buffer. Stable until the next ABI call.
 pub fn output_ptr() -> u32 {
     OUTPUT.with(|cell| {
         let buf = cell.borrow();
@@ -142,6 +153,13 @@ pub fn output_ptr() -> u32 {
 /// Byte length of the most recent output buffer.
 pub fn output_len() -> u32 {
     OUTPUT.with(|cell| cell.borrow().len() as u32)
+}
+
+/// Clone the bytes currently stored in the module output buffer.
+///
+/// Useful for native and WASI tests without raw pointer reconstruction.
+pub fn output_bytes() -> Vec<u8> {
+    OUTPUT.with(|cell| cell.borrow().clone())
 }
 
 /// Allocate `len` bytes with alignment 1 in linear memory.
@@ -556,6 +574,769 @@ macro_rules! export_moonwater_abi_v2 {
     };
 }
 
+// ============================================================================
+// moonwater-stream-v1 (ADR-0013 / specs/types/moonwater-stream-v1.md)
+// ============================================================================
+
+/// Default maximum decompressed bytes permitted in a streaming session (4 GiB).
+pub const DEFAULT_MAX_DECOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Default maximum output bytes emitted across a streaming session (4 GiB).
+pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Default maximum single line length for line-oriented streaming parsers (1 MiB).
+pub const DEFAULT_MAX_LINE_BYTES: u64 = 1024 * 1024;
+/// Default maximum single record size for record-oriented streaming parsers (1 GiB).
+pub const DEFAULT_MAX_RECORD_BYTES: u64 = 1024 * 1024 * 1024;
+/// Default maximum indexed/buffered records for bounded-state tools (50,000,000).
+pub const DEFAULT_MAX_RECORDS: u64 = 50_000_000;
+
+/// Explicit execution limits passed to `mw_stream_begin` via the `meta` JSON object.
+///
+/// Strictly execution settings (Constitution Articles 4 & 5)—never scientific
+/// configuration. Every field is optional; absent fields fall back to their
+/// documented defaults via the `effective_*` accessors.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamMeta {
+    pub max_decompressed_bytes: Option<u64>,
+    pub max_input_bytes: Option<u64>,
+    pub max_output_bytes: Option<u64>,
+    pub max_line_bytes: Option<u64>,
+    pub max_record_bytes: Option<u64>,
+    pub max_records: Option<u64>,
+}
+
+impl StreamMeta {
+    /// Effective `maxDecompressedBytes` ceiling (default: 4 GiB).
+    #[inline]
+    pub const fn effective_max_decompressed_bytes(&self) -> u64 {
+        match self.max_decompressed_bytes {
+            Some(v) => v,
+            None => DEFAULT_MAX_DECOMPRESSED_BYTES,
+        }
+    }
+
+    /// Effective `maxInputBytes` ceiling (default: `u64::MAX` / unbounded).
+    #[inline]
+    pub const fn effective_max_input_bytes(&self) -> u64 {
+        match self.max_input_bytes {
+            Some(v) => v,
+            None => u64::MAX,
+        }
+    }
+
+    /// Effective `maxOutputBytes` ceiling (default: 4 GiB).
+    #[inline]
+    pub const fn effective_max_output_bytes(&self) -> u64 {
+        match self.max_output_bytes {
+            Some(v) => v,
+            None => DEFAULT_MAX_OUTPUT_BYTES,
+        }
+    }
+
+    /// Effective `maxLineBytes` ceiling (default: 1 MiB).
+    #[inline]
+    pub const fn effective_max_line_bytes(&self) -> u64 {
+        match self.max_line_bytes {
+            Some(v) => v,
+            None => DEFAULT_MAX_LINE_BYTES,
+        }
+    }
+
+    /// Effective `maxRecordBytes` ceiling (default: 1 GiB).
+    #[inline]
+    pub const fn effective_max_record_bytes(&self) -> u64 {
+        match self.max_record_bytes {
+            Some(v) => v,
+            None => DEFAULT_MAX_RECORD_BYTES,
+        }
+    }
+
+    /// Effective `maxRecords` ceiling (default: 50,000,000).
+    #[inline]
+    pub const fn effective_max_records(&self) -> u64 {
+        match self.max_records {
+            Some(v) => v,
+            None => DEFAULT_MAX_RECORDS,
+        }
+    }
+
+    /// Parse strict execution `meta` JSON into [`StreamMeta`].
+    ///
+    /// An empty byte slice or `{}` yields [`StreamMeta::default`]. Any invalid
+    /// UTF-8, non-object JSON, unknown key, duplicate key, non-integer value,
+    /// negative number, overflow, or trailing bytes fails closed with
+    /// `STATUS_CONFIG = 3`.
+    pub fn parse(bytes: &[u8]) -> Result<Self, AbiError> {
+        if bytes.is_empty() {
+            return Ok(Self::default());
+        }
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| AbiError::config("execution meta must be valid UTF-8"))?;
+        let mut p = MetaJsonParser::new(text.as_bytes());
+        p.skip_ws();
+        p.expect_byte(b'{')?;
+        p.skip_ws();
+
+        let mut meta = Self::default();
+
+        if p.peek() != Some(b'}') {
+            loop {
+                p.skip_ws();
+                let key = p.parse_string()?;
+                p.skip_ws();
+                p.expect_byte(b':')?;
+                p.skip_ws();
+
+                let slot = match key.as_str() {
+                    "maxDecompressedBytes" => &mut meta.max_decompressed_bytes,
+                    "maxInputBytes" => &mut meta.max_input_bytes,
+                    "maxOutputBytes" => &mut meta.max_output_bytes,
+                    "maxLineBytes" => &mut meta.max_line_bytes,
+                    "maxRecordBytes" => &mut meta.max_record_bytes,
+                    "maxRecords" => &mut meta.max_records,
+                    other => {
+                        return Err(AbiError::config(format!(
+                            "unknown execution meta key `{other}`"
+                        )));
+                    }
+                };
+                if slot.is_some() {
+                    return Err(AbiError::config(format!(
+                        "duplicate execution meta key `{key}`"
+                    )));
+                }
+                *slot = Some(p.parse_u64(&key)?);
+
+                p.skip_ws();
+                match p.peek() {
+                    Some(b',') => p.pos += 1,
+                    Some(b'}') => break,
+                    _ => {
+                        return Err(AbiError::config(
+                            "expected `,` or `}` in execution meta JSON object",
+                        ));
+                    }
+                }
+            }
+        }
+
+        p.expect_byte(b'}')?;
+        p.skip_ws();
+        if p.pos != p.bytes.len() {
+            return Err(AbiError::config(
+                "unexpected trailing bytes after execution meta JSON object",
+            ));
+        }
+
+        Ok(meta)
+    }
+}
+
+struct MetaJsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> MetaJsonParser<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(b) = self.peek() {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn expect_byte(&mut self, expected: u8) -> Result<(), AbiError> {
+        match self.peek() {
+            Some(b) if b == expected => {
+                self.pos += 1;
+                Ok(())
+            }
+            _ => Err(AbiError::config(format!(
+                "expected `{}` in execution meta JSON",
+                expected as char
+            ))),
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, AbiError> {
+        self.expect_byte(b'"')?;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
+                return Ok(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self.bytes.get(self.pos).ok_or_else(|| {
+                    AbiError::config("unterminated escape sequence in execution meta string")
+                })?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{0008}'),
+                    b'f' => out.push('\u{000C}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let code = self.parse_hex4()?;
+                        let ch = char::from_u32(u32::from(code)).ok_or_else(|| {
+                            AbiError::config("unsupported surrogate escape in execution meta key")
+                        })?;
+                        out.push(ch);
+                    }
+                    _ => {
+                        return Err(AbiError::config(
+                            "invalid escape sequence in execution meta string",
+                        ));
+                    }
+                }
+            } else if b < 0x20 {
+                return Err(AbiError::config(
+                    "unescaped control character in execution meta string",
+                ));
+            } else {
+                // `self.bytes` was validated as UTF-8, so slicing at a non-ASCII
+                // char boundary advances cleanly by one UTF-8 scalar.
+                let tail = std::str::from_utf8(&self.bytes[self.pos..])
+                    .map_err(|_| AbiError::config("execution meta must be valid UTF-8"))?;
+                let ch = tail.chars().next().ok_or_else(|| {
+                    AbiError::config("unterminated string in execution meta JSON")
+                })?;
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+        }
+        Err(AbiError::config(
+            "unterminated string in execution meta JSON",
+        ))
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, AbiError> {
+        let end = self
+            .pos
+            .checked_add(4)
+            .filter(|&e| e <= self.bytes.len())
+            .ok_or_else(|| AbiError::config("truncated \\uXXXX escape in execution meta JSON"))?;
+        let mut val: u16 = 0;
+        for &b in &self.bytes[self.pos..end] {
+            let digit = match b {
+                b'0'..=b'9' => u16::from(b - b'0'),
+                b'a'..=b'f' => u16::from(b - b'a' + 10),
+                b'A'..=b'F' => u16::from(b - b'A' + 10),
+                _ => {
+                    return Err(AbiError::config(
+                        "invalid hex digit in \\uXXXX escape in execution meta JSON",
+                    ));
+                }
+            };
+            val = (val << 4) | digit;
+        }
+        self.pos = end;
+        Ok(val)
+    }
+
+    fn parse_u64(&mut self, key: &str) -> Result<u64, AbiError> {
+        let start = self.pos;
+        let first = self.peek().ok_or_else(|| {
+            AbiError::config(format!(
+                "expected non-negative integer for execution meta key `{key}`"
+            ))
+        })?;
+        if !first.is_ascii_digit() {
+            return Err(AbiError::config(format!(
+                "execution meta key `{key}` must be a non-negative integer"
+            )));
+        }
+
+        let mut acc: u64 = 0;
+        while let Some(b) = self.peek() {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            if self.pos == start + 1 && first == b'0' {
+                return Err(AbiError::config(format!(
+                    "leading zero not permitted in JSON integer for `{key}`"
+                )));
+            }
+            let digit = u64::from(b - b'0');
+            acc = acc
+                .checked_mul(10)
+                .and_then(|v| v.checked_add(digit))
+                .ok_or_else(|| {
+                    AbiError::config(format!("execution meta key `{key}` overflows u64"))
+                })?;
+            self.pos += 1;
+        }
+
+        if matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
+            return Err(AbiError::config(format!(
+                "execution meta key `{key}` must be an integer, not a floating-point number"
+            )));
+        }
+
+        Ok(acc)
+    }
+}
+
+/// Stateful push-streaming session implemented by `moonwater-stream-v1` tools.
+pub trait StreamSession {
+    /// Process a chunk of bytes for `port`, returning any newly emitted output bytes.
+    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError>;
+
+    /// Signal EOF on `port`, returning any bytes flushed by completing this port.
+    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError>;
+
+    /// Finalize the streaming session after all declared ports reached EOF.
+    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError>;
+}
+
+struct ActiveStreamSession {
+    port_order: &'static [&'static str],
+    next_port_idx: usize,
+    input_bytes: u64,
+    output_bytes: u64,
+    meta: StreamMeta,
+    session: Box<dyn StreamSession>,
+}
+
+impl ActiveStreamSession {
+    fn account_output(&mut self, len: usize) -> Result<(), AbiError> {
+        let next = self
+            .output_bytes
+            .checked_add(len as u64)
+            .ok_or_else(|| AbiError::limit("limit_exceeded", "output byte counter overflowed"))?;
+        let limit = self.meta.effective_max_output_bytes();
+        if next > limit {
+            return Err(AbiError::limit(
+                "limit_exceeded",
+                format!("streaming output exceeds maxOutputBytes limit ({limit} bytes)"),
+            ));
+        }
+        self.output_bytes = next;
+        Ok(())
+    }
+
+    fn validate_expected_port(&self, port: &str, op: &str) -> Result<(), AbiError> {
+        let Some(&expected) = self.port_order.get(self.next_port_idx) else {
+            return Err(AbiError::config(format!(
+                "cannot {op} port `{port}`: all declared streaming ports have already reached EOF"
+            )));
+        };
+        if port == expected {
+            return Ok(());
+        }
+        if self.port_order[..self.next_port_idx].contains(&port) {
+            return Err(AbiError::config(format!(
+                "cannot {op} port `{port}`: port has already reached EOF"
+            )));
+        }
+        if self.port_order[self.next_port_idx + 1..].contains(&port) {
+            return Err(AbiError::config(format!(
+                "out-of-order streaming port `{port}` on {op} (expected `{expected}` first)"
+            )));
+        }
+        Err(AbiError::config(format!(
+            "unknown streaming port `{port}` (expected `{expected}`)"
+        )))
+    }
+}
+
+/// Write the canonical UTF-8 JSON array of streaming port names in required
+/// ingestion order (e.g. `["targets","alignments"]`) into the output buffer.
+pub fn stream_port_order_abi(ports: &[&str]) -> u32 {
+    let mut out = String::new();
+    out.push('[');
+    for (idx, &port) in ports.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_string(port));
+    }
+    out.push(']');
+    set_output(out.into_bytes());
+    STATUS_OK
+}
+
+/// Safe slice-based driver for `mw_stream_begin`.
+///
+/// Resets any prior session, parses `meta_bytes` into [`StreamMeta`], invokes
+/// `begin(config, meta)`, clears the output buffer on `STATUS_OK`, and writes
+/// canonical `AbiError` JSON on error.
+pub fn stream_begin_slice<F>(
+    port_order: &'static [&'static str],
+    config: &[u8],
+    meta_bytes: &[u8],
+    begin: F,
+) -> u32
+where
+    F: FnOnce(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>,
+{
+    clear_stream_session();
+
+    let meta = match StreamMeta::parse(meta_bytes) {
+        Ok(m) => m,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    match begin(config, meta) {
+        Ok(session) => {
+            STREAM_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(ActiveStreamSession {
+                    port_order,
+                    next_port_idx: 0,
+                    input_bytes: 0,
+                    output_bytes: 0,
+                    meta,
+                    session,
+                });
+            });
+            set_output(Vec::new());
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Safe slice-based driver for `mw_stream_push`.
+pub fn stream_push_slice(port_bytes: &[u8], chunk: &[u8]) -> u32 {
+    let port = match std::str::from_utf8(port_bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            clear_stream_session();
+            let err = AbiError::config("streaming port name is not valid UTF-8");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    let Some(mut active) = STREAM_SESSION.with(|cell| cell.borrow_mut().take()) else {
+        let err = AbiError::config("no active streaming session (call mw_stream_begin first)");
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    };
+
+    if let Err(err) = active.validate_expected_port(port, "push") {
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    }
+
+    let next_in = match active.input_bytes.checked_add(chunk.len() as u64) {
+        Some(n) if n <= active.meta.effective_max_input_bytes() => n,
+        _ => {
+            let limit = active.meta.effective_max_input_bytes();
+            let err = AbiError::limit(
+                "limit_exceeded",
+                format!("streaming input exceeds maxInputBytes limit ({limit} bytes)"),
+            );
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    active.input_bytes = next_in;
+
+    match active.session.push(port, chunk) {
+        Ok(bytes) => {
+            if let Err(err) = active.account_output(bytes.len()) {
+                let status = err.status;
+                set_output(err.to_canonical_json());
+                return status;
+            }
+            STREAM_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(active);
+            });
+            set_output(bytes);
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Safe slice-based driver for `mw_stream_end_port`.
+pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
+    let port = match std::str::from_utf8(port_bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            clear_stream_session();
+            let err = AbiError::config("streaming port name is not valid UTF-8");
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    let Some(mut active) = STREAM_SESSION.with(|cell| cell.borrow_mut().take()) else {
+        let err = AbiError::config("no active streaming session (call mw_stream_begin first)");
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    };
+
+    if let Err(err) = active.validate_expected_port(port, "end") {
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    }
+
+    match active.session.end_port(port) {
+        Ok(bytes) => {
+            if let Err(err) = active.account_output(bytes.len()) {
+                let status = err.status;
+                set_output(err.to_canonical_json());
+                return status;
+            }
+            active.next_port_idx += 1;
+            STREAM_SESSION.with(|cell| {
+                *cell.borrow_mut() = Some(active);
+            });
+            set_output(bytes);
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Linear-memory FFI entry point backing `mw_stream_begin`.
+///
+/// # Safety
+/// The host must pass valid immutable linear-memory ranges `(config_ptr, config_len)`
+/// and `(meta_ptr, meta_len)` for the duration of this call.
+pub unsafe fn stream_begin_abi<F>(
+    port_order: &'static [&'static str],
+    config_ptr: u32,
+    config_len: u32,
+    meta_ptr: u32,
+    meta_len: u32,
+    begin: F,
+) -> u32
+where
+    F: FnOnce(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>,
+{
+    clear_stream_session();
+
+    // SAFETY: Upheld by host contract for `mw_stream_begin`.
+    let config = match unsafe { borrow_host_slice(config_ptr, config_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    // SAFETY: Upheld by host contract for `mw_stream_begin`.
+    let meta_bytes = match unsafe { borrow_host_slice(meta_ptr, meta_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    stream_begin_slice(port_order, config, meta_bytes, begin)
+}
+
+/// Linear-memory FFI entry point backing `mw_stream_push`.
+///
+/// # Safety
+/// The host must pass valid immutable linear-memory ranges `(port_ptr, port_len)`
+/// and `(chunk_ptr, chunk_len)` for the duration of this call.
+pub unsafe fn stream_push_abi(port_ptr: u32, port_len: u32, chunk_ptr: u32, chunk_len: u32) -> u32 {
+    // SAFETY: Upheld by host contract for `mw_stream_push`.
+    let port_bytes = match unsafe { borrow_host_slice(port_ptr, port_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            clear_stream_session();
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+    // SAFETY: Upheld by host contract for `mw_stream_push`.
+    let chunk = match unsafe { borrow_host_slice(chunk_ptr, chunk_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            clear_stream_session();
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    stream_push_slice(port_bytes, chunk)
+}
+
+/// Linear-memory FFI entry point backing `mw_stream_end_port`.
+///
+/// # Safety
+/// The host must pass a valid immutable linear-memory range `(port_ptr, port_len)`
+/// for the duration of this call.
+pub unsafe fn stream_end_port_abi(port_ptr: u32, port_len: u32) -> u32 {
+    // SAFETY: Upheld by host contract for `mw_stream_end_port`.
+    let port_bytes = match unsafe { borrow_host_slice(port_ptr, port_len) } {
+        Ok(slice) => slice,
+        Err(err) => {
+            clear_stream_session();
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            return status;
+        }
+    };
+
+    stream_end_port_slice(port_bytes)
+}
+
+/// Linear-memory FFI entry point backing `mw_stream_finish`.
+///
+/// Verifies all declared ports reached EOF, flushes final output bytes into the
+/// module output buffer, and clears the session unconditionally.
+pub fn stream_finish_abi() -> u32 {
+    let Some(active) = STREAM_SESSION.with(|cell| cell.borrow_mut().take()) else {
+        let err = AbiError::config("no active streaming session (call mw_stream_begin first)");
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    };
+
+    if active.next_port_idx != active.port_order.len() {
+        let missing = active.port_order[active.next_port_idx];
+        let err = AbiError::config(format!(
+            "cannot finish streaming session: port `{missing}` has not reached EOF"
+        ));
+        let status = err.status;
+        set_output(err.to_canonical_json());
+        return status;
+    }
+
+    let output_bytes_before = active.output_bytes;
+    let max_output = active.meta.effective_max_output_bytes();
+    match active.session.finish() {
+        Ok(bytes) => {
+            let next = output_bytes_before.checked_add(bytes.len() as u64);
+            if !matches!(next, Some(n) if n <= max_output) {
+                let err = AbiError::limit(
+                    "limit_exceeded",
+                    format!("streaming output exceeds maxOutputBytes limit ({max_output} bytes)"),
+                );
+                let status = err.status;
+                set_output(err.to_canonical_json());
+                return status;
+            }
+            set_output(bytes);
+            STATUS_OK
+        }
+        Err(err) => {
+            let status = err.status;
+            set_output(err.to_canonical_json());
+            status
+        }
+    }
+}
+
+/// Export the additive `moonwater-stream-v1` entry points alongside
+/// `export_moonwater_abi_v1!` or `export_moonwater_abi_v2!` for a `wasm32`
+/// `cdylib` crate.
+///
+/// `$port_order` must be a `&'static [&'static str]` slice (e.g. `&["alignments"]`
+/// or `&["targets", "alignments"]`), and `$begin` must have signature
+/// `fn(&[u8], StreamMeta) -> Result<Box<dyn StreamSession>, AbiError>`.
+#[macro_export]
+macro_rules! export_moonwater_stream_v1 {
+    ($port_order:expr, $begin:path) => {
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_abi_version() -> u32 {
+            $crate::STREAM_ABI_VERSION
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_port_order() -> u32 {
+            $crate::stream_port_order_abi($port_order)
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_begin(
+            config_ptr: u32,
+            config_len: u32,
+            meta_ptr: u32,
+            meta_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe {
+                $crate::stream_begin_abi(
+                    $port_order,
+                    config_ptr,
+                    config_len,
+                    meta_ptr,
+                    meta_len,
+                    $begin,
+                )
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_push(
+            port_ptr: u32,
+            port_len: u32,
+            chunk_ptr: u32,
+            chunk_len: u32,
+        ) -> u32 {
+            // SAFETY: Host passes valid immutable buffers allocated via `mw_alloc`.
+            unsafe { $crate::stream_push_abi(port_ptr, port_len, chunk_ptr, chunk_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_end_port(port_ptr: u32, port_len: u32) -> u32 {
+            // SAFETY: Host passes valid immutable buffer allocated via `mw_alloc`.
+            unsafe { $crate::stream_end_port_abi(port_ptr, port_len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn mw_stream_finish() -> u32 {
+            $crate::stream_finish_abi()
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -731,5 +1512,419 @@ mod tests {
         let env = encode_multi_inputs(&[("a", b"123"), ("b", b"45")]).unwrap();
         let decoded = decode_multi_inputs(&env).unwrap();
         assert_eq!(decoded, vec![("a", &b"123"[..]), ("b", &b"45"[..])]);
+    }
+
+    // ------------------------------------------------------------------------
+    // moonwater-stream-v1 tests
+    // ------------------------------------------------------------------------
+
+    #[test]
+    fn stream_port_order_writes_canonical_json_array() {
+        assert_eq!(stream_port_order_abi(&["alignments"]), STATUS_OK);
+        assert_eq!(output_bytes(), br#"["alignments"]"#);
+
+        assert_eq!(stream_port_order_abi(&["targets", "alignments"]), STATUS_OK);
+        assert_eq!(output_bytes(), br#"["targets","alignments"]"#);
+
+        assert_eq!(stream_port_order_abi(&[]), STATUS_OK);
+        assert_eq!(output_bytes(), b"[]");
+    }
+
+    #[test]
+    fn stream_meta_parses_defaults_and_all_fields() {
+        let from_empty = StreamMeta::parse(b"").unwrap();
+        let from_obj = StreamMeta::parse(b"{}").unwrap();
+        let from_ws = StreamMeta::parse(b" \n\t { } \r\n ").unwrap();
+        assert_eq!(from_empty, StreamMeta::default());
+        assert_eq!(from_obj, StreamMeta::default());
+        assert_eq!(from_ws, StreamMeta::default());
+        assert_eq!(
+            from_empty.effective_max_decompressed_bytes(),
+            4 * 1024 * 1024 * 1024
+        );
+        assert_eq!(from_empty.effective_max_input_bytes(), u64::MAX);
+        assert_eq!(
+            from_empty.effective_max_output_bytes(),
+            4 * 1024 * 1024 * 1024
+        );
+        assert_eq!(from_empty.effective_max_line_bytes(), 1024 * 1024);
+        assert_eq!(from_empty.effective_max_record_bytes(), 1024 * 1024 * 1024);
+        assert_eq!(from_empty.effective_max_records(), 50_000_000);
+
+        let full = StreamMeta::parse(
+            br#"{
+                "maxDecompressedBytes": 1000,
+                "maxInputBytes": 2000,
+                "maxOutputBytes": 3000,
+                "maxLineBytes": 4096,
+                "maxRecordBytes": 65536,
+                "maxRecords": 0
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(full.max_decompressed_bytes, Some(1000));
+        assert_eq!(full.max_input_bytes, Some(2000));
+        assert_eq!(full.max_output_bytes, Some(3000));
+        assert_eq!(full.max_line_bytes, Some(4096));
+        assert_eq!(full.max_record_bytes, Some(65536));
+        assert_eq!(full.max_records, Some(0));
+        assert_eq!(full.effective_max_decompressed_bytes(), 1000);
+        assert_eq!(full.effective_max_input_bytes(), 2000);
+        assert_eq!(full.effective_max_output_bytes(), 3000);
+        assert_eq!(full.effective_max_line_bytes(), 4096);
+        assert_eq!(full.effective_max_record_bytes(), 65536);
+        assert_eq!(full.effective_max_records(), 0);
+    }
+
+    #[test]
+    fn stream_meta_rejects_unknown_keys_and_invalid_values() {
+        let invalid_cases: &[&[u8]] = &[
+            b"   ",
+            b"[]",
+            b"null",
+            b"123",
+            b"{\"unknown\":1}",
+            b"{\"maxRecords\":\"10\"}",
+            b"{\"maxRecords\":true}",
+            b"{\"maxRecords\":null}",
+            b"{\"maxRecords\":-1}",
+            b"{\"maxRecords\":1.5}",
+            b"{\"maxRecords\":1e3}",
+            b"{\"maxRecords\":01}",
+            b"{\"maxRecords\":18446744073709551616}",
+            b"{\"maxRecords\":1,\"maxRecords\":2}",
+            b"{\"maxRecords\":1,}",
+            b"{} trailing",
+            &[0xff, 0xfe],
+        ];
+        for &case in invalid_cases {
+            let err = StreamMeta::parse(case).unwrap_err();
+            assert_eq!(
+                err.status, STATUS_CONFIG,
+                "expected config err for {case:?}"
+            );
+            assert_eq!(err.kind, "invalid_config");
+        }
+    }
+
+    /// Simple line-counting / uppercasing streaming session supporting both
+    /// single-port (`["input"]`) and two-port (`["targets","alignments"]`) tests.
+    struct MockLineSession {
+        targets: Vec<u8>,
+        pending: Vec<u8>,
+        fail_on_byte: Option<u8>,
+        lines_seen: u64,
+    }
+
+    impl MockLineSession {
+        fn new(fail_on_byte: Option<u8>) -> Self {
+            Self {
+                targets: Vec::new(),
+                pending: Vec::new(),
+                fail_on_byte,
+                lines_seen: 0,
+            }
+        }
+    }
+
+    impl StreamSession for MockLineSession {
+        fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+            if let Some(bad) = self.fail_on_byte {
+                if chunk.contains(&bad) {
+                    return Err(AbiError::input(
+                        "forbidden_byte",
+                        "saw forbidden byte",
+                        None,
+                        None,
+                    ));
+                }
+            }
+            if port == "targets" {
+                self.targets.extend_from_slice(chunk);
+                return Ok(Vec::new());
+            }
+            self.pending.extend_from_slice(chunk);
+            let mut emitted = Vec::new();
+            while let Some(nl) = self.pending.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.pending.drain(..=nl).collect();
+                self.lines_seen += 1;
+                emitted.extend(line.iter().map(|b| b.to_ascii_uppercase()));
+            }
+            Ok(emitted)
+        }
+
+        fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+            if port == "targets" {
+                return Ok(Vec::new());
+            }
+            if !self.pending.is_empty() {
+                let tail: Vec<u8> = self.pending.drain(..).collect();
+                self.lines_seen += 1;
+                return Ok(tail.iter().map(|b| b.to_ascii_uppercase()).collect());
+            }
+            Ok(Vec::new())
+        }
+
+        fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+            Ok(format!("|targets={};lines={}", self.targets.len(), self.lines_seen).into_bytes())
+        }
+    }
+
+    fn run_chunked(
+        port_order: &'static [&'static str],
+        port_data: &[(&str, &[u8])],
+        chunk_size: usize,
+        meta: &[u8],
+    ) -> Vec<u8> {
+        let status = stream_begin_slice(port_order, b"{}", meta, |_, _| {
+            Ok(Box::new(MockLineSession::new(None)))
+        });
+        assert_eq!(status, STATUS_OK);
+        assert_eq!(output_len(), 0);
+
+        let mut collected = Vec::new();
+        for &(port, bytes) in port_data {
+            for chunk in bytes.chunks(chunk_size) {
+                assert_eq!(stream_push_slice(port.as_bytes(), chunk), STATUS_OK);
+                collected.extend_from_slice(&output_bytes());
+            }
+            assert_eq!(stream_end_port_slice(port.as_bytes()), STATUS_OK);
+            collected.extend_from_slice(&output_bytes());
+        }
+        assert_eq!(stream_finish_abi(), STATUS_OK);
+        collected.extend_from_slice(&output_bytes());
+        collected
+    }
+
+    #[test]
+    fn single_port_streaming_is_chunk_invariant_across_1b_13b_and_full() {
+        static PORTS: &[&str] = &["alignments"];
+        let payload = b"alpha line one\nbeta line two\ngamma without newline";
+        let expected = b"ALPHA LINE ONE\nBETA LINE TWO\nGAMMA WITHOUT NEWLINE|targets=0;lines=3";
+
+        let full = run_chunked(PORTS, &[("alignments", payload)], payload.len(), b"");
+        let c13 = run_chunked(PORTS, &[("alignments", payload)], 13, b"{}");
+        let c1 = run_chunked(PORTS, &[("alignments", payload)], 1, b"");
+
+        assert_eq!(full, expected);
+        assert_eq!(c13, expected);
+        assert_eq!(c1, expected);
+    }
+
+    #[test]
+    fn two_port_ordered_streaming_is_chunk_invariant_and_allows_empty_port() {
+        static PORTS: &[&str] = &["targets", "alignments"];
+        let targets = b"chr1\t0\t100\nchr2\t50\t200\n";
+        let alignments = b"read1\nread2\nread3\n";
+
+        let full = run_chunked(
+            PORTS,
+            &[("targets", targets), ("alignments", alignments)],
+            1024,
+            b"{}",
+        );
+        let c13 = run_chunked(
+            PORTS,
+            &[("targets", targets), ("alignments", alignments)],
+            13,
+            b"{}",
+        );
+        let c1 = run_chunked(
+            PORTS,
+            &[("targets", targets), ("alignments", alignments)],
+            1,
+            b"{}",
+        );
+        assert_eq!(full, c13);
+        assert_eq!(full, c1);
+        assert_eq!(full, b"READ1\nREAD2\nREAD3\n|targets=23;lines=3");
+
+        // Ending a 0-byte port without any pushes is valid.
+        let empty_targets = run_chunked(PORTS, &[("targets", b""), ("alignments", b"x")], 13, b"");
+        assert_eq!(empty_targets, b"X|targets=0;lines=1");
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn wasm32_linear_memory_stream_abi_round_trip() {
+        static PORTS: &[&str] = &["alignments"];
+        let cfg = b"{}";
+        let meta = br#"{"maxRecords":100}"#;
+        let port = b"alignments";
+        let payload = b"hello\nworld\n";
+
+        let alloc_copy = |data: &[u8]| -> (u32, u32) {
+            let ptr = abi_alloc(data.len() as u32);
+            assert_ne!(ptr, 0);
+            if !data.is_empty() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        data.as_ptr(),
+                        ptr as usize as *mut u8,
+                        data.len(),
+                    );
+                }
+            }
+            (ptr, data.len() as u32)
+        };
+
+        let (cp, cl) = alloc_copy(cfg);
+        let (mp, ml) = alloc_copy(meta);
+        assert_eq!(
+            unsafe {
+                stream_begin_abi(PORTS, cp, cl, mp, ml, |_, m| {
+                    assert_eq!(m.max_records, Some(100));
+                    Ok(Box::new(MockLineSession::new(None)))
+                })
+            },
+            STATUS_OK
+        );
+        unsafe {
+            abi_dealloc(cp, cl);
+            abi_dealloc(mp, ml);
+        }
+
+        let (pp, pl) = alloc_copy(port);
+        let mut out = Vec::new();
+        for chunk in payload.chunks(5) {
+            let (dp, dl) = alloc_copy(chunk);
+            assert_eq!(unsafe { stream_push_abi(pp, pl, dp, dl) }, STATUS_OK);
+            out.extend_from_slice(&output_bytes());
+            unsafe { abi_dealloc(dp, dl) };
+        }
+        assert_eq!(unsafe { stream_end_port_abi(pp, pl) }, STATUS_OK);
+        out.extend_from_slice(&output_bytes());
+        unsafe { abi_dealloc(pp, pl) };
+
+        assert_eq!(stream_finish_abi(), STATUS_OK);
+        out.extend_from_slice(&output_bytes());
+        assert_eq!(out, b"HELLO\nWORLD\n|targets=0;lines=2");
+    }
+
+    #[test]
+    fn rejects_out_of_order_duplicate_unknown_missing_ports_and_resets_session() {
+        static PORTS: &[&str] = &["targets", "alignments"];
+
+        // Calling push/end_port/finish with no active session -> STATUS_CONFIG.
+        clear_stream_session();
+        assert_eq!(stream_push_slice(b"targets", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_end_port_slice(b"targets"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+
+        // Out-of-order push (`alignments` before `targets`) -> STATUS_CONFIG + poisons session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", b"", |_, _| Ok(Box::new(
+                MockLineSession::new(None)
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"abc"), STATUS_CONFIG);
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("out-of-order"));
+        // Session is poisoned: further push on `targets` fails with STATUS_CONFIG.
+        assert_eq!(stream_push_slice(b"targets", b"abc"), STATUS_CONFIG);
+
+        // Unknown port -> STATUS_CONFIG + poisons session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", b"", |_, _| Ok(Box::new(
+                MockLineSession::new(None)
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"bogus", b"x"), STATUS_CONFIG);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+
+        // Duplicate end_port -> STATUS_CONFIG + poisons session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", b"", |_, _| Ok(Box::new(
+                MockLineSession::new(None)
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_end_port_slice(b"targets"), STATUS_OK);
+        assert_eq!(stream_end_port_slice(b"targets"), STATUS_CONFIG);
+        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_CONFIG);
+
+        // Finish before all ports ended -> STATUS_CONFIG + poisons session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", b"", |_, _| Ok(Box::new(
+                MockLineSession::new(None)
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_end_port_slice(b"targets"), STATUS_OK);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_CONFIG);
+
+        // Session error during push clears/poisons session, and fresh begin resets cleanly.
+        assert_eq!(
+            stream_begin_slice(&["alignments"], b"{}", b"", |_, _| Ok(Box::new(
+                MockLineSession::new(Some(b'!'))
+            ))),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"ok\n"), STATUS_OK);
+        assert_eq!(output_bytes(), b"OK\n");
+        assert_eq!(stream_push_slice(b"alignments", b"bad!"), STATUS_INPUT);
+        assert!(String::from_utf8(output_bytes())
+            .unwrap()
+            .contains("\"kind\":\"forbidden_byte\""));
+        // Poisoned: finish fails.
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+        // Fresh begin succeeds cleanly.
+        let recovered = run_chunked(&["alignments"], &[("alignments", b"good\n")], 2, b"{}");
+        assert_eq!(recovered, b"GOOD\n|targets=0;lines=1");
+    }
+
+    #[test]
+    fn enforces_meta_input_and_output_byte_limits_and_abi_pointer_guards() {
+        static PORTS: &[&str] = &["alignments"];
+
+        // Invalid meta in begin fails with STATUS_CONFIG and leaves no active session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", br#"{"bogus":1}"#, |_, _| Ok(Box::new(
+                MockLineSession::new(None)
+            ))),
+            STATUS_CONFIG
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"a"), STATUS_CONFIG);
+
+        // maxInputBytes exceeded -> STATUS_LIMIT and clears session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", br#"{"maxInputBytes":4}"#, |_, _| Ok(
+                Box::new(MockLineSession::new(None))
+            )),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"ab"), STATUS_OK);
+        assert_eq!(stream_push_slice(b"alignments", b"cde"), STATUS_LIMIT);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+
+        // maxOutputBytes exceeded -> STATUS_LIMIT and clears session.
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", br#"{"maxOutputBytes":5}"#, |_, _| Ok(
+                Box::new(MockLineSession::new(None))
+            )),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"alignments", b"abcdef\n"), STATUS_LIMIT);
+        assert_eq!(stream_finish_abi(), STATUS_CONFIG);
+
+        // Invalid host pointers fail safely before dereferencing.
+        assert_eq!(
+            unsafe {
+                stream_begin_abi(PORTS, 0, 4, 0, 0, |_, _| {
+                    Ok(Box::new(MockLineSession::new(None)))
+                })
+            },
+            STATUS_CONFIG
+        );
+        assert_eq!(unsafe { stream_push_abi(0, 4, 0, 0) }, STATUS_CONFIG);
+        assert_eq!(
+            unsafe { stream_push_abi(1, (MAX_ALLOC_BYTES + 1) as u32, 0, 0) },
+            STATUS_LIMIT
+        );
+        assert_eq!(unsafe { stream_end_port_abi(0, 4) }, STATUS_CONFIG);
     }
 }
