@@ -361,7 +361,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bam-mod-pileup-native-bgzf-bam-5mc-5hmc-mm-ml",
+      "workload": "bam-mod-pileup BGZF BAM (5mC+5hmC MM/ML) (preset=standard)",
+      "inputSize": "4.70 MB BGZF BAM (50,000 alignments, 6,000,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 288.69 ms, IQR 0.43 ms (min 288.14 ms, max 289.17 ms)",
+      "result": "288.69 ms median (16.27 MB/s (10^6 B/s), 173,198 rec/s)",
+      "peakMemory": "14.3 MiB (15,040,512 B) median RSS (max 14.4 MiB (15,056,896 B))",
+      "artifactSize": "516.8 KiB (529,168 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. BGZF SAMv1 BAM (50,000 alignments with MM:Z:C+m.;C+h.; + ML:B:C, 4.70 MB compressed / 15.55 MB decompressed, emitted 96,254 CpG sites); throughput reported on compressed input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "BGZF BAM (5mC+5hmC MM/ML)",
+        "inputBytes": 4697213,
+        "inputRecords": 50000,
+        "medianNanoseconds": 288686900,
+        "iqrNanoseconds": 433100,
+        "peakMemoryBytes": 15040512,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 529168,
+        "runs": 7,
+        "throughputBytesPerSecond": 16270960
+      }
+    },
+    {
+      "id": "bench-bam-mod-pileup-wasm-bgzf-bam-5mc-5hmc-mm-ml",
+      "workload": "bam-mod-pileup BGZF BAM (5mC+5hmC MM/ML) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "1.41 MB BGZF BAM (15,000 alignments, 1,800,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 141.57 ms (IQR 1.00 ms); total median 141.77 ms (IQR 0.90 ms)",
+      "result": "9.95 MB/s core; 9.94 MB/s end-to-end; compile 0.22 ms, copy-in 0.05 ms, copy-out 0.24 ms",
+      "peakMemory": "20.6 MiB (21,626,880 B) WASM linear memory",
+      "artifactSize": "186.7 KiB (191,211 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. BGZF SAMv1 BAM (15,000 alignments with MM:Z:C+m.;C+h.; + ML:B:C, 1.41 MB compressed / 4.67 MB decompressed, moonwater-abi-v1); throughput reported on compressed input bytes.",
+      "metrics": {
+        "target": "wasm",
+        "case": "BGZF BAM (5mC+5hmC MM/ML)",
+        "inputBytes": 1408758,
+        "inputRecords": 15000,
+        "medianNanoseconds": 141768700,
+        "iqrNanoseconds": 895700,
+        "peakMemoryBytes": 21626880,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 191211,
+        "runs": 7,
+        "throughputBytesPerSecond": 9937017
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

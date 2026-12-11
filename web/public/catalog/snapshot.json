@@ -93,7 +93,10 @@
         "ev-bam-depth-with-deletions",
         "ev-bam-depth-empty-targets"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bam-depth-native-bgzf-bam-x-bed4-panel-1x-10x-20x-30x",
+        "bench-bam-depth-wasm-bgzf-bam-x-bed4-panel-1x-10x-20x-30x"
+      ],
       "artifactIds": [
         "art-bam-depth-wasm"
       ]
@@ -180,7 +183,10 @@
         "ev-bam-mod-pileup-5mc-5hmc",
         "ev-bam-mod-pileup-high-conf"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bam-mod-pileup-native-bgzf-bam-5mc-5hmc-mm-ml",
+        "bench-bam-mod-pileup-wasm-bgzf-bam-5mc-5hmc-mm-ml"
+      ],
       "artifactIds": [
         "art-bam-mod-pileup-wasm"
       ]
@@ -523,7 +529,12 @@
         "ev-bed-map-threshold-call-drop-empty",
         "ev-bed-map-count"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bed-map-native-bed6-probes-x-values-mean",
+        "bench-bed-map-native-bed6-probes-x-values-threshold-call-dropempty",
+        "bench-bed-map-wasm-bed6-probes-x-values-mean",
+        "bench-bed-map-wasm-bed6-probes-x-values-threshold-call-dropempty"
+      ],
       "artifactIds": [
         "art-bed-map-wasm"
       ]
@@ -676,7 +687,10 @@
         "ev-bed-sample-shuffled",
         "ev-bed-sample-keep-all"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bed-sample-native-bed5-probes-k-10000-input-order",
+        "bench-bed-sample-wasm-bed5-probes-k-10000-input-order"
+      ],
       "artifactIds": [
         "art-bed-sample-wasm"
       ]

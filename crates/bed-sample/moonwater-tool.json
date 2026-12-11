@@ -279,7 +279,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bed-sample-native-bed5-probes-k-10000-input-order",
+      "workload": "bed-sample BED5 probes (k=10000, input order) (preset=standard)",
+      "inputSize": "18.22 MB (500,000 intervals, 125,000,000 bp span)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 64.21 ms, IQR 0.17 ms (min 64.00 ms, max 64.67 ms)",
+      "result": "64.21 ms median (283.74 MB/s (10^6 B/s), 7,787,143 rec/s)",
+      "peakMemory": "2.5 MiB (2,605,056 B) median RSS (max 2.5 MiB (2,621,440 B))",
+      "artifactSize": "402.1 KiB (411,776 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Single-pass Algorithm R + SplitMix64 (sampleSize=10000, seed=20261210, order=input) over 500,000 BED5 probe rows.",
+      "metrics": {
+        "target": "native",
+        "case": "BED5 probes (k=10000, input order)",
+        "inputBytes": 18218709,
+        "inputRecords": 500000,
+        "medianNanoseconds": 64208400,
+        "iqrNanoseconds": 169700,
+        "peakMemoryBytes": 2605056,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 411776,
+        "runs": 7,
+        "throughputBytesPerSecond": 283743389
+      }
+    },
+    {
+      "id": "bench-bed-sample-wasm-bed5-probes-k-10000-input-order",
+      "workload": "bed-sample BED5 probes (k=10000, input order) [WASM moonwater-abi-v1] (preset=standard)",
+      "inputSize": "3.50 MB (100,000 intervals, 25,000,000 bp span)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 13.24 ms (IQR 0.15 ms); total median 13.46 ms (IQR 0.14 ms)",
+      "result": "264.46 MB/s core; 260.18 MB/s end-to-end; compile 0.14 ms, copy-in 0.07 ms, copy-out 0.04 ms",
+      "peakMemory": "7.0 MiB (7,340,032 B) WASM linear memory",
+      "artifactSize": "74.0 KiB (75,738 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. Single-pass Algorithm R + SplitMix64 (sampleSize=10000, seed=20261210, order=input, moonwater-abi-v1) over 100,000 BED5 probe rows.",
+      "metrics": {
+        "target": "wasm",
+        "case": "BED5 probes (k=10000, input order)",
+        "inputBytes": 3502045,
+        "inputRecords": 100000,
+        "medianNanoseconds": 13460100,
+        "iqrNanoseconds": 145000,
+        "peakMemoryBytes": 7340032,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 75738,
+        "runs": 7,
+        "throughputBytesPerSecond": 260179716
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

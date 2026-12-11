@@ -59,7 +59,12 @@
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
       "countDeletions": false,
-      "depthThresholds": [1, 10, 20, 30],
+      "depthThresholds": [
+        1,
+        10,
+        20,
+        30
+      ],
       "minMapq": 0,
       "primaryOnly": true,
       "requireBgzfEof": false
@@ -140,7 +145,12 @@
         "kind": "unsupported",
         "construct": "sorted integer array",
         "note": "Non-empty strictly ascending unique non-negative depth thresholds; customize via CLI --config or recipe JSON.",
-        "default": [1, 10, 20, 30]
+        "default": [
+          1,
+          10,
+          20,
+          30
+        ]
       },
       {
         "name": "chromMismatchPolicy",
@@ -235,7 +245,12 @@
       "config": {
         "chromMismatchPolicy": "reject",
         "countDeletions": false,
-        "depthThresholds": [1, 10, 20, 30],
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
         "minMapq": 0,
         "primaryOnly": true,
         "requireBgzfEof": false
@@ -273,7 +288,12 @@
       "config": {
         "chromMismatchPolicy": "reject",
         "countDeletions": true,
-        "depthThresholds": [1, 10, 20, 30],
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
         "minMapq": 0,
         "primaryOnly": true,
         "requireBgzfEof": false
@@ -311,7 +331,12 @@
       "config": {
         "chromMismatchPolicy": "reject",
         "countDeletions": false,
-        "depthThresholds": [1, 10, 20, 30],
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
         "minMapq": 0,
         "primaryOnly": true,
         "requireBgzfEof": false
@@ -349,7 +374,12 @@
       "config": {
         "chromMismatchPolicy": "reject",
         "countDeletions": false,
-        "depthThresholds": [1, 10, 20, 30],
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
         "minMapq": 0,
         "primaryOnly": true,
         "requireBgzfEof": false
@@ -357,7 +387,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-bam-depth-native-bgzf-bam-x-bed4-panel-1x-10x-20x-30x",
+      "workload": "bam-depth BGZF BAM x BED4 panel (1x/10x/20x/30x) (preset=standard)",
+      "inputSize": "6.91 MB BGZF BAM + BED4 targets (50,000 alignments, 6,625,000 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 76.80 ms, IQR 0.05 ms (min 76.78 ms, max 77.06 ms)",
+      "result": "76.80 ms median (89.99 MB/s (10^6 B/s), 651,069 rec/s)",
+      "peakMemory": "5.6 MiB (5,881,856 B) median RSS (max 5.6 MiB (5,898,240 B))",
+      "artifactSize": "550.9 KiB (564,160 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. BGZF SAMv1 BAM (50,000 alignments) x 2,000 BED4 panel targets (353,703 target bp, thresholds 1/10/20/30x); throughput reported on combined input bytes.",
+      "metrics": {
+        "target": "native",
+        "case": "BGZF BAM x BED4 panel (1x/10x/20x/30x)",
+        "inputBytes": 6910773,
+        "inputRecords": 50000,
+        "medianNanoseconds": 76796800,
+        "iqrNanoseconds": 50500,
+        "peakMemoryBytes": 5881856,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 564160,
+        "runs": 7,
+        "throughputBytesPerSecond": 89987773
+      }
+    },
+    {
+      "id": "bench-bam-depth-wasm-bgzf-bam-x-bed4-panel-1x-10x-20x-30x",
+      "workload": "bam-depth BGZF BAM x BED4 panel (1x/10x/20x/30x) [WASM moonwater-abi-v2] (preset=standard)",
+      "inputSize": "2.08 MB BGZF BAM + BED4 targets (15,000 alignments, 1,987,500 bases)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 34.86 ms (IQR 0.12 ms); total median 35.12 ms (IQR 0.13 ms)",
+      "result": "59.61 MB/s core; 59.18 MB/s end-to-end; compile 0.24 ms, copy-in 0.29 ms, copy-out 0.02 ms",
+      "peakMemory": "6.1 MiB (6,356,992 B) WASM linear memory",
+      "artifactSize": "228.1 KiB (233,624 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 051a07e808b2-dirty on 2026-12-11T03:36:03Z. BGZF SAMv1 BAM (15,000 alignments) x 1,000 BED4 panel targets (174,467 target bp, moonwater-abi-v2); throughput reported on combined input bytes.",
+      "metrics": {
+        "target": "wasm",
+        "case": "BGZF BAM x BED4 panel (1x/10x/20x/30x)",
+        "inputBytes": 2078359,
+        "inputRecords": 15000,
+        "medianNanoseconds": 35120100,
+        "iqrNanoseconds": 133800,
+        "peakMemoryBytes": 6356992,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 233624,
+        "runs": 7,
+        "throughputBytesPerSecond": 59178619
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }
