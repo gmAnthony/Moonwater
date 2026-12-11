@@ -58,6 +58,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     );
     let stdout = String::from_utf8(human.stdout).unwrap();
     for tool_id in [
+        "moonwater.bam-depth",
         "moonwater.bam-mod-pileup",
         "moonwater.bam-stats",
         "moonwater.bed-complement",
@@ -90,6 +91,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     }
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bamio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bam-depth/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-mod-pileup/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-stats/Cargo.toml"));
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
@@ -123,8 +125,9 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 27);
+    assert_eq!(arr.len(), 28);
     for adapter_id in [
+        "moonwater.bam-depth",
         "moonwater.bam-mod-pileup",
         "moonwater.bam-stats",
         "moonwater.bgzf-compress",
@@ -520,6 +523,67 @@ fn vendor_bam_stats_bundles_bamio_and_passes_cargo_check() {
     assert!(
         check.status.success(),
         "standalone cargo check failed for moonwater.bam-stats:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn vendor_bam_depth_bundles_bamio_and_bedio_and_passes_cargo_check() {
+    let tmp = TempDir::new("bam-depth");
+    let out_dir = tmp.path().join("vendored");
+    let target_dir = tmp.path().join("target");
+
+    let res = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.bam-depth",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "vendor failed for moonwater.bam-depth:\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let payload = parse_json(std::str::from_utf8(&res.stdout).unwrap()).unwrap();
+    let obj = payload.as_object().unwrap();
+    assert_eq!(
+        obj.get("layout").and_then(JsonValue::as_str),
+        Some("path-crates")
+    );
+
+    let depth_toml =
+        std::fs::read_to_string(out_dir.join("moonwater-bam-depth/Cargo.toml")).unwrap();
+    assert!(!depth_toml.contains(".workspace"));
+    assert!(!depth_toml.contains("[[bin]]"));
+    assert!(depth_toml.contains(r#"moonwater-bamio = { path = "../moonwater-bamio" }"#));
+    assert!(depth_toml.contains(r#"moonwater-bedio = { path = "../moonwater-bedio" }"#));
+
+    let expected_depth =
+        std::fs::read_to_string(repo_root().join("crates/bam-depth/src/lib.rs")).unwrap();
+    let actual_depth =
+        std::fs::read_to_string(out_dir.join("moonwater-bam-depth/src/lib.rs")).unwrap();
+    assert_eq!(actual_depth, expected_depth);
+
+    let check = Command::new("cargo")
+        .args([
+            "check",
+            "--offline",
+            "--manifest-path",
+            out_dir
+                .join("moonwater-bam-depth/Cargo.toml")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "standalone cargo check failed for moonwater.bam-depth:\n{}",
         String::from_utf8_lossy(&check.stderr)
     );
 }

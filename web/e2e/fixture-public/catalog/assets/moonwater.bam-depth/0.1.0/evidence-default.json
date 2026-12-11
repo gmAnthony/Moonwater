@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against independent pure-Python per-base oracle and exact integer parity against live samtools depth 1.19.2 (-aa -G 0xF04 -b targets.bed) in validation/bam-depth/verify_reference.py. Component conformance only."}

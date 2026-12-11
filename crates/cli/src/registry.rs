@@ -63,6 +63,7 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
         "limit_exceeded"
         | "output_too_large"
         | "decompressed_too_large"
+        | "target_bases_too_large"
         | "too_many_references"
         | "ref_name_too_long"
         | "record_too_large"
@@ -719,6 +720,16 @@ const GFF_TO_BED_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../gff-to-bed/tests/convert.rs"),
 }];
 
+const BAM_DEPTH_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_depth.rs",
+    contents: include_str!("../../bam-depth/src/lib.rs"),
+}];
+
+const BAM_DEPTH_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bam_depth_conformance.rs",
+    contents: include_str!("../../bam-depth/tests/depth.rs"),
+}];
+
 const BAM_MOD_PILEUP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bam_mod_pileup.rs",
     contents: include_str!("../../bam-mod-pileup/src/lib.rs"),
@@ -740,6 +751,19 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 }];
 
 pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.bam-depth",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-depth",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-depth/moonwater-tool.json"),
+        source_files: BAM_DEPTH_SOURCES,
+        test_files: BAM_DEPTH_TESTS,
+    },
     ToolEntry {
         id: "moonwater.bam-mod-pileup",
         version: "0.1.0",
@@ -1260,6 +1284,9 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
+        ("moonwater.bam-depth", "0.1.0") => moonwater_bam_depth::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-mod-pileup", "0.1.0") => {
             moonwater_bam_mod_pileup::parse_config(config_json)
                 .map(|_| ())
@@ -1384,6 +1411,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.bam-depth", "0.1.0") => Err(CliError::usage(
+            "moonwater.bam-depth requires multiple named input ports (`alignments`, `targets`); pass `--input-port alignments=<BAM> --input-port targets=<BED>`",
+        )),
         ("moonwater.bam-mod-pileup", "0.1.0") => {
             let config = moonwater_bam_mod_pileup::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -1669,6 +1699,33 @@ fn run_tool_multi_inner<W: Write>(
     }
 
     match (tool.id, tool.version) {
+        ("moonwater.bam-depth", "0.1.0") => {
+            let config = moonwater_bam_depth::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let depth_limits = moonwater_bam_depth::Limits::new(
+                limits.max_decompressed_bytes,
+                moonwater_bam_depth::DEFAULT_MAX_TOTAL_TARGET_BASES,
+                limits.max_line_bytes,
+                limits.max_records,
+            );
+            let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
+                CliError::usage("missing required input port `alignments`").with_port("alignments")
+            })?;
+            let targets_reader = inputs.remove("targets").ok_or_else(|| {
+                CliError::usage("missing required input port `targets`").with_port("targets")
+            })?;
+            let summary = moonwater_bam_depth::compute_depth(
+                alignments_reader,
+                targets_reader,
+                &config,
+                &depth_limits,
+            )
+            .map_err(map_bam_depth_err)?;
+            writer
+                .write_all(&summary.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.bed-complement", "0.1.0") => {
             let config = moonwater_bed_complement::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2116,6 +2173,34 @@ fn map_bgzf_compress_err(err: moonwater_bgzf_compress::Error) -> CliError {
         moonwater_bgzf_compress::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bgzf_compress::Error::Io(e) => CliError::io(e.to_string()),
     }
+}
+
+fn map_bam_depth_err(err: moonwater_bam_depth::Error) -> CliError {
+    let mut cli_err = match &err {
+        moonwater_bam_depth::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_bam_depth::Error::Io(e) => CliError::io(e.to_string()),
+        moonwater_bam_depth::Error::BamIo(moonwater_bam_depth_io_err)
+            if moonwater_bam_depth_io_err.exit_code() == 1 =>
+        {
+            CliError::io(err.to_string())
+        }
+        moonwater_bam_depth::Error::BedIo(bed_err)
+            if bed_err.kind() == moonwater_bedio::ErrorKind::Io =>
+        {
+            CliError::io(err.to_string())
+        }
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ => CliError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    };
+    if let Some(port) = err.port() {
+        cli_err = cli_err.with_port_if_none(port);
+    }
+    cli_err
 }
 
 fn map_bam_mod_pileup_err(err: moonwater_bam_mod_pileup::Error) -> CliError {
