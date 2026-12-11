@@ -21,6 +21,7 @@ ALL_TWELVE_TOOLS: tuple[str, ...] = (
     "moonwater.bam-stats",
     "moonwater.bed-complement",
     "moonwater.bed-intersect",
+    "moonwater.bed-map",
     "moonwater.bed-merge",
     "moonwater.bed-sample",
     "moonwater.bed-slop",

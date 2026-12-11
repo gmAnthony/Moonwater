@@ -1,0 +1,7 @@
+# Nanopore methylation probe windows (+/- 25 bp, unsorted)
+track name=probes description="synthetic methylation probe windows"
+chr2	100	150	cg000001	100	+
+chr1	10	60	cg000002	200	-
+chr1	100	150	cg000003	300	+
+chr1	200	250	cg000004	400	+
+chrM	0	50	cg000005	500	+

@@ -1,0 +1,3 @@
+# Header-only BED stream with 0 intervals
+browser position chr1:1-100
+track name=empty

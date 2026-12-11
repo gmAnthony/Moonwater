@@ -61,6 +61,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bam-stats",
         "moonwater.bed-complement",
         "moonwater.bed-intersect",
+        "moonwater.bed-map",
         "moonwater.bed-merge",
         "moonwater.bed-sample",
         "moonwater.bed-slop",
@@ -92,6 +93,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-complement/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-intersect/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bed-map/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-merge/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-sample/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-slop/Cargo.toml"));

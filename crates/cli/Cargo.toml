@@ -20,6 +20,7 @@ path = "src/main.rs"
 moonwater-bam-stats = { path = "../bam-stats" }
 moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
+moonwater-bed-map = { path = "../bed-map" }
 moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-sample = { path = "../bed-sample" }
 moonwater-bed-slop = { path = "../bed-slop" }

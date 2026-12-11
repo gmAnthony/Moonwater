@@ -427,6 +427,16 @@ const BED_INTERSECT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-intersect/tests/intersect.rs"),
 }];
 
+const BED_MAP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_map.rs",
+    contents: include_str!("../../bed-map/src/lib.rs"),
+}];
+
+const BED_MAP_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_map_conformance.rs",
+    contents: include_str!("../../bed-map/tests/map.rs"),
+}];
+
 const BED_MERGE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bed_merge.rs",
     contents: include_str!("../../bed-merge/src/lib.rs"),
@@ -758,6 +768,19 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-intersect/moonwater-tool.json"),
         source_files: BED_INTERSECT_SOURCES,
         test_files: BED_INTERSECT_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-map",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-map",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-map/moonwater-tool.json"),
+        source_files: BED_MAP_SOURCES,
+        test_files: BED_MAP_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-merge",
@@ -1225,6 +1248,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-intersect", "0.1.0") => moonwater_bed_intersect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-map", "0.1.0") => moonwater_bed_map::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1347,6 +1373,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         )),
         ("moonwater.bed-intersect", "0.1.0") => Err(CliError::usage(
             "moonwater.bed-intersect requires multiple named input ports (`a`, `b`); pass `--input-port a=<PATH> --input-port b=<PATH>`",
+        )),
+        ("moonwater.bed-map", "0.1.0") => Err(CliError::usage(
+            "moonwater.bed-map requires multiple named input ports (`targets`, `values`); pass `--input-port targets=<BED> --input-port values=<BED>`",
         )),
         ("moonwater.bed-merge", "0.1.0") => {
             let config = moonwater_bed_merge::parse_config(config_json)
@@ -1644,6 +1673,27 @@ fn run_tool_multi_inner<W: Write>(
             )
             .map(|_| ())
             .map_err(map_bed_intersect_err)
+        }
+        ("moonwater.bed-map", "0.1.0") => {
+            let config = moonwater_bed_map::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let map_limits =
+                moonwater_bed_map::Limits::new(limits.max_line_bytes, limits.max_records);
+            let targets_reader = inputs.remove("targets").ok_or_else(|| {
+                CliError::usage("missing required input port `targets`").with_port("targets")
+            })?;
+            let values_reader = inputs.remove("values").ok_or_else(|| {
+                CliError::usage("missing required input port `values`").with_port("values")
+            })?;
+            moonwater_bed_map::map_intervals(
+                targets_reader,
+                values_reader,
+                writer,
+                &config,
+                &map_limits,
+            )
+            .map(|_| ())
+            .map_err(map_bed_map_err)
         }
         ("moonwater.bed-slop", "0.1.0") => {
             let config = moonwater_bed_slop::parse_config(config_json)
@@ -2181,6 +2231,36 @@ fn map_bed_intersect_err(err: moonwater_bed_intersect::Error) -> CliError {
         moonwater_bed_intersect::Error::Overflow => CliError::limit("overflow", err.to_string()),
         moonwater_bed_intersect::Error::Io(io_err) => CliError::io(io_err.to_string()),
         moonwater_bed_intersect::Error::BedIo { port, source } => {
+            let mut mapped = map_bedio_err(source);
+            mapped.message = format!("port `{port}`: {}", mapped.message);
+            mapped.with_port(port.to_string())
+        }
+    }
+}
+
+fn map_bed_map_err(err: moonwater_bed_map::Error) -> CliError {
+    match err {
+        moonwater_bed_map::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_map::Error::InvalidValueColumn { line, record, .. } => CliError::input(
+            "invalid_value_column",
+            err.to_string(),
+            Some(line),
+            Some(record),
+        )
+        .with_port("values"),
+        moonwater_bed_map::Error::InvalidNumericValue { line, record, .. } => CliError::input(
+            "invalid_numeric_value",
+            err.to_string(),
+            Some(line),
+            Some(record),
+        )
+        .with_port("values"),
+        moonwater_bed_map::Error::ChromNamingMismatch { .. } => {
+            CliError::input("chrom_naming_mismatch", err.to_string(), None, None)
+        }
+        moonwater_bed_map::Error::Overflow => CliError::limit("overflow", err.to_string()),
+        moonwater_bed_map::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_bed_map::Error::BedIo { port, source } => {
             let mut mapped = map_bedio_err(source);
             mapped.message = format!("port `{port}`: {}", mapped.message);
             mapped.with_port(port.to_string())
