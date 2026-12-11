@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -20,16 +18,49 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  rust:
-    name: Rust (fmt, clippy, test, wasm32)
+  ci:
+    name: CI (Rust, Python, Web)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect changed surfaces
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "pull_request" || -z "$BASE_SHA" ]]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "Running full suite (event=${EVENT_NAME})."
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          echo "Changed files:"
+          echo "$changed"
+
+          rust=false
+          web=false
+          if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
+            rust=true
+          fi
+          if echo "$changed" | grep -Eq '^(web/|recipes/|docs/|formal/lean/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
+            web=true
+          fi
+
+          echo "rust=${rust}" >> "$GITHUB_OUTPUT"
+          echo "web=${web}" >> "$GITHUB_OUTPUT"
+          echo "Detected surfaces: rust=${rust}, web=${web}"
 
       - name: Install pinned Rust toolchain
+        if: steps.changes.outputs.rust == 'true'
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
             --component rustfmt,clippy --target wasm32-unknown-unknown,wasm32-wasip1
@@ -37,43 +68,84 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Cache Cargo artifacts
+        if: steps.changes.outputs.rust == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            calibration/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'calibration/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Setup Node.js
+        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.web == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       - name: Dependency boundary guard (Constitution Art. 10)
+        if: steps.changes.outputs.rust == 'true'
         run: python3 scripts/ci/check-deps.py
 
       - name: Format
+        if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/rust.sh fmt
 
       - name: Clippy
+        if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/rust.sh clippy
 
       - name: Test (native)
+        if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/rust.sh test
 
+      - name: Test Python interface and packaging (reusing built moonwater CLI)
+        if: steps.changes.outputs.rust == 'true'
+        env:
+          PYTHONPATH: python
+          MOONWATER_BIN: ${{ github.workspace }}/target/debug/moonwater
+        run: |
+          set -euo pipefail
+          cargo build --locked -p moonwater-cli --bin moonwater
+          python3 -m py_compile python/moonwater/*.py python/tests/*.py scripts/packaging/*.py
+          bash -n scripts/packaging/verify-offline.sh
+          node --check scripts/build-offline-bundle.mjs
+          python3 --version
+          python3 -m unittest discover -s python/tests -v
+
       - name: Build (wasm32-unknown-unknown)
+        if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/rust.sh wasm
 
       - name: Test (wasm32-wasip1 under Node WASI)
+        if: steps.changes.outputs.rust == 'true'
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: "node ${{ github.workspace }}/scripts/wasi-runner.mjs"
         run: cargo test --target wasm32-wasip1 --workspace --locked
 
       # The committed catalogs must match what scripts/seal-catalog.mjs produces
-      # from this commit's WASM (built above with the pinned toolchain). The
-      # Seal catalog workflow regenerates them on pull requests.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-
+      # from this commit's WASM (built above with the pinned toolchain). Seal
+      # locally with RUSTUP_TOOLCHAIN=1.97.0 or trigger the manual Seal catalog
+      # workflow on the branch.
       - name: Catalog is sealed
+        if: steps.changes.outputs.rust == 'true'
         run: |
           node scripts/seal-catalog.mjs
           if [[ -n "$(git status --porcelain -- web/public/catalog web/e2e/fixture-public)" ]]; then
             git status --short -- web/public/catalog web/e2e/fixture-public
-            echo "::error::The sealed catalog is out of date. Run the 'Seal catalog' workflow on this branch (it runs on its own for pull requests), or run npm run seal with Rust $RUST_TOOLCHAIN."
+            echo "::error::The sealed catalog is out of date. Run 'RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN scripts/ci/rust.sh wasm && node scripts/seal-catalog.mjs' locally, or trigger the 'Seal catalog' workflow manually on this branch."
             exit 1
           fi
 
       - name: Reference verification (auto-discovered suites)
+        if: steps.changes.outputs.rust == 'true'
         run: |
           shopt -s nullglob
           scripts=(validation/*/verify_reference.py)
@@ -87,45 +159,37 @@ jobs:
             echo "::endgroup::"
           done
 
-  web:
-    name: Web (lint, unit, build, Playwright)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
+      - name: Web install (lockfile only)
+        if: steps.changes.outputs.web == 'true'
         working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install (lockfile only)
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Lint
+      - name: Web lint
+        if: steps.changes.outputs.web == 'true'
+        working-directory: web
         run: npm run lint
 
-      - name: Unit tests
+      - name: Web unit tests
+        if: steps.changes.outputs.web == 'true'
+        working-directory: web
         run: npm test
 
-      - name: Type-check and build
+      - name: Web type-check and build
+        if: steps.changes.outputs.web == 'true'
+        working-directory: web
         run: npm run build
 
       # Uses the runner's preinstalled Google Chrome (playwright.config.ts sets
       # channel: 'chrome'), so no browser is downloaded here.
-      - name: Browser tests
+      - name: Web browser tests (Playwright)
+        if: steps.changes.outputs.web == 'true'
+        working-directory: web
         run: |
           google-chrome --version
           npm run test:e2e
 
       - name: Upload Playwright report
-        if: failure()
+        if: failure() && steps.changes.outputs.web == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
@@ -134,40 +198,3 @@ jobs:
             web/test-results/
           retention-days: 7
           if-no-files-found: ignore
-
-  python:
-    name: Python (zero-dependency interface)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned Rust toolchain
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
-          rustup default "$RUST_TOOLCHAIN"
-          rustc --version
-          cargo --version
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-
-      - name: Build moonwater CLI
-        run: cargo build --locked -p moonwater-cli --bin moonwater
-
-      - name: Compile-check Python and packaging scripts
-        run: |
-          python3 -m py_compile python/moonwater/*.py python/tests/*.py scripts/packaging/*.py
-          bash -n scripts/packaging/verify-offline.sh
-          node --check scripts/build-offline-bundle.mjs
-
-      - name: Test Python interface and packaging
-        env:
-          PYTHONPATH: python
-          MOONWATER_BIN: ${{ github.workspace }}/target/debug/moonwater
-        run: |
-          python3 --version
-          python3 -m unittest discover -s python/tests -v
