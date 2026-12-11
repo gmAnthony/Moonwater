@@ -21,7 +21,7 @@ import { useCatalog } from '../catalog/catalog-context.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
 import type { Catalog, Recipe } from '../catalog/types.ts';
-import { downloadBytes, downloadJson } from '../components/download.ts';
+import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import {
   CodeBlock,
   DefinitionList,
@@ -43,6 +43,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../componen
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { configuredBuildService } from '../future/boundaries.ts';
+import type { StreamInputSource } from '../workbench/adapter.ts';
+import { formatStreamingBadge } from '../workbench/environment.ts';
 import {
   GZIP_DECOMPRESS_TOOL_ID,
   findGzipDecompressArtifact,
@@ -162,6 +164,7 @@ type InputSource =
 
 type PortInputState = {
   bytes: Uint8Array;
+  file: File | null;
   text: string;
   isBinary: boolean;
   tooLargeForEditor: boolean;
@@ -171,6 +174,55 @@ type PortInputState = {
   loadedPresetKey: string | null;
   error: string | null;
 };
+
+async function inspectLocalFileForRecipe(file: File): Promise<{
+  bytes: Uint8Array;
+  file: File | null;
+  text: string;
+  isBinary: boolean;
+  isGzipMagic: boolean;
+  tooLargeForEditor: boolean;
+}> {
+  const headLen = Math.min(file.size, 4);
+  const headBytes = headLen > 0
+    ? new Uint8Array(await file.slice(0, headLen).arrayBuffer())
+    : new Uint8Array(0);
+  const gzipMagic = hasGzipMagic(headBytes);
+  const headBinary = isBinaryUpload(file.name, headBytes) || /\.bam$/i.test(file.name);
+
+  // Never eagerly materialize files larger than the 1 MiB inline editor budget (or binary files).
+  if (headBinary || file.size > sitePolicy.previewBudgetBytes) {
+    return {
+      bytes: new Uint8Array(0),
+      file,
+      text: '',
+      isBinary: headBinary,
+      isGzipMagic: gzipMagic,
+      tooLargeForEditor: !headBinary,
+    };
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const binary = isBinaryUpload(file.name, bytes);
+  if (binary) {
+    return {
+      bytes: new Uint8Array(0),
+      file,
+      text: '',
+      isBinary: true,
+      isGzipMagic: gzipMagic || hasGzipMagic(bytes),
+      tooLargeForEditor: false,
+    };
+  }
+  return {
+    bytes,
+    file: null,
+    text: new TextDecoder().decode(bytes),
+    isBinary: false,
+    isGzipMagic: false,
+    tooLargeForEditor: false,
+  };
+}
 
 function RecipeDetailPage({
   catalog,
@@ -216,8 +268,10 @@ function RecipeDetailPage({
   const [presetReloadSeq, setPresetReloadSeq] = useState(0);
   const [loadedPresetKey, setLoadedPresetKey] = useState<string | null>(null);
   const [inputBytes, setInputBytes] = useState<Uint8Array>(() => new Uint8Array(0));
+  const [inputFile, setInputFile] = useState<File | null>(null);
   const [inputText, setInputText] = useState('');
   const [inputIsBinary, setInputIsBinary] = useState(false);
+  const [inputIsGzipMagic, setInputIsGzipMagic] = useState(false);
   const [inputTooLargeForEditor, setInputTooLargeForEditor] = useState(false);
   const [decompressGzip, setDecompressGzip] = useState(false);
   const [inputSource, setInputSource] = useState<InputSource>(() =>
@@ -237,6 +291,7 @@ function RecipeDetailPage({
       const first = portPresets[0];
       init[binding.name] = {
         bytes: new Uint8Array(0),
+        file: null,
         text: '',
         isBinary: false,
         tooLargeForEditor: false,
@@ -273,7 +328,9 @@ function RecipeDetailPage({
         const binary = isBinaryUpload(label, bytes);
         const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
         setInputBytes(bytes);
+        setInputFile(null);
         setInputIsBinary(binary);
+        setInputIsGzipMagic(hasGzipMagic(bytes));
         setInputTooLargeForEditor(tooLarge);
         setInputText(binary || tooLarge ? '' : new TextDecoder().decode(bytes));
         setInputSource({
@@ -331,6 +388,7 @@ function RecipeDetailPage({
               [req.portName]: {
                 ...existing,
                 bytes,
+                file: null,
                 isBinary: binary,
                 tooLargeForEditor: tooLarge,
                 text: binary || tooLarge ? '' : new TextDecoder().decode(bytes),
@@ -364,16 +422,13 @@ function RecipeDetailPage({
   const buildService = configuredBuildService();
   const isFixture = recipe.ref.id.startsWith('dev.') || recipe.ref.id.startsWith('fixture.');
   const busy = runner.state.phase === 'preparing' || runner.state.phase === 'running';
+  const inputSize = inputFile ? inputFile.size : inputBytes.byteLength;
 
   const multiInputError = useMemo(() => {
     if (!isMultiPort) return null;
     for (const binding of recipeInputs) {
       const err = portStates[binding.name]?.error;
       if (err) return `Port "${binding.name}": ${err}`;
-    }
-    const totalBytes = recipeInputs.reduce((sum, b) => sum + (portStates[b.name]?.bytes.byteLength ?? 0), 0);
-    if (totalBytes > sitePolicy.maxInputBytes) {
-      return `Combined inputs (${formatByteCount(totalBytes)}) exceed the ${formatByteCount(sitePolicy.maxInputBytes)} browser policy limit.`;
     }
     return null;
   }, [isMultiPort, portStates, recipeInputs]);
@@ -388,11 +443,18 @@ function RecipeDetailPage({
 
   const displayedFinalOutput = prettyOutput && formattedFinalJson !== null ? formattedFinalJson : finalText;
   const finalIsJson = formattedFinalJson !== null;
+  const hasFinalOutput = Boolean(runner.state.finalOutputBytes || runner.state.finalOutputBlob);
+  const finalOutputByteLength =
+    runner.state.finalOutputByteLength
+    ?? runner.state.finalOutputBytes?.byteLength
+    ?? runner.state.finalOutputBlob?.size;
 
   function handlePresetChange(exampleId: string) {
     setSelectedPresetId(exampleId);
     setPresetReloadSeq((count) => count + 1);
+    setInputFile(null);
     setInputIsBinary(false);
+    setInputIsGzipMagic(false);
     setDecompressGzip(false);
     setCopyState('idle');
     runner.reset();
@@ -403,7 +465,9 @@ function RecipeDetailPage({
       setSelectedPresetId(presets[0].exampleId);
     }
     setPresetReloadSeq((count) => count + 1);
+    setInputFile(null);
     setInputIsBinary(false);
+    setInputIsGzipMagic(false);
     setDecompressGzip(false);
     setCopyState('idle');
     runner.reset();
@@ -411,33 +475,26 @@ function RecipeDetailPage({
 
   function handleTextChange(nextText: string) {
     setInputText(nextText);
+    setInputFile(null);
     setInputIsBinary(false);
+    setInputIsGzipMagic(false);
     setInputTooLargeForEditor(false);
     const encoded = new TextEncoder().encode(nextText);
     setInputBytes(encoded);
     setInputSource({ kind: 'custom' });
-    if (encoded.byteLength > sitePolicy.maxInputBytes) {
-      setInputError(`Input exceeds the ${formatByteCount(sitePolicy.maxInputBytes)} browser policy limit.`);
-    } else {
-      setInputError(null);
-    }
+    setInputError(null);
   }
 
   async function handleFileUpload(file: File | undefined) {
     if (!file) return;
-    if (file.size > sitePolicy.maxInputBytes) {
-      setInputError(`File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.`);
-      return;
-    }
     try {
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      const binary = isBinaryUpload(file.name, bytes);
-      const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
-      setInputBytes(bytes);
-      setInputIsBinary(binary);
-      setInputTooLargeForEditor(tooLarge);
-      setInputText(binary || tooLarge ? '' : new TextDecoder().decode(bytes));
+      const inspected = await inspectLocalFileForRecipe(file);
+      setInputBytes(inspected.bytes);
+      setInputFile(inspected.file);
+      setInputIsBinary(inspected.isBinary);
+      setInputIsGzipMagic(inspected.isGzipMagic);
+      setInputTooLargeForEditor(inspected.tooLargeForEditor);
+      setInputText(inspected.text);
       setInputSource({ kind: 'file', filename: file.name });
       setInputError(null);
       setCopyState('idle');
@@ -455,6 +512,7 @@ function RecipeDetailPage({
         ...prev,
         [portName]: {
           ...current,
+          file: null,
           selectedPresetId: exampleId,
           presetReloadSeq: current.presetReloadSeq + 1,
           isBinary: false,
@@ -468,9 +526,6 @@ function RecipeDetailPage({
 
   function handlePortTextChange(portName: string, nextText: string) {
     const encoded = new TextEncoder().encode(nextText);
-    const error = encoded.byteLength > sitePolicy.maxInputBytes
-      ? `Input exceeds the ${formatByteCount(sitePolicy.maxInputBytes)} browser policy limit.`
-      : null;
     setPortStates((prev) => {
       const current = prev[portName];
       if (!current) return prev;
@@ -479,11 +534,12 @@ function RecipeDetailPage({
         [portName]: {
           ...current,
           bytes: encoded,
+          file: null,
           text: nextText,
           isBinary: false,
           tooLargeForEditor: false,
           source: { kind: 'custom' },
-          error,
+          error: null,
         },
       };
     });
@@ -491,25 +547,8 @@ function RecipeDetailPage({
 
   async function handlePortFileUpload(portName: string, file: File | undefined) {
     if (!file) return;
-    if (file.size > sitePolicy.maxInputBytes) {
-      setPortStates((prev) => {
-        const current = prev[portName];
-        if (!current) return prev;
-        return {
-          ...prev,
-          [portName]: {
-            ...current,
-            error: `File "${file.name}" (${formatByteCount(file.size)}) exceeds the 5 MiB browser policy limit.`,
-          },
-        };
-      });
-      return;
-    }
     try {
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      const binary = isBinaryUpload(file.name, bytes);
-      const tooLarge = !binary && bytes.byteLength > sitePolicy.previewBudgetBytes;
+      const inspected = await inspectLocalFileForRecipe(file);
       setPortStates((prev) => {
         const current = prev[portName];
         if (!current) return prev;
@@ -517,10 +556,11 @@ function RecipeDetailPage({
           ...prev,
           [portName]: {
             ...current,
-            bytes,
-            isBinary: binary,
-            tooLargeForEditor: tooLarge,
-            text: binary || tooLarge ? '' : new TextDecoder().decode(bytes),
+            bytes: inspected.bytes,
+            file: inspected.file,
+            isBinary: inspected.isBinary,
+            tooLargeForEditor: inspected.tooLargeForEditor,
+            text: inspected.text,
             source: { kind: 'file', filename: file.name },
             error: null,
           },
@@ -548,13 +588,15 @@ function RecipeDetailPage({
     setCopyState('idle');
     setPrettyOutput(false);
     if (isMultiPort) {
-      const portMap: Record<string, Uint8Array> = {};
+      const portMap: Record<string, StreamInputSource> = {};
       for (const binding of recipeInputs) {
-        portMap[binding.name] = portStates[binding.name]?.bytes ?? new Uint8Array(0);
+        const ps = portStates[binding.name];
+        portMap[binding.name] = ps?.file ?? ps?.bytes ?? new Uint8Array(0);
       }
       void runner.run(portMap);
     } else {
-      void runner.run(inputBytes, {
+      const source: StreamInputSource = inputFile ?? inputBytes;
+      void runner.run(source, {
         gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
       });
     }
@@ -572,16 +614,22 @@ function RecipeDetailPage({
   }
 
   function handleDownloadFinalOutput() {
-    if (!runner.state.finalOutputBytes) return;
     const extension = finalIsJson ? 'json' : 'txt';
     const mediaType = finalIsJson ? 'application/json' : 'text/plain;charset=utf-8';
-    downloadBytes(`${recipe.ref.id}-${recipe.ref.version}-output.${extension}`, runner.state.finalOutputBytes, mediaType);
+    const filename = `${recipe.ref.id}-${recipe.ref.version}-output.${extension}`;
+    if (runner.state.finalOutputBlob) {
+      downloadBlob(filename, runner.state.finalOutputBlob);
+      return;
+    }
+    if (runner.state.finalOutputBytes) {
+      downloadBytes(filename, runner.state.finalOutputBytes, mediaType);
+    }
   }
 
   async function handleDownloadReceipt() {
     if (
       runner.state.phase !== 'completed'
-      || !runner.state.finalOutputBytes
+      || finalOutputByteLength === undefined
       || !runner.state.finalOutputSha256
       || !runner.state.inputDigests
     ) {
@@ -597,7 +645,7 @@ function RecipeDetailPage({
       decompress: runner.state.decompression ? 'gzip' : null,
       inputs: runner.state.inputDigests,
       output: {
-        bytes: runner.state.finalOutputBytes.byteLength,
+        bytes: finalOutputByteLength,
         sha256: runner.state.finalOutputSha256,
       },
     });
@@ -619,11 +667,12 @@ function RecipeDetailPage({
       phase: runner.state.phase,
       summary: runner.state.summary,
       totalElapsedMs: runner.state.totalElapsedMs ?? null,
-      inputBytes: runner.state.inputBytes ?? inputBytes.byteLength,
+      streamingStepIds: runner.state.streamingStepIds,
+      inputBytes: runner.state.inputBytes ?? inputSize,
       inputSha256: runner.state.inputSha256 ?? null,
       inputDigests: runner.state.inputDigests ?? null,
       decompression: runner.state.decompression ?? null,
-      finalOutputBytes: runner.state.finalOutputBytes?.byteLength ?? null,
+      finalOutputBytes: finalOutputByteLength ?? null,
       finalOutputSha256: runner.state.finalOutputSha256 ?? null,
       steps: runner.state.steps.map((step) => ({
         stepId: step.stepId,
@@ -632,6 +681,7 @@ function RecipeDetailPage({
         artifactSha256: step.artifactSha256,
         configCanonical: canonicalJson(step.config),
         status: step.status,
+        streamed: step.streamed ?? false,
         elapsedMs: step.elapsedMs ?? null,
         inputBytes: step.inputBytes ?? null,
         outputBytes: step.outputBytes ?? null,
@@ -648,7 +698,7 @@ function RecipeDetailPage({
     canOptInGzip
     && !decompressGzip
     && inputSource.kind === 'file'
-    && (hasGzipExtension(inputSource.filename) || hasGzipMagic(inputBytes)),
+    && (hasGzipExtension(inputSource.filename) || inputIsGzipMagic || hasGzipMagic(inputBytes)),
   );
 
   return (
@@ -731,6 +781,7 @@ function RecipeDetailPage({
                 <div className="space-y-4">
                   {recipeInputs.map((binding) => {
                     const ps = portStates[binding.name];
+                    const psSize = ps?.file ? ps.file.size : (ps?.bytes.byteLength ?? 0);
                     const portPresets = presetsByPort.get(binding.name) ?? [];
                     const portLoading = multiPortLoadRequests.some((r) => r.portName === binding.name);
                     return (
@@ -747,7 +798,7 @@ function RecipeDetailPage({
                             </span>
                           </div>
                           <span className="font-mono text-xs text-muted-foreground">
-                            {formatByteCount(ps?.bytes.byteLength ?? 0)} ({ps?.bytes.byteLength ?? 0} bytes)
+                            {formatByteCount(psSize)} ({psSize} bytes)
                           </span>
                         </div>
 
@@ -779,7 +830,7 @@ function RecipeDetailPage({
                               aria-label={`Select local file for ${binding.name}`}
                               data-testid={`recipe-port-file-${binding.name}`}
                               className="hidden"
-                              accept=".vcf,.bed,.gff,.gff3,.gtf,.fa,.fasta,.fq,.fastq,.tsv,.txt,text/plain"
+                              accept=".bam,.vcf,.bed,.gff,.gff3,.gtf,.fa,.fasta,.fq,.fastq,.sizes,.fai,.tsv,.csv,.txt,.gz,.bgz,.bgzf,text/plain"
                               onChange={(event) => {
                                 void handlePortFileUpload(binding.name, event.target.files?.[0]);
                                 event.target.value = '';
@@ -799,11 +850,20 @@ function RecipeDetailPage({
 
                         {ps?.isBinary ? (
                           <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-                            Binary file loaded ({formatByteCount(ps.bytes.byteLength)}).
+                            Binary file loaded:{' '}
+                            <Mono className="text-foreground">
+                              {ps.source.kind === 'file'
+                                ? ps.source.filename
+                                : ps.source.kind === 'preset'
+                                  ? ps.source.label
+                                  : 'binary input'}
+                            </Mono>{' '}
+                            ({formatByteCount(psSize)}
+                            {ps.file ? ' — kept as a local file handle; preview disabled above 1 MiB' : ''}).
                           </div>
                         ) : ps?.tooLargeForEditor ? (
                           <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-                            Loaded {formatByteCount(ps.bytes.byteLength)} directly into memory (inline editing disabled above 1 MiB).
+                            Selected <Mono className="text-foreground">{formatByteCount(psSize)}</Mono> ({psSize} bytes) — kept as a local file handle (preview disabled above 1 MiB).
                           </div>
                         ) : (
                           <textarea
@@ -863,7 +923,7 @@ function RecipeDetailPage({
                         type="file"
                         aria-label="Select local sequence file"
                         className="hidden"
-                        accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
+                        accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.bam,.sizes,.fai,.tsv,.csv,.txt,.gz,.bgz,.bgzf,application/gzip,text/plain"
                         onChange={(event) => {
                           void handleFileUpload(event.target.files?.[0]);
                           event.target.value = '';
@@ -906,10 +966,10 @@ function RecipeDetailPage({
                               ? inputSource.label
                               : 'binary input'}
                         </Mono>{' '}
-                        ({formatByteCount(inputBytes.byteLength)})
+                        ({formatByteCount(inputSize)})
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Raw binary bytes are preserved unmodified in memory (not decoded as UTF-8 text).
+                        Raw binary bytes are preserved unmodified (kept as a local file handle; not decoded as UTF-8 text).
                       </p>
                       <Button
                         type="button"
@@ -925,7 +985,7 @@ function RecipeDetailPage({
                   ) : inputTooLargeForEditor ? (
                     <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
                       <p>
-                        Loaded <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono> directly into memory for execution. Inline editing is disabled above 1 MiB to keep the browser responsive.
+                        Selected <Mono className="text-foreground">{formatByteCount(inputSize)}</Mono> ({inputSize} bytes) — kept as a local file handle (preview disabled above 1 MiB).
                       </p>
                       <Button
                         type="button"
@@ -992,10 +1052,10 @@ function RecipeDetailPage({
                             ? `Local file (${inputSource.filename})`
                             : 'Custom text'}
                       </Mono>{' '}
-                      · Size: <Mono className="text-foreground">{formatByteCount(inputBytes.byteLength)}</Mono>{' '}
-                      ({inputBytes.byteLength} bytes)
+                      · Size: <Mono className="text-foreground">{formatByteCount(inputSize)}</Mono>{' '}
+                      ({inputSize} bytes)
                     </span>
-                    <span>Limits: 5 MiB input · 50 MiB total · {sitePolicy.executeTimeoutMs / 1000}s timeout</span>
+                    <span>Streaming modules chunk large files · Non-streaming limit: 5 MiB · {sitePolicy.executeTimeoutMs / 1000}s timeout</span>
                   </div>
                 </>
               )}
@@ -1041,6 +1101,53 @@ function RecipeDetailPage({
             </span>
           ) : null}
         </div>
+        {plan.ok && runner.state.streaming ? (
+          <div
+            data-testid="recipe-streaming-status"
+            className="space-y-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="font-mono text-[0.7rem]">
+                  {formatStreamingBadge(runner.state.streaming.chunkBytes)}
+                </Badge>
+                <span className="text-foreground">
+                  step <Mono>{runner.state.streaming.stepId}</Mono> · port <Mono>{runner.state.streaming.port}</Mono> ·{' '}
+                  <Mono>{formatByteCount(runner.state.streaming.bytesProcessed)}</Mono>
+                  {' / '}
+                  <Mono>{formatByteCount(runner.state.streaming.totalBytes)}</Mono>
+                  {runner.state.streaming.totalBytes > 0
+                    ? ` (${Math.min(100, Math.round((runner.state.streaming.bytesProcessed / runner.state.streaming.totalBytes) * 100))}%)`
+                    : ''}
+                </span>
+              </div>
+              {runner.state.streamingStepIds.length > 0 ? (
+                <span className="font-mono text-[0.7rem]">
+                  {runner.state.streamingStepIds.length}{' '}
+                  {runner.state.streamingStepIds.length === 1 ? 'step' : 'steps'} streamed
+                </span>
+              ) : null}
+            </div>
+            {runner.state.streaming.active && runner.state.streaming.totalBytes > 0 ? (
+              <div
+                role="progressbar"
+                aria-label={`Streaming progress for step ${runner.state.streaming.stepId} port ${runner.state.streaming.port}`}
+                aria-valuemin={0}
+                aria-valuemax={runner.state.streaming.totalBytes}
+                aria-valuenow={runner.state.streaming.bytesProcessed}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  className="h-full bg-foreground transition-[width] duration-150"
+                  style={{
+                    width: `${Math.min(100, Math.round((runner.state.streaming.bytesProcessed / runner.state.streaming.totalBytes) * 100))}%`,
+                  }}
+                />
+              </div>
+            ) : null}
+            <p className="text-[0.7rem] text-muted-foreground">{runner.state.streaming.note}</p>
+          </div>
+        ) : null}
         {plan.ok && runner.state.decompression ? (
           <div
             data-testid="recipe-gzip-decompression-notice"
@@ -1088,7 +1195,7 @@ function RecipeDetailPage({
         </ol>
       </section>
 
-      {plan.ok && runner.state.phase === 'completed' && runner.state.finalOutputBytes ? (
+      {plan.ok && runner.state.phase === 'completed' && hasFinalOutput && finalOutputByteLength !== undefined ? (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
@@ -1103,8 +1210,8 @@ function RecipeDetailPage({
                     From step <Mono className="text-foreground">{plan.sinkStepIds[0] ?? lastStep?.stepId}</Mono> ·{' '}
                   </>
                 )}
-                <Mono className="text-foreground">{formatByteCount(runner.state.finalOutputBytes.byteLength)}</Mono>{' '}
-                ({runner.state.finalOutputBytes.byteLength} bytes)
+                <Mono className="text-foreground">{formatByteCount(finalOutputByteLength)}</Mono>{' '}
+                ({finalOutputByteLength} bytes)
                 {runner.state.totalElapsedMs !== undefined
                   ? ` · ${formatDurationMs(runner.state.totalElapsedMs)} total`
                   : ''}
@@ -1125,6 +1232,7 @@ function RecipeDetailPage({
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={!runner.state.finalOutputBytes}
                 onClick={() => void handleCopyFinalOutput()}
               >
                 {copyState === 'copied' ? <Check /> : <Copy />}
@@ -1276,6 +1384,9 @@ function RunnableStepItem({
             <Badge variant="outline">{step.tool.ref.version}</Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {trace?.streamed ? (
+              <Badge variant="secondary" className="font-mono text-[0.65rem]">streamed</Badge>
+            ) : null}
             {trace?.elapsedMs !== undefined ? (
               <span className="font-mono text-xs text-muted-foreground">{formatDurationMs(trace.elapsedMs)}</span>
             ) : null}

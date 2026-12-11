@@ -2,13 +2,27 @@ import { configErrors } from '../catalog/config.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
 import type { Artifact, Asset, Catalog, Port, Recipe, Ref, ToolVersion } from '../catalog/types.ts';
-import { MoonwaterAbiV1Adapter, MoonwaterAbiV2Adapter } from './adapter.ts';
+import {
+  MoonwaterAbiV1Adapter,
+  MoonwaterAbiV2Adapter,
+  type StreamInputSource,
+  type StreamProgressEvent,
+} from './adapter.ts';
 import { previewOutput } from './compare.ts';
+import {
+  MAX_STREAM_CHUNK_BYTES,
+  STREAM_INLINE_OUTPUT_LIMIT_BYTES,
+  resolveBrowserExecutionProfile,
+  type BrowserExecutionProfile,
+  type BrowserExecutionProfileOptions,
+  type ExecutionMemoryTier,
+} from './environment.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
 import { GZIP_DECOMPRESS_TOOL_ID, type GzipDecompressionSummary } from './gzipBoundary.ts';
 import { assertAssetBudget } from './limits.ts';
 import { capTimeout, sitePolicy } from './policy.ts';
 import type { StreamDigest } from './receipt.ts';
+import { IncrementalSha256 } from './sha256.ts';
 
 export const RECIPE_RUNNER_ABI = 'moonwater-abi-v1';
 export const RECIPE_RUNNER_V2_ABI = 'moonwater-abi-v2';
@@ -83,6 +97,17 @@ export type RecipeInputPreset = {
 
 export type StepStatus = 'idle' | 'running' | 'ok' | 'error';
 
+export type RecipeStreamingProgress = {
+  stepId: string;
+  port: string;
+  bytesProcessed: number;
+  totalBytes: number;
+  chunkBytes: number;
+  tier: ExecutionMemoryTier;
+  note: string;
+  active: boolean;
+};
+
 export type RecipeStepTrace = {
   stepId: string;
   toolRef: Ref;
@@ -91,6 +116,7 @@ export type RecipeStepTrace = {
   artifactSha256: string;
   config: Record<string, unknown>;
   status: StepStatus;
+  streamed?: boolean;
   elapsedMs?: number;
   inputBytes?: number;
   outputBytes?: number;
@@ -116,12 +142,16 @@ export type RecipeRunState = {
   summary: string;
   steps: RecipeStepTrace[];
   decompression?: GzipDecompressionSummary;
+  streaming?: RecipeStreamingProgress;
+  streamingStepIds: string[];
   activeStepIndex?: number;
   totalElapsedMs?: number;
   inputBytes?: number;
   inputSha256?: string;
   inputDigests?: Record<string, StreamDigest>;
   finalOutputBytes?: Uint8Array;
+  finalOutputBlob?: Blob;
+  finalOutputByteLength?: number;
   finalOutputSha256?: string;
   finalPreview?: string;
   finalPreviewTruncated?: boolean;
@@ -129,22 +159,41 @@ export type RecipeRunState = {
   failedStepId?: string;
 };
 
+export type RecipeInitialInput = StreamInputSource | Record<string, StreamInputSource>;
+
 export type StepExecutionInput = {
   step: ResolvedRecipeStep;
   moduleBytes: Uint8Array;
   inputBytes: Uint8Array;
   inputPorts?: Record<string, Uint8Array>;
+  inputSource?: StreamInputSource;
+  inputPortSources?: Record<string, StreamInputSource>;
   config: Record<string, unknown>;
+  streamProfile?: BrowserExecutionProfile;
+  chunkBytes?: number;
+  totalModuleBytes?: number;
   timeoutMs: number;
   signal?: AbortSignal;
+  onStreamProgress?: (event: StreamProgressEvent) => void;
 };
 
 export type StepExecutionOutput = {
   outputBytes: Uint8Array;
+  outputBytesOmitted?: boolean;
+  outputBlob?: Blob;
+  previewBytes?: Uint8Array;
+  inputDigests?: Record<string, StreamDigest>;
+  outputDigest?: StreamDigest;
+  portOrder?: string[];
+  streamed?: boolean;
+  chunkBytes?: number;
   warnings: string[];
 };
 
-export type RecipeStepExecutor = (input: StepExecutionInput) => Promise<StepExecutionOutput>;
+export type RecipeStepExecutor = ((input: StepExecutionInput) => Promise<StepExecutionOutput>) & {
+  /** True when the executor can detect and run `moonwater-stream-v1` modules directly on `Blob`/`File` sources. */
+  readonly supportsStreaming?: boolean;
+};
 export type ModuleBytesLoader = (artifact: Artifact, signal?: AbortSignal) => Promise<Uint8Array>;
 
 export type RunRecipeOptions = {
@@ -154,6 +203,8 @@ export type RunRecipeOptions = {
   gzipDecompressArtifact?: Artifact;
   timeoutMs?: number;
   previewBudgetBytes?: number;
+  executionProfileOptions?: BrowserExecutionProfileOptions;
+  chunkBytes?: number;
   signal?: AbortSignal;
   now?: () => number;
   onUpdate?: (state: RecipeRunState) => void;
@@ -638,27 +689,40 @@ export function createInitialStepTraces(steps: readonly ResolvedRecipeStep[]): R
   }));
 }
 
+type StepArtifactBuffer = {
+  source: StreamInputSource;
+  bytes?: Uint8Array;
+  blob: Blob;
+  digest: StreamDigest;
+};
+
 export function createIdleRecipeState(steps: readonly ResolvedRecipeStep[]): RecipeRunState {
   return {
     phase: 'idle',
     summary: 'Ready. Load a sample fixture, paste input, or select a local file to run.',
     steps: createInitialStepTraces(steps),
+    streamingStepIds: [],
   };
 }
 
 export async function runRecipePipeline(
   steps: readonly ResolvedRecipeStep[],
-  initialInput: Uint8Array | Record<string, Uint8Array>,
+  initialInput: RecipeInitialInput,
   options: RunRecipeOptions,
 ): Promise<RecipeRunState> {
   const now = options.now ?? (() => performance.now());
   const timeoutMs = capTimeout(options.timeoutMs);
   const previewBudget = options.previewBudgetBytes ?? sitePolicy.previewBudgetBytes;
+  const profile = resolveBrowserExecutionProfile(options.executionProfileOptions);
+  const effectiveChunkBytes = options.chunkBytes ?? profile.chunkBytes;
+  const executorSupportsStreaming = Boolean(options.executeStep.supportsStreaming);
   const traces = createInitialStepTraces(steps);
 
   const emit = (state: RecipeRunState): RecipeRunState => {
     const snapshot: RecipeRunState = {
       ...state,
+      streaming: state.streaming ? { ...state.streaming } : undefined,
+      streamingStepIds: [...state.streamingStepIds],
       steps: state.steps.map((trace) => ({ ...trace, warnings: [...trace.warnings] })),
     };
     options.onUpdate?.(snapshot);
@@ -670,14 +734,15 @@ export async function runRecipePipeline(
       phase: 'failed',
       summary: 'Recipe defines no steps. Execution was not started.',
       steps: traces,
+      streamingStepIds: [],
       failure: 'preparation',
     });
   }
 
-  const isMultiInput = !(initialInput instanceof Uint8Array);
+  const isMultiInput = !isStreamInputSource(initialInput);
   const totalInitialBytes = isMultiInput
-    ? Object.values(initialInput).reduce((sum, bytes) => sum + bytes.byteLength, 0)
-    : initialInput.byteLength;
+    ? Object.values(initialInput).reduce((sum, src) => sum + sourceByteLength(src), 0)
+    : sourceByteLength(initialInput);
 
   if (options.gzipDecompressArtifact) {
     if (isMultiInput) {
@@ -685,6 +750,7 @@ export async function runRecipePipeline(
         phase: 'failed',
         summary: 'Opt-in gzip decompression is only supported for single-input recipes.',
         steps: traces,
+        streamingStepIds: [],
         failure: 'config',
       });
     }
@@ -693,6 +759,7 @@ export async function runRecipePipeline(
         phase: 'failed',
         summary: 'Cannot combine opt-in gzip decompression with a recipe starting with moonwater.gzip-decompress.',
         steps: traces,
+        streamingStepIds: [],
         failure: 'config',
       });
     }
@@ -713,22 +780,46 @@ export async function runRecipePipeline(
   let decompression: GzipDecompressionSummary | undefined;
   let inputSha256: string | undefined;
   let inputDigests: Record<string, StreamDigest> | undefined;
+  let lastStreaming: RecipeStreamingProgress | undefined;
+  const streamingStepIds: string[] = [];
   const runStart = now();
-  const deadline = runStart + timeoutMs;
+  let deadline = runStart + timeoutMs;
+
+  const externalInputSources = new Map<string, StreamInputSource>();
+  const externalInputDigests = new Map<string, StreamDigest>();
+
+  const buildCurrentInputDigests = (): Record<string, StreamDigest> | undefined => {
+    if (externalInputDigests.size === 0) return inputDigests;
+    const out: Record<string, StreamDigest> = {};
+    for (const key of [...externalInputDigests.keys()].sort()) {
+      out[key] = externalInputDigests.get(key)!;
+    }
+    return out;
+  };
 
   try {
     throwIfAborted(options.signal);
-    assertAssetBudget({
-      inputBytes: totalInitialBytes,
-      moduleBytes: declaredModuleBytes,
-      expectedBytes: 0,
-      adapterId: isMultiInput ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI,
-    });
+    if (executorSupportsStreaming) {
+      assertAssetBudget({
+        inputBytes: 0,
+        moduleBytes: declaredModuleBytes,
+        expectedBytes: 0,
+        streaming: true,
+      });
+    } else {
+      assertAssetBudget({
+        inputBytes: totalInitialBytes,
+        moduleBytes: declaredModuleBytes,
+        expectedBytes: 0,
+        adapterId: isMultiInput ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI,
+      });
+    }
 
     emit({
       phase: 'preparing',
       summary: `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'}.`,
       steps: traces,
+      streamingStepIds,
       inputBytes: totalInitialBytes,
     });
 
@@ -742,31 +833,52 @@ export async function runRecipePipeline(
 
     const moduleBytesById = new Map<string, Uint8Array>(loadedEntries);
     const actualModuleBytes = [...moduleBytesById.values()].reduce((sum, bytes) => sum + bytes.byteLength, 0);
-    assertAssetBudget({
-      inputBytes: totalInitialBytes,
-      moduleBytes: actualModuleBytes,
-      expectedBytes: 0,
-      adapterId: isMultiInput ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI,
-    });
+    if (executorSupportsStreaming) {
+      assertAssetBudget({
+        inputBytes: 0,
+        moduleBytes: actualModuleBytes,
+        expectedBytes: 0,
+        streaming: true,
+      });
+    } else {
+      assertAssetBudget({
+        inputBytes: totalInitialBytes,
+        moduleBytes: actualModuleBytes,
+        expectedBytes: 0,
+        adapterId: isMultiInput ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI,
+      });
+    }
 
-    let rootInputBytes: Uint8Array | undefined;
-    const namedInputBytes = new Map<string, Uint8Array>();
+    let rootInputSource: StreamInputSource | undefined;
+    const namedInputSources = new Map<string, StreamInputSource>();
 
     if (isMultiInput) {
-      const digests: Record<string, StreamDigest> = {};
       for (const portName of Object.keys(initialInput).sort()) {
-        const bytes = initialInput[portName];
-        const sha = await sha256Hex(bytes);
-        throwIfAborted(options.signal);
-        digests[portName] = { bytes: bytes.byteLength, sha256: sha };
-        namedInputBytes.set(portName, bytes);
+        const src = initialInput[portName];
+        externalInputSources.set(portName, src);
+        namedInputSources.set(portName, src);
       }
-      inputDigests = digests;
+      if (!executorSupportsStreaming) {
+        const digests: Record<string, StreamDigest> = {};
+        for (const [portName, src] of externalInputSources.entries()) {
+          const digest = await hashStreamSource(src, effectiveChunkBytes, options.signal);
+          throwIfAborted(options.signal);
+          externalInputDigests.set(portName, digest);
+          digests[portName] = digest;
+        }
+        inputDigests = digests;
+      }
     } else {
-      inputSha256 = await sha256Hex(initialInput);
-      throwIfAborted(options.signal);
-      inputDigests = { input: { bytes: initialInput.byteLength, sha256: inputSha256 } };
-      let currentBytes = initialInput;
+      externalInputSources.set('input', initialInput);
+      let currentSource: StreamInputSource = initialInput;
+
+      if (!executorSupportsStreaming) {
+        const digest = await hashStreamSource(initialInput, effectiveChunkBytes, options.signal);
+        throwIfAborted(options.signal);
+        externalInputDigests.set('input', digest);
+        inputSha256 = digest.sha256;
+        inputDigests = { input: digest };
+      }
 
       if (options.gzipDecompressArtifact) {
         throwIfAborted(options.signal);
@@ -788,9 +900,11 @@ export async function runRecipePipeline(
           phase: 'running',
           summary: `Decompressing gzip / BGZF input via ${GZIP_DECOMPRESS_TOOL_ID}.`,
           steps: traces,
+          streaming: lastStreaming,
+          streamingStepIds,
           inputBytes: totalInitialBytes,
           inputSha256,
-          inputDigests,
+          inputDigests: buildCurrentInputDigests(),
         });
 
         const decompressStep: ResolvedRecipeStep = {
@@ -805,35 +919,87 @@ export async function runRecipePipeline(
           config: {},
         };
 
+        const decompressInputBytes = executorSupportsStreaming
+          ? (currentSource instanceof Uint8Array ? currentSource : new Uint8Array(0))
+          : await materializeStreamSource(currentSource);
+        throwIfAborted(options.signal);
+
         const decompressStart = now();
         const decompressResult = await options.executeStep({
           step: decompressStep,
           moduleBytes: gzipModuleBytes,
-          inputBytes: currentBytes,
+          inputBytes: decompressInputBytes,
+          inputSource: currentSource,
           config: {},
+          streamProfile: profile,
+          chunkBytes: effectiveChunkBytes,
+          totalModuleBytes: actualModuleBytes,
           timeoutMs: remainingMs,
           signal: options.signal,
+          onStreamProgress: (event) => {
+            deadline = Math.max(deadline, now() + timeoutMs);
+            lastStreaming = {
+              stepId: 'gzip-decompress',
+              port: event.port,
+              bytesProcessed: event.bytesProcessed,
+              totalBytes: event.totalBytes,
+              chunkBytes: event.chunkBytes,
+              tier: profile.tier,
+              note: profile.note,
+              active: true,
+            };
+            emit({
+              phase: 'running',
+              summary: `Decompressing gzip / BGZF input via ${GZIP_DECOMPRESS_TOOL_ID}.`,
+              steps: traces,
+              streaming: lastStreaming,
+              streamingStepIds,
+              inputBytes: totalInitialBytes,
+              inputSha256,
+              inputDigests: buildCurrentInputDigests(),
+            });
+          },
         });
         const decompressElapsedMs = Math.max(0, now() - decompressStart);
         throwIfAborted(options.signal);
 
-        const decompressedSha256 = await sha256Hex(decompressResult.outputBytes);
+        if (decompressResult.streamed && !streamingStepIds.includes('gzip-decompress')) {
+          streamingStepIds.push('gzip-decompress');
+        }
+
+        // Record pre-decompression external input digest (ADR-0008 binds raw gzip bytes).
+        if (!externalInputDigests.has('input')) {
+          const streamPort = decompressResult.portOrder?.[0];
+          const streamDigest = streamPort ? decompressResult.inputDigests?.[streamPort] : undefined;
+          const rawDigest = streamDigest ?? (await hashStreamSource(initialInput, effectiveChunkBytes, options.signal));
+          throwIfAborted(options.signal);
+          externalInputDigests.set('input', rawDigest);
+          inputSha256 = rawDigest.sha256;
+          inputDigests = { input: rawDigest };
+        }
+
+        const decompressedDigest =
+          decompressResult.outputDigest
+          ?? {
+            bytes: decompressResult.outputBytes.byteLength,
+            sha256: await sha256Hex(decompressResult.outputBytes),
+          };
         throwIfAborted(options.signal);
 
         decompression = {
           artifactId: gzipArtifact.id,
           artifactSha256: gzipArtifact.asset.sha256,
-          inputBytes: currentBytes.byteLength,
-          outputBytes: decompressResult.outputBytes.byteLength,
+          inputBytes: sourceByteLength(currentSource),
+          outputBytes: decompressedDigest.bytes,
           elapsedMs: decompressElapsedMs,
-          decompressedSha256,
+          decompressedSha256: decompressedDigest.sha256,
         };
-        currentBytes = decompressResult.outputBytes;
+        currentSource = decompressResult.outputBlob ?? decompressResult.outputBytes;
         decompressing = false;
       }
 
-      rootInputBytes = currentBytes;
-      namedInputBytes.set('input', currentBytes);
+      rootInputSource = currentSource;
+      namedInputSources.set('input', currentSource);
     }
 
     // Count total downstream edge consumers per upstream step for eager buffer release.
@@ -845,7 +1011,7 @@ export async function runRecipePipeline(
       }
     }
     const sinkSteps = steps.filter((step) => (step.isSink ?? !consumerCounts.has(step.stepId)));
-    const outputsByStepId = new Map<string, Uint8Array>();
+    const outputsByStepId = new Map<string, StepArtifactBuffer>();
 
     for (const [index, step] of steps.entries()) {
       throwIfAborted(options.signal);
@@ -867,15 +1033,15 @@ export async function runRecipePipeline(
       const extInputs = step.externalInputs ?? [];
       const isMultiPortStep = step.artifact.interface === RECIPE_RUNNER_V2_ABI || step.tool.inputs.length > 1;
 
-      let stepInputBytes: Uint8Array = new Uint8Array(0);
-      let stepInputPorts: Record<string, Uint8Array> | undefined;
+      let stepInputSource: StreamInputSource | undefined;
+      let stepInputPortSources: Record<string, StreamInputSource> | undefined;
       let stepTotalInputBytes = 0;
 
       if (isMultiPortStep) {
-        stepInputPorts = {};
+        stepInputPortSources = {};
         for (const ext of extInputs) {
-          const bytes = namedInputBytes.get(ext.name);
-          if (!bytes) {
+          const src = namedInputSources.get(ext.name);
+          if (!src) {
             activeStepIndex = index;
             activeStepStart = undefined;
             throw new WorkbenchError(
@@ -883,8 +1049,8 @@ export async function runRecipePipeline(
               `Missing recipe input "${ext.name}" for step "${step.stepId}" port "${ext.toPort}".`,
             );
           }
-          stepInputPorts[ext.toPort] = bytes;
-          stepTotalInputBytes += bytes.byteLength;
+          stepInputPortSources[ext.toPort] = src;
+          stepTotalInputBytes += sourceByteLength(src);
         }
         for (const edge of inEdges) {
           const upstream = outputsByStepId.get(edge.fromStep);
@@ -896,17 +1062,17 @@ export async function runRecipePipeline(
               `Missing upstream output bytes from step "${edge.fromStep}" for step "${step.stepId}" port "${edge.toPort}".`,
             );
           }
-          stepInputPorts[edge.toPort] = upstream;
-          stepTotalInputBytes += upstream.byteLength;
+          stepInputPortSources[edge.toPort] = upstream.source;
+          stepTotalInputBytes += sourceByteLength(upstream.source);
         }
       } else {
-        let resolved: Uint8Array | undefined;
+        let resolved: StreamInputSource | undefined;
         if (extInputs.length > 0) {
-          resolved = namedInputBytes.get(extInputs[0].name);
+          resolved = namedInputSources.get(extInputs[0].name);
         } else if (inEdges.length > 0) {
-          resolved = outputsByStepId.get(inEdges[0].fromStep);
+          resolved = outputsByStepId.get(inEdges[0].fromStep)?.source;
         } else {
-          resolved = rootInputBytes;
+          resolved = rootInputSource;
         }
         if (!resolved) {
           activeStepIndex = index;
@@ -917,20 +1083,49 @@ export async function runRecipePipeline(
             `Missing upstream output bytes from step "${missingSrc}" for step "${step.stepId}".`,
           );
         }
-        stepInputBytes = resolved;
-        stepTotalInputBytes = resolved.byteLength;
+        stepInputSource = resolved;
+        stepTotalInputBytes = sourceByteLength(resolved);
       }
 
       const configBytes = new TextEncoder().encode(canonicalJson(step.config));
       activeStepIndex = index;
       activeStepStart = undefined;
-      assertAssetBudget({
-        inputBytes: stepTotalInputBytes,
-        moduleBytes: actualModuleBytes,
-        expectedBytes: 0,
-        configBytes: configBytes.byteLength,
-        adapterId: step.artifact.interface,
-      });
+
+      // For non-streaming executors, enforce contiguous browser policy budget BEFORE materializing any Blob.
+      let stepInputBytes: Uint8Array = new Uint8Array(0);
+      let stepInputPorts: Record<string, Uint8Array> | undefined;
+
+      if (!executorSupportsStreaming) {
+        assertAssetBudget({
+          inputBytes: stepTotalInputBytes,
+          moduleBytes: actualModuleBytes,
+          expectedBytes: 0,
+          configBytes: configBytes.byteLength,
+          adapterId: step.artifact.interface,
+        });
+        if (isMultiPortStep && stepInputPortSources) {
+          stepInputPorts = {};
+          for (const [portName, src] of Object.entries(stepInputPortSources)) {
+            stepInputPorts[portName] = await materializeStreamSource(src);
+            throwIfAborted(options.signal);
+          }
+        } else if (stepInputSource) {
+          stepInputBytes = await materializeStreamSource(stepInputSource);
+          throwIfAborted(options.signal);
+        }
+      } else {
+        // Streaming-capable executors consume zero-copy inputSource / inputPortSources directly
+        // and only materialize Uint8Array if the prepared WASM module lacks moonwater-stream-v1.
+        if (stepInputSource instanceof Uint8Array) {
+          stepInputBytes = stepInputSource;
+        }
+        if (isMultiPortStep && stepInputPortSources) {
+          const allUint8 = Object.values(stepInputPortSources).every((src) => src instanceof Uint8Array);
+          if (allUint8) {
+            stepInputPorts = stepInputPortSources as Record<string, Uint8Array>;
+          }
+        }
+      }
 
       traces[index] = {
         ...traces[index],
@@ -942,10 +1137,12 @@ export async function runRecipePipeline(
         summary: `Running step ${index + 1} of ${steps.length}: ${step.stepId} (${step.tool.name}).`,
         steps: traces,
         decompression,
+        streaming: lastStreaming,
+        streamingStepIds,
         activeStepIndex: index,
         inputBytes: totalInitialBytes,
         inputSha256,
-        inputDigests,
+        inputDigests: buildCurrentInputDigests(),
       });
 
       const stepStart = now();
@@ -955,30 +1152,108 @@ export async function runRecipePipeline(
         moduleBytes,
         inputBytes: stepInputBytes,
         inputPorts: stepInputPorts,
+        inputSource: stepInputSource,
+        inputPortSources: stepInputPortSources,
         config: step.config,
+        streamProfile: profile,
+        chunkBytes: effectiveChunkBytes,
+        totalModuleBytes: actualModuleBytes,
         timeoutMs: remainingMs,
         signal: options.signal,
+        onStreamProgress: (event) => {
+          deadline = Math.max(deadline, now() + timeoutMs);
+          lastStreaming = {
+            stepId: step.stepId,
+            port: event.port,
+            bytesProcessed: event.bytesProcessed,
+            totalBytes: event.totalBytes,
+            chunkBytes: event.chunkBytes,
+            tier: profile.tier,
+            note: profile.note,
+            active: true,
+          };
+          emit({
+            phase: 'running',
+            summary: `Streaming step ${index + 1} of ${steps.length}: ${step.stepId} (${step.tool.name}).`,
+            steps: traces,
+            decompression,
+            streaming: lastStreaming,
+            streamingStepIds,
+            activeStepIndex: index,
+            inputBytes: totalInitialBytes,
+            inputSha256,
+            inputDigests: buildCurrentInputDigests(),
+          });
+        },
       });
       const stepElapsedMs = Math.max(0, now() - stepStart);
       activeStepStart = undefined;
       throwIfAborted(options.signal);
 
-      const outputSha256 = await sha256Hex(result.outputBytes);
-      const preview = previewOutput(result.outputBytes, previewBudget);
+      const stepStreamed = Boolean(result.streamed);
+      if (stepStreamed) {
+        if (!streamingStepIds.includes(step.stepId)) {
+          streamingStepIds.push(step.stepId);
+        }
+        if (!lastStreaming || lastStreaming.stepId !== step.stepId) {
+          const lastPort = result.portOrder?.[result.portOrder.length - 1] ?? step.tool.inputs[0]?.name ?? 'input';
+          const portDigest = result.inputDigests?.[lastPort];
+          lastStreaming = {
+            stepId: step.stepId,
+            port: lastPort,
+            bytesProcessed: portDigest?.bytes ?? stepTotalInputBytes,
+            totalBytes: portDigest?.bytes ?? stepTotalInputBytes,
+            chunkBytes: result.chunkBytes ?? effectiveChunkBytes,
+            tier: profile.tier,
+            note: profile.note,
+            active: true,
+          };
+        }
+
+        // Reuse incrementally hashed external input digests from executeStream (zero extra pass!).
+        if (result.inputDigests) {
+          if (isMultiPortStep) {
+            for (const ext of extInputs) {
+              if (!externalInputDigests.has(ext.name)) {
+                const digest = result.inputDigests[ext.toPort];
+                if (digest) externalInputDigests.set(ext.name, digest);
+              }
+            }
+          } else {
+            const extName = extInputs[0]?.name ?? (!isMultiInput && index === 0 ? 'input' : undefined);
+            const wasmPort = result.portOrder?.[0];
+            if (extName && wasmPort && !externalInputDigests.has(extName)) {
+              const digest = result.inputDigests[wasmPort];
+              if (digest) {
+                externalInputDigests.set(extName, digest);
+                if (!isMultiInput && extName === 'input') {
+                  inputSha256 = digest.sha256;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const artifactBuffer = await buildStepArtifactBuffer(result, effectiveChunkBytes, options.signal);
+      throwIfAborted(options.signal);
+
+      const preview = buildStepPreview(result, artifactBuffer, previewBudget);
 
       traces[index] = {
         ...traces[index],
         status: 'ok',
+        streamed: stepStreamed,
         elapsedMs: stepElapsedMs,
         inputBytes: stepTotalInputBytes,
-        outputBytes: result.outputBytes.byteLength,
-        outputSha256,
+        outputBytes: artifactBuffer.digest.bytes,
+        outputSha256: artifactBuffer.digest.sha256,
         preview: preview.text,
         previewTruncated: preview.truncated,
         warnings: [...result.warnings],
       };
 
-      outputsByStepId.set(step.stepId, result.outputBytes);
+      outputsByStepId.set(step.stepId, artifactBuffer);
       for (const edge of inEdges) {
         const remaining = (consumerCounts.get(edge.fromStep) ?? 1) - 1;
         if (remaining <= 0) {
@@ -992,29 +1267,51 @@ export async function runRecipePipeline(
         summary: `Completed step ${index + 1} of ${steps.length}: ${step.stepId}.`,
         steps: traces,
         decompression,
+        streaming: lastStreaming,
+        streamingStepIds,
         activeStepIndex: index,
         inputBytes: totalInitialBytes,
         inputSha256,
-        inputDigests,
+        inputDigests: buildCurrentInputDigests(),
       });
     }
 
+    // Ensure every external input has an exact ADR-0008 digest (incremental O(1) RAM for any remaining Blobs).
+    for (const key of [...externalInputSources.keys()].sort()) {
+      if (!externalInputDigests.has(key)) {
+        const src = externalInputSources.get(key)!;
+        const digest = await hashStreamSource(src, effectiveChunkBytes, options.signal);
+        throwIfAborted(options.signal);
+        externalInputDigests.set(key, digest);
+      }
+    }
+    inputDigests = buildCurrentInputDigests();
+    if (!isMultiInput) {
+      inputSha256 = inputDigests?.input?.sha256;
+    }
+
+    const completedStreaming = lastStreaming ? { ...lastStreaming, active: false } : undefined;
     const totalElapsedMs = Math.max(0, now() - runStart);
+
     if (sinkSteps.length <= 1) {
       const finalStep = sinkSteps[0] ?? steps[steps.length - 1];
       const finalTrace = traces[finalStep.index] ?? traces[traces.length - 1];
-      const finalOutputBytes = outputsByStepId.get(finalStep.stepId);
+      const finalBuf = outputsByStepId.get(finalStep.stepId);
       return emit({
         phase: 'completed',
         summary: `Completed ${steps.length} ${steps.length === 1 ? 'step' : 'steps'} in ${formatDurationMs(totalElapsedMs)}.`,
         steps: traces,
         decompression,
+        streaming: completedStreaming,
+        streamingStepIds,
         totalElapsedMs,
         inputBytes: totalInitialBytes,
         inputSha256,
         inputDigests,
-        finalOutputBytes,
-        finalOutputSha256: finalTrace?.outputSha256,
+        finalOutputBytes: finalBuf?.bytes,
+        finalOutputBlob: finalBuf?.blob,
+        finalOutputByteLength: finalBuf?.digest.bytes ?? finalTrace?.outputBytes,
+        finalOutputSha256: finalBuf?.digest.sha256 ?? finalTrace?.outputSha256,
         finalPreview: finalTrace?.preview ?? '',
         finalPreviewTruncated: finalTrace?.previewTruncated ?? false,
       });
@@ -1035,10 +1332,18 @@ export async function runRecipePipeline(
     const outputs: Record<string, unknown> = {};
     const decoder = new TextDecoder('utf-8', { fatal: true });
     for (const sink of sortedSinks) {
-      const sinkBytes = outputsByStepId.get(sink.stepId);
-      if (!sinkBytes) {
+      const sinkBuf = outputsByStepId.get(sink.stepId);
+      if (!sinkBuf) {
         throw new WorkbenchError('preparation', `Missing output bytes for fan-out sink "${sink.stepId}".`);
       }
+      if (!sinkBuf.bytes && sinkBuf.digest.bytes > STREAM_INLINE_OUTPUT_LIMIT_BYTES) {
+        throw new WorkbenchError(
+          'limit',
+          `Fan-out sink "${sink.stepId}" output (${formatByteCount(sinkBuf.digest.bytes)}) exceeds the ${formatByteCount(STREAM_INLINE_OUTPUT_LIMIT_BYTES)} inline JSON bundle limit.`,
+        );
+      }
+      const sinkBytes = sinkBuf.bytes ?? (await materializeStreamSource(sinkBuf.blob));
+      throwIfAborted(options.signal);
       try {
         outputs[sink.stepId] = JSON.parse(decoder.decode(sinkBytes)) as unknown;
       } catch (parseErr) {
@@ -1052,6 +1357,7 @@ export async function runRecipePipeline(
       schemaVersion: '1',
     })}\n`;
     const finalOutputBytes = new TextEncoder().encode(bundleText);
+    const finalOutputBlob = new Blob([finalOutputBytes.slice().buffer], { type: 'application/json' });
     const finalOutputSha256 = await sha256Hex(finalOutputBytes);
     const finalPreview = previewOutput(finalOutputBytes, previewBudget);
     return emit({
@@ -1059,11 +1365,15 @@ export async function runRecipePipeline(
       summary: `Completed ${steps.length} steps (${sinkSteps.length} fan-out sinks) in ${formatDurationMs(totalElapsedMs)}.`,
       steps: traces,
       decompression,
+      streaming: completedStreaming,
+      streamingStepIds,
       totalElapsedMs,
       inputBytes: totalInitialBytes,
       inputSha256,
       inputDigests,
       finalOutputBytes,
+      finalOutputBlob,
+      finalOutputByteLength: finalOutputBytes.byteLength,
       finalOutputSha256,
       finalPreview: finalPreview.text,
       finalPreviewTruncated: finalPreview.truncated,
@@ -1071,6 +1381,8 @@ export async function runRecipePipeline(
   } catch (error) {
     const totalElapsedMs = Math.max(0, now() - runStart);
     const failedStepElapsedMs = activeStepStart !== undefined ? Math.max(0, now() - activeStepStart) : undefined;
+    const stoppedStreaming = lastStreaming ? { ...lastStreaming, active: false } : undefined;
+    const currentDigests = buildCurrentInputDigests();
     if (error instanceof RecipeTimeoutError) {
       if (activeStepIndex !== undefined) {
         traces[activeStepIndex] = {
@@ -1085,10 +1397,12 @@ export async function runRecipePipeline(
         summary: error.message,
         steps: traces,
         decompression,
+        streaming: stoppedStreaming,
+        streamingStepIds,
         totalElapsedMs,
         inputBytes: totalInitialBytes,
         inputSha256,
-        inputDigests,
+        inputDigests: currentDigests,
         failedStepId: decompressing
           ? 'gzip-decompress'
           : activeStepIndex !== undefined
@@ -1109,10 +1423,12 @@ export async function runRecipePipeline(
         summary: 'Canceled. The execution worker was terminated.',
         steps: traces,
         decompression,
+        streaming: stoppedStreaming,
+        streamingStepIds,
         totalElapsedMs,
         inputBytes: totalInitialBytes,
         inputSha256,
-        inputDigests,
+        inputDigests: currentDigests,
       });
     }
 
@@ -1141,10 +1457,12 @@ export async function runRecipePipeline(
           : message,
       steps: traces,
       decompression,
+      streaming: stoppedStreaming,
+      streamingStepIds,
       totalElapsedMs,
       inputBytes: totalInitialBytes,
       inputSha256,
-      inputDigests,
+      inputDigests: currentDigests,
       failure,
       failedStepId,
     });
@@ -1152,49 +1470,118 @@ export async function runRecipePipeline(
 }
 
 export function createAdapterStepExecutor(): RecipeStepExecutor {
-  return async ({ step, moduleBytes, inputBytes, inputPorts, config, timeoutMs, signal }) => {
+  const executor: RecipeStepExecutor = async ({
+    step,
+    moduleBytes,
+    inputBytes,
+    inputPorts,
+    inputSource,
+    inputPortSources,
+    config,
+    streamProfile,
+    chunkBytes,
+    totalModuleBytes,
+    timeoutMs,
+    signal,
+    onStreamProgress,
+  }) => {
     throwIfAborted(signal);
     if (timeoutMs <= 0) throw new RecipeTimeoutError();
-    const isV2 = step.artifact.interface === RECIPE_RUNNER_V2_ABI || inputPorts !== undefined;
-    if (isV2) {
-      const adapter = new MoonwaterAbiV2Adapter();
-      try {
-        await adapter.prepare(toArrayBuffer(moduleBytes));
+    const isV2 =
+      step.artifact.interface === RECIPE_RUNNER_V2_ABI
+      || inputPorts !== undefined
+      || inputPortSources !== undefined;
+    const adapter = isV2 ? new MoonwaterAbiV2Adapter() : new MoonwaterAbiV1Adapter();
+    try {
+      await adapter.prepare(toArrayBuffer(moduleBytes));
+      throwIfAborted(signal);
+
+      if (adapter.supportsStreaming()) {
+        const portOrder = adapter.streamPortOrder();
+        const streamInputs: Record<string, StreamInputSource> = {};
+        if (isV2) {
+          const sources = inputPortSources ?? inputPorts ?? {};
+          for (const [portName, src] of Object.entries(sources)) {
+            streamInputs[portName] = src;
+          }
+        } else {
+          streamInputs[portOrder[0]] = inputSource ?? inputBytes;
+        }
+        const profile = streamProfile ?? resolveBrowserExecutionProfile();
+        const result = await adapter.executeStream({
+          inputs: streamInputs,
+          config,
+          meta: { maxDecompressedBytes: profile.maxDecompressedBytes },
+          chunkBytes: chunkBytes ?? profile.chunkBytes,
+          onProgress: onStreamProgress,
+        });
         throwIfAborted(signal);
+        return {
+          outputBytes: result.outputBytes ?? new Uint8Array(0),
+          outputBytesOmitted: result.outputBytes === undefined,
+          outputBlob: result.outputBlob,
+          previewBytes: result.previewBytes,
+          inputDigests: result.inputDigests,
+          outputDigest: result.outputDigest,
+          portOrder: result.portOrder,
+          streamed: true,
+          chunkBytes: result.chunkBytes,
+          warnings: result.warnings,
+        };
+      }
+
+      // Non-streaming fallback: enforce contiguous browser policy budget BEFORE materializing any Blob.
+      const configBytes = new TextEncoder().encode(canonicalJson(config));
+      const stepTotalInputBytes = isV2
+        ? Object.values(inputPortSources ?? inputPorts ?? {}).reduce((sum, src) => sum + sourceByteLength(src), 0)
+        : sourceByteLength(inputSource ?? inputBytes);
+      assertAssetBudget({
+        inputBytes: stepTotalInputBytes,
+        moduleBytes: totalModuleBytes ?? moduleBytes.byteLength,
+        expectedBytes: 0,
+        configBytes: configBytes.byteLength,
+        adapterId: step.artifact.interface,
+      });
+
+      if (adapter instanceof MoonwaterAbiV2Adapter) {
         const portBuffers: Record<string, ArrayBuffer> = {};
-        for (const [portName, bytes] of Object.entries(inputPorts ?? {})) {
+        const sources = inputPortSources ?? inputPorts ?? {};
+        for (const [portName, src] of Object.entries(sources)) {
+          const bytes = await materializeStreamSource(src);
+          throwIfAborted(signal);
           portBuffers[portName] = toArrayBuffer(bytes);
         }
         const result = await adapter.executeMulti(portBuffers, config);
         throwIfAborted(signal);
         return {
           outputBytes: new Uint8Array(result.outputBytes),
+          streamed: false,
           warnings: result.warnings,
         };
-      } finally {
-        adapter.dispose();
       }
-    }
-    const adapter = new MoonwaterAbiV1Adapter();
-    try {
-      await adapter.prepare(toArrayBuffer(moduleBytes));
+
+      const bytes = inputSource ? await materializeStreamSource(inputSource) : inputBytes;
       throwIfAborted(signal);
-      const result = await adapter.execute(toArrayBuffer(inputBytes), config);
+      const result = await adapter.execute(toArrayBuffer(bytes), config);
       throwIfAborted(signal);
       return {
         outputBytes: new Uint8Array(result.outputBytes),
+        streamed: false,
         warnings: result.warnings,
       };
     } finally {
       adapter.dispose();
     }
   };
+  Object.defineProperty(executor, 'supportsStreaming', { value: true, enumerable: true });
+  return executor;
 }
 
 export function formatByteCount(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
 export function formatDurationMs(ms: number): string {
@@ -1210,6 +1597,90 @@ export function tryFormatJson(text: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function isStreamInputSource(value: unknown): value is StreamInputSource {
+  return value instanceof Uint8Array || value instanceof Blob;
+}
+
+export function sourceByteLength(source: StreamInputSource): number {
+  return source instanceof Uint8Array ? source.byteLength : source.size;
+}
+
+export async function materializeStreamSource(source: StreamInputSource): Promise<Uint8Array> {
+  if (source instanceof Uint8Array) return source;
+  return new Uint8Array(await source.arrayBuffer());
+}
+
+async function hashStreamSource(
+  source: StreamInputSource,
+  chunkBytes: number,
+  signal?: AbortSignal,
+): Promise<StreamDigest> {
+  const hasher = new IncrementalSha256();
+  if (source instanceof Uint8Array) {
+    hasher.update(source);
+    return { bytes: hasher.totalBytes(), sha256: hasher.digestHex() };
+  }
+  const step = Math.max(1, Math.min(chunkBytes, MAX_STREAM_CHUNK_BYTES));
+  for (let offset = 0; offset < source.size; offset += step) {
+    throwIfAborted(signal);
+    const end = Math.min(source.size, offset + step);
+    const chunk = new Uint8Array(await source.slice(offset, end).arrayBuffer());
+    hasher.update(chunk);
+  }
+  return { bytes: hasher.totalBytes(), sha256: hasher.digestHex() };
+}
+
+async function buildStepArtifactBuffer(
+  result: StepExecutionOutput,
+  chunkBytes: number,
+  signal?: AbortSignal,
+): Promise<StepArtifactBuffer> {
+  if (result.outputBlob) {
+    const digest = result.outputDigest ?? (await hashStreamSource(result.outputBlob, chunkBytes, signal));
+    return {
+      source: result.outputBlob,
+      bytes: result.outputBytesOmitted ? undefined : result.outputBytes,
+      blob: result.outputBlob,
+      digest,
+    };
+  }
+  const bytes = result.outputBytes;
+  const digest = result.outputDigest ?? {
+    bytes: bytes.byteLength,
+    sha256: await sha256Hex(bytes),
+  };
+  const blob = new Blob([bytes.slice().buffer], { type: 'application/octet-stream' });
+  return {
+    source: bytes,
+    bytes,
+    blob,
+    digest,
+  };
+}
+
+function buildStepPreview(
+  result: StepExecutionOutput,
+  buffer: StepArtifactBuffer,
+  previewBudget: number,
+): { text: string; truncated: boolean } {
+  if (result.previewBytes) {
+    if (buffer.digest.bytes > previewBudget) {
+      const slice = result.previewBytes.byteLength > previewBudget
+        ? result.previewBytes.subarray(0, previewBudget)
+        : result.previewBytes;
+      return {
+        text: `${new TextDecoder().decode(slice)}\n… Preview truncated.`,
+        truncated: true,
+      };
+    }
+    return previewOutput(result.previewBytes, previewBudget);
+  }
+  if (buffer.bytes) {
+    return previewOutput(buffer.bytes, previewBudget);
+  }
+  return { text: '', truncated: buffer.digest.bytes > 0 };
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
