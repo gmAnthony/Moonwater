@@ -70,7 +70,24 @@ Commands:
         --max-leading-empty-lines <N>  Execution limit on leading blank lines (seq-detect)
         --max-input-bytes <BYTES>      Execution limit on input bytes (bed-nuc, bed-windows)
         --max-output-bytes <BYTES>     Execution limit on output / decompressed bytes
-        --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-depth, bam-mod-pileup, bam-stats; default: 4294967296)
+        --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-allele-counts, bam-depth, bam-mod-pileup, bam-stats; default: 4294967296)
+
+  bam-allele-counts --alignments <BAM> --sites <VCF> [OPTIONS]
+      Compute exact per-site base and deletion allele counts (A/C/G/T/N/del, depth, altFraction, maf) at VCF 4.x biallelic SNP sites.
+      Options:
+        -a, --alignments <FILE>        Input BGZF/gzip SAMv1 BAM file (or `-` for stdin)
+        -s, --sites <FILE>             Input plain-text VCF 4.x SNP sites file (or `-` for stdin)
+        --min-mapq <0..=255>           Minimum mapping quality (default: 0; excludes 255 when > 0)
+        --min-baseq <0..=93>           Minimum Phred base quality (default: 0; excludes 0xFF when > 0; D unaffected)
+        --include-non-primary          Include secondary/QC-fail/duplicate/supplementary reads (primaryOnly=false)
+        --non-snp-policy <POL>         reject | skip (default: reject)
+        --chrom-mismatch-policy <POL>  reject | ignore (default: reject; alias: --chrom-mismatch)
+        --require-bgzf-eof             Fail closed if trailing 28-byte BGZF EOF marker is absent
+        -o, --output <FILE>            Output file path (default: stdout, or `-`)
+        --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+        --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (default: 4294967296)
+        --max-line-bytes <BYTES>       Execution limit per VCF line (default: 1048576)
+        --max-records <COUNT>          Execution limit on VCF record count (default: 50000000)
 
   bed-nuc --intervals <BED> --reference <FASTA> [OPTIONS]
       Profile exact per-interval nucleotide composition (AT/GC fractions, A/C/G/T/N/other/masked counts, seqLen).
@@ -134,6 +151,13 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--input"
             | "-i"
             | "--input-port"
+            | "--alignments"
+            | "-a"
+            | "--sites"
+            | "--min-mapq"
+            | "--min-baseq"
+            | "--non-snp-policy"
+            | "--chrom-mismatch"
             | "--intervals"
             | "-b"
             | "--reference"
@@ -232,6 +256,7 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
         "list" => cmd_list(&args[1..]),
         "describe" => cmd_describe(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "bam-allele-counts" => cmd_bam_allele_counts(&args[1..]),
         "bed-nuc" => cmd_bed_nuc(&args[1..]),
         "bed-windows" => cmd_bed_windows(&args[1..]),
         "check-recipe" => cmd_check_recipe(&args[1..]),
@@ -791,6 +816,282 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         )
         .map_err(|e| e.with_tool_if_none(tool.id))?;
     }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+const BAM_ALLELE_COUNTS_USAGE: &str = "\
+Usage: moonwater bam-allele-counts --alignments <BAM> --sites <VCF> [OPTIONS]
+
+Compute exact per-site base and deletion allele counts (A/C/G/T/N/del, depth,
+refCount, altCount, otherCount, and exact 6-decimal round-half-to-even altFraction
+and maf) from a BGZF/gzip SAMv1 §4.2 BAM stream at plain-text VCF 4.x biallelic
+SNP sites (`moonwater.bam-allele-counts` v0.1.0).
+
+Required inputs:
+  -a, --alignments <FILE>            Input BGZF/gzip SAMv1 BAM file (or `-` for stdin)
+  -s, --sites <FILE>                 Input plain-text VCF 4.x SNP sites file (or `-` for stdin)
+
+Scientific configuration:
+  --min-mapq <0..=255>               Minimum mapping quality (default: 0; excludes 255 when > 0)
+  --min-baseq <0..=93>               Minimum Phred base quality (default: 0; excludes 0xFF when > 0; D unaffected)
+  --include-non-primary              Include secondary/QC-fail/duplicate/supplementary reads (primaryOnly=false)
+  --non-snp-policy <reject|skip>     Non-biallelic-SNP VCF record policy (default: reject)
+  --chrom-mismatch-policy <pol>      reject | ignore (default: reject; alias: --chrom-mismatch)
+  --require-bgzf-eof                 Fail closed (exit 2) if trailing 28-byte BGZF EOF marker is absent
+
+Execution & I/O options:
+  -o, --output <FILE>                Output file path (default: stdout, or `-`)
+  --receipt <FILE>                   Write SHA-256 provenance receipt JSON on success
+  --max-decompressed-bytes <BYTES>   Maximum decompressed BAM bytes (default: 4294967296)
+  --max-line-bytes <BYTES>           Maximum bytes per VCF line (default: 1048576)
+  --max-records <COUNT>              Maximum VCF records (default: 50000000)
+  -h, --help                         Show this help message
+";
+
+fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.bam-allele-counts")?;
+    let mut alignments_path: Option<String> = None;
+    let mut sites_path: Option<String> = None;
+    let mut config = moonwater_bam_allele_counts::Config::default();
+    let mut output_path: Option<String> = None;
+    let mut receipt_path: Option<String> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{BAM_ALLELE_COUNTS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--alignments" | "-a" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--alignments requires a file path or `-`"))?;
+                if alignments_path.replace(path.clone()).is_some() {
+                    return Err(
+                        CliError::usage("duplicate `--alignments` option").with_tool(tool.id)
+                    );
+                }
+            }
+            "--sites" | "-s" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--sites requires a file path or `-`"))?;
+                if sites_path.replace(path.clone()).is_some() {
+                    return Err(CliError::usage("duplicate `--sites` option").with_tool(tool.id));
+                }
+            }
+            "--min-mapq" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--min-mapq requires an integer in 0..=255").with_tool(tool.id)
+                })?;
+                config.min_mapq = raw.parse::<u8>().map_err(|_| {
+                    CliError::config(format!("invalid --min-mapq `{raw}` (expected 0..=255)"))
+                        .with_tool(tool.id)
+                })?;
+            }
+            "--min-baseq" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--min-baseq requires an integer in 0..=93").with_tool(tool.id)
+                })?;
+                let parsed = raw.parse::<u8>().map_err(|_| {
+                    CliError::config(format!("invalid --min-baseq `{raw}` (expected 0..=93)"))
+                        .with_tool(tool.id)
+                })?;
+                if parsed > moonwater_bam_allele_counts::MAX_BASEQ {
+                    return Err(CliError::config(format!(
+                        "invalid --min-baseq `{raw}` (expected 0..=93)"
+                    ))
+                    .with_tool(tool.id));
+                }
+                config.min_baseq = parsed;
+            }
+            "--include-non-primary" => {
+                config.primary_only = false;
+            }
+            "--non-snp-policy" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--non-snp-policy requires `reject` or `skip`")
+                        .with_tool(tool.id)
+                })?;
+                config.non_snp_policy = moonwater_bam_allele_counts::NonSnpPolicy::parse(raw)
+                    .map_err(|e| CliError::config(e.to_string()).with_tool(tool.id))?;
+            }
+            "--chrom-mismatch-policy" | "--chrom-mismatch" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--chrom-mismatch-policy requires `reject` or `ignore`")
+                        .with_tool(tool.id)
+                })?;
+                config.chrom_mismatch_policy =
+                    moonwater_bam_allele_counts::ChromMismatchPolicy::parse(raw)
+                        .map_err(|e| CliError::config(e.to_string()).with_tool(tool.id))?;
+            }
+            "--require-bgzf-eof" => {
+                config.require_bgzf_eof = true;
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            "--receipt" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--receipt requires a path"))?;
+                if path.is_empty() {
+                    return Err(CliError::usage("--receipt path must be non-empty"));
+                }
+                receipt_path = Some(path.clone());
+            }
+            "--max-decompressed-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-decompressed-bytes requires an integer")
+                })?;
+                limits.max_decompressed_bytes = raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --max-decompressed-bytes `{raw}`"))
+                })?;
+            }
+            "--max-line-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-line-bytes requires an integer"))?;
+                limits.max_line_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-line-bytes `{raw}`")))?;
+            }
+            "--max-records" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-records requires an integer"))?;
+                limits.max_records = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            other => {
+                return Err(CliError::usage(format!(
+                    "unknown option `{other}` for `bam-allele-counts`"
+                ))
+                .with_tool(tool.id));
+            }
+        }
+        i += 1;
+    }
+
+    let alignments_path = alignments_path.ok_or_else(|| {
+        CliError::usage("missing required `--alignments <PATH>` for `bam-allele-counts`")
+            .with_tool(tool.id)
+            .with_port("alignments")
+    })?;
+    let sites_path = sites_path.ok_or_else(|| {
+        CliError::usage("missing required `--sites <PATH>` for `bam-allele-counts`")
+            .with_tool(tool.id)
+            .with_port("sites")
+    })?;
+    if alignments_path == "-" && sites_path == "-" {
+        return Err(CliError::usage(
+            "at most one of `--alignments` or `--sites` may read from stdin (`-`)",
+        )
+        .with_tool(tool.id));
+    }
+
+    let config_json = format!(
+        r#"{{"chromMismatchPolicy":"{}","minBaseq":{},"minMapq":{},"nonSnpPolicy":"{}","primaryOnly":{},"requireBgzfEof":{}}}"#,
+        config.chrom_mismatch_policy.as_str(),
+        config.min_baseq,
+        config.min_mapq,
+        config.non_snp_policy.as_str(),
+        config.primary_only,
+        config.require_bgzf_eof
+    );
+    let config_bytes = config_json.as_bytes();
+    validate_tool_config(tool, config_bytes)?;
+
+    let mut input_ports = BTreeMap::new();
+    input_ports.insert("alignments".to_string(), alignments_path);
+    input_ports.insert("sites".to_string(), sites_path);
+
+    let want_receipt = receipt_path.is_some();
+    let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+    let mut handles = BTreeMap::new();
+
+    for (port_name, path) in &input_ports {
+        let opened = open_port_reader_with_optional_gzip(
+            tool.id,
+            port_name,
+            path,
+            None,
+            &limits,
+            want_receipt,
+        )?;
+        readers.insert(port_name.clone(), opened.reader);
+        if let Some(h) = opened.handle {
+            handles.insert(port_name.clone(), h);
+        }
+    }
+
+    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+        Some(path) => {
+            let file = File::create(path).map_err(|e| {
+                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
+            })?;
+            Box::new(BufWriter::new(file))
+        }
+    };
+
+    if let Some(rpath) = receipt_path.as_deref() {
+        let mut hashing_writer = HashingWriter::new(raw_writer);
+        run_tool_multi(
+            tool,
+            config_bytes,
+            &mut readers,
+            &mut hashing_writer,
+            &limits,
+        )?;
+        hashing_writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+        drop(readers);
+
+        let mut input_digests = BTreeMap::new();
+        for (port_name, handle) in handles {
+            let (sha256, bytes) = handle.snapshot();
+            input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
+        }
+        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let config_val =
+            parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+        let receipt = Receipt::for_tool(
+            tool.id,
+            tool.version,
+            config_val,
+            None,
+            input_digests,
+            StreamDigest::new(out_sha256, out_bytes),
+        );
+        write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
+    } else {
+        let mut writer = raw_writer;
+        run_tool_multi(tool, config_bytes, &mut readers, writer.as_mut(), &limits)?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+    }
+
     Ok(ExitCode::from(EXIT_OK))
 }
 

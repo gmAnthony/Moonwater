@@ -41,6 +41,10 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             "Harmonize contig names (for example, chr1 vs 1) or set chromMismatchPolicy to \"ignore\"."
                 .to_string(),
         ),
+        "non_snp_site" => Some(
+            "Provide biallelic ACGT SNP records only, or set nonSnpPolicy to \"skip\" to ignore non-SNP VCF records."
+                .to_string(),
+        ),
         "ref_mismatch" => Some(
             "Verify that the VCF and FASTA use the same reference genome assembly, or set refMismatchPolicy to \"skip\" to drop mismatched records."
                 .to_string(),
@@ -743,6 +747,16 @@ const GFF_TO_BED_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../gff-to-bed/tests/convert.rs"),
 }];
 
+const BAM_ALLELE_COUNTS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_allele_counts.rs",
+    contents: include_str!("../../bam-allele-counts/src/lib.rs"),
+}];
+
+const BAM_ALLELE_COUNTS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bam_allele_counts_conformance.rs",
+    contents: include_str!("../../bam-allele-counts/tests/allele_counts.rs"),
+}];
+
 const BAM_DEPTH_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bam_depth.rs",
     contents: include_str!("../../bam-depth/src/lib.rs"),
@@ -774,6 +788,19 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 }];
 
 pub const TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.bam-allele-counts",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-allele-counts",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: true,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-allele-counts/moonwater-tool.json"),
+        source_files: BAM_ALLELE_COUNTS_SOURCES,
+        test_files: BAM_ALLELE_COUNTS_TESTS,
+    },
     ToolEntry {
         id: "moonwater.bam-depth",
         version: "0.1.0",
@@ -1333,6 +1360,11 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
+        ("moonwater.bam-allele-counts", "0.1.0") => {
+            moonwater_bam_allele_counts::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.bam-depth", "0.1.0") => moonwater_bam_depth::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1466,6 +1498,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.bam-allele-counts", "0.1.0") => Err(CliError::usage(
+            "moonwater.bam-allele-counts requires multiple named input ports (`alignments`, `sites`); pass `--input-port alignments=<BAM> --input-port sites=<VCF>`",
+        )),
         ("moonwater.bam-depth", "0.1.0") => Err(CliError::usage(
             "moonwater.bam-depth requires multiple named input ports (`alignments`, `targets`); pass `--input-port alignments=<BAM> --input-port targets=<BED>`",
         )),
@@ -1770,6 +1805,32 @@ fn run_tool_multi_inner<W: Write>(
     }
 
     match (tool.id, tool.version) {
+        ("moonwater.bam-allele-counts", "0.1.0") => {
+            let config = moonwater_bam_allele_counts::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let counts_limits = moonwater_bam_allele_counts::Limits::new(
+                limits.max_decompressed_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+            );
+            let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
+                CliError::usage("missing required input port `alignments`").with_port("alignments")
+            })?;
+            let sites_reader = inputs.remove("sites").ok_or_else(|| {
+                CliError::usage("missing required input port `sites`").with_port("sites")
+            })?;
+            let summary = moonwater_bam_allele_counts::compute_allele_counts(
+                alignments_reader,
+                sites_reader,
+                &config,
+                &counts_limits,
+            )
+            .map_err(map_bam_allele_counts_err)?;
+            writer
+                .write_all(&summary.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.bam-depth", "0.1.0") => {
             let config = moonwater_bam_depth::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2270,6 +2331,32 @@ fn map_bgzf_compress_err(err: moonwater_bgzf_compress::Error) -> CliError {
         moonwater_bgzf_compress::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bgzf_compress::Error::Io(e) => CliError::io(e.to_string()),
     }
+}
+
+fn map_bam_allele_counts_err(err: moonwater_bam_allele_counts::Error) -> CliError {
+    let mut cli_err = match &err {
+        moonwater_bam_allele_counts::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_bam_allele_counts::Error::Io(e) => CliError::io(e.to_string()),
+        moonwater_bam_allele_counts::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => {
+            CliError::io(err.to_string())
+        }
+        moonwater_bam_allele_counts::Error::VcfIo(vcf_err)
+            if vcf_err.kind() == moonwater_vcfio::ErrorKind::Io =>
+        {
+            CliError::io(err.to_string())
+        }
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ => CliError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    };
+    if let Some(port) = err.port() {
+        cli_err = cli_err.with_port_if_none(port);
+    }
+    cli_err
 }
 
 fn map_bam_depth_err(err: moonwater_bam_depth::Error) -> CliError {
