@@ -33,17 +33,22 @@ from .errors import (
 from .types import (
     Alphabet,
     AmbiguousBasePolicy,
+    BamAlleleCountsNonSnpPolicy,
+    BamAlleleCountsResult,
     BamDepthResult,
     BamModBase,
     BamStatsResult,
     BedIntersectMode,
     BedMapOperation,
+    BedNucGcDenominator,
     BedSampleOrder,
     BedSampleWhenFewer,
     BedStatsResult,
     BgzfFormat,
     ChromMismatchPolicy,
     ChromOrder,
+    ChromRenameFormat,
+    ChromRenameUnmappedPolicy,
     ConcordanceMatchMode,
     DecompressCodec,
     ExecLimits,
@@ -520,7 +525,7 @@ class Moonwater:
         return cast(VendorResult, parsed)
 
     # ------------------------------------------------------------------
-    # Typed high-level helpers for all 28 shipped microtools
+    # Typed high-level helpers for all 32 shipped microtools
     # ------------------------------------------------------------------
 
     def _run_data(
@@ -529,6 +534,7 @@ class Moonwater:
         config: Mapping[str, Any],
         data: DataInput,
         *,
+        output_path: str | Path | None = None,
         decompress: DecompressCodec | None = None,
         receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
@@ -539,6 +545,7 @@ class Moonwater:
             config,
             input_bytes=input_bytes,
             input_path=input_path,
+            output_path=output_path,
             receipt_path=receipt_path,
             decompress=decompress,
             limits=limits,
@@ -1359,6 +1366,174 @@ class Moonwater:
         )
         payload = _decode_json_output(raw, "moonwater.bam-depth")
         return BamDepthResult.from_dict(payload)
+
+    @staticmethod
+    def _resolve_input_limit(
+        max_input_bytes: int | None,
+        limits: ExecLimits | None,
+    ) -> ExecLimits | None:
+        effective_limits = limits
+        if max_input_bytes is not None:
+            if not isinstance(max_input_bytes, int) or isinstance(
+                max_input_bytes, bool
+            ):
+                raise TypeError(
+                    "max_input_bytes must be an int or None, got "
+                    f"{type(max_input_bytes).__name__}"
+                )
+            if effective_limits is None:
+                effective_limits = ExecLimits(max_input_bytes=max_input_bytes)
+            elif (
+                effective_limits.max_input_bytes is not None
+                and effective_limits.max_input_bytes != max_input_bytes
+            ):
+                raise MoonwaterConfigError(
+                    "cannot pass conflicting `max_input_bytes` and `limits.max_input_bytes`",
+                    exit_code=EXIT_CONFIG,
+                )
+            else:
+                effective_limits = replace(
+                    effective_limits, max_input_bytes=max_input_bytes
+                )
+        return effective_limits
+
+    def bed_windows(
+        self,
+        genome: DataInput,
+        *,
+        window_size: int,
+        step_size: int | None = None,
+        min_window_size: int = 1,
+        emit_name: bool = False,
+        output_path: str | Path | None = None,
+        decompress: DecompressCodec | None = None,
+        max_input_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Partition a ``.chrom.sizes`` or ``.fa.fai`` ``genome`` table into exact BED3/BED4 windows."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_input_limit(max_input_bytes, limits)
+        config: dict[str, Any] = {
+            "windowSize": window_size,
+            "minWindowSize": min_window_size,
+            "emitName": emit_name,
+        }
+        if step_size is not None:
+            config["stepSize"] = step_size
+        return self._run_data(
+            "moonwater.bed-windows",
+            config,
+            genome,
+            output_path=output_path,
+            decompress=decompress,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def bed_nuc(
+        self,
+        intervals: DataInput,
+        reference: DataInput,
+        *,
+        gc_denominator: BedNucGcDenominator = "total",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        output_path: str | Path | None = None,
+        max_input_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Profile exact per-interval nucleotide composition (AT/GC fractions, A/C/G/T/N/other, masked, length)."""
+        _split_data_input(intervals)
+        _split_data_input(reference)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_input_limit(max_input_bytes, limits)
+        return self.run_multi(
+            "moonwater.bed-nuc",
+            {
+                "gcDenominator": gc_denominator,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+            },
+            input_ports={"intervals": intervals, "reference": reference},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def bam_allele_counts(
+        self,
+        alignments: DataInput,
+        sites: DataInput,
+        *,
+        min_mapq: int = 0,
+        min_baseq: int = 0,
+        primary_only: bool = True,
+        non_snp_policy: BamAlleleCountsNonSnpPolicy = "reject",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> BamAlleleCountsResult:
+        """Compute exact streaming SAMv1 §4.2 BAM per-site allele counts at VCF 4.x biallelic SNP ``sites``."""
+        _split_data_input(alignments)
+        _split_data_input(sites)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        raw = self.run_multi(
+            "moonwater.bam-allele-counts",
+            {
+                "minMapq": min_mapq,
+                "minBaseq": min_baseq,
+                "primaryOnly": primary_only,
+                "nonSnpPolicy": non_snp_policy,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_ports={"alignments": alignments, "sites": sites},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        json_bytes = Path(output_path).read_bytes() if output_path is not None else raw
+        payload = _decode_json_output(json_bytes, "moonwater.bam-allele-counts")
+        return BamAlleleCountsResult.from_dict(payload)
+
+    def chrom_rename(
+        self,
+        input_data: DataInput,
+        aliases: DataInput,
+        *,
+        format: ChromRenameFormat,
+        unmapped_policy: ChromRenameUnmappedPolicy = "reject",
+        output_path: str | Path | None = None,
+        max_input_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically rename chromosomes/contigs across BED3+, VCF 4.x, GFF3/GTF, or ``.chrom.sizes``/``.fa.fai``."""
+        _split_data_input(input_data)
+        _split_data_input(aliases)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_input_limit(max_input_bytes, limits)
+        return self.run_multi(
+            "moonwater.chrom-rename",
+            {
+                "format": format,
+                "unmappedPolicy": unmapped_policy,
+            },
+            input_ports={"input": input_data, "aliases": aliases},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
 
 
 __all__ = [
