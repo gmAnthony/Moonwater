@@ -518,45 +518,446 @@ pub fn rename_chroms<R1: BufRead, R2: BufRead, W: Write>(
     let mut reader = BoundedLineReader::new(input, "input", limits);
     reader.check_leading_magic()?;
 
-    match config.format {
-        Format::Bed => rename_bed(
-            &mut reader,
+    let mut engine = FormatEngine::new(config.format);
+    let mut line = Vec::new();
+    while !engine.is_stopped() && reader.read_line(&mut line)? {
+        let line_no = reader.line_number;
+        engine.process_line(
+            &line,
+            line_no,
             &alias_map,
             config,
             limits,
             &mut out,
             &mut report,
-        )?,
-        Format::Vcf => rename_vcf(
-            &mut reader,
-            &alias_map,
-            config,
-            limits,
-            &mut out,
-            &mut report,
-        )?,
-        Format::Gff => rename_gff(
-            &mut reader,
-            &alias_map,
-            config,
-            limits,
-            &mut out,
-            &mut report,
-        )?,
-        Format::ChromSizes => rename_chrom_sizes(
-            &mut reader,
-            &alias_map,
-            config,
-            limits,
-            &mut out,
-            &mut report,
-        )?,
+        )?;
     }
+    engine.finish()?;
 
     if !out.buf.is_empty() {
         writer.write_all(&out.buf).map_err(Error::Io)?;
     }
     Ok(report)
+}
+
+enum VcfHeaderPhase {
+    NeedFileFormat,
+    InHeader,
+    InBody { header_cols: usize },
+}
+
+enum FormatEngine {
+    Bed,
+    Vcf(VcfHeaderPhase),
+    Gff { reached_fasta: bool },
+    ChromSizes { seen_output_chroms: HashSet<String> },
+}
+
+impl FormatEngine {
+    fn new(format: Format) -> Self {
+        match format {
+            Format::Bed => FormatEngine::Bed,
+            Format::Vcf => FormatEngine::Vcf(VcfHeaderPhase::NeedFileFormat),
+            Format::Gff => FormatEngine::Gff {
+                reached_fasta: false,
+            },
+            Format::ChromSizes => FormatEngine::ChromSizes {
+                seen_output_chroms: HashSet::new(),
+            },
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        matches!(
+            self,
+            FormatEngine::Gff {
+                reached_fasta: true
+            }
+        )
+    }
+
+    fn can_flush_output(&self) -> bool {
+        !matches!(
+            self,
+            FormatEngine::Vcf(VcfHeaderPhase::NeedFileFormat | VcfHeaderPhase::InHeader)
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_line(
+        &mut self,
+        line: &[u8],
+        line_no: u64,
+        aliases: &HashMap<String, String>,
+        config: &Config,
+        limits: &Limits,
+        out: &mut OutputBuffer,
+        report: &mut Report,
+    ) -> Result<(), Error> {
+        match self {
+            FormatEngine::Bed => {
+                process_bed_line(line, line_no, aliases, config, limits, out, report)
+            }
+            FormatEngine::Vcf(state) => {
+                process_vcf_line(state, line, line_no, aliases, config, limits, out, report)
+            }
+            FormatEngine::Gff { reached_fasta } => process_gff_line(
+                reached_fasta,
+                line,
+                line_no,
+                aliases,
+                config,
+                limits,
+                out,
+                report,
+            ),
+            FormatEngine::ChromSizes { seen_output_chroms } => process_chrom_sizes_line(
+                seen_output_chroms,
+                line,
+                line_no,
+                aliases,
+                config,
+                limits,
+                out,
+                report,
+            ),
+        }
+    }
+
+    fn finish(&self) -> Result<(), Error> {
+        match self {
+            FormatEngine::Vcf(VcfHeaderPhase::NeedFileFormat) => Err(Error::MalformedInput {
+                kind: "missing_fileformat",
+                message: "VCF input is missing required `##fileformat=VCFv...` header line",
+                line: None,
+                record: None,
+            }),
+            FormatEngine::Vcf(VcfHeaderPhase::InHeader) => Err(Error::MalformedInput {
+                kind: "missing_header",
+                message: "VCF input is missing required `#CHROM` column header line",
+                line: None,
+                record: None,
+            }),
+            _ => Ok(()),
+        }
+    }
+}
+
+struct RenameInputState {
+    config: Config,
+    limits: Limits,
+    aliases: HashMap<String, String>,
+    engine: FormatEngine,
+    out: OutputBuffer,
+    report: Report,
+    bytes_read: usize,
+    prefix: [u8; MAGIC_LEN],
+    prefix_len: usize,
+    magic_checked: bool,
+    pending: Vec<u8>,
+    line_number: u64,
+}
+
+impl RenameInputState {
+    fn feed_slice(
+        &mut self,
+        mut slice: &[u8],
+        count_bytes: bool,
+        dst: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        let cap = self.limits.max_line_bytes;
+        while !slice.is_empty() && !self.engine.is_stopped() {
+            match slice.iter().position(|&b| b == b'\n') {
+                Some(nl) => {
+                    if count_bytes {
+                        add_bytes_checked(
+                            &mut self.bytes_read,
+                            self.limits.max_input_bytes,
+                            "input",
+                            nl + 1,
+                        )?;
+                    }
+                    let new_len = self.pending.len().checked_add(nl).ok_or_else(|| {
+                        self.line_number += 1;
+                        Error::LineTooLong {
+                            port: "input",
+                            line: self.line_number,
+                            limit: cap,
+                        }
+                    })?;
+                    if new_len > cap {
+                        self.line_number += 1;
+                        return Err(Error::LineTooLong {
+                            port: "input",
+                            line: self.line_number,
+                            limit: cap,
+                        });
+                    }
+                    self.pending.extend_from_slice(&slice[..nl]);
+                    slice = &slice[nl + 1..];
+                    strip_trailing_cr(&mut self.pending);
+                    self.line_number += 1;
+                    let mut line = std::mem::take(&mut self.pending);
+                    let res = self.engine.process_line(
+                        &line,
+                        self.line_number,
+                        &self.aliases,
+                        &self.config,
+                        &self.limits,
+                        &mut self.out,
+                        &mut self.report,
+                    );
+                    line.clear();
+                    self.pending = line;
+                    res?;
+                    if self.engine.can_flush_output() {
+                        self.out.drain_into(dst);
+                    }
+                }
+                None => {
+                    if count_bytes {
+                        add_bytes_checked(
+                            &mut self.bytes_read,
+                            self.limits.max_input_bytes,
+                            "input",
+                            slice.len(),
+                        )?;
+                    }
+                    let new_len = self.pending.len().checked_add(slice.len()).ok_or_else(|| {
+                        self.line_number += 1;
+                        Error::LineTooLong {
+                            port: "input",
+                            line: self.line_number,
+                            limit: cap,
+                        }
+                    })?;
+                    if new_len > cap {
+                        self.line_number += 1;
+                        return Err(Error::LineTooLong {
+                            port: "input",
+                            line: self.line_number,
+                            limit: cap,
+                        });
+                    }
+                    self.pending.extend_from_slice(slice);
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, mut chunk: &[u8], dst: &mut Vec<u8>) -> Result<(), Error> {
+        if self.engine.is_stopped() || chunk.is_empty() {
+            return Ok(());
+        }
+        if !self.magic_checked {
+            let need = MAGIC_LEN - self.prefix_len;
+            let take = chunk.len().min(need);
+            add_bytes_checked(
+                &mut self.bytes_read,
+                self.limits.max_input_bytes,
+                "input",
+                take,
+            )?;
+            self.prefix[self.prefix_len..self.prefix_len + take].copy_from_slice(&chunk[..take]);
+            self.prefix_len += take;
+            chunk = &chunk[take..];
+            if self.prefix_len < MAGIC_LEN {
+                return Ok(());
+            }
+            if looks_compressed(&self.prefix) {
+                return Err(Error::CompressedInput { port: "input" });
+            }
+            self.magic_checked = true;
+            let pref = self.prefix;
+            self.feed_slice(&pref, false, dst)?;
+            if self.engine.is_stopped() {
+                return Ok(());
+            }
+        }
+        if !chunk.is_empty() {
+            self.feed_slice(chunk, true, dst)?;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, dst: &mut Vec<u8>) -> Result<Report, Error> {
+        if !self.magic_checked {
+            if looks_compressed(&self.prefix[..self.prefix_len]) {
+                return Err(Error::CompressedInput { port: "input" });
+            }
+            self.magic_checked = true;
+            let pref = self.prefix;
+            let len = self.prefix_len;
+            self.feed_slice(&pref[..len], false, dst)?;
+        }
+        if !self.engine.is_stopped() && !self.pending.is_empty() {
+            strip_trailing_cr(&mut self.pending);
+            self.line_number += 1;
+            let line = std::mem::take(&mut self.pending);
+            self.engine.process_line(
+                &line,
+                self.line_number,
+                &self.aliases,
+                &self.config,
+                &self.limits,
+                &mut self.out,
+                &mut self.report,
+            )?;
+        }
+        self.engine.finish()?;
+        self.out.drain_into(dst);
+        Ok(self.report)
+    }
+}
+
+enum RenameStreamPhase {
+    ReceivingAliases {
+        config: Config,
+        limits: Limits,
+        aliases_buf: Vec<u8>,
+    },
+    StreamingInput(Box<RenameInputState>),
+    Finished(Report),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.chrom-rename` session (`moonwater-stream-v1`).
+///
+/// Ingests and parses port `aliases` on [`Self::end_aliases`], then streams port
+/// `input` line-by-line across all 4 formats (`bed`, `vcf`, `gff`, `chrom_sizes`)
+/// emitting renamed lines incrementally during [`Self::push_input`].
+pub struct ChromRenameStream {
+    phase: RenameStreamPhase,
+}
+
+impl ChromRenameStream {
+    /// Construct a new push-streaming chromosome renamer session.
+    pub fn new(config: Config, limits: Limits) -> Self {
+        Self {
+            phase: RenameStreamPhase::ReceivingAliases {
+                config,
+                limits,
+                aliases_buf: Vec::new(),
+            },
+        }
+    }
+
+    /// Push a chunk of plain-text 2-column alias map bytes to port `aliases`.
+    pub fn push_aliases(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        match &mut self.phase {
+            RenameStreamPhase::ReceivingAliases {
+                limits,
+                aliases_buf,
+                ..
+            } => {
+                let next_len =
+                    aliases_buf
+                        .len()
+                        .checked_add(chunk.len())
+                        .ok_or(Error::InputTooLarge {
+                            port: "aliases",
+                            limit: limits.max_input_bytes,
+                        })?;
+                if next_len > limits.max_input_bytes {
+                    return Err(Error::InputTooLarge {
+                        port: "aliases",
+                        limit: limits.max_input_bytes,
+                    });
+                }
+                aliases_buf.extend_from_slice(chunk);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `aliases` after aliases EOF".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `aliases`, validate and index the alias map, drop the
+    /// raw alias bytes, and prepare to stream port `input`.
+    pub fn end_aliases(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, RenameStreamPhase::Poisoned);
+        match phase {
+            RenameStreamPhase::ReceivingAliases {
+                config,
+                limits,
+                aliases_buf,
+            } => {
+                let aliases = parse_aliases(aliases_buf.as_slice(), &limits)?;
+                drop(aliases_buf);
+                let report = Report {
+                    alias_count: aliases.len() as u64,
+                    ..Report::default()
+                };
+                self.phase = RenameStreamPhase::StreamingInput(Box::new(RenameInputState {
+                    engine: FormatEngine::new(config.format),
+                    out: OutputBuffer::new(limits.max_output_bytes),
+                    config,
+                    limits,
+                    aliases,
+                    report,
+                    bytes_read: 0,
+                    prefix: [0u8; MAGIC_LEN],
+                    prefix_len: 0,
+                    magic_checked: false,
+                    pending: Vec::new(),
+                    line_number: 0,
+                }));
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `aliases` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Push a chunk of plain-text genomic records to port `input`, appending
+    /// newly renamed lines incrementally to `out`.
+    pub fn push_input(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, RenameStreamPhase::Poisoned);
+        match phase {
+            RenameStreamPhase::StreamingInput(mut state) => {
+                state.push(chunk, out)?;
+                self.phase = RenameStreamPhase::StreamingInput(state);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "port `input` is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `input`, validate any trailing line and format EOF
+    /// invariants, flush remaining output into `out`, and record the final [`Report`].
+    pub fn end_input(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, RenameStreamPhase::Poisoned);
+        match phase {
+            RenameStreamPhase::StreamingInput(state) => {
+                let report = state.finish(out)?;
+                self.phase = RenameStreamPhase::Finished(report);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "port `input` is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Return the final [`Report`] after both `aliases` and `input` reached EOF.
+    pub fn finish(self) -> Result<Report, Error> {
+        match self.phase {
+            RenameStreamPhase::Finished(report) => Ok(report),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish chrom-rename stream before both `aliases` and `input` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
 }
 
 fn parse_aliases<R: BufRead>(reader: R, limits: &Limits) -> Result<HashMap<String, String>, Error> {
@@ -624,294 +1025,275 @@ fn parse_aliases<R: BufRead>(reader: R, limits: &Limits) -> Result<HashMap<Strin
     Ok(aliases)
 }
 
-fn rename_bed<R: BufRead>(
-    reader: &mut BoundedLineReader<R>,
+#[allow(clippy::too_many_arguments)]
+fn process_bed_line(
+    line: &[u8],
+    line_no: u64,
     aliases: &HashMap<String, String>,
     config: &Config,
     limits: &Limits,
     out: &mut OutputBuffer,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let mut line = Vec::new();
-    while reader.read_line(&mut line)? {
-        let line_no = reader.line_number;
-        if line.is_empty() || is_bed_comment_or_header(&line) {
-            out.push_line(&line)?;
-            continue;
-        }
-
-        let rec_idx = report.records_read;
-        let mut fields = line.split(|&b| b == b'\t');
-        let chrom = fields.next().ok_or(Error::MalformedInput {
-            kind: "too_few_fields",
-            message: "BED line must have at least 3 tab-separated fields",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        let start_raw = fields.next().ok_or(Error::MalformedInput {
-            kind: "too_few_fields",
-            message: "BED line must have at least 3 tab-separated fields",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        let end_raw = fields.next().ok_or(Error::MalformedInput {
-            kind: "too_few_fields",
-            message: "BED line must have at least 3 tab-separated fields",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-
-        if !is_valid_chrom(chrom) {
-            return Err(Error::MalformedInput {
-                kind: "invalid_chrom",
-                message: "BED chromosome name must be non-empty printable ASCII without whitespace",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        let start = parse_u64_strict(start_raw).ok_or(Error::MalformedInput {
-            kind: "invalid_start",
-            message: "BED start coordinate must be an unsigned integer",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        let end = parse_u64_strict(end_raw).ok_or(Error::MalformedInput {
-            kind: "invalid_end",
-            message: "BED end coordinate must be an unsigned integer",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        if start >= end {
-            return Err(Error::MalformedInput {
-                kind: "empty_or_inverted_interval",
-                message: "BED interval must satisfy 0 <= start < end",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-
-        if rec_idx >= limits.max_records as u64 {
-            return Err(Error::TooManyRecords {
-                port: "input",
-                line: line_no,
-                record: rec_idx,
-                limit: limits.max_records,
-            });
-        }
-        report.records_read += 1;
-
-        let chrom_str = std::str::from_utf8(chrom).expect("validated ASCII");
-        let suffix = &line[chrom.len()..];
-        emit_rewritten_record(
-            chrom_str,
-            suffix,
-            &line,
-            aliases,
-            config.unmapped_policy,
-            line_no,
-            rec_idx,
-            out,
-            report,
-        )?;
+    if line.is_empty() || is_bed_comment_or_header(line) {
+        return out.push_line(line);
     }
-    Ok(())
+
+    let rec_idx = report.records_read;
+    let mut fields = line.split(|&b| b == b'\t');
+    let chrom = fields.next().ok_or(Error::MalformedInput {
+        kind: "too_few_fields",
+        message: "BED line must have at least 3 tab-separated fields",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    let start_raw = fields.next().ok_or(Error::MalformedInput {
+        kind: "too_few_fields",
+        message: "BED line must have at least 3 tab-separated fields",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    let end_raw = fields.next().ok_or(Error::MalformedInput {
+        kind: "too_few_fields",
+        message: "BED line must have at least 3 tab-separated fields",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+
+    if !is_valid_chrom(chrom) {
+        return Err(Error::MalformedInput {
+            kind: "invalid_chrom",
+            message: "BED chromosome name must be non-empty printable ASCII without whitespace",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+    let start = parse_u64_strict(start_raw).ok_or(Error::MalformedInput {
+        kind: "invalid_start",
+        message: "BED start coordinate must be an unsigned integer",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    let end = parse_u64_strict(end_raw).ok_or(Error::MalformedInput {
+        kind: "invalid_end",
+        message: "BED end coordinate must be an unsigned integer",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    if start >= end {
+        return Err(Error::MalformedInput {
+            kind: "empty_or_inverted_interval",
+            message: "BED interval must satisfy 0 <= start < end",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+
+    if rec_idx >= limits.max_records as u64 {
+        return Err(Error::TooManyRecords {
+            port: "input",
+            line: line_no,
+            record: rec_idx,
+            limit: limits.max_records,
+        });
+    }
+    report.records_read += 1;
+
+    let chrom_str = std::str::from_utf8(chrom).expect("validated ASCII");
+    let suffix = &line[chrom.len()..];
+    emit_rewritten_record(
+        chrom_str,
+        suffix,
+        line,
+        aliases,
+        config.unmapped_policy,
+        line_no,
+        rec_idx,
+        out,
+        report,
+    )
 }
 
-fn rename_vcf<R: BufRead>(
-    reader: &mut BoundedLineReader<R>,
+#[allow(clippy::too_many_arguments)]
+fn process_vcf_line(
+    state: &mut VcfHeaderPhase,
+    line: &[u8],
+    line_no: u64,
     aliases: &HashMap<String, String>,
     config: &Config,
     limits: &Limits,
     out: &mut OutputBuffer,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let mut line = Vec::new();
-
-    // 1. First non-empty line must be `##fileformat=VCFv...`.
-    loop {
-        if !reader.read_line(&mut line)? {
-            return Err(Error::MalformedInput {
-                kind: "missing_fileformat",
-                message: "VCF input is missing required `##fileformat=VCFv...` header line",
-                line: None,
-                record: None,
-            });
+    match state {
+        VcfHeaderPhase::NeedFileFormat => {
+            if line.is_empty() {
+                return Ok(());
+            }
+            let Some(fmt) = line.strip_prefix(b"##fileformat=") else {
+                return Err(Error::MalformedInput {
+                    kind: "missing_fileformat",
+                    message: "VCF input must start with `##fileformat=VCFv...`",
+                    line: Some(line_no),
+                    record: None,
+                });
+            };
+            if !fmt.starts_with(b"VCFv") || fmt.len() <= b"VCFv".len() || !is_valid_chrom(fmt) {
+                return Err(Error::MalformedInput {
+                    kind: "missing_fileformat",
+                    message: "invalid VCF `##fileformat=` header value",
+                    line: Some(line_no),
+                    record: None,
+                });
+            }
+            out.push_line(line)?;
+            *state = VcfHeaderPhase::InHeader;
+            Ok(())
         }
-        if line.is_empty() {
-            continue;
-        }
-        let Some(fmt) = line.strip_prefix(b"##fileformat=") else {
-            return Err(Error::MalformedInput {
-                kind: "missing_fileformat",
-                message: "VCF input must start with `##fileformat=VCFv...`",
-                line: Some(reader.line_number),
-                record: None,
-            });
-        };
-        if !fmt.starts_with(b"VCFv") || fmt.len() <= b"VCFv".len() || !is_valid_chrom(fmt) {
-            return Err(Error::MalformedInput {
-                kind: "missing_fileformat",
-                message: "invalid VCF `##fileformat=` header value",
-                line: Some(reader.line_number),
-                record: None,
-            });
-        }
-        out.push_line(&line)?;
-        break;
-    }
-
-    // 2. Meta-information lines (`##...`) until `#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO...`.
-    let header_cols = loop {
-        if !reader.read_line(&mut line)? {
-            return Err(Error::MalformedInput {
+        VcfHeaderPhase::InHeader => {
+            if line.is_empty() {
+                return Err(Error::MalformedInput {
+                    kind: "empty_line",
+                    message: "unexpected empty line in VCF header",
+                    line: Some(line_no),
+                    record: None,
+                });
+            }
+            if line.starts_with(b"##") {
+                if line.starts_with(b"##contig=<") && line.ends_with(b">") {
+                    return rewrite_vcf_contig_header(
+                        line,
+                        aliases,
+                        config.unmapped_policy,
+                        out,
+                        report,
+                    );
+                }
+                return out.push_line(line);
+            }
+            if line.starts_with(b"#") {
+                let cols = validate_vcf_column_header(line, line_no)?;
+                out.push_line(line)?;
+                *state = VcfHeaderPhase::InBody { header_cols: cols };
+                return Ok(());
+            }
+            Err(Error::MalformedInput {
                 kind: "missing_header",
-                message: "VCF input is missing required `#CHROM` column header line",
-                line: None,
-                record: None,
-            });
-        }
-        let line_no = reader.line_number;
-        if line.is_empty() {
-            return Err(Error::MalformedInput {
-                kind: "empty_line",
-                message: "unexpected empty line in VCF header",
+                message: "VCF data record appeared before `#CHROM` header line",
                 line: Some(line_no),
                 record: None,
-            });
+            })
         }
-        if line.starts_with(b"##") {
-            if line.starts_with(b"##contig=<") && line.ends_with(b">") {
-                rewrite_vcf_contig_header(&line, aliases, config.unmapped_policy, out, report)?;
-            } else {
-                out.push_line(&line)?;
+        VcfHeaderPhase::InBody { header_cols } => {
+            let header_cols = *header_cols;
+            let rec_idx = report.records_read;
+            if line.is_empty() {
+                return Err(Error::MalformedInput {
+                    kind: "empty_line",
+                    message: "unexpected empty line in VCF body",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
             }
-            continue;
-        }
-        if line.starts_with(b"#") {
-            let cols = validate_vcf_column_header(&line, line_no)?;
-            out.push_line(&line)?;
-            break cols;
-        }
-        return Err(Error::MalformedInput {
-            kind: "missing_header",
-            message: "VCF data record appeared before `#CHROM` header line",
-            line: Some(line_no),
-            record: None,
-        });
-    };
-
-    // 3. Variant data records.
-    while reader.read_line(&mut line)? {
-        let line_no = reader.line_number;
-        let rec_idx = report.records_read;
-        if line.is_empty() {
-            return Err(Error::MalformedInput {
-                kind: "empty_line",
-                message: "unexpected empty line in VCF body",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if line.starts_with(b"#") {
-            return Err(Error::MalformedInput {
-                kind: "invalid_header",
-                message: "unexpected `#` header line inside VCF body",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-
-        let mut chrom: &[u8] = &[];
-        let mut pos_raw: &[u8] = &[];
-        let mut ref_col: &[u8] = &[];
-        let mut alt_col: &[u8] = &[];
-        let mut found: usize = 0;
-        for col in line.split(|&b| b == b'\t') {
-            match found {
-                0 => chrom = col,
-                1 => pos_raw = col,
-                3 => ref_col = col,
-                4 => alt_col = col,
-                _ => {}
+            if line.starts_with(b"#") {
+                return Err(Error::MalformedInput {
+                    kind: "invalid_header",
+                    message: "unexpected `#` header line inside VCF body",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
             }
-            found += 1;
-        }
 
-        if found < 8 {
-            return Err(Error::MalformedInput {
-                kind: "too_few_fields",
-                message: "VCF data line must have at least 8 tab-separated fields",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if found != header_cols {
-            return Err(Error::MalformedInput {
-                kind: "column_count_mismatch",
-                message: "VCF data line column count does not match `#CHROM` header",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if !is_valid_chrom(chrom) {
-            return Err(Error::MalformedInput {
-                kind: "invalid_chrom",
-                message: "VCF CHROM must be non-empty printable ASCII without whitespace",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if parse_u64_positive(pos_raw).is_none() {
-            return Err(Error::MalformedInput {
-                kind: "invalid_pos",
-                message: "VCF POS must be a positive integer (>= 1)",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if !is_valid_chrom(ref_col) {
-            return Err(Error::MalformedInput {
-                kind: "invalid_ref",
-                message: "VCF REF must be non-empty printable ASCII without whitespace",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if !is_valid_chrom(alt_col) {
-            return Err(Error::MalformedInput {
-                kind: "invalid_alt",
-                message: "VCF ALT must be non-empty printable ASCII without whitespace",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
+            let mut chrom: &[u8] = &[];
+            let mut pos_raw: &[u8] = &[];
+            let mut ref_col: &[u8] = &[];
+            let mut alt_col: &[u8] = &[];
+            let mut found: usize = 0;
+            for col in line.split(|&b| b == b'\t') {
+                match found {
+                    0 => chrom = col,
+                    1 => pos_raw = col,
+                    3 => ref_col = col,
+                    4 => alt_col = col,
+                    _ => {}
+                }
+                found += 1;
+            }
 
-        if rec_idx >= limits.max_records as u64 {
-            return Err(Error::TooManyRecords {
-                port: "input",
-                line: line_no,
-                record: rec_idx,
-                limit: limits.max_records,
-            });
-        }
-        report.records_read += 1;
+            if found < 8 {
+                return Err(Error::MalformedInput {
+                    kind: "too_few_fields",
+                    message: "VCF data line must have at least 8 tab-separated fields",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
+            }
+            if found != header_cols {
+                return Err(Error::MalformedInput {
+                    kind: "column_count_mismatch",
+                    message: "VCF data line column count does not match `#CHROM` header",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
+            }
+            if !is_valid_chrom(chrom) {
+                return Err(Error::MalformedInput {
+                    kind: "invalid_chrom",
+                    message: "VCF CHROM must be non-empty printable ASCII without whitespace",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
+            }
+            if parse_u64_positive(pos_raw).is_none() {
+                return Err(Error::MalformedInput {
+                    kind: "invalid_pos",
+                    message: "VCF POS must be a positive integer (>= 1)",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
+            }
+            if !is_valid_chrom(ref_col) {
+                return Err(Error::MalformedInput {
+                    kind: "invalid_ref",
+                    message: "VCF REF must be non-empty printable ASCII without whitespace",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
+            }
+            if !is_valid_chrom(alt_col) {
+                return Err(Error::MalformedInput {
+                    kind: "invalid_alt",
+                    message: "VCF ALT must be non-empty printable ASCII without whitespace",
+                    line: Some(line_no),
+                    record: Some(rec_idx),
+                });
+            }
 
-        let chrom_str = std::str::from_utf8(chrom).expect("validated ASCII");
-        let suffix = &line[chrom.len()..];
-        emit_rewritten_record(
-            chrom_str,
-            suffix,
-            &line,
-            aliases,
-            config.unmapped_policy,
-            line_no,
-            rec_idx,
-            out,
-            report,
-        )?;
+            if rec_idx >= limits.max_records as u64 {
+                return Err(Error::TooManyRecords {
+                    port: "input",
+                    line: line_no,
+                    record: rec_idx,
+                    limit: limits.max_records,
+                });
+            }
+            report.records_read += 1;
+
+            let chrom_str = std::str::from_utf8(chrom).expect("validated ASCII");
+            let suffix = &line[chrom.len()..];
+            emit_rewritten_record(
+                chrom_str,
+                suffix,
+                line,
+                aliases,
+                config.unmapped_policy,
+                line_no,
+                rec_idx,
+                out,
+                report,
+            )
+        }
     }
-
-    Ok(())
 }
 
 fn validate_vcf_column_header(line: &[u8], line_no: u64) -> Result<usize, Error> {
@@ -1049,126 +1431,123 @@ fn find_vcf_contig_id_span(line: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-fn rename_gff<R: BufRead>(
-    reader: &mut BoundedLineReader<R>,
+#[allow(clippy::too_many_arguments)]
+fn process_gff_line(
+    reached_fasta: &mut bool,
+    line: &[u8],
+    line_no: u64,
     aliases: &HashMap<String, String>,
     config: &Config,
     limits: &Limits,
     out: &mut OutputBuffer,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let mut line = Vec::new();
-    while reader.read_line(&mut line)? {
-        let line_no = reader.line_number;
-        if line.is_empty() {
-            out.push_line(&line)?;
-            continue;
-        }
-        // Match `moonwater-gffio`: stop feature parsing cleanly at `##FASTA` (EOF)
-        // without emitting stale, un-renamed trailing FASTA headers.
-        if line == b"##FASTA" {
-            break;
-        }
-        if line.starts_with(b"#") {
-            rewrite_gff_directive(&line, aliases, config.unmapped_policy, out, report)?;
-            continue;
-        }
-
-        let rec_idx = report.records_read;
-        let mut cols: [&[u8]; 9] = [b""; 9];
-        let mut count = 0usize;
-        for field in line.split(|&b| b == b'\t') {
-            if count < 9 {
-                cols[count] = field;
-            }
-            count += 1;
-        }
-        if count < 9 {
-            return Err(Error::MalformedInput {
-                kind: "too_few_fields",
-                message: "GFF data line must have exactly 9 tab-separated columns",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if count > 9 {
-            return Err(Error::MalformedInput {
-                kind: "too_many_fields",
-                message: "GFF data line must have exactly 9 tab-separated columns",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-
-        if !is_valid_chrom(cols[0]) {
-            return Err(Error::MalformedInput {
-                kind: "invalid_seqid",
-                message: "GFF seqid must be non-empty printable ASCII without whitespace",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if cols[1].is_empty()
-            || cols[2].is_empty()
-            || cols[5].is_empty()
-            || cols[6].is_empty()
-            || cols[7].is_empty()
-            || cols[8].is_empty()
-        {
-            return Err(Error::MalformedInput {
-                kind: "invalid_gff_field",
-                message: "GFF columns must be non-empty (use `.` for missing values)",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-
-        let start = parse_u64_strict(cols[3]).ok_or(Error::MalformedInput {
-            kind: "invalid_start",
-            message: "GFF start coordinate must be an unsigned integer",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        let end = parse_u64_strict(cols[4]).ok_or(Error::MalformedInput {
-            kind: "invalid_end",
-            message: "GFF end coordinate must be an unsigned integer",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        if start == 0 || start > end {
-            return Err(Error::MalformedInput {
-                kind: "invalid_interval",
-                message: "GFF interval must satisfy 1-based closed 1 <= start <= end",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-
-        if rec_idx >= limits.max_records as u64 {
-            return Err(Error::TooManyRecords {
-                port: "input",
-                line: line_no,
-                record: rec_idx,
-                limit: limits.max_records,
-            });
-        }
-        report.records_read += 1;
-
-        let seqid = std::str::from_utf8(cols[0]).expect("validated ASCII");
-        let suffix = &line[cols[0].len()..];
-        emit_rewritten_record(
-            seqid,
-            suffix,
-            &line,
-            aliases,
-            config.unmapped_policy,
-            line_no,
-            rec_idx,
-            out,
-            report,
-        )?;
+    if line.is_empty() {
+        return out.push_line(line);
     }
-    Ok(())
+    // Match `moonwater-gffio`: stop feature parsing cleanly at `##FASTA` (EOF)
+    // without emitting stale, un-renamed trailing FASTA headers.
+    if line == b"##FASTA" {
+        *reached_fasta = true;
+        return Ok(());
+    }
+    if line.starts_with(b"#") {
+        return rewrite_gff_directive(line, aliases, config.unmapped_policy, out, report);
+    }
+
+    let rec_idx = report.records_read;
+    let mut cols: [&[u8]; 9] = [b""; 9];
+    let mut count = 0usize;
+    for field in line.split(|&b| b == b'\t') {
+        if count < 9 {
+            cols[count] = field;
+        }
+        count += 1;
+    }
+    if count < 9 {
+        return Err(Error::MalformedInput {
+            kind: "too_few_fields",
+            message: "GFF data line must have exactly 9 tab-separated columns",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+    if count > 9 {
+        return Err(Error::MalformedInput {
+            kind: "too_many_fields",
+            message: "GFF data line must have exactly 9 tab-separated columns",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+
+    if !is_valid_chrom(cols[0]) {
+        return Err(Error::MalformedInput {
+            kind: "invalid_seqid",
+            message: "GFF seqid must be non-empty printable ASCII without whitespace",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+    if cols[1].is_empty()
+        || cols[2].is_empty()
+        || cols[5].is_empty()
+        || cols[6].is_empty()
+        || cols[7].is_empty()
+        || cols[8].is_empty()
+    {
+        return Err(Error::MalformedInput {
+            kind: "invalid_gff_field",
+            message: "GFF columns must be non-empty (use `.` for missing values)",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+
+    let start = parse_u64_strict(cols[3]).ok_or(Error::MalformedInput {
+        kind: "invalid_start",
+        message: "GFF start coordinate must be an unsigned integer",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    let end = parse_u64_strict(cols[4]).ok_or(Error::MalformedInput {
+        kind: "invalid_end",
+        message: "GFF end coordinate must be an unsigned integer",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    if start == 0 || start > end {
+        return Err(Error::MalformedInput {
+            kind: "invalid_interval",
+            message: "GFF interval must satisfy 1-based closed 1 <= start <= end",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+
+    if rec_idx >= limits.max_records as u64 {
+        return Err(Error::TooManyRecords {
+            port: "input",
+            line: line_no,
+            record: rec_idx,
+            limit: limits.max_records,
+        });
+    }
+    report.records_read += 1;
+
+    let seqid = std::str::from_utf8(cols[0]).expect("validated ASCII");
+    let suffix = &line[cols[0].len()..];
+    emit_rewritten_record(
+        seqid,
+        suffix,
+        line,
+        aliases,
+        config.unmapped_policy,
+        line_no,
+        rec_idx,
+        out,
+        report,
+    )
 }
 
 fn rewrite_gff_directive(
@@ -1206,100 +1585,95 @@ fn rewrite_gff_directive(
     out.push_line(line)
 }
 
-fn rename_chrom_sizes<R: BufRead>(
-    reader: &mut BoundedLineReader<R>,
+#[allow(clippy::too_many_arguments)]
+fn process_chrom_sizes_line(
+    seen_output_chroms: &mut HashSet<String>,
+    line: &[u8],
+    line_no: u64,
     aliases: &HashMap<String, String>,
     config: &Config,
     limits: &Limits,
     out: &mut OutputBuffer,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let mut line = Vec::new();
-    let mut seen_output_chroms: HashSet<String> = HashSet::new();
-
-    while reader.read_line(&mut line)? {
-        let line_no = reader.line_number;
-        if line.is_empty() || line.starts_with(b"#") {
-            continue;
-        }
-
-        let rec_idx = report.records_read;
-        let mut fields = line.split(|&b| b == b'\t');
-        let chrom = fields.next().ok_or(Error::MalformedInput {
-            kind: "too_few_fields",
-            message: "chrom_sizes line must have at least 2 tab-separated fields",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-        let size_raw = fields.next().ok_or(Error::MalformedInput {
-            kind: "too_few_fields",
-            message: "chrom_sizes line must have at least 2 tab-separated fields",
-            line: Some(line_no),
-            record: Some(rec_idx),
-        })?;
-
-        if !is_valid_chrom(chrom) {
-            return Err(Error::MalformedInput {
-                kind: "invalid_chrom",
-                message: "chromosome name must be non-empty printable ASCII without whitespace",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-        if parse_u64_positive(size_raw).is_none() {
-            return Err(Error::MalformedInput {
-                kind: "invalid_size",
-                message: "chromosome length must be a positive unsigned integer (>= 1)",
-                line: Some(line_no),
-                record: Some(rec_idx),
-            });
-        }
-
-        if rec_idx >= limits.max_records as u64 {
-            return Err(Error::TooManyRecords {
-                port: "input",
-                line: line_no,
-                record: rec_idx,
-                limit: limits.max_records,
-            });
-        }
-        report.records_read += 1;
-
-        let chrom_str = std::str::from_utf8(chrom).expect("validated ASCII");
-        let suffix = &line[chrom.len()..];
-        let target_chrom: &str = if let Some(mapped) = aliases.get(chrom_str) {
-            report.records_renamed += 1;
-            mapped.as_str()
-        } else {
-            match config.unmapped_policy {
-                UnmappedPolicy::Reject => {
-                    return Err(Error::UnmappedChrom {
-                        line: line_no,
-                        record: rec_idx,
-                    });
-                }
-                UnmappedPolicy::Keep => {
-                    report.records_kept_unmapped += 1;
-                    chrom_str
-                }
-                UnmappedPolicy::Drop => {
-                    report.records_dropped += 1;
-                    continue;
-                }
-            }
-        };
-
-        if !seen_output_chroms.insert(target_chrom.to_string()) {
-            return Err(Error::DuplicateOutputChrom {
-                line: line_no,
-                record: rec_idx,
-            });
-        }
-
-        out.push_two_parts(target_chrom.as_bytes(), suffix)?;
+    if line.is_empty() || line.starts_with(b"#") {
+        return Ok(());
     }
 
-    Ok(())
+    let rec_idx = report.records_read;
+    let mut fields = line.split(|&b| b == b'\t');
+    let chrom = fields.next().ok_or(Error::MalformedInput {
+        kind: "too_few_fields",
+        message: "chrom_sizes line must have at least 2 tab-separated fields",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+    let size_raw = fields.next().ok_or(Error::MalformedInput {
+        kind: "too_few_fields",
+        message: "chrom_sizes line must have at least 2 tab-separated fields",
+        line: Some(line_no),
+        record: Some(rec_idx),
+    })?;
+
+    if !is_valid_chrom(chrom) {
+        return Err(Error::MalformedInput {
+            kind: "invalid_chrom",
+            message: "chromosome name must be non-empty printable ASCII without whitespace",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+    if parse_u64_positive(size_raw).is_none() {
+        return Err(Error::MalformedInput {
+            kind: "invalid_size",
+            message: "chromosome length must be a positive unsigned integer (>= 1)",
+            line: Some(line_no),
+            record: Some(rec_idx),
+        });
+    }
+
+    if rec_idx >= limits.max_records as u64 {
+        return Err(Error::TooManyRecords {
+            port: "input",
+            line: line_no,
+            record: rec_idx,
+            limit: limits.max_records,
+        });
+    }
+    report.records_read += 1;
+
+    let chrom_str = std::str::from_utf8(chrom).expect("validated ASCII");
+    let suffix = &line[chrom.len()..];
+    let target_chrom: &str = if let Some(mapped) = aliases.get(chrom_str) {
+        report.records_renamed += 1;
+        mapped.as_str()
+    } else {
+        match config.unmapped_policy {
+            UnmappedPolicy::Reject => {
+                return Err(Error::UnmappedChrom {
+                    line: line_no,
+                    record: rec_idx,
+                });
+            }
+            UnmappedPolicy::Keep => {
+                report.records_kept_unmapped += 1;
+                chrom_str
+            }
+            UnmappedPolicy::Drop => {
+                report.records_dropped += 1;
+                return Ok(());
+            }
+        }
+    };
+
+    if !seen_output_chroms.insert(target_chrom.to_string()) {
+        return Err(Error::DuplicateOutputChrom {
+            line: line_no,
+            record: rec_idx,
+        });
+    }
+
+    out.push_two_parts(target_chrom.as_bytes(), suffix)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1380,6 +1754,7 @@ fn looks_compressed(prefix: &[u8]) -> bool {
 
 struct OutputBuffer {
     buf: Vec<u8>,
+    total_bytes: usize,
     max_bytes: usize,
 }
 
@@ -1387,14 +1762,14 @@ impl OutputBuffer {
     fn new(max_bytes: usize) -> Self {
         Self {
             buf: Vec::new(),
+            total_bytes: 0,
             max_bytes,
         }
     }
 
-    fn reserve_checked(&self, additional: usize) -> Result<(), Error> {
+    fn reserve_checked(&mut self, additional: usize) -> Result<(), Error> {
         let new_len = self
-            .buf
-            .len()
+            .total_bytes
             .checked_add(additional)
             .ok_or(Error::OutputTooLarge {
                 limit: self.max_bytes,
@@ -1404,7 +1779,15 @@ impl OutputBuffer {
                 limit: self.max_bytes,
             });
         }
+        self.total_bytes = new_len;
         Ok(())
+    }
+
+    fn drain_into(&mut self, dst: &mut Vec<u8>) {
+        if !self.buf.is_empty() {
+            dst.extend_from_slice(&self.buf);
+            self.buf.clear();
+        }
     }
 
     fn push_line(&mut self, line: &[u8]) -> Result<(), Error> {
