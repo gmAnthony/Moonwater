@@ -48,6 +48,10 @@ ChromMismatchPolicy = Literal["reject", "ignore"]
 ChromOrder = Literal["genome", "lexicographic"]
 ChromRenameFormat = Literal["bed", "vcf", "gff", "chrom_sizes"]
 ChromRenameUnmappedPolicy = Literal["reject", "keep", "drop"]
+MlpFeatureFormat = Literal["tsv", "bed_values"]
+MlpOutputActivation = Literal["none", "softmax", "sigmoid"]
+MlpMissingFeaturePolicy = Literal["reject", "zero"]
+MlpDuplicateFeaturePolicy = Literal["reject", "last"]
 PhredOffset = Literal[33, 64]
 QualityTrimMode = Literal["none", "tail_threshold", "mott"]
 RedactFormat = Literal["fasta", "fastq", "bed", "vcf"]
@@ -1652,6 +1656,97 @@ class RecipeCheckResult(TypedDict):
     steps: list[RecipeStepCheckDict]
 
 
+@dataclass(frozen=True)
+class MlpPrediction:
+    """Deterministic per-sample prediction emitted by ``moonwater.mlp-infer``."""
+
+    sample_id: str
+    logits: tuple[str, ...]
+    probabilities: tuple[str, ...] | None
+    predicted_index: int
+    predicted_label: str | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> MlpPrediction:
+        raw_logits = data["logits"]
+        if not isinstance(raw_logits, list) or not all(isinstance(v, str) for v in raw_logits):
+            raise TypeError("expected list[str] for 'logits'")
+        raw_probs = data["probabilities"]
+        probs: tuple[str, ...] | None
+        if raw_probs is None:
+            probs = None
+        elif isinstance(raw_probs, list) and all(isinstance(v, str) for v in raw_probs):
+            probs = tuple(raw_probs)
+        else:
+            raise TypeError("expected list[str] or None for 'probabilities'")
+        return cls(
+            sample_id=_require_str(data, "sampleId"),
+            logits=tuple(raw_logits),
+            probabilities=probs,
+            predicted_index=_require_int(data, "predictedIndex"),
+            predicted_label=_optional_str(data, "predictedLabel"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "logits": list(self.logits),
+            "predictedIndex": self.predicted_index,
+            "predictedLabel": self.predicted_label,
+            "probabilities": list(self.probabilities) if self.probabilities is not None else None,
+            "sampleId": self.sample_id,
+        }
+
+
+@dataclass(frozen=True)
+class MlpInferResult:
+    """Canonical JSON report emitted by ``moonwater.mlp-infer`` v0.1.0."""
+
+    model_sha256: str
+    input_dim: int
+    output_dim: int
+    output_activation: MlpOutputActivation
+    class_labels: tuple[str, ...] | None
+    sample_count: int
+    predictions: tuple[MlpPrediction, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> MlpInferResult:
+        raw_labels = data["classLabels"]
+        labels: tuple[str, ...] | None
+        if raw_labels is None:
+            labels = None
+        elif isinstance(raw_labels, list) and all(isinstance(v, str) for v in raw_labels):
+            labels = tuple(raw_labels)
+        else:
+            raise TypeError("expected list[str] or None for 'classLabels'")
+        raw_preds = data["predictions"]
+        if not isinstance(raw_preds, list):
+            raise TypeError("expected list for 'predictions'")
+        out_act = _require_str(data, "outputActivation")
+        if out_act not in ("none", "softmax", "sigmoid"):
+            raise TypeError(f"unexpected outputActivation {out_act!r}")
+        return cls(
+            model_sha256=_require_str(data, "modelSha256"),
+            input_dim=_require_int(data, "inputDim"),
+            output_dim=_require_int(data, "outputDim"),
+            output_activation=out_act,  # type: ignore[arg-type]
+            class_labels=labels,
+            sample_count=_require_int(data, "sampleCount"),
+            predictions=tuple(MlpPrediction.from_dict(p) for p in raw_preds),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "classLabels": list(self.class_labels) if self.class_labels is not None else None,
+            "inputDim": self.input_dim,
+            "modelSha256": self.model_sha256,
+            "outputActivation": self.output_activation,
+            "outputDim": self.output_dim,
+            "predictions": [p.to_dict() for p in self.predictions],
+            "sampleCount": self.sample_count,
+        }
+
+
 class VendorListEntry(TypedDict):
     """One tool entry returned by ``moonwater vendor --list --json``."""
 
@@ -1725,6 +1820,12 @@ __all__ = [
     "GffStrandCounts",
     "KmerCount",
     "MissingQualPolicy",
+    "MlpDuplicateFeaturePolicy",
+    "MlpFeatureFormat",
+    "MlpInferResult",
+    "MlpMissingFeaturePolicy",
+    "MlpOutputActivation",
+    "MlpPrediction",
     "PhredEncoding",
     "PhredOffset",
     "QualHistogramBin",

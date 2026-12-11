@@ -59,6 +59,11 @@ from .types import (
     GffFormat,
     GffStatsResult,
     MissingQualPolicy,
+    MlpDuplicateFeaturePolicy,
+    MlpFeatureFormat,
+    MlpInferResult,
+    MlpMissingFeaturePolicy,
+    MlpOutputActivation,
     PhredEncoding,
     PhredOffset,
     QualityTrimMode,
@@ -1534,6 +1539,58 @@ class Moonwater:
             receipt_path=effective_receipt,
             limits=effective_limits,
         )
+
+    def mlp_infer(
+        self,
+        model: DataInput,
+        features: DataInput,
+        *,
+        layers: Sequence[Mapping[str, Any]],
+        format: MlpFeatureFormat = "tsv",
+        output_activation: MlpOutputActivation = "softmax",
+        feature_names: Sequence[str] | None = None,
+        class_labels: Sequence[str] | None = None,
+        sample_id: str = "sample_1",
+        feature_name_column: int = 4,
+        value_column: int = 5,
+        missing_feature_policy: MlpMissingFeaturePolicy = "reject",
+        duplicate_feature_policy: MlpDuplicateFeaturePolicy = "reject",
+        output_path: str | Path | None = None,
+        max_input_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> MlpInferResult:
+        """Run deterministic frozen-model MLP/dense inference over TSV or BED4+ features."""
+        _split_data_input(model)
+        _split_data_input(features)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_input_limit(max_input_bytes, limits)
+        config: dict[str, Any] = {
+            "format": format,
+            "layers": [dict(layer) for layer in layers],
+            "outputActivation": output_activation,
+            "sampleId": sample_id,
+            "featureNameColumn": feature_name_column,
+            "valueColumn": value_column,
+            "missingFeaturePolicy": missing_feature_policy,
+            "duplicateFeaturePolicy": duplicate_feature_policy,
+        }
+        if feature_names is not None:
+            config["featureNames"] = list(feature_names)
+        if class_labels is not None:
+            config["classLabels"] = list(class_labels)
+        raw = self.run_multi(
+            "moonwater.mlp-infer",
+            config,
+            input_ports={"model": model, "features": features},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        json_bytes = Path(output_path).read_bytes() if output_path is not None else raw
+        payload = _decode_json_output(json_bytes, "moonwater.mlp-infer")
+        return MlpInferResult.from_dict(payload)
 
 
 __all__ = [

@@ -1,0 +1,3411 @@
+//! Moonwater Microtool: `moonwater.mlp-infer`
+//! Version: `0.1.0`
+//! Contract: `specs/tools/mlp-infer-v1.md` (Numerical profile: Numerically equivalent; deterministic IEEE-754 `f64`)
+//! License: `MIT OR Apache-2.0`
+//! Dependencies: none (pure Rust `std` only; 0 external dependencies)
+//!
+//! Provenance notice: This module is designed to be inspected and copied
+//! directly into your own codebase. If you modify this file, update its
+//! provenance identifier—upstream Moonwater conformance evidence applies only
+//! to the unmodified `0.1.0` implementation.
+//!
+//! Scientific honesty notice: `moonwater.mlp-infer` is a Tier B generic
+//! frozen-model MLP/dense inference runner (`scientificValidation: "not-provided"`).
+//! Project Moonwater ships zero clinical model weights.
+//!
+//! # Example
+//!
+//! ```
+//! use moonwater_mlp_infer::{infer, parse_config, Limits};
+//!
+//! // Build a minimal 1-layer safetensors model (1x2 linear, F64)
+//! let header = r#"{"w":{"dtype":"F64","shape":[1,2],"data_offsets":[0,16]}}"#;
+//! let mut model = Vec::new();
+//! model.extend_from_slice(&(header.len() as u64).to_le_bytes());
+//! model.extend_from_slice(header.as_bytes());
+//! model.extend_from_slice(&2.0_f64.to_le_bytes());
+//! model.extend_from_slice(&3.0_f64.to_le_bytes());
+//!
+//! let config = parse_config(
+//!     br#"{"format":"tsv","layers":[{"type":"linear","weight":"w"}],"outputActivation":"none"}"#,
+//! )?;
+//! let features: &[u8] = b"sample_id\tf1\tf2\ns1\t1.0\t2.0\n";
+//! let mut out = Vec::new();
+//! let report = infer(model.as_slice(), features, &mut out, &config, &Limits::default())?;
+//! assert_eq!(report.sample_count, 1);
+//! assert_eq!(report.predictions[0].logits, vec![8.0]);
+//! # Ok::<(), moonwater_mlp_infer::Error>(())
+//! ```
+
+#![forbid(unsafe_code)]
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::{self, Write as _};
+use std::io::{self, Read, Write};
+
+const MAGIC_LEN: usize = 6;
+const MAX_JSON_DEPTH: usize = 64;
+const SQRT_2_OVER_PI: f64 = 0.797_884_560_802_865_4;
+const FRAC_1_SQRT_PI: f64 = 0.564_189_583_547_756_3;
+
+/// Explicit input feature format (never auto-detected or sniffed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FeatureFormat {
+    /// Headered UTF-8 TSV: `sample_id\t<col1>\t<col2>...`
+    #[default]
+    Tsv,
+    /// Single-sample BED4+ genomic feature table (e.g. `bed-map` / `bed-sample` output).
+    BedValues,
+}
+
+impl FeatureFormat {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            FeatureFormat::Tsv => "tsv",
+            FeatureFormat::BedValues => "bed_values",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "tsv" => Ok(FeatureFormat::Tsv),
+            "bed_values" => Ok(FeatureFormat::BedValues),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported format `{other}`; expected `tsv` or `bed_values`"
+            ))),
+        }
+    }
+}
+
+/// Supported elementwise activation functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivationFn {
+    Relu,
+    Gelu,
+    GeluTanh,
+    Sigmoid,
+    Tanh,
+}
+
+impl ActivationFn {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ActivationFn::Relu => "relu",
+            ActivationFn::Gelu => "gelu",
+            ActivationFn::GeluTanh => "gelu_tanh",
+            ActivationFn::Sigmoid => "sigmoid",
+            ActivationFn::Tanh => "tanh",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "relu" => Ok(ActivationFn::Relu),
+            "gelu" => Ok(ActivationFn::Gelu),
+            "gelu_tanh" => Ok(ActivationFn::GeluTanh),
+            "sigmoid" => Ok(ActivationFn::Sigmoid),
+            "tanh" => Ok(ActivationFn::Tanh),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported activation fn `{other}`; expected `relu`, `gelu`, `gelu_tanh`, `sigmoid`, or `tanh`"
+            ))),
+        }
+    }
+}
+
+/// Output probability transformation applied to final logits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputActivation {
+    None,
+    #[default]
+    Softmax,
+    Sigmoid,
+}
+
+impl OutputActivation {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            OutputActivation::None => "none",
+            OutputActivation::Softmax => "softmax",
+            OutputActivation::Sigmoid => "sigmoid",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "none" => Ok(OutputActivation::None),
+            "softmax" => Ok(OutputActivation::Softmax),
+            "sigmoid" => Ok(OutputActivation::Sigmoid),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported outputActivation `{other}`; expected `none`, `softmax`, or `sigmoid`"
+            ))),
+        }
+    }
+}
+
+/// Policy for missing features or `.` values in `bed_values` format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MissingFeaturePolicy {
+    #[default]
+    Reject,
+    Zero,
+}
+
+impl MissingFeaturePolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            MissingFeaturePolicy::Reject => "reject",
+            MissingFeaturePolicy::Zero => "zero",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "reject" => Ok(MissingFeaturePolicy::Reject),
+            "zero" => Ok(MissingFeaturePolicy::Zero),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported missingFeaturePolicy `{other}`; expected `reject` or `zero`"
+            ))),
+        }
+    }
+}
+
+/// Policy for duplicate matching feature names in `bed_values` format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DuplicateFeaturePolicy {
+    #[default]
+    Reject,
+    Last,
+}
+
+impl DuplicateFeaturePolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            DuplicateFeaturePolicy::Reject => "reject",
+            DuplicateFeaturePolicy::Last => "last",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "reject" => Ok(DuplicateFeaturePolicy::Reject),
+            "last" => Ok(DuplicateFeaturePolicy::Last),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported duplicateFeaturePolicy `{other}`; expected `reject` or `last`"
+            ))),
+        }
+    }
+}
+
+/// Explicit specification of one layer in the frozen MLP stack.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayerSpec {
+    Linear {
+        weight: String,
+        bias: Option<String>,
+    },
+    LayerNorm {
+        weight: Option<String>,
+        bias: Option<String>,
+        eps: f64,
+    },
+    BatchNorm {
+        weight: Option<String>,
+        bias: Option<String>,
+        running_mean: String,
+        running_var: String,
+        eps: f64,
+    },
+    Activation {
+        function: ActivationFn,
+    },
+}
+
+/// Typed scientific configuration (`schema.moonwater.mlp-infer.v1`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub format: FeatureFormat,
+    pub layers: Vec<LayerSpec>,
+    pub output_activation: OutputActivation,
+    pub feature_names: Option<Vec<String>>,
+    pub class_labels: Option<Vec<String>>,
+    pub sample_id: String,
+    pub feature_name_column: usize,
+    pub value_column: usize,
+    pub missing_feature_policy: MissingFeaturePolicy,
+    pub duplicate_feature_policy: DuplicateFeaturePolicy,
+}
+
+impl Config {
+    /// Validate invariants that do not depend on the loaded `safetensors` model.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.layers.is_empty() {
+            return Err(Error::InvalidConfig(
+                "`layers` must be a non-empty array".to_string(),
+            ));
+        }
+        let mut has_linear = false;
+        for (idx, layer) in self.layers.iter().enumerate() {
+            match layer {
+                LayerSpec::Linear { weight, bias } => {
+                    has_linear = true;
+                    if weight.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "layers[{idx}].weight must be a non-empty tensor name"
+                        )));
+                    }
+                    if let Some(b) = bias {
+                        if b.is_empty() {
+                            return Err(Error::InvalidConfig(format!(
+                                "layers[{idx}].bias must be non-empty when present"
+                            )));
+                        }
+                    }
+                }
+                LayerSpec::LayerNorm { weight, bias, eps } => {
+                    if !eps.is_finite() || *eps <= 0.0 {
+                        return Err(Error::InvalidConfig(format!(
+                            "layers[{idx}].eps must be a finite positive number"
+                        )));
+                    }
+                    if let Some(w) = weight {
+                        if w.is_empty() {
+                            return Err(Error::InvalidConfig(format!(
+                                "layers[{idx}].weight must be non-empty when present"
+                            )));
+                        }
+                    }
+                    if let Some(b) = bias {
+                        if b.is_empty() {
+                            return Err(Error::InvalidConfig(format!(
+                                "layers[{idx}].bias must be non-empty when present"
+                            )));
+                        }
+                    }
+                }
+                LayerSpec::BatchNorm {
+                    weight,
+                    bias,
+                    running_mean,
+                    running_var,
+                    eps,
+                } => {
+                    if !eps.is_finite() || *eps <= 0.0 {
+                        return Err(Error::InvalidConfig(format!(
+                            "layers[{idx}].eps must be a finite positive number"
+                        )));
+                    }
+                    if running_mean.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "layers[{idx}].runningMean must be a non-empty tensor name"
+                        )));
+                    }
+                    if running_var.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "layers[{idx}].runningVar must be a non-empty tensor name"
+                        )));
+                    }
+                    if let Some(w) = weight {
+                        if w.is_empty() {
+                            return Err(Error::InvalidConfig(format!(
+                                "layers[{idx}].weight must be non-empty when present"
+                            )));
+                        }
+                    }
+                    if let Some(b) = bias {
+                        if b.is_empty() {
+                            return Err(Error::InvalidConfig(format!(
+                                "layers[{idx}].bias must be non-empty when present"
+                            )));
+                        }
+                    }
+                }
+                LayerSpec::Activation { .. } => {}
+            }
+        }
+        if !has_linear {
+            return Err(Error::InvalidConfig(
+                "`layers` must contain at least one `linear` layer".to_string(),
+            ));
+        }
+
+        if let Some(ref names) = self.feature_names {
+            if names.is_empty() {
+                return Err(Error::InvalidConfig(
+                    "`featureNames` must be non-empty when provided".to_string(),
+                ));
+            }
+            let mut seen = HashSet::with_capacity(names.len());
+            for (idx, name) in names.iter().enumerate() {
+                if name.is_empty() {
+                    return Err(Error::InvalidConfig(format!(
+                        "featureNames[{idx}] must be non-empty"
+                    )));
+                }
+                if !seen.insert(name.as_str()) {
+                    return Err(Error::InvalidConfig(format!(
+                        "duplicate feature name `{name}` in `featureNames`"
+                    )));
+                }
+            }
+        } else if self.format == FeatureFormat::BedValues {
+            return Err(Error::InvalidConfig(
+                "`featureNames` is required when `format` is `bed_values`".to_string(),
+            ));
+        }
+
+        if let Some(ref labels) = self.class_labels {
+            if labels.is_empty() {
+                return Err(Error::InvalidConfig(
+                    "`classLabels` must be non-empty when provided".to_string(),
+                ));
+            }
+            for (idx, label) in labels.iter().enumerate() {
+                if label.is_empty() {
+                    return Err(Error::InvalidConfig(format!(
+                        "classLabels[{idx}] must be non-empty"
+                    )));
+                }
+            }
+        }
+
+        if self.sample_id.is_empty() {
+            return Err(Error::InvalidConfig(
+                "`sampleId` must be a non-empty string".to_string(),
+            ));
+        }
+        if self.feature_name_column == 0 {
+            return Err(Error::InvalidConfig(
+                "`featureNameColumn` must be a 1-based column index >= 1".to_string(),
+            ));
+        }
+        if self.value_column == 0 {
+            return Err(Error::InvalidConfig(
+                "`valueColumn` must be a 1-based column index >= 1".to_string(),
+            ));
+        }
+        if self.feature_name_column == self.value_column {
+            return Err(Error::InvalidConfig(
+                "`featureNameColumn` and `valueColumn` must be distinct columns".to_string(),
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// Execution limits (never change scientific outputs of valid inputs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub max_header_bytes: usize,
+    pub max_model_bytes: usize,
+    pub max_input_bytes: usize,
+    pub max_line_bytes: usize,
+    pub max_records: usize,
+    pub max_output_bytes: usize,
+}
+
+impl Limits {
+    pub const DEFAULT_MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
+    pub const DEFAULT_MAX_MODEL_BYTES: usize = 256 * 1024 * 1024;
+    pub const DEFAULT_MAX_INPUT_BYTES: usize = 256 * 1024 * 1024;
+    pub const DEFAULT_MAX_LINE_BYTES: usize = 1024 * 1024;
+    pub const DEFAULT_MAX_RECORDS: usize = 50_000_000;
+    pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024 * 1024;
+
+    pub const fn new(
+        max_header_bytes: usize,
+        max_model_bytes: usize,
+        max_input_bytes: usize,
+        max_line_bytes: usize,
+        max_records: usize,
+        max_output_bytes: usize,
+    ) -> Self {
+        Self {
+            max_header_bytes,
+            max_model_bytes,
+            max_input_bytes,
+            max_line_bytes,
+            max_records,
+            max_output_bytes,
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_header_bytes: Self::DEFAULT_MAX_HEADER_BYTES,
+            max_model_bytes: Self::DEFAULT_MAX_MODEL_BYTES,
+            max_input_bytes: Self::DEFAULT_MAX_INPUT_BYTES,
+            max_line_bytes: Self::DEFAULT_MAX_LINE_BYTES,
+            max_records: Self::DEFAULT_MAX_RECORDS,
+            max_output_bytes: Self::DEFAULT_MAX_OUTPUT_BYTES,
+        }
+    }
+}
+
+/// Structured errors aligned with Moonwater exit codes (`1`, `2`, `3`, `4`).
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    InvalidConfig(String),
+    MalformedSafetensors(String),
+    UnsupportedDtype(String),
+    NonFiniteWeight(String),
+    MissingTensor(String),
+    ShapeMismatch(String),
+    InvalidBatchNormVar(String),
+    FeatureDimMismatch(String),
+    ClassLabelsMismatch(String),
+    CompressedInput(String),
+    InvalidUtf8 {
+        line: Option<u64>,
+        message: String,
+    },
+    EmptyInput(String),
+    MalformedHeader {
+        line: u64,
+        message: String,
+    },
+    DuplicateFeatureColumn {
+        line: u64,
+        message: String,
+    },
+    MissingFeature {
+        line: Option<u64>,
+        message: String,
+    },
+    MalformedRow {
+        line: u64,
+        record: u64,
+        message: String,
+    },
+    MalformedBed {
+        line: u64,
+        record: u64,
+        message: String,
+    },
+    DuplicateFeature {
+        line: u64,
+        record: u64,
+        message: String,
+    },
+    MissingFeatureValue {
+        line: u64,
+        record: u64,
+        message: String,
+    },
+    NonFiniteFeature {
+        line: u64,
+        record: Option<u64>,
+        message: String,
+    },
+    InvalidFeatureValue {
+        line: u64,
+        record: Option<u64>,
+        message: String,
+    },
+    NonFiniteOutput {
+        record: u64,
+        message: String,
+    },
+    HeaderTooLarge(String),
+    ModelTooLarge(String),
+    InputTooLarge(String),
+    LineTooLong(String),
+    TooManyRecords(String),
+    OutputTooLarge(String),
+}
+
+impl Error {
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Error::Io(_) => 1,
+            Error::InvalidConfig(_) => 3,
+            Error::HeaderTooLarge(_)
+            | Error::ModelTooLarge(_)
+            | Error::InputTooLarge(_)
+            | Error::LineTooLong(_)
+            | Error::TooManyRecords(_)
+            | Error::OutputTooLarge(_) => 4,
+            _ => 2,
+        }
+    }
+
+    pub const fn is_config(&self) -> bool {
+        matches!(self, Error::InvalidConfig(_))
+    }
+
+    pub const fn is_limit(&self) -> bool {
+        matches!(
+            self,
+            Error::HeaderTooLarge(_)
+                | Error::ModelTooLarge(_)
+                | Error::InputTooLarge(_)
+                | Error::LineTooLong(_)
+                | Error::TooManyRecords(_)
+                | Error::OutputTooLarge(_)
+        )
+    }
+
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Error::Io(_) => "io_error",
+            Error::InvalidConfig(_) => "invalid_config",
+            Error::MalformedSafetensors(_) => "malformed_safetensors",
+            Error::UnsupportedDtype(_) => "unsupported_dtype",
+            Error::NonFiniteWeight(_) => "non_finite_weight",
+            Error::MissingTensor(_) => "missing_tensor",
+            Error::ShapeMismatch(_) => "shape_mismatch",
+            Error::InvalidBatchNormVar(_) => "invalid_batch_norm_var",
+            Error::FeatureDimMismatch(_) => "feature_dim_mismatch",
+            Error::ClassLabelsMismatch(_) => "class_labels_mismatch",
+            Error::CompressedInput(_) => "compressed_input",
+            Error::InvalidUtf8 { .. } => "invalid_utf8",
+            Error::EmptyInput(_) => "empty_input",
+            Error::MalformedHeader { .. } => "malformed_header",
+            Error::DuplicateFeatureColumn { .. } => "duplicate_feature_column",
+            Error::MissingFeature { .. } => "missing_feature",
+            Error::MalformedRow { .. } => "malformed_row",
+            Error::MalformedBed { .. } => "malformed_bed",
+            Error::DuplicateFeature { .. } => "duplicate_feature",
+            Error::MissingFeatureValue { .. } => "missing_feature_value",
+            Error::NonFiniteFeature { .. } => "non_finite_feature",
+            Error::InvalidFeatureValue { .. } => "invalid_feature_value",
+            Error::NonFiniteOutput { .. } => "non_finite_output",
+            Error::HeaderTooLarge(_) => "header_too_large",
+            Error::ModelTooLarge(_) => "model_too_large",
+            Error::InputTooLarge(_) => "input_too_large",
+            Error::LineTooLong(_) => "line_too_long",
+            Error::TooManyRecords(_) => "too_many_records",
+            Error::OutputTooLarge(_) => "output_too_large",
+        }
+    }
+
+    pub const fn line(&self) -> Option<u64> {
+        match self {
+            Error::InvalidUtf8 { line, .. } | Error::MissingFeature { line, .. } => *line,
+            Error::MalformedHeader { line, .. }
+            | Error::DuplicateFeatureColumn { line, .. }
+            | Error::MalformedRow { line, .. }
+            | Error::MalformedBed { line, .. }
+            | Error::DuplicateFeature { line, .. }
+            | Error::MissingFeatureValue { line, .. }
+            | Error::NonFiniteFeature { line, .. }
+            | Error::InvalidFeatureValue { line, .. } => Some(*line),
+            _ => None,
+        }
+    }
+
+    pub const fn record(&self) -> Option<u64> {
+        match self {
+            Error::MalformedRow { record, .. }
+            | Error::MalformedBed { record, .. }
+            | Error::DuplicateFeature { record, .. }
+            | Error::MissingFeatureValue { record, .. }
+            | Error::NonFiniteOutput { record, .. } => Some(*record),
+            Error::NonFiniteFeature { record, .. } | Error::InvalidFeatureValue { record, .. } => {
+                *record
+            }
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "I/O error: {e}"),
+            Error::InvalidConfig(m)
+            | Error::MalformedSafetensors(m)
+            | Error::UnsupportedDtype(m)
+            | Error::NonFiniteWeight(m)
+            | Error::MissingTensor(m)
+            | Error::ShapeMismatch(m)
+            | Error::InvalidBatchNormVar(m)
+            | Error::FeatureDimMismatch(m)
+            | Error::ClassLabelsMismatch(m)
+            | Error::CompressedInput(m)
+            | Error::EmptyInput(m)
+            | Error::HeaderTooLarge(m)
+            | Error::ModelTooLarge(m)
+            | Error::InputTooLarge(m)
+            | Error::LineTooLong(m)
+            | Error::TooManyRecords(m)
+            | Error::OutputTooLarge(m) => f.write_str(m),
+            Error::InvalidUtf8 { message, .. }
+            | Error::MalformedHeader { message, .. }
+            | Error::DuplicateFeatureColumn { message, .. }
+            | Error::MissingFeature { message, .. }
+            | Error::MalformedRow { message, .. }
+            | Error::MalformedBed { message, .. }
+            | Error::DuplicateFeature { message, .. }
+            | Error::MissingFeatureValue { message, .. }
+            | Error::NonFiniteFeature { message, .. }
+            | Error::InvalidFeatureValue { message, .. }
+            | Error::NonFiniteOutput { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(err: io::Error) -> Self {
+        Error::Io(err)
+    }
+}
+
+// ============================================================================
+// Pure-Rust FIPS 180-4 SHA-256 (0 external dependencies)
+// ============================================================================
+
+const SHA256_K: [u32; 64] = [
+    0x428a_2f98,
+    0x7137_4491,
+    0xb5c0_fbcf,
+    0xe9b5_dba5,
+    0x3956_c25b,
+    0x59f1_11f1,
+    0x923f_82a4,
+    0xab1c_5ed5,
+    0xd807_aa98,
+    0x1283_5b01,
+    0x2431_85be,
+    0x550c_7dc3,
+    0x72be_5d74,
+    0x80de_b1fe,
+    0x9bdc_06a7,
+    0xc19b_f174,
+    0xe49b_69c1,
+    0xefbe_4786,
+    0x0fc1_9dc6,
+    0x240c_a1cc,
+    0x2de9_2c6f,
+    0x4a74_84aa,
+    0x5cb0_a9dc,
+    0x76f9_88da,
+    0x983e_5152,
+    0xa831_c66d,
+    0xb003_27c8,
+    0xbf59_7fc7,
+    0xc6e0_0bf3,
+    0xd5a7_9147,
+    0x06ca_6351,
+    0x1429_2967,
+    0x27b7_0a85,
+    0x2e1b_2138,
+    0x4d2c_6dfc,
+    0x5338_0d13,
+    0x650a_7354,
+    0x766a_0abb,
+    0x81c2_c92e,
+    0x9272_2c85,
+    0xa2bf_e8a1,
+    0xa81a_664b,
+    0xc24b_8b70,
+    0xc76c_51a3,
+    0xd192_e819,
+    0xd699_0624,
+    0xf40e_3585,
+    0x106a_a070,
+    0x19a4_c116,
+    0x1e37_6c08,
+    0x2748_774c,
+    0x34b0_bcb5,
+    0x391c_0cb3,
+    0x4ed8_aa4a,
+    0x5b9c_ca4f,
+    0x682e_6ff3,
+    0x748f_82ee,
+    0x78a5_636f,
+    0x84c8_7814,
+    0x8cc7_0208,
+    0x90be_fffa,
+    0xa450_6ceb,
+    0xbef9_a3f7,
+    0xc671_78f2,
+];
+
+#[derive(Debug, Clone)]
+struct Sha256 {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bytes: u64,
+}
+
+impl Sha256 {
+    const fn new() -> Self {
+        Self {
+            state: [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for (i, slot) in w.iter_mut().enumerate().take(16) {
+            let j = i * 4;
+            *slot = u32::from_be_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(SHA256_K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+        state[5] = state[5].wrapping_add(f);
+        state[6] = state[6].wrapping_add(g);
+        state[7] = state[7].wrapping_add(h);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            let take = need.min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                Self::compress(&mut self.state, &block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            Self::compress(&mut self.state, &block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            for b in &mut self.buf[self.buf_len..64] {
+                *b = 0;
+            }
+            let block = self.buf;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        for b in &mut self.buf[self.buf_len..56] {
+            *b = 0;
+        }
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buf;
+        Self::compress(&mut self.state, &block);
+
+        let mut hex = String::with_capacity(64);
+        for word in self.state {
+            let _ = write!(hex, "{word:08x}");
+        }
+        hex
+    }
+}
+
+/// Compute lowercase 64-character hex FIPS 180-4 SHA-256 of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize_hex()
+}
+
+// ============================================================================
+// Pure-Rust IEEE-754 f64 math helpers (Cody 1969 erf, stable activations)
+// ============================================================================
+
+/// Pure-Rust IEEE-754 `f64` error function using W. J. Cody's (1969)
+/// rational Chebyshev approximations (`< 1e-15` max absolute error vs `math.erf`).
+pub fn erf_f64(x: f64) -> f64 {
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    let sign = if x.is_sign_negative() { -1.0 } else { 1.0 };
+    let ax = x.abs();
+    if ax >= 26.543 {
+        return sign;
+    }
+    if ax <= 0.46875 {
+        const A: [f64; 5] = [
+            3.161_123_743_870_565_6e00,
+            1.138_641_541_510_501_6e02,
+            3.774_852_376_853_02e2,
+            3.209_377_589_138_469_5e03,
+            1.857_777_061_846_031_5e-1,
+        ];
+        const B: [f64; 4] = [
+            2.360_129_095_234_412e01,
+            2.440_246_379_344_441_7e02,
+            1.282_616_526_077_372_3e03,
+            2.844_236_833_439_171e3,
+        ];
+        let y = ax * ax;
+        let mut xnum = A[4] * y;
+        let mut xden = y;
+        for i in 0..3 {
+            xnum = (xnum + A[i]) * y;
+            xden = (xden + B[i]) * y;
+        }
+        let res = ax * (xnum + A[3]) / (xden + B[3]);
+        return sign * res;
+    }
+    if ax <= 4.0 {
+        const C: [f64; 9] = [
+            5.641_884_969_886_701e-1,
+            8.883_149_794_388_376e00,
+            6.611_919_063_714_163e01,
+            2.986_351_381_974_001e2,
+            8.819_522_212_417_69e2,
+            1.712_047_612_634_070_6e03,
+            2.051_078_377_826_071_5e03,
+            1.230_339_354_797_997_3e03,
+            2.153_115_354_744_038_5e-8,
+        ];
+        const D: [f64; 8] = [
+            1.574_492_611_070_983_5e01,
+            1.176_939_508_913_125e02,
+            5.371_811_018_620_099e02,
+            1.621_389_574_566_690_2e03,
+            3.290_799_235_733_459_6e03,
+            4.362_619_090_143_247e03,
+            3.439_367_674_143_721_6e03,
+            1.230_339_354_803_749_4e03,
+        ];
+        let mut xnum = C[8] * ax;
+        let mut xden = ax;
+        for i in 0..7 {
+            xnum = (xnum + C[i]) * ax;
+            xden = (xden + D[i]) * ax;
+        }
+        let res = (xnum + C[7]) / (xden + D[7]);
+        let ysq = (ax * 16.0).trunc() / 16.0;
+        let del = (ax - ysq) * (ax + ysq);
+        let erfc_val = (-ysq * ysq).exp() * (-del).exp() * res;
+        return sign * (1.0 - erfc_val);
+    }
+    const P: [f64; 6] = [
+        3.053_266_349_612_323_4e-1,
+        3.603_448_999_498_044_4e-1,
+        1.257_817_261_112_292_5e-1,
+        1.608_378_514_874_228e-2,
+        6.587_491_615_298_378e-4,
+        1.631_538_713_730_209_8e-2,
+    ];
+    const Q: [f64; 5] = [
+        2.568_520_192_289_822,
+        1.872_952_849_923_460_5e00,
+        5.279_051_029_514_284e-1,
+        6.051_834_131_244_132e-2,
+        2.335_204_976_268_692e-3,
+    ];
+    let ysq = 1.0 / (ax * ax);
+    let mut xnum = P[5] * ysq;
+    let mut xden = ysq;
+    for i in 0..4 {
+        xnum = (xnum + P[i]) * ysq;
+        xden = (xden + Q[i]) * ysq;
+    }
+    let res = ysq * (xnum + P[4]) / (xden + Q[4]);
+    let res = (FRAC_1_SQRT_PI - res) / ax;
+    let ysq2 = (ax * 16.0).trunc() / 16.0;
+    let del = (ax - ysq2) * (ax + ysq2);
+    let erfc_val = (-ysq2 * ysq2).exp() * (-del).exp() * res;
+    sign * (1.0 - erfc_val)
+}
+
+#[inline]
+fn sigmoid_f64(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let ex = x.exp();
+        ex / (1.0 + ex)
+    }
+}
+
+#[inline]
+fn apply_activation(x: f64, func: ActivationFn) -> f64 {
+    match func {
+        ActivationFn::Relu => {
+            if x > 0.0 {
+                x
+            } else {
+                0.0
+            }
+        }
+        ActivationFn::Sigmoid => sigmoid_f64(x),
+        ActivationFn::Tanh => x.tanh(),
+        ActivationFn::GeluTanh => {
+            let inner = SQRT_2_OVER_PI * (x + 0.044_715 * x * x * x);
+            0.5 * x * (1.0 + inner.tanh())
+        }
+        ActivationFn::Gelu => 0.5 * x * (1.0 + erf_f64(x * std::f64::consts::FRAC_1_SQRT_2)),
+    }
+}
+
+/// Format an IEEE-754 `f64` to exactly 6 decimal places using round-half-to-even,
+/// normalizing `"-0.000000"` to `"0.000000"`.
+pub fn format_f64_6(x: f64) -> String {
+    let s = format!("{x:.6}");
+    if s == "-0.000000" {
+        "0.000000".to_string()
+    } else {
+        s
+    }
+}
+
+// ============================================================================
+// Pure-Rust strict RFC 8259 JSON parser (0 external dependencies)
+// ============================================================================
+
+#[derive(Debug, Clone)]
+enum JsonVal {
+    Null,
+    Bool,
+    Number { raw: String, float: f64 },
+    String(String),
+    Array(Vec<JsonVal>),
+    Object(Vec<(String, JsonVal)>),
+}
+
+impl JsonVal {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            JsonVal::String(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn as_u64_exact(&self) -> Option<u64> {
+        match self {
+            JsonVal::Number { raw, .. } => {
+                if raw.starts_with('-')
+                    || raw.contains('.')
+                    || raw.contains('e')
+                    || raw.contains('E')
+                {
+                    return None;
+                }
+                raw.parse::<u64>().ok()
+            }
+            _ => None,
+        }
+    }
+
+    fn as_usize_exact(&self) -> Option<usize> {
+        self.as_u64_exact().and_then(|v| usize::try_from(v).ok())
+    }
+
+    fn as_array(&self) -> Option<&[JsonVal]> {
+        match self {
+            JsonVal::Array(a) => Some(a.as_slice()),
+            _ => None,
+        }
+    }
+
+    fn as_object(&self) -> Option<&[(String, JsonVal)]> {
+        match self {
+            JsonVal::Object(o) => Some(o.as_slice()),
+            _ => None,
+        }
+    }
+}
+
+struct StrictJsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    depth: usize,
+}
+
+impl<'a> StrictJsonParser<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            pos: 0,
+            depth: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(b) = self.peek() {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn parse_root(&mut self) -> Result<JsonVal, String> {
+        self.skip_ws();
+        let val = self.parse_value()?;
+        self.skip_ws();
+        if self.pos != self.bytes.len() {
+            return Err("unexpected trailing bytes after JSON value".to_string());
+        }
+        Ok(val)
+    }
+
+    fn parse_value(&mut self) -> Result<JsonVal, String> {
+        self.skip_ws();
+        let Some(b) = self.peek() else {
+            return Err("unexpected end of JSON input".to_string());
+        };
+        match b {
+            b'n' => {
+                self.expect_literal(b"null")?;
+                Ok(JsonVal::Null)
+            }
+            b't' => {
+                self.expect_literal(b"true")?;
+                Ok(JsonVal::Bool)
+            }
+            b'f' => {
+                self.expect_literal(b"false")?;
+                Ok(JsonVal::Bool)
+            }
+            b'"' => Ok(JsonVal::String(self.parse_string()?)),
+            b'[' => self.parse_array(),
+            b'{' => self.parse_object(),
+            b'-' | b'0'..=b'9' => self.parse_number(),
+            _ => Err(format!("unexpected byte `{}` in JSON", b as char)),
+        }
+    }
+
+    fn expect_literal(&mut self, lit: &[u8]) -> Result<(), String> {
+        if self.bytes.get(self.pos..self.pos + lit.len()) == Some(lit) {
+            self.pos += lit.len();
+            Ok(())
+        } else {
+            Err(format!(
+                "expected JSON literal `{}`",
+                String::from_utf8_lossy(lit)
+            ))
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, String> {
+        if self.peek() != Some(b'"') {
+            return Err("expected `\"` to start JSON string".to_string());
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
+                return Ok(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self
+                    .bytes
+                    .get(self.pos)
+                    .ok_or_else(|| "unterminated escape in JSON string".to_string())?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{0008}'),
+                    b'f' => out.push('\u{000C}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let code = self.parse_hex4()?;
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            // High surrogate must be followed by \uXXXX low surrogate
+                            if self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u") {
+                                return Err("unpaired UTF-16 high surrogate in JSON string".into());
+                            }
+                            self.pos += 2;
+                            let low = self.parse_hex4()?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return Err("invalid UTF-16 low surrogate in JSON string".into());
+                            }
+                            let cp = 0x10000
+                                + (((u32::from(code) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+                            let ch = char::from_u32(cp).ok_or_else(|| {
+                                "invalid Unicode scalar in JSON string".to_string()
+                            })?;
+                            out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&code) {
+                            return Err("unpaired UTF-16 low surrogate in JSON string".into());
+                        } else {
+                            let ch = char::from_u32(u32::from(code)).ok_or_else(|| {
+                                "invalid Unicode escape in JSON string".to_string()
+                            })?;
+                            out.push(ch);
+                        }
+                    }
+                    _ => return Err("invalid escape sequence in JSON string".to_string()),
+                }
+            } else if b < 0x20 {
+                return Err("unescaped control character in JSON string".to_string());
+            } else {
+                // Consume valid UTF-8 sequence directly from pre-validated UTF-8 slice
+                let start = self.pos;
+                let rest = std::str::from_utf8(&self.bytes[start..])
+                    .map_err(|_| "invalid UTF-8 in JSON string".to_string())?;
+                let ch = rest
+                    .chars()
+                    .next()
+                    .ok_or_else(|| "unexpected EOF in JSON string".to_string())?;
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+        }
+        Err("unterminated JSON string".to_string())
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, String> {
+        let slice = self
+            .bytes
+            .get(self.pos..self.pos + 4)
+            .ok_or_else(|| "truncated \\uXXXX escape in JSON string".to_string())?;
+        self.pos += 4;
+        let mut val: u16 = 0;
+        for &b in slice {
+            let d = match b {
+                b'0'..=b'9' => (b - b'0') as u16,
+                b'a'..=b'f' => (b - b'a' + 10) as u16,
+                b'A'..=b'F' => (b - b'A' + 10) as u16,
+                _ => return Err("invalid hex digit in \\uXXXX escape".to_string()),
+            };
+            val = (val << 4) | d;
+        }
+        Ok(val)
+    }
+
+    fn parse_number(&mut self) -> Result<JsonVal, String> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        match self.peek() {
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err("leading zero not allowed in JSON number".to_string());
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err("invalid JSON number".to_string()),
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err("expected digit after `.` in JSON number".to_string());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err("expected exponent digit in JSON number".to_string());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        let raw = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| "invalid UTF-8 in JSON number".to_string())?
+            .to_string();
+        let float = raw
+            .parse::<f64>()
+            .map_err(|_| format!("invalid JSON number `{raw}`"))?;
+        if !float.is_finite() {
+            return Err(format!("non-finite JSON number `{raw}`"));
+        }
+        Ok(JsonVal::Number { raw, float })
+    }
+
+    fn parse_array(&mut self) -> Result<JsonVal, String> {
+        self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err("JSON nesting depth limit exceeded".to_string());
+        }
+        self.pos += 1; // '['
+        self.skip_ws();
+        let mut items = Vec::new();
+        if self.peek() != Some(b']') {
+            loop {
+                items.push(self.parse_value()?);
+                self.skip_ws();
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                    }
+                    Some(b']') => break,
+                    _ => return Err("expected `,` or `]` in JSON array".to_string()),
+                }
+            }
+        }
+        self.pos += 1; // ']'
+        self.depth -= 1;
+        Ok(JsonVal::Array(items))
+    }
+
+    fn parse_object(&mut self) -> Result<JsonVal, String> {
+        self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err("JSON nesting depth limit exceeded".to_string());
+        }
+        self.pos += 1; // '{'
+        self.skip_ws();
+        let mut pairs: Vec<(String, JsonVal)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        if self.peek() != Some(b'}') {
+            loop {
+                self.skip_ws();
+                let key = self.parse_string()?;
+                if !seen.insert(key.clone()) {
+                    return Err(format!("duplicate JSON object key `{key}`"));
+                }
+                self.skip_ws();
+                if self.peek() != Some(b':') {
+                    return Err(format!("expected `:` after JSON key `{key}`"));
+                }
+                self.pos += 1;
+                let val = self.parse_value()?;
+                pairs.push((key, val));
+                self.skip_ws();
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                    }
+                    Some(b'}') => break,
+                    _ => return Err("expected `,` or `}` in JSON object".to_string()),
+                }
+            }
+        }
+        self.pos += 1; // '}'
+        self.depth -= 1;
+        Ok(JsonVal::Object(pairs))
+    }
+}
+
+fn parse_strict_json(bytes: &[u8]) -> Result<JsonVal, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "JSON must be valid UTF-8".to_string())?;
+    StrictJsonParser::new(text.as_bytes()).parse_root()
+}
+
+// ============================================================================
+// Scientific configuration JSON parser
+// ============================================================================
+
+fn parse_optional_nonempty_string(val: &JsonVal, field: &str) -> Result<Option<String>, Error> {
+    match val {
+        JsonVal::Null => Ok(None),
+        JsonVal::String(s) => {
+            if s.is_empty() {
+                Err(Error::InvalidConfig(format!(
+                    "`{field}` must be non-empty when provided"
+                )))
+            } else {
+                Ok(Some(s.clone()))
+            }
+        }
+        _ => Err(Error::InvalidConfig(format!(
+            "`{field}` must be a string or null"
+        ))),
+    }
+}
+
+fn parse_optional_string_array(val: &JsonVal, field: &str) -> Result<Option<Vec<String>>, Error> {
+    match val {
+        JsonVal::Null => Ok(None),
+        JsonVal::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for (idx, item) in arr.iter().enumerate() {
+                let s = item.as_str().ok_or_else(|| {
+                    Error::InvalidConfig(format!("{field}[{idx}] must be a string"))
+                })?;
+                out.push(s.to_string());
+            }
+            Ok(Some(out))
+        }
+        _ => Err(Error::InvalidConfig(format!(
+            "`{field}` must be an array of strings or null"
+        ))),
+    }
+}
+
+fn parse_eps(val: &JsonVal, idx: usize) -> Result<f64, Error> {
+    match val {
+        JsonVal::Number { float, .. } => Ok(*float),
+        JsonVal::String(s) => {
+            if s.is_empty() || s.as_bytes().iter().any(u8::is_ascii_whitespace) {
+                return Err(Error::InvalidConfig(format!(
+                    "layers[{idx}].eps must be a finite positive number"
+                )));
+            }
+            s.parse::<f64>().map_err(|_| {
+                Error::InvalidConfig(format!(
+                    "layers[{idx}].eps must be a finite positive number"
+                ))
+            })
+        }
+        _ => Err(Error::InvalidConfig(format!(
+            "layers[{idx}].eps must be a number or numeric string"
+        ))),
+    }
+}
+
+fn parse_layer_spec(val: &JsonVal, idx: usize) -> Result<LayerSpec, Error> {
+    let entries = val
+        .as_object()
+        .ok_or_else(|| Error::InvalidConfig(format!("layers[{idx}] must be a JSON object")))?;
+    let mut layer_type: Option<&str> = None;
+    for (k, v) in entries {
+        if k == "type" {
+            layer_type = Some(v.as_str().ok_or_else(|| {
+                Error::InvalidConfig(format!("layers[{idx}].type must be a string"))
+            })?);
+        }
+    }
+    let layer_type = layer_type.ok_or_else(|| {
+        Error::InvalidConfig(format!("layers[{idx}] missing required field `type`"))
+    })?;
+
+    match layer_type {
+        "linear" => {
+            let mut weight: Option<String> = None;
+            let mut bias: Option<String> = None;
+            for (k, v) in entries {
+                match k.as_str() {
+                    "type" => {}
+                    "weight" => {
+                        let s = v.as_str().ok_or_else(|| {
+                            Error::InvalidConfig(format!("layers[{idx}].weight must be a string"))
+                        })?;
+                        weight = Some(s.to_string());
+                    }
+                    "bias" => {
+                        bias = parse_optional_nonempty_string(v, &format!("layers[{idx}].bias"))?;
+                    }
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unknown key `{other}` in linear layer layers[{idx}]"
+                        )));
+                    }
+                }
+            }
+            let weight = weight.ok_or_else(|| {
+                Error::InvalidConfig(format!(
+                    "linear layer layers[{idx}] missing required `weight`"
+                ))
+            })?;
+            Ok(LayerSpec::Linear { weight, bias })
+        }
+        "layer_norm" => {
+            let mut weight: Option<String> = None;
+            let mut bias: Option<String> = None;
+            let mut eps: f64 = 1e-5;
+            for (k, v) in entries {
+                match k.as_str() {
+                    "type" => {}
+                    "weight" => {
+                        weight =
+                            parse_optional_nonempty_string(v, &format!("layers[{idx}].weight"))?;
+                    }
+                    "bias" => {
+                        bias = parse_optional_nonempty_string(v, &format!("layers[{idx}].bias"))?;
+                    }
+                    "eps" => {
+                        eps = parse_eps(v, idx)?;
+                    }
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unknown key `{other}` in layer_norm layer layers[{idx}]"
+                        )));
+                    }
+                }
+            }
+            Ok(LayerSpec::LayerNorm { weight, bias, eps })
+        }
+        "batch_norm" => {
+            let mut weight: Option<String> = None;
+            let mut bias: Option<String> = None;
+            let mut running_mean: Option<String> = None;
+            let mut running_var: Option<String> = None;
+            let mut eps: f64 = 1e-5;
+            for (k, v) in entries {
+                match k.as_str() {
+                    "type" => {}
+                    "weight" => {
+                        weight =
+                            parse_optional_nonempty_string(v, &format!("layers[{idx}].weight"))?;
+                    }
+                    "bias" => {
+                        bias = parse_optional_nonempty_string(v, &format!("layers[{idx}].bias"))?;
+                    }
+                    "runningMean" => {
+                        let s = v.as_str().ok_or_else(|| {
+                            Error::InvalidConfig(format!(
+                                "layers[{idx}].runningMean must be a string"
+                            ))
+                        })?;
+                        running_mean = Some(s.to_string());
+                    }
+                    "runningVar" => {
+                        let s = v.as_str().ok_or_else(|| {
+                            Error::InvalidConfig(format!(
+                                "layers[{idx}].runningVar must be a string"
+                            ))
+                        })?;
+                        running_var = Some(s.to_string());
+                    }
+                    "eps" => {
+                        eps = parse_eps(v, idx)?;
+                    }
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unknown key `{other}` in batch_norm layer layers[{idx}]"
+                        )));
+                    }
+                }
+            }
+            let running_mean = running_mean.ok_or_else(|| {
+                Error::InvalidConfig(format!(
+                    "batch_norm layer layers[{idx}] missing required `runningMean`"
+                ))
+            })?;
+            let running_var = running_var.ok_or_else(|| {
+                Error::InvalidConfig(format!(
+                    "batch_norm layer layers[{idx}] missing required `runningVar`"
+                ))
+            })?;
+            Ok(LayerSpec::BatchNorm {
+                weight,
+                bias,
+                running_mean,
+                running_var,
+                eps,
+            })
+        }
+        "activation" => {
+            let mut func: Option<ActivationFn> = None;
+            for (k, v) in entries {
+                match k.as_str() {
+                    "type" => {}
+                    "fn" => {
+                        let s = v.as_str().ok_or_else(|| {
+                            Error::InvalidConfig(format!("layers[{idx}].fn must be a string"))
+                        })?;
+                        func = Some(ActivationFn::parse(s)?);
+                    }
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unknown key `{other}` in activation layer layers[{idx}]"
+                        )));
+                    }
+                }
+            }
+            let function = func.ok_or_else(|| {
+                Error::InvalidConfig(format!(
+                    "activation layer layers[{idx}] missing required `fn`"
+                ))
+            })?;
+            Ok(LayerSpec::Activation { function })
+        }
+        other => Err(Error::InvalidConfig(format!(
+            "unsupported layer type `{other}` at layers[{idx}]; expected `linear`, `layer_norm`, `batch_norm`, or `activation`"
+        ))),
+    }
+}
+
+/// Parse strict scientific configuration JSON (`schema.moonwater.mlp-infer.v1`).
+pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
+    if bytes.is_empty() {
+        return Err(Error::InvalidConfig(
+            "config JSON must be a non-empty object specifying `layers`".to_string(),
+        ));
+    }
+    let root = parse_strict_json(bytes).map_err(Error::InvalidConfig)?;
+    let entries = root
+        .as_object()
+        .ok_or_else(|| Error::InvalidConfig("config must be a JSON object".to_string()))?;
+
+    let mut format = FeatureFormat::Tsv;
+    let mut layers: Option<Vec<LayerSpec>> = None;
+    let mut output_activation = OutputActivation::Softmax;
+    let mut feature_names: Option<Vec<String>> = None;
+    let mut class_labels: Option<Vec<String>> = None;
+    let mut sample_id = "sample_1".to_string();
+    let mut feature_name_column: usize = 4;
+    let mut value_column: usize = 5;
+    let mut missing_feature_policy = MissingFeaturePolicy::Reject;
+    let mut duplicate_feature_policy = DuplicateFeaturePolicy::Reject;
+
+    for (key, val) in entries {
+        match key.as_str() {
+            "format" => {
+                let s = val
+                    .as_str()
+                    .ok_or_else(|| Error::InvalidConfig("`format` must be a string".to_string()))?;
+                format = FeatureFormat::parse(s)?;
+            }
+            "layers" => {
+                let arr = val.as_array().ok_or_else(|| {
+                    Error::InvalidConfig("`layers` must be a JSON array".to_string())
+                })?;
+                let mut parsed = Vec::with_capacity(arr.len());
+                for (idx, item) in arr.iter().enumerate() {
+                    parsed.push(parse_layer_spec(item, idx)?);
+                }
+                layers = Some(parsed);
+            }
+            "outputActivation" => {
+                let s = val.as_str().ok_or_else(|| {
+                    Error::InvalidConfig("`outputActivation` must be a string".to_string())
+                })?;
+                output_activation = OutputActivation::parse(s)?;
+            }
+            "featureNames" => {
+                feature_names = parse_optional_string_array(val, "featureNames")?;
+            }
+            "classLabels" => {
+                class_labels = parse_optional_string_array(val, "classLabels")?;
+            }
+            "sampleId" => {
+                let s = val.as_str().ok_or_else(|| {
+                    Error::InvalidConfig("`sampleId` must be a string".to_string())
+                })?;
+                sample_id = s.to_string();
+            }
+            "featureNameColumn" => {
+                feature_name_column = val.as_usize_exact().ok_or_else(|| {
+                    Error::InvalidConfig(
+                        "`featureNameColumn` must be a positive integer".to_string(),
+                    )
+                })?;
+            }
+            "valueColumn" => {
+                value_column = val.as_usize_exact().ok_or_else(|| {
+                    Error::InvalidConfig("`valueColumn` must be a positive integer".to_string())
+                })?;
+            }
+            "missingFeaturePolicy" => {
+                let s = val.as_str().ok_or_else(|| {
+                    Error::InvalidConfig("`missingFeaturePolicy` must be a string".to_string())
+                })?;
+                missing_feature_policy = MissingFeaturePolicy::parse(s)?;
+            }
+            "duplicateFeaturePolicy" => {
+                let s = val.as_str().ok_or_else(|| {
+                    Error::InvalidConfig("`duplicateFeaturePolicy` must be a string".to_string())
+                })?;
+                duplicate_feature_policy = DuplicateFeaturePolicy::parse(s)?;
+            }
+            other => {
+                return Err(Error::InvalidConfig(format!(
+                    "unknown config key `{other}`"
+                )));
+            }
+        }
+    }
+
+    let layers = layers
+        .ok_or_else(|| Error::InvalidConfig("missing required config key `layers`".to_string()))?;
+
+    let config = Config {
+        format,
+        layers,
+        output_activation,
+        feature_names,
+        class_labels,
+        sample_id,
+        feature_name_column,
+        value_column,
+        missing_feature_policy,
+        duplicate_feature_policy,
+    };
+    config.validate()?;
+    Ok(config)
+}
+
+// ============================================================================
+// Pure-Rust safetensors parser & compiled model representation
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TensorDtype {
+    F32,
+    F64,
+}
+
+impl TensorDtype {
+    const fn byte_size(self) -> usize {
+        match self {
+            TensorDtype::F32 => 4,
+            TensorDtype::F64 => 8,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TensorEntry {
+    dtype: TensorDtype,
+    shape: Vec<usize>,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Debug, Clone)]
+enum CompiledLayer {
+    Linear {
+        in_features: usize,
+        out_features: usize,
+        weight: Vec<f64>,
+        bias: Option<Vec<f64>>,
+    },
+    LayerNorm {
+        weight: Option<Vec<f64>>,
+        bias: Option<Vec<f64>>,
+        eps: f64,
+    },
+    BatchNorm {
+        weight: Option<Vec<f64>>,
+        bias: Option<Vec<f64>>,
+        running_mean: Vec<f64>,
+        running_var: Vec<f64>,
+        eps: f64,
+    },
+    Activation {
+        function: ActivationFn,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct CompiledModel {
+    input_dim: usize,
+    output_dim: usize,
+    layers: Vec<CompiledLayer>,
+}
+
+fn validate_tensor_bytes_finite(
+    name: &str,
+    entry: &TensorEntry,
+    payload: &[u8],
+) -> Result<(), Error> {
+    let slice = &payload[entry.start..entry.end];
+    match entry.dtype {
+        TensorDtype::F32 => {
+            for (idx, chunk) in slice.chunks_exact(4).enumerate() {
+                let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                if !v.is_finite() {
+                    return Err(Error::NonFiniteWeight(format!(
+                        "non-finite F32 weight at index {idx} in tensor `{name}`"
+                    )));
+                }
+            }
+        }
+        TensorDtype::F64 => {
+            for (idx, chunk) in slice.chunks_exact(8).enumerate() {
+                let v = f64::from_le_bytes([
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ]);
+                if !v.is_finite() {
+                    return Err(Error::NonFiniteWeight(format!(
+                        "non-finite F64 weight at index {idx} in tensor `{name}`"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_tensor_f64(entry: &TensorEntry, payload: &[u8]) -> Vec<f64> {
+    let slice = &payload[entry.start..entry.end];
+    match entry.dtype {
+        TensorDtype::F32 => slice
+            .chunks_exact(4)
+            .map(|c| f64::from(f32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+            .collect(),
+        TensorDtype::F64 => slice
+            .chunks_exact(8)
+            .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .collect(),
+    }
+}
+
+fn parse_safetensors_header(
+    raw: &[u8],
+    limits: &Limits,
+) -> Result<(HashMap<String, TensorEntry>, usize), Error> {
+    if raw.len() < 8 {
+        return Err(Error::MalformedSafetensors(
+            "safetensors model shorter than 8-byte header length prefix".to_string(),
+        ));
+    }
+    let header_len_u64 = u64::from_le_bytes([
+        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+    ]);
+    let available = (raw.len() - 8) as u64;
+    if header_len_u64 == 0 || header_len_u64 > available {
+        return Err(Error::MalformedSafetensors(format!(
+            "safetensors header length {header_len_u64} out of bounds for {}-byte file",
+            raw.len()
+        )));
+    }
+    if header_len_u64 > limits.max_header_bytes as u64 {
+        return Err(Error::HeaderTooLarge(format!(
+            "safetensors header length {header_len_u64} exceeds max_header_bytes ({})",
+            limits.max_header_bytes
+        )));
+    }
+    let header_len = usize::try_from(header_len_u64).map_err(|_| {
+        Error::HeaderTooLarge("safetensors header length exceeds platform usize".to_string())
+    })?;
+    let payload_offset = 8 + header_len;
+    let header_bytes = &raw[8..payload_offset];
+    let payload = &raw[payload_offset..];
+
+    let header_json = parse_strict_json(header_bytes).map_err(|msg| {
+        Error::MalformedSafetensors(format!("invalid safetensors header JSON: {msg}"))
+    })?;
+    let entries = header_json.as_object().ok_or_else(|| {
+        Error::MalformedSafetensors("safetensors header must be a JSON object".to_string())
+    })?;
+
+    let mut tensors = HashMap::with_capacity(entries.len());
+    for (name, desc) in entries {
+        if name == "__metadata__" {
+            if desc.as_object().is_none() {
+                return Err(Error::MalformedSafetensors(
+                    "safetensors `__metadata__` must be a JSON object".to_string(),
+                ));
+            }
+            continue;
+        }
+        let obj = desc.as_object().ok_or_else(|| {
+            Error::MalformedSafetensors(format!(
+                "safetensors tensor descriptor `{name}` must be a JSON object"
+            ))
+        })?;
+        let mut dtype: Option<TensorDtype> = None;
+        let mut shape: Option<Vec<usize>> = None;
+        let mut offsets: Option<(usize, usize)> = None;
+        for (k, v) in obj {
+            match k.as_str() {
+                "dtype" => {
+                    let s = v.as_str().ok_or_else(|| {
+                        Error::MalformedSafetensors(format!("tensor `{name}` dtype must be string"))
+                    })?;
+                    dtype = Some(match s {
+                        "F32" => TensorDtype::F32,
+                        "F64" => TensorDtype::F64,
+                        other => {
+                            return Err(Error::UnsupportedDtype(format!(
+                                "tensor `{name}` uses unsupported dtype `{other}`; only `F32` and `F64` are supported"
+                            )));
+                        }
+                    });
+                }
+                "shape" => {
+                    let arr = v.as_array().ok_or_else(|| {
+                        Error::MalformedSafetensors(format!(
+                            "tensor `{name}` shape must be an array"
+                        ))
+                    })?;
+                    let mut dims = Vec::with_capacity(arr.len());
+                    for d in arr {
+                        let dim = d.as_usize_exact().ok_or_else(|| {
+                            Error::MalformedSafetensors(format!(
+                                "tensor `{name}` shape contains non-integer dimension"
+                            ))
+                        })?;
+                        dims.push(dim);
+                    }
+                    shape = Some(dims);
+                }
+                "data_offsets" => {
+                    let arr = v.as_array().ok_or_else(|| {
+                        Error::MalformedSafetensors(format!(
+                            "tensor `{name}` data_offsets must be a 2-element array"
+                        ))
+                    })?;
+                    if arr.len() != 2 {
+                        return Err(Error::MalformedSafetensors(format!(
+                            "tensor `{name}` data_offsets must have length 2"
+                        )));
+                    }
+                    let start = arr[0].as_usize_exact().ok_or_else(|| {
+                        Error::MalformedSafetensors(format!(
+                            "tensor `{name}` data_offsets[0] must be a non-negative integer"
+                        ))
+                    })?;
+                    let end = arr[1].as_usize_exact().ok_or_else(|| {
+                        Error::MalformedSafetensors(format!(
+                            "tensor `{name}` data_offsets[1] must be a non-negative integer"
+                        ))
+                    })?;
+                    offsets = Some((start, end));
+                }
+                other => {
+                    return Err(Error::MalformedSafetensors(format!(
+                        "unexpected key `{other}` in tensor `{name}` descriptor"
+                    )));
+                }
+            }
+        }
+        let dtype = dtype.ok_or_else(|| {
+            Error::MalformedSafetensors(format!("tensor `{name}` missing `dtype`"))
+        })?;
+        let shape = shape.ok_or_else(|| {
+            Error::MalformedSafetensors(format!("tensor `{name}` missing `shape`"))
+        })?;
+        let (start, end) = offsets.ok_or_else(|| {
+            Error::MalformedSafetensors(format!("tensor `{name}` missing `data_offsets`"))
+        })?;
+        if start > end || end > payload.len() {
+            return Err(Error::MalformedSafetensors(format!(
+                "tensor `{name}` data_offsets [{start}, {end}] out of bounds for {}-byte payload",
+                payload.len()
+            )));
+        }
+        let mut num_elems: usize = 1;
+        for &d in &shape {
+            num_elems = num_elems.checked_mul(d).ok_or_else(|| {
+                Error::MalformedSafetensors(format!("tensor `{name}` shape product overflowed"))
+            })?;
+        }
+        let expected_bytes = num_elems.checked_mul(dtype.byte_size()).ok_or_else(|| {
+            Error::MalformedSafetensors(format!("tensor `{name}` byte size overflowed"))
+        })?;
+        if end - start != expected_bytes {
+            return Err(Error::MalformedSafetensors(format!(
+                "tensor `{name}` byte span {} does not match shape {:?} * {} bytes ({expected_bytes})",
+                end - start,
+                shape,
+                dtype.byte_size()
+            )));
+        }
+        let entry = TensorEntry {
+            dtype,
+            shape,
+            start,
+            end,
+        };
+        validate_tensor_bytes_finite(name, &entry, payload)?;
+        tensors.insert(name.clone(), entry);
+    }
+
+    Ok((tensors, payload_offset))
+}
+
+fn require_tensor<'a>(
+    tensors: &'a HashMap<String, TensorEntry>,
+    name: &str,
+) -> Result<&'a TensorEntry, Error> {
+    tensors.get(name).ok_or_else(|| {
+        Error::MissingTensor(format!(
+            "tensor `{name}` referenced in config not found in safetensors model"
+        ))
+    })
+}
+
+fn require_1d_tensor(
+    tensors: &HashMap<String, TensorEntry>,
+    payload: &[u8],
+    name: &str,
+    expected_dim: Option<usize>,
+) -> Result<(usize, Vec<f64>), Error> {
+    let entry = require_tensor(tensors, name)?;
+    if entry.shape.len() != 1 || entry.shape[0] == 0 {
+        return Err(Error::ShapeMismatch(format!(
+            "tensor `{name}` must have 1D non-empty shape [dim], got {:?}",
+            entry.shape
+        )));
+    }
+    let dim = entry.shape[0];
+    if let Some(exp) = expected_dim {
+        if dim != exp {
+            return Err(Error::ShapeMismatch(format!(
+                "tensor `{name}` expected shape [{exp}], got [{dim}]"
+            )));
+        }
+    }
+    Ok((dim, decode_tensor_f64(entry, payload)))
+}
+
+fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<CompiledModel, Error> {
+    let (tensors, payload_offset) = parse_safetensors_header(raw, limits)?;
+    let payload = &raw[payload_offset..];
+
+    let mut input_dim: Option<usize> = None;
+    let mut current_dim: Option<usize> = None;
+    let mut compiled_layers = Vec::with_capacity(config.layers.len());
+
+    for (idx, layer) in config.layers.iter().enumerate() {
+        match layer {
+            LayerSpec::Linear { weight, bias } => {
+                let w_entry = require_tensor(&tensors, weight)?;
+                if w_entry.shape.len() != 2 || w_entry.shape[0] == 0 || w_entry.shape[1] == 0 {
+                    return Err(Error::ShapeMismatch(format!(
+                        "layers[{idx}] linear weight `{weight}` must have 2D positive shape [out, in], got {:?}",
+                        w_entry.shape
+                    )));
+                }
+                let out_features = w_entry.shape[0];
+                let in_features = w_entry.shape[1];
+                if let Some(cur) = current_dim {
+                    if in_features != cur {
+                        return Err(Error::ShapeMismatch(format!(
+                            "layers[{idx}] linear weight `{weight}` expects in_features={in_features}, but previous layer outputs dim={cur}"
+                        )));
+                    }
+                } else {
+                    input_dim = Some(in_features);
+                }
+                let weight_vec = decode_tensor_f64(w_entry, payload);
+                let bias_vec = if let Some(b_name) = bias {
+                    let (_, bv) = require_1d_tensor(&tensors, payload, b_name, Some(out_features))?;
+                    Some(bv)
+                } else {
+                    None
+                };
+                current_dim = Some(out_features);
+                compiled_layers.push(CompiledLayer::Linear {
+                    in_features,
+                    out_features,
+                    weight: weight_vec,
+                    bias: bias_vec,
+                });
+            }
+            LayerSpec::LayerNorm { weight, bias, eps } => {
+                let w_vec = if let Some(w_name) = weight {
+                    let (dim, wv) = require_1d_tensor(&tensors, payload, w_name, current_dim)?;
+                    if current_dim.is_none() {
+                        input_dim = Some(dim);
+                        current_dim = Some(dim);
+                    }
+                    Some(wv)
+                } else {
+                    None
+                };
+                let b_vec = if let Some(b_name) = bias {
+                    let (dim, bv) = require_1d_tensor(&tensors, payload, b_name, current_dim)?;
+                    if current_dim.is_none() {
+                        input_dim = Some(dim);
+                        current_dim = Some(dim);
+                    }
+                    Some(bv)
+                } else {
+                    None
+                };
+                compiled_layers.push(CompiledLayer::LayerNorm {
+                    weight: w_vec,
+                    bias: b_vec,
+                    eps: *eps,
+                });
+            }
+            LayerSpec::BatchNorm {
+                weight,
+                bias,
+                running_mean,
+                running_var,
+                eps,
+            } => {
+                let (dim, mean_vec) =
+                    require_1d_tensor(&tensors, payload, running_mean, current_dim)?;
+                if current_dim.is_none() {
+                    input_dim = Some(dim);
+                    current_dim = Some(dim);
+                }
+                let (_, var_vec) = require_1d_tensor(&tensors, payload, running_var, Some(dim))?;
+                for (i, &v) in var_vec.iter().enumerate() {
+                    if v < 0.0 {
+                        return Err(Error::InvalidBatchNormVar(format!(
+                            "layers[{idx}] batch_norm `{running_var}` has negative variance {v} at index {i}"
+                        )));
+                    }
+                }
+                let w_vec = if let Some(w_name) = weight {
+                    Some(require_1d_tensor(&tensors, payload, w_name, Some(dim))?.1)
+                } else {
+                    None
+                };
+                let b_vec = if let Some(b_name) = bias {
+                    Some(require_1d_tensor(&tensors, payload, b_name, Some(dim))?.1)
+                } else {
+                    None
+                };
+                compiled_layers.push(CompiledLayer::BatchNorm {
+                    weight: w_vec,
+                    bias: b_vec,
+                    running_mean: mean_vec,
+                    running_var: var_vec,
+                    eps: *eps,
+                });
+            }
+            LayerSpec::Activation { function } => {
+                compiled_layers.push(CompiledLayer::Activation {
+                    function: *function,
+                });
+            }
+        }
+    }
+
+    let input_dim = input_dim.ok_or_else(|| {
+        Error::InvalidConfig("model stack failed to establish input dimension".to_string())
+    })?;
+    let output_dim = current_dim.ok_or_else(|| {
+        Error::InvalidConfig("model stack failed to establish output dimension".to_string())
+    })?;
+
+    if let Some(ref names) = config.feature_names {
+        if names.len() != input_dim {
+            return Err(Error::FeatureDimMismatch(format!(
+                "config `featureNames` has {} feature(s), but model expects inputDim={input_dim}",
+                names.len()
+            )));
+        }
+    }
+    if let Some(ref labels) = config.class_labels {
+        if labels.len() != output_dim {
+            return Err(Error::ClassLabelsMismatch(format!(
+                "config `classLabels` has {} label(s), but model outputs outputDim={output_dim}",
+                labels.len()
+            )));
+        }
+    }
+
+    Ok(CompiledModel {
+        input_dim,
+        output_dim,
+        layers: compiled_layers,
+    })
+}
+
+impl CompiledModel {
+    fn forward(&self, input: &[f64], record_idx: u64) -> Result<Vec<f64>, Error> {
+        let mut cur = input.to_vec();
+        let mut next = Vec::new();
+        for layer in &self.layers {
+            match layer {
+                CompiledLayer::Linear {
+                    in_features,
+                    out_features,
+                    weight,
+                    bias,
+                } => {
+                    next.clear();
+                    next.reserve(*out_features);
+                    for o in 0..*out_features {
+                        let row = &weight[o * *in_features..(o + 1) * *in_features];
+                        let mut acc = 0.0_f64;
+                        for i in 0..*in_features {
+                            acc += row[i] * cur[i];
+                        }
+                        if let Some(ref b) = bias {
+                            acc += b[o];
+                        }
+                        if !acc.is_finite() {
+                            return Err(Error::NonFiniteOutput {
+                                record: record_idx,
+                                message: format!(
+                                    "non-finite activation produced during linear layer at sample record {record_idx}"
+                                ),
+                            });
+                        }
+                        next.push(acc);
+                    }
+                    std::mem::swap(&mut cur, &mut next);
+                }
+                CompiledLayer::LayerNorm { weight, bias, eps } => {
+                    let d = cur.len() as f64;
+                    let mut sum = 0.0_f64;
+                    for &v in &cur {
+                        sum += v;
+                    }
+                    let mean = sum / d;
+                    let mut var_sum = 0.0_f64;
+                    for &v in &cur {
+                        let diff = v - mean;
+                        var_sum += diff * diff;
+                    }
+                    let inv_std = 1.0_f64 / (var_sum / d + *eps).sqrt();
+                    for (i, v) in cur.iter_mut().enumerate() {
+                        let mut y = (*v - mean) * inv_std;
+                        if let Some(ref w) = weight {
+                            y *= w[i];
+                        }
+                        if let Some(ref b) = bias {
+                            y += b[i];
+                        }
+                        if !y.is_finite() {
+                            return Err(Error::NonFiniteOutput {
+                                record: record_idx,
+                                message: format!(
+                                    "non-finite value produced during layer_norm at sample record {record_idx}"
+                                ),
+                            });
+                        }
+                        *v = y;
+                    }
+                }
+                CompiledLayer::BatchNorm {
+                    weight,
+                    bias,
+                    running_mean,
+                    running_var,
+                    eps,
+                } => {
+                    for (i, v) in cur.iter_mut().enumerate() {
+                        let mut y = (*v - running_mean[i]) / (running_var[i] + *eps).sqrt();
+                        if let Some(ref w) = weight {
+                            y *= w[i];
+                        }
+                        if let Some(ref b) = bias {
+                            y += b[i];
+                        }
+                        if !y.is_finite() {
+                            return Err(Error::NonFiniteOutput {
+                                record: record_idx,
+                                message: format!(
+                                    "non-finite value produced during batch_norm at sample record {record_idx}"
+                                ),
+                            });
+                        }
+                        *v = y;
+                    }
+                }
+                CompiledLayer::Activation { function } => {
+                    for v in &mut cur {
+                        let y = apply_activation(*v, *function);
+                        if !y.is_finite() {
+                            return Err(Error::NonFiniteOutput {
+                                record: record_idx,
+                                message: format!(
+                                    "non-finite value produced during `{}` activation at sample record {record_idx}",
+                                    function.as_str()
+                                ),
+                            });
+                        }
+                        *v = y;
+                    }
+                }
+            }
+        }
+        Ok(cur)
+    }
+}
+
+// ============================================================================
+// Output types & canonical JSON serialization
+// ============================================================================
+
+/// Deterministic prediction emitted for a single sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SamplePrediction {
+    pub sample_id: String,
+    pub logits: Vec<f64>,
+    pub probabilities: Option<Vec<f64>>,
+    pub predicted_index: usize,
+    pub predicted_label: Option<String>,
+}
+
+/// Complete inference report (`moonwater.mlp-infer.predictions` v1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InferenceReport {
+    pub model_sha256: String,
+    pub input_dim: usize,
+    pub output_dim: usize,
+    pub output_activation: OutputActivation,
+    pub class_labels: Option<Vec<String>>,
+    pub sample_count: usize,
+    pub predictions: Vec<SamplePrediction>,
+}
+
+fn push_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn push_f64_str_array(out: &mut String, values: &[f64]) {
+    out.push('[');
+    for (i, &v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(&format_f64_6(v));
+        out.push('"');
+    }
+    out.push(']');
+}
+
+impl InferenceReport {
+    /// Serialize to compact canonical JSON with lexicographically sorted keys.
+    pub fn to_canonical_json(&self) -> Vec<u8> {
+        let mut out = String::new();
+        out.push('{');
+
+        out.push_str("\"classLabels\":");
+        match &self.class_labels {
+            None => out.push_str("null"),
+            Some(labels) => {
+                out.push('[');
+                for (i, lbl) in labels.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    push_json_string(&mut out, lbl);
+                }
+                out.push(']');
+            }
+        }
+
+        let _ = write!(out, ",\"inputDim\":{}", self.input_dim);
+        out.push_str(",\"modelSha256\":");
+        push_json_string(&mut out, &self.model_sha256);
+        out.push_str(",\"outputActivation\":");
+        push_json_string(&mut out, self.output_activation.as_str());
+        let _ = write!(out, ",\"outputDim\":{}", self.output_dim);
+
+        out.push_str(",\"predictions\":[");
+        for (i, pred) in self.predictions.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"logits\":");
+            push_f64_str_array(&mut out, &pred.logits);
+            let _ = write!(out, ",\"predictedIndex\":{}", pred.predicted_index);
+            out.push_str(",\"predictedLabel\":");
+            match &pred.predicted_label {
+                None => out.push_str("null"),
+                Some(lbl) => push_json_string(&mut out, lbl),
+            }
+            out.push_str(",\"probabilities\":");
+            match &pred.probabilities {
+                None => out.push_str("null"),
+                Some(probs) => push_f64_str_array(&mut out, probs),
+            }
+            out.push_str(",\"sampleId\":");
+            push_json_string(&mut out, &pred.sample_id);
+            out.push('}');
+        }
+        out.push(']');
+
+        let _ = write!(out, ",\"sampleCount\":{}}}", self.sample_count);
+        out.into_bytes()
+    }
+
+    /// Serialize to compact canonical JSON terminated with a single LF (`\n`).
+    pub fn to_canonical_json_line(&self) -> Vec<u8> {
+        let mut bytes = self.to_canonical_json();
+        bytes.push(b'\n');
+        bytes
+    }
+}
+
+fn predict_sample(
+    model: &CompiledModel,
+    config: &Config,
+    sample_id: String,
+    features: &[f64],
+    record_idx: u64,
+) -> Result<SamplePrediction, Error> {
+    let logits = model.forward(features, record_idx)?;
+    let probabilities = match config.output_activation {
+        OutputActivation::None => None,
+        OutputActivation::Softmax => {
+            let max_l = logits.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mut exps = Vec::with_capacity(logits.len());
+            let mut sum = 0.0_f64;
+            for &l in &logits {
+                let e = (l - max_l).exp();
+                exps.push(e);
+                sum += e;
+            }
+            let probs: Vec<f64> = exps.into_iter().map(|e| e / sum).collect();
+            if probs.iter().any(|p| !p.is_finite()) {
+                return Err(Error::NonFiniteOutput {
+                    record: record_idx,
+                    message: format!(
+                        "non-finite softmax probability at sample record {record_idx}"
+                    ),
+                });
+            }
+            Some(probs)
+        }
+        OutputActivation::Sigmoid => {
+            let probs: Vec<f64> = logits.iter().map(|&l| sigmoid_f64(l)).collect();
+            if probs.iter().any(|p| !p.is_finite()) {
+                return Err(Error::NonFiniteOutput {
+                    record: record_idx,
+                    message: format!(
+                        "non-finite sigmoid probability at sample record {record_idx}"
+                    ),
+                });
+            }
+            Some(probs)
+        }
+    };
+
+    // Deterministic argmax breaking ties by lowest index.
+    let mut best_idx = 0usize;
+    let mut best_val = logits[0];
+    for (idx, &v) in logits.iter().enumerate().skip(1) {
+        if v > best_val {
+            best_val = v;
+            best_idx = idx;
+        }
+    }
+    let predicted_label = config
+        .class_labels
+        .as_ref()
+        .map(|labels| labels[best_idx].clone());
+
+    Ok(SamplePrediction {
+        sample_id,
+        logits,
+        probabilities,
+        predicted_index: best_idx,
+        predicted_label,
+    })
+}
+
+// ============================================================================
+// Feature stream parsing helpers (TSV + BED4+)
+// ============================================================================
+
+fn check_compressed_magic(bytes: &[u8]) -> Result<(), Error> {
+    if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+        return Err(Error::CompressedInput(
+            "compressed gzip/BGZF stream detected on `features` port; decompress first".to_string(),
+        ));
+    }
+    if bytes.len() >= 3 && &bytes[..3] == b"BZh" {
+        return Err(Error::CompressedInput(
+            "compressed bzip2 stream detected on `features` port; decompress first".to_string(),
+        ));
+    }
+    if bytes.len() >= 4 && bytes[..4] == [0x28, 0xb5, 0x2f, 0xfd] {
+        return Err(Error::CompressedInput(
+            "compressed zstd stream detected on `features` port; decompress first".to_string(),
+        ));
+    }
+    if bytes.len() >= 6 && bytes[..6] == [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00] {
+        return Err(Error::CompressedInput(
+            "compressed xz stream detected on `features` port; decompress first".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_finite_f64(
+    raw: &str,
+    line: u64,
+    record: Option<u64>,
+    col_desc: &str,
+) -> Result<f64, Error> {
+    if raw.is_empty() || raw.as_bytes().iter().any(u8::is_ascii_whitespace) {
+        return Err(Error::InvalidFeatureValue {
+            line,
+            record,
+            message: format!("invalid numeric feature value `{raw}` in {col_desc} at line {line}"),
+        });
+    }
+    match raw.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        Ok(_) => Err(Error::NonFiniteFeature {
+            line,
+            record,
+            message: format!("non-finite feature value `{raw}` in {col_desc} at line {line}"),
+        }),
+        Err(_) => Err(Error::InvalidFeatureValue {
+            line,
+            record,
+            message: format!("invalid numeric feature value `{raw}` in {col_desc} at line {line}"),
+        }),
+    }
+}
+
+fn is_printable_non_ws_ascii(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| (0x21..=0x7E).contains(&b))
+}
+
+fn is_ucsc_bed_header(line: &str) -> bool {
+    line.starts_with('#')
+        || line == "track"
+        || line.starts_with("track ")
+        || line.starts_with("track\t")
+        || line == "browser"
+        || line.starts_with("browser ")
+        || line.starts_with("browser\t")
+}
+
+// ============================================================================
+// Push-based streaming session (`MlpInferStream`, Class 2 bounded-state)
+// ============================================================================
+
+#[derive(Debug)]
+enum FeatureState {
+    Tsv {
+        header_parsed: bool,
+        header_col_count: usize,
+        selected_cols: Vec<usize>,
+        scratch: Vec<f64>,
+        sample_records: u64,
+    },
+    BedValues {
+        name_to_idx: HashMap<String, usize>,
+        values: Vec<f64>,
+        seen: Vec<bool>,
+        bed_records: u64,
+    },
+}
+
+/// Incremental push-based streaming inference engine (`moonwater-stream-v1`).
+///
+/// Port order: `["model", "features"]`.
+/// - `model` chunks are hashed incrementally and validated/compiled on
+///   `end_model()`, after which the raw safetensors byte buffer is released.
+/// - `features` chunks are scanned line-by-line in `O(inputDim)` working memory.
+pub struct MlpInferStream {
+    config: Config,
+    limits: Limits,
+    model_hasher: Option<Sha256>,
+    model_buf: Vec<u8>,
+    model_sha256: Option<String>,
+    model: Option<CompiledModel>,
+    features_ended: bool,
+    feature_bytes_seen: usize,
+    preamble_checked: bool,
+    preamble: Vec<u8>,
+    line_buf: Vec<u8>,
+    line_num: u64,
+    feature_state: Option<FeatureState>,
+    predictions: Vec<SamplePrediction>,
+}
+
+impl MlpInferStream {
+    /// Initialize a new push streaming inference session.
+    pub fn new(config: Config, limits: Limits) -> Self {
+        Self {
+            config,
+            limits,
+            model_hasher: Some(Sha256::new()),
+            model_buf: Vec::new(),
+            model_sha256: None,
+            model: None,
+            features_ended: false,
+            feature_bytes_seen: 0,
+            preamble_checked: false,
+            preamble: Vec::with_capacity(MAGIC_LEN),
+            line_buf: Vec::new(),
+            line_num: 0,
+            feature_state: None,
+            predictions: Vec::new(),
+        }
+    }
+
+    /// Push a chunk of raw `safetensors` bytes for the `model` port.
+    pub fn push_model(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        if self.model.is_some() {
+            return Err(Error::InvalidConfig(
+                "`model` port already ended".to_string(),
+            ));
+        }
+        let next_len = self
+            .model_buf
+            .len()
+            .checked_add(chunk.len())
+            .ok_or_else(|| Error::ModelTooLarge("model byte count overflowed".to_string()))?;
+        if next_len > self.limits.max_model_bytes {
+            return Err(Error::ModelTooLarge(format!(
+                "model size exceeds max_model_bytes ({})",
+                self.limits.max_model_bytes
+            )));
+        }
+        if let Some(ref mut hasher) = self.model_hasher {
+            hasher.update(chunk);
+        }
+        self.model_buf.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    /// Finalize the `model` port: validate & compile safetensors, compute
+    /// `modelSha256`, and immediately free the raw model byte buffer.
+    pub fn end_model(&mut self) -> Result<(), Error> {
+        if self.model.is_some() {
+            return Err(Error::InvalidConfig(
+                "`model` port already ended".to_string(),
+            ));
+        }
+        self.config.validate()?;
+        let hasher = self
+            .model_hasher
+            .take()
+            .ok_or_else(|| Error::InvalidConfig("model hasher already finalized".to_string()))?;
+        let sha256 = hasher.finalize_hex();
+        let compiled = compile_model(&self.model_buf, &self.config, &self.limits)?;
+        // Free raw safetensors bytes immediately after compiling layer weights.
+        self.model_buf = Vec::new();
+
+        let state = match self.config.format {
+            FeatureFormat::Tsv => FeatureState::Tsv {
+                header_parsed: false,
+                header_col_count: 0,
+                selected_cols: Vec::with_capacity(compiled.input_dim),
+                scratch: Vec::with_capacity(compiled.input_dim),
+                sample_records: 0,
+            },
+            FeatureFormat::BedValues => {
+                let names = self.config.feature_names.as_ref().ok_or_else(|| {
+                    Error::InvalidConfig(
+                        "`featureNames` is required when `format` is `bed_values`".to_string(),
+                    )
+                })?;
+                let mut name_to_idx = HashMap::with_capacity(names.len());
+                for (idx, name) in names.iter().enumerate() {
+                    name_to_idx.insert(name.clone(), idx);
+                }
+                FeatureState::BedValues {
+                    name_to_idx,
+                    values: vec![0.0; compiled.input_dim],
+                    seen: vec![false; compiled.input_dim],
+                    bed_records: 0,
+                }
+            }
+        };
+
+        self.model_sha256 = Some(sha256);
+        self.model = Some(compiled);
+        self.feature_state = Some(state);
+        Ok(())
+    }
+
+    /// Push a chunk of raw bytes for the `features` port.
+    pub fn push_features(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        if self.model.is_none() {
+            return Err(Error::InvalidConfig(
+                "`model` port must be ended before pushing `features`".to_string(),
+            ));
+        }
+        if self.features_ended {
+            return Err(Error::InvalidConfig(
+                "`features` port already ended".to_string(),
+            ));
+        }
+        let next_bytes = self
+            .feature_bytes_seen
+            .checked_add(chunk.len())
+            .ok_or_else(|| Error::InputTooLarge("features byte count overflowed".to_string()))?;
+        if next_bytes > self.limits.max_input_bytes {
+            return Err(Error::InputTooLarge(format!(
+                "features input exceeds max_input_bytes ({})",
+                self.limits.max_input_bytes
+            )));
+        }
+        self.feature_bytes_seen = next_bytes;
+
+        if !self.preamble_checked {
+            let need = MAGIC_LEN - self.preamble.len();
+            let take = need.min(chunk.len());
+            self.preamble.extend_from_slice(&chunk[..take]);
+            if self.preamble.len() < MAGIC_LEN {
+                // Early reject as soon as 2+ bytes match a compressed signature.
+                check_compressed_magic(&self.preamble)?;
+                return Ok(());
+            }
+            check_compressed_magic(&self.preamble)?;
+            self.preamble_checked = true;
+            let pre = std::mem::take(&mut self.preamble);
+            self.feed_feature_bytes(&pre)?;
+            self.feed_feature_bytes(&chunk[take..])?;
+        } else {
+            self.feed_feature_bytes(chunk)?;
+        }
+        Ok(())
+    }
+
+    /// Signal EOF on the `features` port, flushing any final line and evaluating
+    /// the assembled feature vector in `bed_values` mode.
+    pub fn end_features(&mut self) -> Result<(), Error> {
+        if self.model.is_none() {
+            return Err(Error::InvalidConfig(
+                "`model` port must be ended before ending `features`".to_string(),
+            ));
+        }
+        if self.features_ended {
+            return Err(Error::InvalidConfig(
+                "`features` port already ended".to_string(),
+            ));
+        }
+        if !self.preamble_checked {
+            check_compressed_magic(&self.preamble)?;
+            self.preamble_checked = true;
+            let pre = std::mem::take(&mut self.preamble);
+            if !pre.is_empty() {
+                self.feed_feature_bytes(&pre)?;
+            }
+        }
+        if !self.line_buf.is_empty() {
+            let mut line = std::mem::take(&mut self.line_buf);
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.len() > self.limits.max_line_bytes {
+                return Err(Error::LineTooLong(format!(
+                    "line {} exceeds max_line_bytes ({})",
+                    self.line_num + 1,
+                    self.limits.max_line_bytes
+                )));
+            }
+            self.line_num += 1;
+            self.process_line(&line)?;
+        }
+
+        let model = self
+            .model
+            .as_ref()
+            .ok_or_else(|| Error::InvalidConfig("model not compiled".to_string()))?;
+        let state = self
+            .feature_state
+            .as_mut()
+            .ok_or_else(|| Error::InvalidConfig("feature state uninitialized".to_string()))?;
+
+        match state {
+            FeatureState::Tsv { header_parsed, .. } => {
+                if !*header_parsed {
+                    return Err(Error::EmptyInput(
+                        "TSV features input is empty (missing header row)".to_string(),
+                    ));
+                }
+            }
+            FeatureState::BedValues { values, seen, .. } => {
+                let names = self
+                    .config
+                    .feature_names
+                    .as_ref()
+                    .expect("validated featureNames in bed_values mode");
+                for (idx, was_seen) in seen.iter().enumerate() {
+                    if !*was_seen {
+                        match self.config.missing_feature_policy {
+                            MissingFeaturePolicy::Reject => {
+                                return Err(Error::MissingFeature {
+                                    line: None,
+                                    message: format!(
+                                        "required feature `{}` not found in BED values input",
+                                        names[idx]
+                                    ),
+                                });
+                            }
+                            MissingFeaturePolicy::Zero => {
+                                values[idx] = 0.0;
+                            }
+                        }
+                    }
+                }
+                let pred = predict_sample(
+                    model,
+                    &self.config,
+                    self.config.sample_id.clone(),
+                    values,
+                    0,
+                )?;
+                self.predictions.push(pred);
+            }
+        }
+
+        self.features_ended = true;
+        Ok(())
+    }
+
+    /// Finalize the session, returning the structured [`InferenceReport`] and
+    /// its canonical JSON bytes (bounded by `max_output_bytes`).
+    pub fn finish(self) -> Result<(InferenceReport, Vec<u8>), Error> {
+        let model = self.model.ok_or_else(|| {
+            Error::InvalidConfig("`model` port was not ended before finish".to_string())
+        })?;
+        if !self.features_ended {
+            return Err(Error::InvalidConfig(
+                "`features` port was not ended before finish".to_string(),
+            ));
+        }
+        let model_sha256 = self.model_sha256.unwrap_or_default();
+        let report = InferenceReport {
+            model_sha256,
+            input_dim: model.input_dim,
+            output_dim: model.output_dim,
+            output_activation: self.config.output_activation,
+            class_labels: self.config.class_labels,
+            sample_count: self.predictions.len(),
+            predictions: self.predictions,
+        };
+        let json = report.to_canonical_json_line();
+        if json.len() > self.limits.max_output_bytes {
+            return Err(Error::OutputTooLarge(format!(
+                "serialized output ({} bytes) exceeds max_output_bytes ({})",
+                json.len(),
+                self.limits.max_output_bytes
+            )));
+        }
+        Ok((report, json))
+    }
+
+    fn feed_feature_bytes(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
+        while !bytes.is_empty() {
+            if let Some(nl_pos) = bytes.iter().position(|&b| b == b'\n') {
+                let seg = &bytes[..nl_pos];
+                let allowed = self.limits.max_line_bytes.saturating_add(1);
+                if self.line_buf.len().saturating_add(seg.len()) > allowed {
+                    return Err(Error::LineTooLong(format!(
+                        "line {} exceeds max_line_bytes ({})",
+                        self.line_num + 1,
+                        self.limits.max_line_bytes
+                    )));
+                }
+                self.line_buf.extend_from_slice(seg);
+                let mut line = std::mem::take(&mut self.line_buf);
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                if line.len() > self.limits.max_line_bytes {
+                    return Err(Error::LineTooLong(format!(
+                        "line {} exceeds max_line_bytes ({})",
+                        self.line_num + 1,
+                        self.limits.max_line_bytes
+                    )));
+                }
+                self.line_num += 1;
+                self.process_line(&line)?;
+                bytes = &bytes[nl_pos + 1..];
+            } else {
+                let allowed = self.limits.max_line_bytes.saturating_add(1);
+                if self.line_buf.len().saturating_add(bytes.len()) > allowed {
+                    return Err(Error::LineTooLong(format!(
+                        "line {} exceeds max_line_bytes ({})",
+                        self.line_num + 1,
+                        self.limits.max_line_bytes
+                    )));
+                }
+                self.line_buf.extend_from_slice(bytes);
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn process_line(&mut self, raw_line: &[u8]) -> Result<(), Error> {
+        let line_num = self.line_num;
+        if raw_line.contains(&0u8) {
+            return Err(Error::InvalidUtf8 {
+                line: Some(line_num),
+                message: format!("NUL byte encountered on line {line_num} of features input"),
+            });
+        }
+        let line = std::str::from_utf8(raw_line).map_err(|_| Error::InvalidUtf8 {
+            line: Some(line_num),
+            message: format!("invalid UTF-8 on line {line_num} of features input"),
+        })?;
+
+        let model = self.model.as_ref().expect("model compiled before features");
+        let state = self
+            .feature_state
+            .as_mut()
+            .expect("feature state initialized before features");
+
+        match state {
+            FeatureState::Tsv {
+                header_parsed,
+                header_col_count,
+                selected_cols,
+                scratch,
+                sample_records,
+            } => {
+                if !*header_parsed {
+                    if line.is_empty() {
+                        return Err(Error::MalformedHeader {
+                            line: line_num,
+                            message: format!(
+                                "expected non-empty TSV header row on line {line_num}"
+                            ),
+                        });
+                    }
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    if cols.len() < 2 {
+                        return Err(Error::MalformedHeader {
+                            line: line_num,
+                            message: format!(
+                                "TSV header on line {line_num} must have at least 2 tab-separated columns"
+                            ),
+                        });
+                    }
+                    if cols[0].is_empty() {
+                        return Err(Error::MalformedHeader {
+                            line: line_num,
+                            message: format!(
+                                "TSV header sample_id column name on line {line_num} must be non-empty"
+                            ),
+                        });
+                    }
+                    let mut col_map: HashMap<&str, usize> = HashMap::with_capacity(cols.len() - 1);
+                    for (idx, &col_name) in cols.iter().enumerate().skip(1) {
+                        if col_name.is_empty() {
+                            return Err(Error::MalformedHeader {
+                                line: line_num,
+                                message: format!(
+                                    "empty feature column name at column {} on line {line_num}",
+                                    idx + 1
+                                ),
+                            });
+                        }
+                        if col_map.insert(col_name, idx).is_some() {
+                            return Err(Error::DuplicateFeatureColumn {
+                                line: line_num,
+                                message: format!(
+                                    "duplicate feature column `{col_name}` in TSV header at line {line_num}"
+                                ),
+                            });
+                        }
+                    }
+
+                    selected_cols.clear();
+                    if let Some(ref req_names) = self.config.feature_names {
+                        for name in req_names {
+                            let Some(&col_idx) = col_map.get(name.as_str()) else {
+                                return Err(Error::MissingFeature {
+                                    line: Some(line_num),
+                                    message: format!(
+                                        "required feature column `{name}` missing from TSV header at line {line_num}"
+                                    ),
+                                });
+                            };
+                            selected_cols.push(col_idx);
+                        }
+                    } else {
+                        let avail = cols.len() - 1;
+                        if avail != model.input_dim {
+                            return Err(Error::FeatureDimMismatch(format!(
+                                "TSV header has {avail} feature column(s), but model expects inputDim={}",
+                                model.input_dim
+                            )));
+                        }
+                        for idx in 1..cols.len() {
+                            selected_cols.push(idx);
+                        }
+                    }
+                    *header_col_count = cols.len();
+                    *header_parsed = true;
+                    return Ok(());
+                }
+
+                // Skip empty lines after header.
+                if line.is_empty() {
+                    return Ok(());
+                }
+                let rec_idx = *sample_records;
+                if (*sample_records as usize) >= self.limits.max_records {
+                    return Err(Error::TooManyRecords(format!(
+                        "sample record count exceeds max_records ({})",
+                        self.limits.max_records
+                    )));
+                }
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != *header_col_count {
+                    return Err(Error::MalformedRow {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!(
+                            "TSV row at line {line_num} has {} column(s), expected {}",
+                            cols.len(),
+                            *header_col_count
+                        ),
+                    });
+                }
+                if cols[0].is_empty() {
+                    return Err(Error::MalformedRow {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!("empty sample_id at line {line_num}"),
+                    });
+                }
+                scratch.clear();
+                for &col_idx in selected_cols.iter() {
+                    let val = parse_finite_f64(
+                        cols[col_idx],
+                        line_num,
+                        Some(rec_idx),
+                        &format!("column {}", col_idx + 1),
+                    )?;
+                    scratch.push(val);
+                }
+                let pred =
+                    predict_sample(model, &self.config, cols[0].to_string(), scratch, rec_idx)?;
+                self.predictions.push(pred);
+                *sample_records += 1;
+                Ok(())
+            }
+            FeatureState::BedValues {
+                name_to_idx,
+                values,
+                seen,
+                bed_records,
+            } => {
+                if line.is_empty() || is_ucsc_bed_header(line) {
+                    return Ok(());
+                }
+                let rec_idx = *bed_records;
+                if (*bed_records as usize) >= self.limits.max_records {
+                    return Err(Error::TooManyRecords(format!(
+                        "BED record count exceeds max_records ({})",
+                        self.limits.max_records
+                    )));
+                }
+                let cols: Vec<&str> = line.split('\t').collect();
+                let min_cols = 3
+                    .max(self.config.feature_name_column)
+                    .max(self.config.value_column);
+                if cols.len() < min_cols {
+                    return Err(Error::MalformedBed {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!(
+                            "BED row at line {line_num} has {} column(s), need at least {min_cols}",
+                            cols.len()
+                        ),
+                    });
+                }
+                if !is_printable_non_ws_ascii(cols[0]) {
+                    return Err(Error::MalformedBed {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!("invalid BED chrom `{}` at line {line_num}", cols[0]),
+                    });
+                }
+                let start = cols[1].parse::<u64>().map_err(|_| Error::MalformedBed {
+                    line: line_num,
+                    record: rec_idx,
+                    message: format!("invalid BED start `{}` at line {line_num}", cols[1]),
+                })?;
+                let end = cols[2].parse::<u64>().map_err(|_| Error::MalformedBed {
+                    line: line_num,
+                    record: rec_idx,
+                    message: format!("invalid BED end `{}` at line {line_num}", cols[2]),
+                })?;
+                if start >= end {
+                    return Err(Error::MalformedBed {
+                        line: line_num,
+                        record: rec_idx,
+                        message: format!(
+                            "invalid BED interval [{start}, {end}) (start >= end) at line {line_num}"
+                        ),
+                    });
+                }
+
+                let feat_name = cols[self.config.feature_name_column - 1];
+                let raw_val = cols[self.config.value_column - 1];
+
+                if let Some(&idx) = name_to_idx.get(feat_name) {
+                    if seen[idx]
+                        && self.config.duplicate_feature_policy == DuplicateFeaturePolicy::Reject
+                    {
+                        return Err(Error::DuplicateFeature {
+                            line: line_num,
+                            record: rec_idx,
+                            message: format!(
+                                "duplicate feature `{feat_name}` at BED line {line_num}"
+                            ),
+                        });
+                    }
+                    let val = if raw_val == "." {
+                        match self.config.missing_feature_policy {
+                            MissingFeaturePolicy::Reject => {
+                                return Err(Error::MissingFeatureValue {
+                                    line: line_num,
+                                    record: rec_idx,
+                                    message: format!(
+                                        "missing value `.` for feature `{feat_name}` at BED line {line_num}"
+                                    ),
+                                });
+                            }
+                            MissingFeaturePolicy::Zero => 0.0,
+                        }
+                    } else {
+                        parse_finite_f64(
+                            raw_val,
+                            line_num,
+                            Some(rec_idx),
+                            &format!("feature `{feat_name}`"),
+                        )?
+                    };
+                    values[idx] = val;
+                    seen[idx] = true;
+                }
+
+                *bed_records += 1;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Run deterministic frozen-model MLP inference reading `model_reader` and
+/// `features_reader` and writing canonical JSON predictions to `output`.
+pub fn infer<RM: Read, RF: Read, W: Write>(
+    mut model_reader: RM,
+    mut features_reader: RF,
+    mut output: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<InferenceReport, Error> {
+    config.validate()?;
+    let mut stream = MlpInferStream::new(config.clone(), *limits);
+    let mut buf = [0u8; 64 * 1024];
+
+    loop {
+        let n = model_reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        stream.push_model(&buf[..n])?;
+    }
+    stream.end_model()?;
+
+    loop {
+        let n = features_reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        stream.push_features(&buf[..n])?;
+    }
+    stream.end_features()?;
+
+    let (report, json) = stream.finish()?;
+    output.write_all(&json)?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_safetensors_f32(tensors: &[(&str, &[usize], &[f32])]) -> Vec<u8> {
+        let mut header_parts = Vec::new();
+        let mut payload = Vec::new();
+        for &(name, shape, data) in tensors {
+            let start = payload.len();
+            for &v in data {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+            let end = payload.len();
+            let shape_str = shape
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            header_parts.push(format!(
+                "\"{name}\":{{\"dtype\":\"F32\",\"shape\":[{shape_str}],\"data_offsets\":[{start},{end}]}}"
+            ));
+        }
+        let header = format!("{{{}}}", header_parts.join(","));
+        let mut out = Vec::with_capacity(8 + header.len() + payload.len());
+        out.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        out.extend_from_slice(header.as_bytes());
+        out.extend_from_slice(&payload);
+        out
+    }
+
+    fn build_safetensors_f64(tensors: &[(&str, &[usize], &[f64])]) -> Vec<u8> {
+        let mut header_parts = Vec::new();
+        let mut payload = Vec::new();
+        for &(name, shape, data) in tensors {
+            let start = payload.len();
+            for &v in data {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+            let end = payload.len();
+            let shape_str = shape
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            header_parts.push(format!(
+                "\"{name}\":{{\"dtype\":\"F64\",\"shape\":[{shape_str}],\"data_offsets\":[{start},{end}]}}"
+            ));
+        }
+        let header = format!("{{{}}}", header_parts.join(","));
+        let mut out = Vec::with_capacity(8 + header.len() + payload.len());
+        out.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        out.extend_from_slice(header.as_bytes());
+        out.extend_from_slice(&payload);
+        out
+    }
+
+    #[test]
+    fn sha256_matches_nist_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn erf_f64_matches_reference_values() {
+        assert!((erf_f64(0.0) - 0.0).abs() < 1e-15);
+        assert!((erf_f64(0.25) - 0.276_326_390_168_236_9).abs() < 1e-15);
+        assert!((erf_f64(1.0) - 0.842_700_792_949_714_9).abs() < 1e-15);
+        assert!((erf_f64(-1.0) + 0.842_700_792_949_714_9).abs() < 1e-15);
+        assert!((erf_f64(3.5) - 0.999_999_256_901_627_6).abs() < 1e-15);
+        assert!((erf_f64(5.0) - 0.999_999_999_998_462_6).abs() < 1e-15);
+        assert_eq!(erf_f64(30.0), 1.0);
+        assert_eq!(erf_f64(-30.0), -1.0);
+    }
+
+    #[test]
+    fn format_f64_6_normalizes_negative_zero() {
+        assert_eq!(format_f64_6(-0.0), "0.000000");
+        assert_eq!(format_f64_6(-1e-9), "0.000000");
+        assert_eq!(format_f64_6(0.123_456_4), "0.123456");
+        assert_eq!(format_f64_6(0.123_456_6), "0.123457");
+    }
+
+    #[test]
+    fn two_layer_mlp_with_layer_norm_and_gelu_runs_and_breaks_ties() {
+        let model = build_safetensors_f32(&[
+            ("fc1.weight", &[2, 2], &[1.0, 0.0, 0.0, 1.0]),
+            ("fc1.bias", &[2], &[0.0, 0.0]),
+            ("ln1.weight", &[2], &[1.0, 1.0]),
+            ("ln1.bias", &[2], &[0.0, 0.0]),
+            ("fc2.weight", &[2, 2], &[1.0, 1.0, 1.0, 1.0]),
+            ("fc2.bias", &[2], &[0.0, 0.0]),
+        ]);
+        let cfg = parse_config(
+            br#"{
+                "format":"tsv",
+                "layers":[
+                    {"type":"linear","weight":"fc1.weight","bias":"fc1.bias"},
+                    {"type":"layer_norm","weight":"ln1.weight","bias":"ln1.bias","eps":1e-5},
+                    {"type":"activation","fn":"gelu"},
+                    {"type":"linear","weight":"fc2.weight","bias":"fc2.bias"}
+                ],
+                "outputActivation":"softmax",
+                "classLabels":["A","B"]
+            }"#,
+        )
+        .unwrap();
+        let tsv = b"sample_id\tf1\tf2\ns_tie\t1.0\t2.0\n";
+        let mut out = Vec::new();
+        let report = infer(
+            model.as_slice(),
+            tsv.as_slice(),
+            &mut out,
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(report.sample_count, 1);
+        assert_eq!(report.model_sha256, sha256_hex(&model));
+        // Exact tie -> lowest index 0 ("A")
+        assert_eq!(report.predictions[0].predicted_index, 0);
+        assert_eq!(report.predictions[0].predicted_label.as_deref(), Some("A"));
+        let probs = report.predictions[0].probabilities.as_ref().unwrap();
+        assert!((probs[0] - 0.5).abs() < 1e-12);
+        assert!((probs[1] - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn batch_norm_negative_var_and_non_finite_weights_rejected() {
+        let neg_bn = build_safetensors_f64(&[
+            ("bn.mean", &[2], &[0.0, 0.0]),
+            ("bn.var", &[2], &[1.0, -0.1]),
+            ("fc.w", &[1, 2], &[1.0, 1.0]),
+        ]);
+        let cfg = parse_config(
+            br#"{"layers":[{"type":"batch_norm","runningMean":"bn.mean","runningVar":"bn.var"},{"type":"linear","weight":"fc.w"}]}"#,
+        )
+        .unwrap();
+        let err = infer(
+            neg_bn.as_slice(),
+            b"sample_id\ta\tb\ns1\t1\t2\n".as_slice(),
+            &mut Vec::new(),
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(err.kind_name(), "invalid_batch_norm_var");
+
+        let nan_model = build_safetensors_f32(&[("fc.w", &[1, 2], &[1.0, f32::NAN])]);
+        let cfg2 = parse_config(br#"{"layers":[{"type":"linear","weight":"fc.w"}]}"#).unwrap();
+        let err2 = infer(
+            nan_model.as_slice(),
+            b"sample_id\ta\tb\ns1\t1\t2\n".as_slice(),
+            &mut Vec::new(),
+            &cfg2,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err2.exit_code(), 2);
+        assert_eq!(err2.kind_name(), "non_finite_weight");
+    }
+
+    #[test]
+    fn bed_values_missing_and_duplicate_policies_work() {
+        let model = build_safetensors_f64(&[("w", &[2, 2], &[2.0, -1.0, -2.0, 1.0])]);
+        let cfg_zero = parse_config(
+            br#"{
+                "format":"bed_values",
+                "layers":[{"type":"linear","weight":"w"}],
+                "featureNames":["cg1","cg2"],
+                "sampleId":"patient_demo",
+                "missingFeaturePolicy":"zero",
+                "duplicateFeaturePolicy":"last"
+            }"#,
+        )
+        .unwrap();
+        let bed = b"track name=demo\n# comment\nchr1\t0\t10\tcg1\t0.5\nchr1\t10\t20\tcg1\t1.0\nchr1\t20\t30\tcg_extra\t9.0\n";
+        let mut out = Vec::new();
+        let report = infer(
+            model.as_slice(),
+            bed.as_slice(),
+            &mut out,
+            &cfg_zero,
+            &Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(report.sample_count, 1);
+        assert_eq!(report.predictions[0].sample_id, "patient_demo");
+        assert_eq!(report.predictions[0].logits, vec![2.0, -2.0]);
+        assert_eq!(report.predictions[0].predicted_index, 0);
+    }
+
+    #[test]
+    fn stream_1b_chunking_matches_single_shot_and_compressed_magic() {
+        let model = build_safetensors_f32(&[("w", &[2, 2], &[1.0, -1.0, -1.0, 1.0])]);
+        let cfg = parse_config(
+            br#"{"format":"tsv","layers":[{"type":"linear","weight":"w"}],"featureNames":["b","a"]}"#,
+        )
+        .unwrap();
+        let tsv = b"sample_id\ta\tb\r\ns1\t2.0\t5.0\r\ns2\t4.0\t1.0";
+        let mut single = Vec::new();
+        infer(
+            model.as_slice(),
+            tsv.as_slice(),
+            &mut single,
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap();
+
+        let mut stream = MlpInferStream::new(cfg.clone(), Limits::default());
+        for c in model.chunks(7) {
+            stream.push_model(c).unwrap();
+        }
+        stream.end_model().unwrap();
+        for c in tsv.chunks(1) {
+            stream.push_features(c).unwrap();
+        }
+        stream.end_features().unwrap();
+        let (_, streamed) = stream.finish().unwrap();
+        assert_eq!(single, streamed);
+
+        // 1-byte chunked gzip rejection
+        let mut stream_gz = MlpInferStream::new(cfg, Limits::default());
+        stream_gz.push_model(&model).unwrap();
+        stream_gz.end_model().unwrap();
+        let gz = [0x1f_u8, 0x8b, 0x08, 0x00, 0x0a, 0x00];
+        let mut saw_err = None;
+        for c in gz.chunks(1) {
+            if let Err(e) = stream_gz.push_features(c) {
+                saw_err = Some(e);
+                break;
+            }
+        }
+        let err = saw_err.expect("gzip must fail");
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(err.kind_name(), "compressed_input");
+    }
+}
