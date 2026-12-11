@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-sample/verify_reference.py confirming whenFewer=keep_all returns all 10 BED5 records with headers stripped. Component conformance only."}

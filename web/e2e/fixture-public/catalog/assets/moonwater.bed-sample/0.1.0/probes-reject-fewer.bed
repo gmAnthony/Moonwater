@@ -1,0 +1,14 @@
+# Synthetic BED5 probe calls (chrom, start, end, call, probe_id)
+browser position chr1:1000-50000
+track name="synthetic_probes" description="Synthetic CNV probe calls"
+
+chr1	1000	1250	NEUTRAL	P001
+chr1	2400	2650	GAIN	P002
+chr1	8100	8350	NEUTRAL	P003
+chr2	1500	1750	LOSS	P004
+chr2	6200	6450	NEUTRAL	P005
+chr7	4100	4350	GAIN	P006
+chr7	9800	10050	HOMDEL	P007
+chr17	7572000	7572250	LOSS	P008
+chr17	7579000	7579250	NEUTRAL	P009
+chrX	12000	12250	GAIN	P010

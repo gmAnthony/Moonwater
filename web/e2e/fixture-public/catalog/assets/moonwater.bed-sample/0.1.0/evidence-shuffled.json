@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-sample/verify_reference.py confirming canonical sorted-reservoir Fisher-Yates permutation using continued SplitMix64 stream. Component conformance only."}
