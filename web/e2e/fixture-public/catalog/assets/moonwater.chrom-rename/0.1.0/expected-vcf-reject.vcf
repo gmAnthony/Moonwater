@@ -1,9 +1,0 @@
-##fileformat=VCFv4.2
-##source=moonwater-synthetic
-##contig=<ID=chr1,length=248956422,assembly=GRCh38>
-##contig=<assembly=GRCh38,ID=chrM,length=16569,Description="Mito,ID=ignored">
-##contig=<ID=chrUn_decoy,length=5000>
-##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
-#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
-chr1	105	rs1	A	G	50	PASS	DP=30	GT	0/1
-chrM	42	.	C	T	40	PASS	DP=20	GT	1/1

@@ -1,1 +1,0 @@
-{"divergences":[],"note":"Verified byte-for-byte against validation/chrom-rename/verify_reference.py confirming UCSC header/blank preservation and exact BED6 renaming. Component conformance only."}

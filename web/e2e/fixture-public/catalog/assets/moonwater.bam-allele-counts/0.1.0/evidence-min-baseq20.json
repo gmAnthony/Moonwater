@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against independent pure-Python Fraction oracle and exact integer parity against live samtools mpileup 1.19.2 (-A -B -d 0 -x --ff 0xF04 -Q 20) in validation/bam-allele-counts/verify_reference.py. Component conformance only."}

@@ -234,6 +234,17 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
+        id: "moonwater.bam-allele-counts",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-allele-counts",
+        lib_name: "moonwater_bam_allele_counts",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo, SharedDep::VcfIo],
+        cargo_toml: include_str!("../../bam-allele-counts/Cargo.toml"),
+        lib_rs: include_str!("../../bam-allele-counts/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-depth",
         version: "0.1.0",
         crate_name: "moonwater-bam-depth",
@@ -1121,6 +1132,8 @@ mod tests {
     #[test]
     fn list_vendor_formats_all_tools_and_paths() {
         let human = list_vendor_human();
+        assert!(human.contains("moonwater.bam-allele-counts@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater-bam-allele-counts/Cargo.toml"));
         assert!(human.contains("moonwater.bam-depth@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-bam-depth/Cargo.toml"));
         assert!(human.contains("moonwater.bam-mod-pileup@0.1.0 [path-crates]"));

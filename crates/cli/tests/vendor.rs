@@ -58,6 +58,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     );
     let stdout = String::from_utf8(human.stdout).unwrap();
     for tool_id in [
+        "moonwater.bam-allele-counts",
         "moonwater.bam-depth",
         "moonwater.bam-mod-pileup",
         "moonwater.bam-stats",
@@ -95,6 +96,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("chrom_rename.rs"));
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bamio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bam-allele-counts/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-depth/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-mod-pileup/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-stats/Cargo.toml"));
@@ -131,8 +133,9 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 31);
+    assert_eq!(arr.len(), 32);
     for adapter_id in [
+        "moonwater.bam-allele-counts",
         "moonwater.bam-depth",
         "moonwater.bam-mod-pileup",
         "moonwater.bam-stats",
@@ -529,6 +532,67 @@ fn vendor_bam_stats_bundles_bamio_and_passes_cargo_check() {
     assert!(
         check.status.success(),
         "standalone cargo check failed for moonwater.bam-stats:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn vendor_bam_allele_counts_bundles_bamio_and_vcfio_and_passes_cargo_check() {
+    let tmp = TempDir::new("bam-allele-counts");
+    let out_dir = tmp.path().join("vendored");
+    let target_dir = tmp.path().join("target");
+
+    let res = moonwater_bin()
+        .args([
+            "vendor",
+            "moonwater.bam-allele-counts",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "vendor failed for moonwater.bam-allele-counts:\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let payload = parse_json(std::str::from_utf8(&res.stdout).unwrap()).unwrap();
+    let obj = payload.as_object().unwrap();
+    assert_eq!(
+        obj.get("layout").and_then(JsonValue::as_str),
+        Some("path-crates")
+    );
+
+    let counts_toml =
+        std::fs::read_to_string(out_dir.join("moonwater-bam-allele-counts/Cargo.toml")).unwrap();
+    assert!(!counts_toml.contains(".workspace"));
+    assert!(!counts_toml.contains("[[bin]]"));
+    assert!(counts_toml.contains(r#"moonwater-bamio = { path = "../moonwater-bamio" }"#));
+    assert!(counts_toml.contains(r#"moonwater-vcfio = { path = "../moonwater-vcfio" }"#));
+
+    let expected_src =
+        std::fs::read_to_string(repo_root().join("crates/bam-allele-counts/src/lib.rs")).unwrap();
+    let actual_src =
+        std::fs::read_to_string(out_dir.join("moonwater-bam-allele-counts/src/lib.rs")).unwrap();
+    assert_eq!(actual_src, expected_src);
+
+    let check = Command::new("cargo")
+        .args([
+            "check",
+            "--offline",
+            "--manifest-path",
+            out_dir
+                .join("moonwater-bam-allele-counts/Cargo.toml")
+                .to_str()
+                .unwrap(),
+        ])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "standalone cargo check failed for moonwater.bam-allele-counts:\n{}",
         String::from_utf8_lossy(&check.stderr)
     );
 }
