@@ -5,7 +5,7 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.0] — Unreleased
+## [0.7.0] — 2026-12-11
 
 Expands Project Moonwater from 28 to **32 microtools** across **8 domains**
 and from 10 to **12 curated recipes** with **0 external dependencies** across
@@ -15,24 +15,38 @@ all 57 scientific-core crates and **zero new external crates** in `Cargo.lock`
 `moonwater.bed-nuc`, `moonwater.bam-allele-counts`, and `moonwater.chrom-rename`
 for deterministic multi-modal nanopore and cytogenetics preparation (genome-wide
 CNV binning, per-window GC/AT content, B-allele frequency pileup, and
-cross-build contig harmonization), and brings the `moonwater` CLI (`v0.7.0`),
-typed Python SDK (`python/moonwater` v0.7.0), benchmark harness
-(`benchmarks/run_benchmarks.py`), and browser ADR-0008 receipts to full 32-tool
-parity. All individual sealed microtool contracts remain backwards-compatible at
-`0.1.0` with maturity `experimental` and `scientificValidation: "not-provided"`.
+cross-build contig harmonization), adds contract-checked **external input port
+fan-out** across CLI, browser runner, and Visual Recipe Composer, expands the
+live real-tool differential suite to **63 / 63 passing cases** across **22**
+characterized tools, publishes **101 unified Apple M1 benchmark entries across
+all 32 microtools**, and brings the `moonwater` CLI (`v0.7.0`), typed Python
+SDK (`python/moonwater` v0.7.0), benchmark harness (`benchmarks/run_benchmarks.py`),
+Chrome WASM E2E suite, and browser ADR-0008 receipts to full 32-tool parity. All
+individual sealed microtool contracts remain backwards-compatible at `0.1.0`
+with maturity `experimental` and `scientificValidation: "not-provided"`.
 
 ### Added
 
 #### 4 New Multi-Modal Nanopore & Cytogenetics Prep Microtools (28 → 32 Tools, Zero New External Crates)
-- `moonwater.bed-windows` (`crates/bed-windows`, `crates/bed-windows-wasm`, `moonwater-abi-v1`, domain `intervals`): exact `O(G + L_max)`-RAM fixed-width or sliding-window genome tiler across `.chrom.sizes` / `.fa.fai` inputs (`windowSize`, optional `stepSize`, `minWindowSize`, `emitName`) emitting canonical 0-based half-open BED3/BED4 windows (`bedtools makewindows` parity, `0` external crates, `#![forbid(unsafe_code)]`).
-- `moonwater.bed-nuc` (`crates/bed-nuc`, `crates/bed-nuc-wasm`, `moonwater-abi-v2`, domain `intervals`): exact 2-input (`intervals`, `reference`) genomic interval GC/AT content and nucleotide counter (`pctAt`, `pctGc`, `numA`, `numC`, `numG`, `numT`, `numN`, `numOther`, `seqLen`) with explicit `gcDenominator` (`total` / `acgt`) and fail-closed `out_of_bounds`, `unknown_chrom`, and `chromMismatchPolicy` guardrails (`bedtools nuc` parity, `0` external crates, `#![forbid(unsafe_code)]`).
-- `moonwater.bam-allele-counts` (`crates/bam-allele-counts`, `crates/bam-allele-counts-wasm`, `moonwater-abi-v2`, domain `alignments`, ADR-0012 Option 2A): streaming 2-input (`alignments`, `sites`) read-only SAMv1 §4.2 BAM per-site allele read-count pileup (`A`/`C`/`G`/`T`/`N`/`del`, `refCount`/`altCount`, exact 6-decimal round-half-to-even `altFraction` for B-allele frequency / LOH & mosaicism prep) across VCF 4.x SNP panels with `minMapq`, `minBaseq`, `primaryOnly`, explicit `nonSnpPolicy` (`reject`/`skip`), `CG:B,I` long CIGARs, and fail-closed `chromMismatchPolicy` without requiring a `.bai` index (`0` new external crates, `#![forbid(unsafe_code)]`).
-- `moonwater.chrom-rename` (`crates/chrom-rename`, `crates/chrom-rename-wasm`, `moonwater-abi-v2`, domain `io`): pure-`std`, `single-file`-vendoreable 2-input (`input`, `aliases`) chromosome/contig renamer for plain-text BED3+, VCF 4.x (including `##contig=<ID=...>` headers), GFF3/GTF (including `##sequence-region` directives), and `.chrom.sizes`/`.fa.fai` files with explicit `format` and `unmappedPolicy` (`reject`/`keep`/`drop`), fail-closed `duplicate_alias_key` and `duplicate_output_chrom` collision rejection, and config-resolved format-specific semantic contracts in recipe wiring (`0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bed-windows` (`crates/bed-windows`, `crates/bed-windows-wasm`, `moonwater-abi-v1`, domain `intervals`): exact `O(G + L_max)`-RAM fixed-width or sliding-window genome tiler across `.chrom.sizes` / `.fa.fai` inputs (`windowSize`, optional `stepSize`, `minWindowSize`, `emitName`) emitting canonical 0-based half-open BED3/BED4 windows (`bedtools makewindows` parity with Decision 1A sliding-window termination, `0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bed-nuc` (`crates/bed-nuc`, `crates/bed-nuc-wasm`, `moonwater-abi-v2`, domain `intervals`): exact 2-input (`intervals`, `reference`) headerless BED3+ genomic interval GC/AT content and nucleotide counter (`atFraction`, `gcFraction`, `aCount`, `cCount`, `gCount`, `tCount`, `nCount`, `otherCount`, `maskedCount`, `seqLen`) with explicit `gcDenominator` (`total` / `acgt`) and fail-closed `out_of_bounds`, `unknown_chrom`, and `chromMismatchPolicy` guardrails (`bedtools nuc` parity, `0` external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.bam-allele-counts` (`crates/bam-allele-counts`, `crates/bam-allele-counts-wasm`, `moonwater-abi-v2`, domain `alignments`, ADR-0012 Option 2A): streaming 2-input (`alignments`, `sites`) read-only SAMv1 §4.2 BAM per-site allele read-count pileup (`a`/`c`/`g`/`t`/`n`/`del`, `refCount`/`altCount`, exact 6-decimal round-half-to-even `altFraction` and `maf` for B-allele frequency / LOH & mosaicism prep) across VCF 4.x SNP panels with `minMapq`, `minBaseq`, `primaryOnly`, explicit `nonSnpPolicy` (`reject`/`skip`), `CG:B,I` long CIGARs, and fail-closed `chromMismatchPolicy` without requiring a `.bai` index (`0` new external crates, `#![forbid(unsafe_code)]`).
+- `moonwater.chrom-rename` (`crates/chrom-rename`, `crates/chrom-rename-wasm`, `moonwater-abi-v2`, domain `io`): pure-`std`, `single-file`-vendoreable 2-input (`input`, `aliases`) chromosome/contig renamer for plain-text BED3+, VCF 4.x (including `##contig=<ID=...>` headers), GFF3/GTF (including `##sequence-region` directives), and `.chrom.sizes`/`.fa.fai` files with explicit `format` and `unmappedPolicy` (`reject`/`keep`/`drop`), fail-closed `duplicate_alias_key` and `duplicate_output_chrom` collision rejection, and config-resolved format-specific semantic contracts (Decision 4A) in `check-recipe` and Visual Recipe Composer (`0` external crates, `#![forbid(unsafe_code)]`).
 
-#### Full 32-Tool Python SDK, Benchmark Harness, & `0.7.0` Distribution Sync
-- Python SDK (`python/moonwater` v0.7.0): added typed `bed_windows`, `bed_nuc`, `bam_allele_counts`, and `chrom_rename` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamAlleleCountsSite`, `BamAlleleCountsResult`), typed literals (`BedNucGcDenominator`, `BamAlleleCountsNonSnpPolicy`, `ChromRenameFormat`, `ChromRenameUnmappedPolicy`), `ExecLimits.max_input_bytes` (`--max-input-bytes`), and comprehensive `unittest` coverage covering `Path`/`bytes` inputs, fail-closed error kinds (`chrom_naming_mismatch`, `non_snp_site`, `unmapped_chrom`, `duplicate_alias_key`, `duplicate_output_chrom`, `out_of_bounds`), resource ceilings, and ADR-0008 provenance receipts.
+#### External Input Port Fan-out & 2 Showcase Multi-Port DAG Recipes (10 → 12 Curated Recipes)
+- Added contract-checked external input port fan-out across CLI (`crates/cli/src/registry.rs`, `main.rs`), catalog validation (`web/src/catalog/validate.ts`), browser recipe execution (`web/src/workbench/recipeRunner.ts`), and Visual Recipe Composer (`web/src/composer/model.ts`, `RecipePages.tsx`) so one named external input stream can feed multiple compatible steps in a single pass with deduplicated `--input-port` CLI export and ADR-0008 receipt verification.
+- `recipes/nanopore-multimodal-bam-prep.json` (`moonwater.nanopore-multimodal-bam-prep`): 4-input (`alignments` fanning out to 3 sinks, `genome`, `repeats`, `sites`), 5-step, 3-sink canonical JSON DAG (`bam-stats` + `bed-windows → bed-intersect → bam-depth` + `bam-allele-counts`) inspired by `jwanglab/nasvar`.
+- `recipes/harmonized-window-gc-profile.json` (`moonwater.harmonized-window-gc-profile`): 4-input (`genome`, `aliases`, `repeats`, `reference`), 4-step DAG showcasing Decision 4A format-resolved port typing (`chrom-rename (format=chrom_sizes) → bed-windows → bed-intersect (exclude-a) → bed-nuc`).
+- Added CLI integration tests (`crates/cli/tests/v070_recipes.rs`), Python 12-recipe tests (`python/tests/test_moonwater.py`), and Chrome WASM E2E specs (`web/e2e/v070-tools.spec.ts`).
+
+#### Expanded 63-Case Live Real-Tool Differential Suite
+- Expanded `validation/differential/run_differential.py` and `docs/differential-characterization.md` to **63 / 63 passing live cases** (`36` exact agreements, `27` deliberate divergences, `0` failures) across **22** characterized tools, adding live `bedtools makewindows v2.31.1` (`bed-windows`), live `bedtools nuc v2.31.1` (`bed-nuc`), and live `samtools mpileup 1.19.2` (`bam-allele-counts`, characterizing `MAPQ=255`, `samtools -Q` flanking-baseQ deletion inheritance, and fail-closed `chrom_naming_mismatch`).
+
+#### Unified Apple M1 Benchmarks & Full 32-Tool SDK / Distribution Parity
+- Refreshed **101 unified measured benchmark entries across all 32 microtools** on a single Apple M1 reference machine (16 GiB RAM, Darwin 25.6.0, `rustc 1.97.0`, `opt-level=z`, `lto=true`, Node v23.5.0), including native + WASM measurements for `chrom-rename` (`274.23 MB/s` native / `292.0 MB/s` WASM core on VCF 4.2, `100.4 KiB .wasm`), `bam-allele-counts` (`95.29 MB/s` native / `62.37 MB/s` WASM core, `2.9 MiB` RSS, `219.1 KiB .wasm`), `bed-nuc` (`16.2 MB/s` native / `13.8 MB/s` WASM core, `113.1 KiB .wasm`), and `bed-windows` (`12.63 ms` median on 24-chrom 10 kb BED4, `88.8 KiB .wasm`).
+- Python SDK (`python/moonwater` v0.7.0): added typed `bed_windows`, `bed_nuc`, `bam_allele_counts`, and `chrom_rename` helpers on `Moonwater` and module-level exports, frozen dataclasses (`BamAlleleCountsSite`, `BamAlleleCountsResult`), typed literals (`BedNucGcDenominator`, `BamAlleleCountsNonSnpPolicy`, `ChromRenameFormat`, `ChromRenameUnmappedPolicy`), `ExecLimits.max_input_bytes` (`--max-input-bytes`), and comprehensive `unittest` coverage (`100` passing tests).
 - Benchmark harness (`benchmarks/run_benchmarks.py`): added deterministic synthetic workloads, pre-timing output verification, native + WASM (`moonwater-abi-v1`/`v2`) benchmarks, pure-Python stdlib reference baselines, and `catalogBenchmarks` emission across all **32 microtools** (including `moonwater.chrom-` prefix discovery).
-- Updated distribution version from `0.6.0` to `0.7.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts` and receipt tests/specs), and synced `README.md`, `python/README.md`, `skills/moonwater/SKILL.md`, and `docs/roadmap.md`.
+- Updated distribution version from `0.6.0` to `0.7.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, and browser ADR-0008 receipts (`web/src/workbench/receipt.ts` and receipt tests/specs), and synced `README.md`, `python/README.md`, `skills/moonwater/SKILL.md`, and `docs/roadmap.md` (including the Three-Tier Rewrite Policy and Tier 2b verification harness scope).
 
 ## [0.6.0] — 2026-12-10
 

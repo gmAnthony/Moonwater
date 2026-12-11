@@ -90,7 +90,10 @@
         "ev-bam-allele-counts-skip-non-snp",
         "ev-bam-allele-counts-empty-sites"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bam-allele-counts-native-bgzf-bam-x-vcf-snp-panel",
+        "bench-bam-allele-counts-wasm-bgzf-bam-x-vcf-snp-panel"
+      ],
       "artifactIds": [
         "art-bam-allele-counts-wasm"
       ]
@@ -788,7 +791,10 @@
         "ev-bed-nuc-total",
         "ev-bed-nuc-acgt"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bed-nuc-native-bed6-x-fasta-gcdenominator-total",
+        "bench-bed-nuc-wasm-bed6-x-fasta-gcdenominator-total"
+      ],
       "artifactIds": [
         "art-bed-nuc-wasm"
       ]
@@ -1114,7 +1120,10 @@
         "ev-bed-windows-min-window",
         "ev-bed-windows-named"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-bed-windows-native-24-chrom-genome-10kb-bed4",
+        "bench-bed-windows-wasm-24-chrom-genome-10kb-bed4"
+      ],
       "artifactIds": [
         "art-bed-windows-wasm"
       ]
@@ -1280,7 +1289,12 @@
         "ev-chrom-rename-gff-drop",
         "ev-chrom-rename-chrom-sizes-fai"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-chrom-rename-native-bed3-ucsc-ensembl-reject",
+        "bench-chrom-rename-native-vcf-4-2-ucsc-ensembl-reject",
+        "bench-chrom-rename-wasm-bed3-ucsc-ensembl-reject",
+        "bench-chrom-rename-wasm-vcf-4-2-ucsc-ensembl-reject"
+      ],
       "artifactIds": [
         "art-chrom-rename-wasm"
       ]
