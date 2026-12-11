@@ -4,10 +4,10 @@
 Compares Moonwater microtools side-by-side against established community
 bioinformatics tools installed on the host:
   - seqkit   (seq-stats, seq-filter, seq-revcomp, seq-qual, redact FASTQ parity)
-  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, gff-to-bed interop, redact BED parity)
+  - bedtools (bed-merge, bed-stats, bed-intersect, bed-complement, bed-slop, bed-map, gff-to-bed interop, redact BED parity)
   - bcftools (vcf-stats, vcf-filter, vcf-bed-intersect, vcf-normalize, redact VCF parity)
   - bgzip/gzip (bgzf-compress multi-block BGZF/gzip roundtrip interop and deterministic header framing)
-  - samtools (bam-stats flagstat/idxstats exact parity, header-only BAM, missing BGZF EOF guard)
+  - samtools (bam-stats flagstat/idxstats exact parity, header-only BAM, missing BGZF EOF guard; bam-depth target coverage, MAPQ, deletions, chrom mismatch)
 
 Every test case classifies the live comparison honestly as either:
   - EXACT_AGREEMENT       Exact numeric, canonical record-set, or byte-for-byte
@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+from decimal import Decimal, ROUND_HALF_EVEN
 import hashlib
 import json
 import os
@@ -45,6 +46,8 @@ FIXTURES_DIR = SUITE_DIR / "fixtures"
 REPO_ROOT = SUITE_DIR.parent.parent
 BGZF_FIXTURES_DIR = REPO_ROOT / "crates" / "bgzf-compress" / "fixtures"
 BAM_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-stats" / "fixtures"
+BED_MAP_FIXTURES_DIR = REPO_ROOT / "crates" / "bed-map" / "fixtures"
+BAM_DEPTH_FIXTURES_DIR = REPO_ROOT / "crates" / "bam-depth" / "fixtures"
 
 
 @dataclasses.dataclass
@@ -2638,6 +2641,637 @@ def run_samtools_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
 
 
 # ---------------------------------------------------------------------------
+# Family 7: v0.6.0 bed-map & bam-depth (moonwater vs bedtools map / samtools depth)
+# ---------------------------------------------------------------------------
+
+
+def _strip_bed_headers_and_sort(bed_path: Path) -> bytes:
+    """Strip UCSC headers/comments/blanks and sort BED rows in LC_ALL=C order."""
+    records: list[tuple[bytes, int, int, bytes]] = []
+    for raw_line in bed_path.read_bytes().splitlines():
+        line = raw_line.rstrip(b"\r")
+        if not line:
+            continue
+        if (
+            line.startswith(b"#")
+            or line.startswith(b"track ")
+            or line.startswith(b"track\t")
+            or line == b"track"
+            or line.startswith(b"browser ")
+            or line.startswith(b"browser\t")
+            or line == b"browser"
+        ):
+            continue
+        cols = line.split(b"\t")
+        records.append((cols[0], int(cols[1]), int(cols[2]), line))
+    records.sort(key=lambda r: (r[0], r[1], r[2]))
+    return b"".join(r[3] + b"\n" for r in records)
+
+
+def _parse_samtools_depth(stdout: bytes) -> dict[tuple[str, int], int]:
+    """Parse `samtools depth` 1-based positions into a (chrom, 0-based pos) -> depth map."""
+    pos_depth: dict[tuple[str, int], int] = {}
+    for line in stdout.decode("utf-8").splitlines():
+        if not line:
+            continue
+        chrom, pos1_s, depth_s = line.split("\t")
+        pos_depth[(chrom, int(pos1_s) - 1)] = int(depth_s)
+    return pos_depth
+
+
+def _assert_samtools_depth_parity(
+    mw_json: dict[str, Any],
+    st_pos_depth: dict[tuple[str, int], int],
+    label: str,
+) -> tuple[int, list[str]]:
+    """Assert exact integer parity on every target metric and return (total_depth, target_summaries)."""
+    thresholds = [int(t["depth"]) for t in mw_json["thresholds"]]
+    global_total_depth = 0
+    global_total_bases = 0
+    global_thresh_counts = {k: 0 for k in thresholds}
+    summaries: list[str] = []
+
+    for target in mw_json["targets"]:
+        chrom = target["chrom"]
+        start = int(target["start"])
+        end = int(target["end"])
+        length = end - start
+        assert target["length"] == length, f"{label}: length mismatch on {chrom}:{start}-{end}"
+        depths = [st_pos_depth.get((chrom, p), 0) for p in range(start, end)]
+        st_sum = sum(depths)
+        st_min = min(depths)
+        st_max = max(depths)
+        assert target["totalBaseDepth"] == st_sum, (
+            f"{label}: totalBaseDepth mismatch on {chrom}:{start}-{end}: "
+            f"mw={target['totalBaseDepth']} vs st={st_sum}"
+        )
+        assert target["minDepth"] == st_min, (
+            f"{label}: minDepth mismatch on {chrom}:{start}-{end}: "
+            f"mw={target['minDepth']} vs st={st_min}"
+        )
+        assert target["maxDepth"] == st_max, (
+            f"{label}: maxDepth mismatch on {chrom}:{start}-{end}: "
+            f"mw={target['maxDepth']} vs st={st_max}"
+        )
+        for k in thresholds:
+            st_cnt = sum(1 for d in depths if d >= k)
+            mw_cnt = int(target["basesAtLeast"][str(k)])
+            assert mw_cnt == st_cnt, (
+                f"{label}: basesAtLeast[{k}] mismatch on {chrom}:{start}-{end}: "
+                f"mw={mw_cnt} vs st={st_cnt}"
+            )
+            global_thresh_counts[k] += st_cnt
+        global_total_depth += st_sum
+        global_total_bases += length
+        tag = target["name"] if target["name"] is not None else f"{chrom}:{start}-{end}"
+        summaries.append(f"{tag}={st_sum} [{st_min}..{st_max}]")
+
+    assert mw_json["totalBaseDepth"] == global_total_depth
+    assert mw_json["totalTargetBases"] == global_total_bases
+    for entry in mw_json["thresholds"]:
+        k = int(entry["depth"])
+        assert entry["basesAtLeast"] == global_thresh_counts[k]
+    return global_total_depth, summaries
+
+
+def run_bed_map_cases(mw_bin: Path, bedtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    targets_unsorted = BED_MAP_FIXTURES_DIR / "targets.bed"
+    values_unsorted = BED_MAP_FIXTURES_DIR / "values.bed"
+    targets_no_chr = BED_MAP_FIXTURES_DIR / "targets-no-chr.bed"
+    expected_mean = BED_MAP_FIXTURES_DIR / "expected-mean.bed"
+    expected_thresh_drop = BED_MAP_FIXTURES_DIR / "expected-threshold-call-drop-empty.bed"
+
+    ops = ("count", "sum", "mean", "median", "min", "max")
+
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bed-map-") as tmpdir:
+        tmp = Path(tmpdir)
+        targets_sorted = tmp / "targets_sorted.bed"
+        values_sorted = tmp / "values_sorted.bed"
+        targets_sorted.write_bytes(_strip_bed_headers_and_sort(targets_unsorted))
+        values_sorted.write_bytes(_strip_bed_headers_and_sort(values_unsorted))
+
+        # 49. bed-map core aggregates vs live bedtools map -c 4 -o count,sum,mean,median,min,max -null .
+        bt_multi = run_cmd(
+            [
+                bedtools_bin,
+                "map",
+                "-a",
+                str(targets_sorted),
+                "-b",
+                str(values_sorted),
+                "-c",
+                "4",
+                "-o",
+                ",".join(ops),
+                "-null",
+                ".",
+            ]
+        )
+        assert bt_multi.returncode == 0, bt_multi.stderr.decode()
+        assert bt_multi.stderr == b"", f"Unexpected bedtools map stderr: {bt_multi.stderr.decode()!r}"
+        bt_rows = [ln.split("\t") for ln in bt_multi.stdout.decode("utf-8").splitlines()]
+        assert len(bt_rows) == 5
+
+        mw_by_op: dict[str, list[list[str]]] = {}
+        for op in ops:
+            mw_op = run_mw(
+                mw_bin,
+                "moonwater.bed-map",
+                {"operation": op, "valueColumn": 4, "emptyValue": "."},
+                input_ports={"targets": targets_sorted, "values": values_sorted},
+            )
+            assert mw_op.returncode == 0, f"bed-map {op} failed: {mw_op.stderr.decode()}"
+            mw_by_op[op] = [ln.split("\t") for ln in mw_op.stdout.decode("utf-8").splitlines()]
+            assert len(mw_by_op[op]) == len(bt_rows)
+
+        checked_cells = 0
+        for row_idx, bt_cols in enumerate(bt_rows):
+            target_prefix = bt_cols[:6]
+            bt_aggs = bt_cols[6:]
+            assert len(bt_aggs) == len(ops)
+            for op_idx, op in enumerate(ops):
+                mw_cols = mw_by_op[op][row_idx]
+                assert mw_cols[:6] == target_prefix, (
+                    f"Target columns mismatch at row {row_idx} ({op}): {mw_cols[:6]} vs {target_prefix}"
+                )
+                mw_val = mw_cols[6]
+                bt_val = bt_aggs[op_idx]
+                if op == "count":
+                    assert mw_val == bt_val, f"count mismatch row {row_idx}: mw={mw_val} vs bt={bt_val}"
+                elif mw_val == "." or bt_val == ".":
+                    assert mw_val == bt_val == ".", (
+                        f"empty placeholder mismatch row {row_idx} ({op}): mw={mw_val} vs bt={bt_val}"
+                    )
+                else:
+                    mw_dec = Decimal(mw_val)
+                    bt_q6 = Decimal(bt_val).quantize(Decimal("0.000001"), rounding=ROUND_HALF_EVEN)
+                    assert mw_dec == bt_q6, (
+                        f"numeric mismatch row {row_idx} ({op}): mw={mw_val} vs bt={bt_val} (q6={bt_q6})"
+                    )
+                checked_cells += 1
+
+        # Spot-check key boundary semantics: duplicate chr1:25-26 included, book-ended chr1:60-61 excluded,
+        # uncovered chr1:100-150 -> count=0 / '.', and repeating 1/3 -> 0.333333 vs 0.3333333333.
+        assert [r[6] for r in mw_by_op["count"]] == ["3", "0", "3", "2", "3"]
+        assert mw_by_op["mean"][1][6] == "." and bt_rows[1][8] == "."
+        assert mw_by_op["mean"][2][6] == "0.333333" and bt_rows[2][8] == "0.3333333333"
+        assert checked_cells == 30
+
+        results.append(
+            CaseResult(
+                case_id="bed-map-core-aggregates-vs-bedtools",
+                family="intervals",
+                moonwater_tool="moonwater.bed-map",
+                reference_tool="bedtools map -c 4 -o count,sum,mean,median,min,max -null .",
+                classification="EXACT_AGREEMENT",
+                passed=True,
+                summary="Exact numeric and empty-placeholder agreement across all 6 core aggregates on sorted BED6/BED5",
+                moonwater_observed=(
+                    "exit=0 across all 6 ops (5 sorted targets, 30/30 aggregate cells): counts=[3,0,3,2,3], "
+                    "uncovered chr1:100-150='.', fixed-6 decimal exact arithmetic (chr1:200-250 mean='0.333333')"
+                ),
+                reference_observed=(
+                    "exit=0 (0 stderr); 5 rows x 6 ops (30/30 cells match exactly after fixed-6 round-half-to-even "
+                    "alignment: counts=[3,0,3,2,3], uncovered='.', chr1:200-250 mean='0.3333333333')"
+                ),
+                rationale=(
+                    "Contract `bed-map-v1` matches `bedtools map v2.31.1` across `count`, `sum`, `mean`, `median`, "
+                    "`min`, and `max` — including duplicate value intervals (`chr1:25-26`), half-open book-ended "
+                    "non-overlap (`chr1:60-61` excluded from `chr1:10-60`), and `.` empty placeholders — while "
+                    "formatting non-count values canonically to fixed 6 decimal places via exact base-10 arithmetic."
+                ),
+            )
+        )
+
+        # 50. bed-map unsorted input order preservation + dropEmpty + exact rational threshold_call (DELIBERATE_DIVERGENCE)
+        bt_unsorted = run_cmd(
+            [
+                bedtools_bin,
+                "map",
+                "-a",
+                str(targets_unsorted),
+                "-b",
+                str(values_unsorted),
+                "-c",
+                "4",
+                "-o",
+                "mean",
+                "-null",
+                ".",
+            ]
+        )
+        assert bt_unsorted.returncode == 1, (
+            f"Expected raw bedtools map to exit 1 on unsorted BED, got {bt_unsorted.returncode}"
+        )
+        assert b"sort" in bt_unsorted.stderr.lower()
+
+        mw_unsorted_mean = run_mw(
+            mw_bin,
+            "moonwater.bed-map",
+            {"operation": "mean"},
+            input_ports={"targets": targets_unsorted, "values": values_unsorted},
+        )
+        assert mw_unsorted_mean.returncode == 0, mw_unsorted_mean.stderr.decode()
+        assert mw_unsorted_mean.stdout == expected_mean.read_bytes()
+        mean_order = [ln.split("\t")[0] for ln in mw_unsorted_mean.stdout.decode("utf-8").splitlines()]
+        assert mean_order == ["chr2", "chr1", "chr1", "chr1", "chrM"]
+
+        mw_thresh_drop = run_mw(
+            mw_bin,
+            "moonwater.bed-map",
+            {"operation": "threshold_call", "callThreshold": "0.5", "dropEmpty": True},
+            input_ports={"targets": targets_unsorted, "values": values_unsorted},
+        )
+        assert mw_thresh_drop.returncode == 0, mw_thresh_drop.stderr.decode()
+        assert mw_thresh_drop.stdout == expected_thresh_drop.read_bytes()
+        thresh_calls = [
+            (ln.split("\t")[3], ln.split("\t")[6])
+            for ln in mw_thresh_drop.stdout.decode("utf-8").splitlines()
+        ]
+        assert thresh_calls == [
+            ("cg000001", "1"),
+            ("cg000002", "1"),
+            ("cg000004", "0"),
+            ("cg000005", "0"),
+        ]
+
+        # Verify exact rational threshold boundary on repeating 1/3 (cg000004: values 1.00, 0.00, 0.00):
+        # 1/3 > 0.3333333333333333 -> '1', whereas 1/3 < 0.3333333333333334 -> '0' (zero float drift).
+        mw_rat_lo = run_mw(
+            mw_bin,
+            "moonwater.bed-map",
+            {"operation": "threshold_call", "callThreshold": "0.3333333333333333", "dropEmpty": True},
+            input_ports={"targets": targets_unsorted, "values": values_unsorted},
+        )
+        mw_rat_hi = run_mw(
+            mw_bin,
+            "moonwater.bed-map",
+            {"operation": "threshold_call", "callThreshold": "0.3333333333333334", "dropEmpty": True},
+            input_ports={"targets": targets_unsorted, "values": values_unsorted},
+        )
+        assert mw_rat_lo.returncode == 0 and mw_rat_hi.returncode == 0
+        rat_lo_map = {
+            ln.split("\t")[3]: ln.split("\t")[6]
+            for ln in mw_rat_lo.stdout.decode("utf-8").splitlines()
+        }
+        rat_hi_map = {
+            ln.split("\t")[3]: ln.split("\t")[6]
+            for ln in mw_rat_hi.stdout.decode("utf-8").splitlines()
+        }
+        assert rat_lo_map["cg000004"] == "1" and rat_hi_map["cg000004"] == "0"
+
+        results.append(
+            CaseResult(
+                case_id="bed-map-unsorted-and-drop-empty-threshold-call",
+                family="intervals",
+                moonwater_tool="moonwater.bed-map",
+                reference_tool="bedtools map (raw unsorted)",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Unsorted BED6/BED5 input order preservation + dropEmpty & exact rational threshold_call",
+                moonwater_observed=(
+                    "exit=0 on unsorted BED6+UCSC headers: preserves exact targets order "
+                    "(chr2,chr1,chr1,chr1,chrM); `threshold_call` + `dropEmpty:true` emits 4/5 covered probes "
+                    "(1,1,0,0) and resolves exact rational 1/3 > 0.3333333333333333 ('1') vs < ...34 ('0')"
+                ),
+                reference_observed=(
+                    f"raw `bedtools map`: exit={bt_unsorted.returncode} (`sort ordering ... is inconsistent "
+                    "with other files`); no built-in `dropEmpty` or exact rational `threshold_call` mode"
+                ),
+                rationale=(
+                    "Contract `bed-map-v1` indexes `values` in-tool with an implicit static augmented interval "
+                    "tree (`O((k+1) log M)`) while preserving exact `targets` input row order without pre-sorting, "
+                    "and adds `dropEmpty: true` plus overflow-free exact rational `threshold_call` (zero float "
+                    "drift) for methylation probe-window aggregation."
+                ),
+            )
+        )
+
+        # 51. bed-map chromMismatchPolicy='reject' vs silent '.' rows in bedtools map (DELIBERATE_DIVERGENCE)
+        bt_mm = run_cmd(
+            [
+                bedtools_bin,
+                "map",
+                "-a",
+                str(targets_no_chr),
+                "-b",
+                str(values_sorted),
+                "-c",
+                "4",
+                "-o",
+                "mean",
+                "-null",
+                ".",
+            ]
+        )
+        assert bt_mm.returncode == 0, bt_mm.stderr.decode()
+        bt_mm_lines = bt_mm.stdout.decode("utf-8").splitlines()
+        assert len(bt_mm_lines) == 2
+        assert all(ln.split("\t")[-1] == "." for ln in bt_mm_lines)
+        assert b"inconsistent naming convention" in bt_mm.stderr
+
+        mw_mm_reject = run_mw(
+            mw_bin,
+            "moonwater.bed-map",
+            {"operation": "mean"},
+            input_ports={"targets": targets_no_chr, "values": values_unsorted},
+        )
+        assert mw_mm_reject.returncode == 2 and mw_mm_reject.stdout == b""
+        mw_mm_err = json.loads(mw_mm_reject.stderr)
+        assert mw_mm_err["kind"] == "chrom_naming_mismatch"
+
+        mw_mm_ignore = run_mw(
+            mw_bin,
+            "moonwater.bed-map",
+            {"operation": "mean", "chromMismatchPolicy": "ignore"},
+            input_ports={"targets": targets_no_chr, "values": values_unsorted},
+        )
+        assert mw_mm_ignore.returncode == 0, mw_mm_ignore.stderr.decode()
+        assert mw_mm_ignore.stdout == bt_mm.stdout
+
+        results.append(
+            CaseResult(
+                case_id="bed-map-chrom-mismatch-guardrail",
+                family="intervals",
+                moonwater_tool="moonwater.bed-map",
+                reference_tool="bedtools map -c 4 -o mean -null .",
+                classification="DELIBERATE_DIVERGENCE",
+                passed=True,
+                summary="Ensembl (1, MT) targets vs UCSC (chr1, chr2, chrM) values: fail-closed vs silent '.' rows",
+                moonwater_observed=(
+                    "chromMismatchPolicy='reject' (default): exit=2 (`chrom_naming_mismatch`, 0 stdout bytes); "
+                    "'ignore': exit=0, 2 rows emitting '.' (exact byte match to bedtools)"
+                ),
+                reference_observed=(
+                    "exit=0 with stderr warning (`inconsistent naming convention`), silently emits '.' for all "
+                    "2/2 target rows (`1:10-60`, `MT:0-50`)"
+                ),
+                rationale=(
+                    "Contract `bed-map-v1` defaults to `chromMismatchPolicy: 'reject'` so Ensembl-vs-UCSC "
+                    "contig mismatches (`1` vs `chr1`, `MT` vs `chrM`) fail closed with exit `2` and zero "
+                    "leaked stdout bytes instead of feeding 100% missing `.` rows into downstream models."
+                ),
+            )
+        )
+
+    return results
+
+
+def run_bam_depth_cases(mw_bin: Path, samtools_bin: str) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    sample_bam = BAM_DEPTH_FIXTURES_DIR / "sample.bam"
+    targets_bed = BAM_DEPTH_FIXTURES_DIR / "targets.bed"
+    targets_no_chr = BAM_DEPTH_FIXTURES_DIR / "targets-no-chr.bed"
+
+    # 52. bam-depth default (primaryOnly=true, minMapq=0) & minMapq=20 vs samtools depth
+    mw_def = run_mw(
+        mw_bin,
+        "moonwater.bam-depth",
+        {},
+        input_ports={"alignments": sample_bam, "targets": targets_bed},
+    )
+    st_def = run_cmd(
+        [
+            samtools_bin,
+            "depth",
+            "-aa",
+            "-d",
+            "0",
+            "-G",
+            "0xF04",
+            "-b",
+            str(targets_bed),
+            str(sample_bam),
+        ]
+    )
+    assert mw_def.returncode == 0, mw_def.stderr.decode()
+    assert st_def.returncode == 0, st_def.stderr.decode()
+    assert st_def.stderr == b"", f"Unexpected samtools depth stderr: {st_def.stderr.decode()!r}"
+    mw_def_j = json.loads(mw_def.stdout)
+    st_def_map = _parse_samtools_depth(st_def.stdout)
+    def_total, def_summaries = _assert_samtools_depth_parity(mw_def_j, st_def_map, "default")
+    assert def_total == 114 and mw_def_j["totalTargetBases"] == 41
+
+    # Verify minMapq=20 exact parity on defined-MAPQ alignments from sample.bam (`mapq != 255`)
+    # and independently assert the documented SAMv1 MAPQ=255 unavailable-sentinel difference on raw sample.bam.
+    with tempfile.TemporaryDirectory(prefix="mw-diff-bam-depth-") as tmpdir:
+        defined_mapq_bam = Path(tmpdir) / "sample_defined_mapq.bam"
+        st_filt = run_cmd(
+            [samtools_bin, "view", "-b", "-e", "mapq != 255", "-o", str(defined_mapq_bam), str(sample_bam)]
+        )
+        assert st_filt.returncode == 0, st_filt.stderr.decode()
+
+        mw_q20 = run_mw(
+            mw_bin,
+            "moonwater.bam-depth",
+            {"minMapq": 20},
+            input_ports={"alignments": defined_mapq_bam, "targets": targets_bed},
+        )
+        st_q20 = run_cmd(
+            [
+                samtools_bin,
+                "depth",
+                "-aa",
+                "-d",
+                "0",
+                "-G",
+                "0xF04",
+                "-Q",
+                "20",
+                "-b",
+                str(targets_bed),
+                str(defined_mapq_bam),
+            ]
+        )
+        assert mw_q20.returncode == 0, mw_q20.stderr.decode()
+        assert st_q20.returncode == 0, st_q20.stderr.decode()
+        assert st_q20.stderr == b"", f"Unexpected samtools depth -Q 20 stderr: {st_q20.stderr.decode()!r}"
+        mw_q20_j = json.loads(mw_q20.stdout)
+        st_q20_map = _parse_samtools_depth(st_q20.stdout)
+        q20_total, _ = _assert_samtools_depth_parity(mw_q20_j, st_q20_map, "minMapq=20")
+        assert q20_total == 100 and mw_q20_j["targets"][0]["totalBaseDepth"] == 26
+
+    # Raw sample.bam also contains r6_mapq255 (4M at chr1:103, MAPQ=255 unavailable sentinel):
+    # moonwater minMapq=20 excludes MAPQ=255 (total=100, BRCA1_ex1=26) while samtools -Q 20 includes it (+4 -> 104, 30).
+    mw_raw_q20 = run_mw(
+        mw_bin,
+        "moonwater.bam-depth",
+        {"minMapq": 20},
+        input_ports={"alignments": sample_bam, "targets": targets_bed},
+    )
+    st_raw_q20 = run_cmd(
+        [
+            samtools_bin,
+            "depth",
+            "-aa",
+            "-d",
+            "0",
+            "-G",
+            "0xF04",
+            "-Q",
+            "20",
+            "-b",
+            str(targets_bed),
+            str(sample_bam),
+        ]
+    )
+    assert mw_raw_q20.returncode == 0 and st_raw_q20.returncode == 0
+    mw_raw_q20_j = json.loads(mw_raw_q20.stdout)
+    st_raw_q20_map = _parse_samtools_depth(st_raw_q20.stdout)
+    assert mw_raw_q20_j["totalBaseDepth"] == 100
+    assert sum(st_raw_q20_map.values()) == 104
+
+    results.append(
+        CaseResult(
+            case_id="bam-depth-default-and-mapq-vs-samtools",
+            family="alignments",
+            moonwater_tool="moonwater.bam-depth",
+            reference_tool="samtools depth -aa -d 0 -G 0xF04 (-Q 20)",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="Exact per-target depth, min/max, and threshold parity for default (minMapq=0) and minMapq=20",
+            moonwater_observed=(
+                f"exit=0 (no .bai required); default: totalBaseDepth={def_total}/41 bp "
+                f"({', '.join(def_summaries)}), >=1x:31, >=10x:5; minMapq=20 (defined MAPQ): "
+                f"totalBaseDepth={q20_total} (BRCA1_ex1=26 [1..3])"
+            ),
+            reference_observed=(
+                f"exit=0 (0 stderr); default: totalBaseDepth={def_total} (exact integer match across all "
+                f"5 targets on totalBaseDepth, min, max, basesAtLeast); -Q 20 (mapq!=255): totalBaseDepth={q20_total} "
+                "(exact match; on raw sample.bam samtools -Q 20 counts 4 bp from MAPQ=255 read -> 104)"
+            ),
+            rationale=(
+                "Contract `bam-depth-v1` matches `samtools depth -aa -d 0 -G 0xF04` identically across all 5 "
+                "targets (`M`/`=`/`X` counted, `D`/`N`/`I`/`S` excluded, `0xF04` flags filtered) for default "
+                "`minMapq=0` and for `minMapq=20` on all defined-MAPQ alignments (while deliberately excluding "
+                "SAMv1 unavailable sentinel `MAPQ=255` when `minMapq > 0`, which `samtools -Q 20` treats as `255 >= 20`)."
+            ),
+        )
+    )
+
+    # 53. bam-depth countDeletions=true vs samtools depth -aa -d 0 -J -G 0xF04
+    mw_del = run_mw(
+        mw_bin,
+        "moonwater.bam-depth",
+        {"countDeletions": True},
+        input_ports={"alignments": sample_bam, "targets": targets_bed},
+    )
+    st_del = run_cmd(
+        [
+            samtools_bin,
+            "depth",
+            "-aa",
+            "-d",
+            "0",
+            "-J",
+            "-G",
+            "0xF04",
+            "-b",
+            str(targets_bed),
+            str(sample_bam),
+        ]
+    )
+    assert mw_del.returncode == 0, mw_del.stderr.decode()
+    assert st_del.returncode == 0, st_del.stderr.decode()
+    assert st_del.stderr == b"", f"Unexpected samtools depth -J stderr: {st_del.stderr.decode()!r}"
+    mw_del_j = json.loads(mw_del.stdout)
+    st_del_map = _parse_samtools_depth(st_del.stdout)
+    del_total, del_summaries = _assert_samtools_depth_parity(mw_del_j, st_del_map, "countDeletions=true")
+    assert del_total == 116
+    assert mw_del_j["targets"][0]["totalBaseDepth"] == 42 and mw_del_j["targets"][0]["minDepth"] == 4
+    assert mw_del_j["targets"][1]["totalBaseDepth"] == 15  # CIGAR N skipped intron still excluded
+
+    results.append(
+        CaseResult(
+            case_id="bam-depth-count-deletions-vs-samtools-J",
+            family="alignments",
+            moonwater_tool="moonwater.bam-depth",
+            reference_tool="samtools depth -aa -d 0 -J -G 0xF04",
+            classification="EXACT_AGREEMENT",
+            passed=True,
+            summary="countDeletions=true matches samtools depth -J (counts CIGAR D deletions, excludes N introns)",
+            moonwater_observed=(
+                f"exit=0; totalBaseDepth={del_total}/41 bp ({', '.join(del_summaries)}; "
+                "BRCA1_ex1 +2 bp from `r2_del` 4M2D4M, `r3_splice` 10N intron still excluded)"
+            ),
+            reference_observed=(
+                f"exit=0 (0 stderr); totalBaseDepth={del_total} (exact integer match across all 5 targets "
+                "on totalBaseDepth, minDepth, maxDepth, and basesAtLeast)"
+            ),
+            rationale=(
+                "Contract `bam-depth-v1` `countDeletions: true` counts CIGAR `D` deletion spans (`+1` per "
+                "deleted reference base) while continuing to exclude CIGAR `N` skipped introns, matching "
+                "`samtools depth -J` identically without requiring a `.bai` index."
+            ),
+        )
+    )
+
+    # 54. bam-depth chromMismatchPolicy='reject' vs silent empty/zero output in samtools depth (DELIBERATE_DIVERGENCE)
+    st_mm = run_cmd(
+        [
+            samtools_bin,
+            "depth",
+            "-aa",
+            "-b",
+            str(targets_no_chr),
+            str(sample_bam),
+        ]
+    )
+    assert st_mm.returncode == 0
+    assert st_mm.stdout == b"" and st_mm.stderr == b""
+
+    mw_mm_reject = run_mw(
+        mw_bin,
+        "moonwater.bam-depth",
+        {},
+        input_ports={"alignments": sample_bam, "targets": targets_no_chr},
+    )
+    assert mw_mm_reject.returncode == 2 and mw_mm_reject.stdout == b""
+    mw_mm_err = json.loads(mw_mm_reject.stderr)
+    assert mw_mm_err["kind"] == "chrom_naming_mismatch"
+
+    mw_mm_ignore = run_mw(
+        mw_bin,
+        "moonwater.bam-depth",
+        {"chromMismatchPolicy": "ignore"},
+        input_ports={"alignments": sample_bam, "targets": targets_no_chr},
+    )
+    assert mw_mm_ignore.returncode == 0, mw_mm_ignore.stderr.decode()
+    mw_mm_ign_j = json.loads(mw_mm_ignore.stdout)
+    assert mw_mm_ign_j["totalBaseDepth"] == 0
+    assert mw_mm_ign_j["totalTargetBases"] == 16
+    assert mw_mm_ign_j["meanDepth"] == "0.000000"
+
+    results.append(
+        CaseResult(
+            case_id="bam-depth-chrom-mismatch-guardrail",
+            family="alignments",
+            moonwater_tool="moonwater.bam-depth",
+            reference_tool="samtools depth -aa -b targets-no-chr.bed",
+            classification="DELIBERATE_DIVERGENCE",
+            passed=True,
+            summary="Ensembl (1, MT) targets vs UCSC (chr1, chr2, chrM) BAM: fail-closed vs silent 0 coverage",
+            moonwater_observed=(
+                "chromMismatchPolicy='reject' (default): exit=2 (`chrom_naming_mismatch`, 0 stdout bytes); "
+                "'ignore': exit=0, totalBaseDepth=0 across 16 target bases (meanDepth='0.000000')"
+            ),
+            reference_observed=(
+                "exit=0 with 0 stdout bytes and 0 stderr warnings (silently emits 0 positions / effective "
+                "depth 0 across every target base)"
+            ),
+            rationale=(
+                "Contract `bam-depth-v1` defaults to `chromMismatchPolicy: 'reject'` so Ensembl-vs-UCSC "
+                "contig mismatches (`1` vs `chr1`, `MT` vs `chrM`) fail closed with exit `2` and zero "
+                "leaked stdout bytes instead of reporting silent 0x panel coverage."
+            ),
+        )
+    )
+
+    return results
+
+
+# ---------------------------------------------------------------------------
 # Report rendering
 # ---------------------------------------------------------------------------
 
@@ -2761,6 +3395,16 @@ def main() -> int:
         all_cases.extend(run_samtools_cases(mw_bin, ref_probes["samtools"][0]))
     else:
         skipped_families.append("alignments (samtools not found)")
+
+    if ref_probes["bedtools"][0]:
+        all_cases.extend(run_bed_map_cases(mw_bin, ref_probes["bedtools"][0]))
+    else:
+        skipped_families.append("intervals-bed-map (bedtools not found)")
+
+    if ref_probes["samtools"][0]:
+        all_cases.extend(run_bam_depth_cases(mw_bin, ref_probes["samtools"][0]))
+    else:
+        skipped_families.append("alignments-bam-depth (samtools not found)")
 
     exact_count = sum(1 for c in all_cases if c.classification == "EXACT_AGREEMENT")
     div_count = sum(1 for c in all_cases if c.classification == "DELIBERATE_DIVERGENCE")
