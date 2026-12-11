@@ -1,4 +1,4 @@
-import type { Ref } from '../catalog/types.ts';
+import type { Recipe, Ref } from '../catalog/types.ts';
 
 export type FormatId =
   | 'fasta'
@@ -12,6 +12,29 @@ export type FormatId =
   | 'gzip'
   | 'genomics-text'
   | 'raw-bytes';
+
+export type CustomWasmAbi =
+  | 'moonwater-abi-v1'
+  | 'moonwater-abi-v2'
+  | 'moonwater-stream-v1';
+
+export type CustomWasmArtifactDescriptor = {
+  sha256: string;
+  abi: CustomWasmAbi;
+  source: 'user-local';
+  filename?: string;
+  inputPorts: string[];
+  outputPort: string;
+  outputKind: 'bytes' | 'json';
+};
+
+export type ExportedRecipeStep = Recipe['steps'][number] & {
+  customArtifact?: CustomWasmArtifactDescriptor;
+};
+
+export type ComposerRecipe = Omit<Recipe, 'steps'> & {
+  steps: ExportedRecipeStep[];
+};
 
 export type ComposerInputNode = {
   kind: 'input';
@@ -28,7 +51,7 @@ export type ComposerStepNode = {
   kind: 'step';
   /** Unique step ID within the recipe graph. */
   id: string;
-  /** Exact pinned tool reference from the loaded catalog snapshot. */
+  /** Exact pinned tool reference from the loaded catalog snapshot (or custom.<stem> for BYO-WASM). */
   toolRef: Ref;
   /** Resolved scientific configuration for this step. */
   config: Record<string, unknown>;
@@ -37,6 +60,8 @@ export type ComposerStepNode = {
    * When present and unparseable, validation surfaces an explicit JSON syntax error.
    */
   configText?: string;
+  /** Optional descriptor for a user-supplied local BYO-WASM step (Option 2A). */
+  customArtifact?: CustomWasmArtifactDescriptor;
   x: number;
   y: number;
 };
@@ -89,6 +114,7 @@ export type ComposerIssueCode =
   | 'unknown-tool'
   | 'invalid-config-json'
   | 'invalid-config-schema'
+  | 'invalid-custom-ports'
   | 'self-loop'
   | 'cycle'
   | 'duplicate-binding'
@@ -100,7 +126,9 @@ export type ComposerIssueCode =
   | 'format-mismatch'
   | 'multi-sink-raw-bytes'
   | 'missing-browser-wasm'
-  | 'format-config-mismatch';
+  | 'format-config-mismatch'
+  | 'custom-wasm-unverified'
+  | 'custom-wasm-missing-binary';
 
 export type ComposerIssue = {
   code: ComposerIssueCode;

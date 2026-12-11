@@ -1,7 +1,31 @@
 import { configErrors } from '../catalog/config.ts';
 import { findTool, refKey } from '../catalog/model.ts';
-import type { Catalog, Recipe, RecipeInputBinding, ToolVersion } from '../catalog/types.ts';
-import { RECIPE_RUNNER_ABI, RECIPE_RUNNER_TARGET, RECIPE_RUNNER_V2_ABI } from '../workbench/recipeRunner.ts';
+import type {
+  Artifact,
+  Catalog,
+  Recipe,
+  RecipeInputBinding,
+  Ref,
+  ToolVersion,
+} from '../catalog/types.ts';
+import {
+  RECIPE_RUNNER_ABI,
+  RECIPE_RUNNER_TARGET,
+  RECIPE_RUNNER_V2_ABI,
+  type RecipePlanResult,
+  type ResolvedIncomingEdge,
+  type ResolvedRecipeEdge,
+  type ResolvedRecipeInput,
+  type ResolvedRecipeStep,
+} from '../workbench/recipeRunner.ts';
+import {
+  defaultInputPortsForInspection,
+  sanitizeCustomToolStem,
+  syntheticArtifactForCustomStep,
+  syntheticToolForCustomStep,
+  type ByoWasmInspection,
+  type ByoWasmModule,
+} from './byoWasm.ts';
 import {
   checkInputToStepPortCompatibility,
   checkStepToStepPortCompatibility,
@@ -15,8 +39,12 @@ import type {
   ComposerInputNode,
   ComposerIssue,
   ComposerMetadata,
+  ComposerRecipe,
   ComposerStepNode,
   ComposerValidationResult,
+  CustomWasmAbi,
+  CustomWasmArtifactDescriptor,
+  ExportedRecipeStep,
   FormatId,
 } from './types.ts';
 
@@ -24,16 +52,38 @@ export const INPUT_NODE_WIDTH = 220;
 export const INPUT_NODE_HEIGHT = 108;
 export const STEP_NODE_WIDTH = 272;
 export const STEP_HEADER_HEIGHT = 64;
+export const CUSTOM_STEP_HEADER_HEIGHT = 96;
 export const PORT_ROW_HEIGHT = 30;
 export const STEP_FOOTER_PADDING = 14;
 
 const CATALOG_ID_RE = /^[a-z0-9][a-z0-9.-]{0,80}$/;
 const CATALOG_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,40}$/;
 const IDENTIFIER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const VALID_CUSTOM_ABIS = new Set<CustomWasmAbi>([
+  'moonwater-abi-v1',
+  'moonwater-abi-v2',
+  'moonwater-stream-v1',
+]);
 
-export function stepNodeHeight(tool: ToolVersion | undefined): number {
+export function hasCustomWasmSteps(graph: ComposerGraph): boolean {
+  return graph.steps.some((step) => Boolean(step.customArtifact));
+}
+
+export function resolveStepTool(
+  catalog: Catalog | undefined,
+  step: ComposerStepNode,
+): ToolVersion | undefined {
+  if (step.customArtifact) {
+    return syntheticToolForCustomStep(step);
+  }
+  return catalog ? findTool(catalog, step.toolRef.id, step.toolRef.version) : undefined;
+}
+
+export function stepNodeHeight(tool: ToolVersion | undefined, isCustom = false): number {
   const rows = Math.max(tool?.inputs.length ?? 1, tool?.outputs.length ?? 1, 1);
-  return STEP_HEADER_HEIGHT + 12 + rows * PORT_ROW_HEIGHT + STEP_FOOTER_PADDING;
+  const headerHeight = isCustom ? CUSTOM_STEP_HEADER_HEIGHT : STEP_HEADER_HEIGHT;
+  return headerHeight + 12 + rows * PORT_ROW_HEIGHT + STEP_FOOTER_PADDING;
 }
 
 export function inputOutputAnchor(node: ComposerInputNode): { x: number; y: number } {
@@ -46,9 +96,10 @@ export function stepInputAnchor(
   portName: string,
 ): { x: number; y: number } {
   const index = Math.max(0, tool?.inputs.findIndex((p) => p.name === portName) ?? 0);
+  const headerHeight = node.customArtifact ? CUSTOM_STEP_HEADER_HEIGHT : STEP_HEADER_HEIGHT;
   return {
     x: node.x,
-    y: node.y + STEP_HEADER_HEIGHT + 12 + index * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
+    y: node.y + headerHeight + 12 + index * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
   };
 }
 
@@ -58,9 +109,10 @@ export function stepOutputAnchor(
   portName: string,
 ): { x: number; y: number } {
   const index = Math.max(0, tool?.outputs.findIndex((p) => p.name === portName) ?? 0);
+  const headerHeight = node.customArtifact ? CUSTOM_STEP_HEADER_HEIGHT : STEP_HEADER_HEIGHT;
   return {
     x: node.x + STEP_NODE_WIDTH,
-    y: node.y + STEP_HEADER_HEIGHT + 12 + index * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
+    y: node.y + headerHeight + 12 + index * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2,
   };
 }
 
@@ -94,18 +146,29 @@ export function createEmptyGraph(meta?: Partial<ComposerMetadata>): ComposerGrap
 }
 
 /**
- * Convert any curated or imported Moonwater `Recipe` into an editable
- * `ComposerGraph` with deterministic left-to-right layered coordinates.
+ * Convert any curated or imported Moonwater `Recipe` (including Option 2A
+ * custom BYO-WASM steps) into an editable `ComposerGraph` with deterministic
+ * left-to-right layered coordinates.
  */
-export function graphFromRecipe(catalog: Catalog, recipe: Recipe): ComposerGraph {
+export function graphFromRecipe(catalog: Catalog, recipe: Recipe | ComposerRecipe): ComposerGraph {
   const steps: ComposerStepNode[] = recipe.steps.map((step) => {
-    const tool = findTool(catalog, step.tool.id, step.tool.version);
+    const exportedStep = step as ExportedRecipeStep;
+    const customArtifact = exportedStep.customArtifact
+      ? {
+          ...exportedStep.customArtifact,
+          inputPorts: [...exportedStep.customArtifact.inputPorts],
+        }
+      : undefined;
+    const tool = customArtifact
+      ? undefined
+      : findTool(catalog, step.tool.id, step.tool.version);
     const resolvedConfig = tool ? { ...tool.resolvedDefaults, ...step.config } : { ...step.config };
     return {
       kind: 'step',
       id: step.id,
       toolRef: { id: step.tool.id, version: step.tool.version },
       config: resolvedConfig,
+      ...(customArtifact ? { customArtifact } : {}),
       x: 0,
       y: 0,
     };
@@ -129,9 +192,7 @@ export function graphFromRecipe(catalog: Catalog, recipe: Recipe): ComposerGraph
     const targetsByName = new Map<string, string[]>();
     for (const binding of recipe.inputs) {
       const targetStep = stepMap.get(binding.toStep);
-      const targetTool = targetStep
-        ? findTool(catalog, targetStep.toolRef.id, targetStep.toolRef.version)
-        : undefined;
+      const targetTool = targetStep ? resolveStepTool(catalog, targetStep) : undefined;
       const targetPort = targetTool?.inputs.find((p) => p.name === binding.toPort);
       const formats = targetPort
         ? inferFormatsForPort(targetPort, targetStep?.config)
@@ -170,7 +231,7 @@ export function graphFromRecipe(catalog: Catalog, recipe: Recipe): ComposerGraph
     // Legacy single-input recipe (omits `inputs`): locate root step (`in-degree === 0`).
     const incomingSteps = new Set(recipe.edges.map((e) => e.toStep));
     const rootStep = steps.find((s) => !incomingSteps.has(s.id)) ?? steps[0];
-    const rootTool = findTool(catalog, rootStep.toolRef.id, rootStep.toolRef.version);
+    const rootTool = resolveStepTool(catalog, rootStep);
     const rootPort = rootTool?.inputs[0];
     const formats = rootPort
       ? inferFormatsForPort(rootPort, rootStep.config)
@@ -333,8 +394,8 @@ export function autoLayout(graph: ComposerGraph, catalog?: Catalog): ComposerGra
     const x = baseStepX + (col - 1) * (STEP_NODE_WIDTH + COL_GAP);
     let y = MARGIN_Y;
     for (const step of colSteps) {
-      const tool = catalog ? findTool(catalog, step.toolRef.id, step.toolRef.version) : undefined;
-      const h = stepNodeHeight(tool);
+      const tool = resolveStepTool(catalog, step);
+      const h = stepNodeHeight(tool, Boolean(step.customArtifact));
       stepPositions.set(step.id, { x, y });
       centerYByStep.set(step.id, y + h / 2);
       y += h + ROW_GAP;
@@ -359,6 +420,7 @@ export function autoLayout(graph: ComposerGraph, catalog?: Catalog): ComposerGra
 export function validateComposerGraph(
   catalog: Catalog,
   graph: ComposerGraph,
+  loadedByoModules?: ReadonlyMap<string, ByoWasmModule>,
 ): ComposerValidationResult {
   const issues: ComposerIssue[] = [];
   const edgeStatusById: Record<string, ComposerEdgeStatus> = {};
@@ -425,6 +487,7 @@ export function validateComposerGraph(
   const resolvedConfigByStepId = new Map<string, Record<string, unknown>>();
   let browserRunnable = graph.steps.length > 0;
   let browserRunnableReason: string | undefined;
+  let customWasmStepCount = 0;
 
   for (const step of graph.steps) {
     if (!step.id || !IDENTIFIER_RE.test(step.id)) {
@@ -443,6 +506,117 @@ export function validateComposerGraph(
       });
     } else {
       stepById.set(step.id, step);
+    }
+
+    if (step.customArtifact) {
+      customWasmStepCount += 1;
+      const custom = step.customArtifact;
+
+      if (!SHA256_RE.test(custom.sha256)) {
+        issues.push({
+          code: 'invalid-custom-ports',
+          severity: 'error',
+          nodeId: step.id,
+          message: `Custom WASM step "${step.id}" has an invalid SHA-256 digest.`,
+        });
+      }
+      if (!VALID_CUSTOM_ABIS.has(custom.abi)) {
+        issues.push({
+          code: 'invalid-custom-ports',
+          severity: 'error',
+          nodeId: step.id,
+          message: `Custom WASM step "${step.id}" declares unsupported ABI "${String(custom.abi)}".`,
+        });
+      }
+      if (custom.inputPorts.length === 0) {
+        issues.push({
+          code: 'invalid-custom-ports',
+          severity: 'error',
+          nodeId: step.id,
+          message: `Custom WASM step "${step.id}" must declare at least one input port.`,
+        });
+      } else {
+        const seenPorts = new Set<string>();
+        for (const portName of custom.inputPorts) {
+          if (!IDENTIFIER_RE.test(portName)) {
+            issues.push({
+              code: 'invalid-custom-ports',
+              severity: 'error',
+              nodeId: step.id,
+              message: `Custom WASM step "${step.id}" has invalid input port name "${portName}".`,
+            });
+          } else if (seenPorts.has(portName)) {
+            issues.push({
+              code: 'invalid-custom-ports',
+              severity: 'error',
+              nodeId: step.id,
+              message: `Custom WASM step "${step.id}" has duplicate input port "${portName}".`,
+            });
+          } else {
+            seenPorts.add(portName);
+          }
+        }
+        if (custom.abi === 'moonwater-abi-v1' && custom.inputPorts.length !== 1) {
+          issues.push({
+            code: 'invalid-custom-ports',
+            severity: 'error',
+            nodeId: step.id,
+            message: `Custom WASM step "${step.id}" uses moonwater-abi-v1 and must declare exactly 1 input port.`,
+          });
+        }
+      }
+      if (!IDENTIFIER_RE.test(custom.outputPort)) {
+        issues.push({
+          code: 'invalid-custom-ports',
+          severity: 'error',
+          nodeId: step.id,
+          message: `Custom WASM step "${step.id}" has invalid output port name "${custom.outputPort}".`,
+        });
+      }
+
+      const syntheticTool = syntheticToolForCustomStep(step);
+      toolByStepId.set(step.id, syntheticTool);
+
+      let effectiveConfig: Record<string, unknown> = { ...step.config };
+      if (step.configText !== undefined) {
+        try {
+          const parsed: unknown = JSON.parse(step.configText);
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            issues.push({
+              code: 'invalid-config-json',
+              severity: 'error',
+              nodeId: step.id,
+              message: `Step "${step.id}" JSON configuration must be a JSON object.`,
+              hint: 'Provide a JSON object such as {} for this custom WASM step.',
+            });
+          } else {
+            effectiveConfig = { ...(parsed as Record<string, unknown>) };
+          }
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : 'Syntax error';
+          issues.push({
+            code: 'invalid-config-json',
+            severity: 'error',
+            nodeId: step.id,
+            message: `Step "${step.id}" has invalid config JSON: ${detail}`,
+            hint: 'Fix the JSON syntax in the Step Inspector.',
+          });
+        }
+      }
+      resolvedConfigByStepId.set(step.id, effectiveConfig);
+
+      if (loadedByoModules !== undefined && !loadedByoModules.has(custom.sha256)) {
+        browserRunnable = false;
+        browserRunnableReason ??= `Step "${step.id}" requires selecting its matching local .wasm module (SHA-256 ${custom.sha256.slice(0, 12)}…).`;
+        issues.push({
+          code: 'custom-wasm-missing-binary',
+          severity: 'warning',
+          nodeId: step.id,
+          message: `Custom WASM step "${step.id}" is missing its local .wasm binary (expected SHA-256 ${custom.sha256.slice(0, 12)}…).`,
+          hint: 'Select the matching .wasm file locally in the Step Inspector or Runner panel before executing.',
+        });
+      }
+      continue;
     }
 
     const tool = findTool(catalog, step.toolRef.id, step.toolRef.version);
@@ -522,6 +696,15 @@ export function validateComposerGraph(
         message: `Step "${step.id}" (${tool.name}) cannot run in browser WASM (missing ${requiredAbi} browser artifact), though CLI export remains available.`,
       });
     }
+  }
+
+  if (customWasmStepCount > 0) {
+    issues.push({
+      code: 'custom-wasm-unverified',
+      severity: 'warning',
+      message: 'Recipe includes user-supplied WASM step(s) unverified by the Moonwater catalog.',
+      hint: 'User-supplied BYO-WASM steps run locally with zero host imports; sealed ADR-0008 CLI receipts and moonwater run-recipe apply only to catalog tools.',
+    });
   }
 
   // 4. Edge validation: bindings, fan-out constraints, format/semantic compatibility.
@@ -876,7 +1059,7 @@ export function toCanonicalRecipe(
   catalog: Catalog,
   graph: ComposerGraph,
   existingValidation?: ComposerValidationResult,
-): Recipe {
+): ComposerRecipe {
   const validation = existingValidation ?? validateComposerGraph(catalog, graph);
   const stepById = new Map(graph.steps.map((s) => [s.id, s]));
 
@@ -885,11 +1068,13 @@ export function toCanonicalRecipe(
       ? validation.topologicalStepIds
       : graph.steps.map((s) => s.id);
 
-  const steps = orderedStepIds
+  const steps: ExportedRecipeStep[] = orderedStepIds
     .map((id) => stepById.get(id))
     .filter((s): s is ComposerStepNode => s !== undefined)
     .map((step) => {
-      const tool = findTool(catalog, step.toolRef.id, step.toolRef.version);
+      const tool = step.customArtifact
+        ? undefined
+        : findTool(catalog, step.toolRef.id, step.toolRef.version);
       let configObj = tool ? { ...tool.resolvedDefaults, ...step.config } : { ...step.config };
       if (step.configText !== undefined) {
         try {
@@ -903,11 +1088,22 @@ export function toCanonicalRecipe(
           // Keep last valid structured config if raw draft is mid-edit.
         }
       }
-      return {
+      const exportedStep: ExportedRecipeStep = {
         id: step.id,
         tool: { id: step.toolRef.id, version: step.toolRef.version },
         config: configObj,
       };
+      if (step.customArtifact) {
+        exportedStep.customArtifact = {
+          sha256: step.customArtifact.sha256,
+          abi: step.customArtifact.abi,
+          source: 'user-local',
+          inputPorts: [...step.customArtifact.inputPorts],
+          outputPort: step.customArtifact.outputPort,
+          outputKind: step.customArtifact.outputKind,
+        };
+      }
+      return exportedStep;
     });
 
   const edges = graph.edges
@@ -935,7 +1131,7 @@ export function toCanonicalRecipe(
       ? buildCompatibleReason(graph, validation)
       : `Composition incompatible: ${validation.errors.map((e) => e.message).join(' ')} Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.`;
 
-  const recipe: Recipe = {
+  const recipe: ComposerRecipe = {
     ref: {
       id: graph.meta.id,
       version: graph.meta.version,
@@ -959,6 +1155,7 @@ function buildCompatibleReason(
   validation: ComposerValidationResult,
 ): string {
   const parts: string[] = [];
+  const customCount = graph.steps.filter((s) => Boolean(s.customArtifact)).length;
   if (validation.usesExplicitInputs) {
     const inputSummary = graph.inputs
       .map((inp) => {
@@ -975,7 +1172,11 @@ function buildCompatibleReason(
   const stepEdges = graph.edges.filter(
     (e): e is Extract<ComposerEdge, { kind: 'step' }> => e.kind === 'step',
   );
-  if (stepEdges.length > 0) {
+  if (customCount > 0) {
+    parts.push(
+      `Includes ${customCount} user-supplied local WASM ${customCount === 1 ? 'step' : 'steps'} unverified by the Moonwater catalog (${validation.topology} topology).`,
+    );
+  } else if (stepEdges.length > 0) {
     parts.push(
       `All ${stepEdges.length} step ${stepEdges.length === 1 ? 'edge satisfies' : 'edges satisfy'} exact Moonwater type and semantic-contract checks (${validation.topology} topology).`,
     );
@@ -1053,9 +1254,91 @@ export type ParseRecipeJsonResult =
   | { ok: true; graph: ComposerGraph }
   | { ok: false; error: string };
 
+function parseCustomArtifactDescriptor(
+  raw: unknown,
+  stepId: string,
+): { ok: true; descriptor: CustomWasmArtifactDescriptor } | { ok: false; error: string } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { ok: false, error: `Step "${stepId}" \`customArtifact\` must be a JSON object.` };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.sha256 !== 'string' || !SHA256_RE.test(obj.sha256)) {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.sha256\` must be 64 lowercase hexadecimal characters.`,
+    };
+  }
+  if (typeof obj.abi !== 'string' || !VALID_CUSTOM_ABIS.has(obj.abi as CustomWasmAbi)) {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.abi\` must be moonwater-abi-v1, moonwater-abi-v2, or moonwater-stream-v1.`,
+    };
+  }
+  if (obj.source !== 'user-local') {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.source\` must be "user-local".`,
+    };
+  }
+  if (!Array.isArray(obj.inputPorts) || obj.inputPorts.length === 0) {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.inputPorts\` must be a non-empty array of port names.`,
+    };
+  }
+  const inputPorts: string[] = [];
+  const seen = new Set<string>();
+  for (const port of obj.inputPorts) {
+    if (typeof port !== 'string' || !IDENTIFIER_RE.test(port)) {
+      return {
+        ok: false,
+        error: `Step "${stepId}" \`customArtifact.inputPorts\` contains invalid port name "${String(port)}".`,
+      };
+    }
+    if (seen.has(port)) {
+      return {
+        ok: false,
+        error: `Step "${stepId}" \`customArtifact.inputPorts\` contains duplicate port "${port}".`,
+      };
+    }
+    seen.add(port);
+    inputPorts.push(port);
+  }
+  if (typeof obj.outputPort !== 'string' || !IDENTIFIER_RE.test(obj.outputPort)) {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.outputPort\` must be a valid port identifier.`,
+    };
+  }
+  if (obj.outputKind !== 'bytes' && obj.outputKind !== 'json') {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.outputKind\` must be "bytes" or "json".`,
+    };
+  }
+  if (obj.filename !== undefined && typeof obj.filename !== 'string') {
+    return {
+      ok: false,
+      error: `Step "${stepId}" \`customArtifact.filename\` must be a string when present.`,
+    };
+  }
+  return {
+    ok: true,
+    descriptor: {
+      sha256: obj.sha256,
+      abi: obj.abi as CustomWasmAbi,
+      source: 'user-local',
+      ...(typeof obj.filename === 'string' && obj.filename ? { filename: obj.filename } : {}),
+      inputPorts,
+      outputPort: obj.outputPort,
+      outputKind: obj.outputKind,
+    },
+  };
+}
+
 /**
- * Parse a Moonwater recipe JSON string and reconstruct an auto-laid-out
- * `ComposerGraph` validated against the loaded catalog's pinned tools.
+ * Parse a Moonwater recipe JSON string (including Option 2A `customArtifact` steps)
+ * and reconstruct an auto-laid-out `ComposerGraph`.
  */
 export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJsonResult {
   let raw: unknown;
@@ -1083,7 +1366,7 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
     return { ok: false, error: 'Recipe JSON must declare an `edges` array.' };
   }
 
-  const steps: Recipe['steps'] = [];
+  const steps: ExportedRecipeStep[] = [];
   for (const [idx, item] of obj.steps.entries()) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) {
       return { ok: false, error: `steps[${idx}] must be an object.` };
@@ -1096,12 +1379,21 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
     if (!tool || typeof tool.id !== 'string' || typeof tool.version !== 'string') {
       return { ok: false, error: `Step "${row.id}" must declare \`tool: { id, version }\`.` };
     }
-    if (!findTool(catalog, tool.id, tool.version)) {
+
+    let customArtifact: CustomWasmArtifactDescriptor | undefined;
+    if (row.customArtifact !== undefined) {
+      const parsedCustom = parseCustomArtifactDescriptor(row.customArtifact, row.id);
+      if (!parsedCustom.ok) {
+        return parsedCustom;
+      }
+      customArtifact = parsedCustom.descriptor;
+    } else if (!findTool(catalog, tool.id, tool.version)) {
       return {
         ok: false,
         error: `Step "${row.id}" references ${tool.id}@${tool.version}, which is not in the loaded catalog snapshot.`,
       };
     }
+
     const cfg = row.config ?? {};
     if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
       return { ok: false, error: `Step "${row.id}" \`config\` must be a JSON object.` };
@@ -1110,6 +1402,7 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
       id: row.id,
       tool: { id: tool.id, version: tool.version },
       config: cfg as Record<string, unknown>,
+      ...(customArtifact ? { customArtifact } : {}),
     });
   }
 
@@ -1163,7 +1456,7 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
     }
   }
 
-  const recipe: Recipe = {
+  const recipe: ComposerRecipe = {
     ref: { id: ref.id, version: ref.version },
     name: typeof obj.name === 'string' && obj.name.trim() ? obj.name : ref.id,
     summary:
@@ -1180,6 +1473,215 @@ export function parseRecipeJson(catalog: Catalog, rawText: string): ParseRecipeJ
   };
 
   return { ok: true, graph: graphFromRecipe(catalog, recipe) };
+}
+
+/**
+ * Resolve a composer graph containing catalog steps and/or loaded user-supplied
+ * BYO-WASM steps into a `RecipePlanResult` executable by `runRecipePipeline`.
+ */
+export function resolveComposerPipeline(
+  catalog: Catalog,
+  graph: ComposerGraph,
+  validation: ComposerValidationResult,
+  byoModules: ReadonlyMap<string, ByoWasmModule>,
+): RecipePlanResult {
+  if (validation.composition !== 'compatible') {
+    return {
+      ok: false,
+      reason: validation.errors[0]?.message ?? 'Composed recipe is structurally incompatible.',
+    };
+  }
+  if (graph.steps.length === 0) {
+    return { ok: false, reason: 'Recipe defines no steps.' };
+  }
+
+  const stepById = new Map(graph.steps.map((s) => [s.id, s]));
+  const stepDeclOrder = new Map(graph.steps.map((s, idx) => [s.id, idx]));
+  const toolByStepId = new Map<string, ToolVersion>();
+  const artifactByStepId = new Map<string, Artifact>();
+  const configByStepId = new Map<string, Record<string, unknown>>();
+
+  for (const step of graph.steps) {
+    if (step.customArtifact) {
+      const loaded = byoModules.get(step.customArtifact.sha256);
+      if (!loaded) {
+        return {
+          ok: false,
+          reason: `Custom WASM step "${step.id}" is missing its local .wasm binary (expected SHA-256 ${step.customArtifact.sha256.slice(0, 12)}…).`,
+        };
+      }
+      const syntheticTool = syntheticToolForCustomStep(step);
+      const syntheticArtifact = syntheticArtifactForCustomStep(step, step.customArtifact, loaded);
+      let configObj: Record<string, unknown> = { ...step.config };
+      if (step.configText !== undefined) {
+        try {
+          const parsed: unknown = JSON.parse(step.configText);
+          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            configObj = { ...(parsed as Record<string, unknown>) };
+          }
+        } catch {
+          // Validation already guards invalid JSON.
+        }
+      }
+      toolByStepId.set(step.id, syntheticTool);
+      artifactByStepId.set(step.id, syntheticArtifact);
+      configByStepId.set(step.id, configObj);
+      continue;
+    }
+
+    const tool = findTool(catalog, step.toolRef.id, step.toolRef.version);
+    if (!tool) {
+      return {
+        ok: false,
+        reason: `Step "${step.id}" references ${refKey(step.toolRef)}, which is not present in this catalog snapshot.`,
+      };
+    }
+    const requiredAbi = tool.inputs.length > 1 ? RECIPE_RUNNER_V2_ABI : RECIPE_RUNNER_ABI;
+    const matchingArtifacts = catalog.snapshot.artifacts.filter(
+      (artifact) =>
+        tool.artifactIds.includes(artifact.id)
+        && refKey(artifact.subject) === refKey(tool.ref)
+        && artifact.interface === requiredAbi
+        && artifact.demoAdapterId === requiredAbi
+        && artifact.target === RECIPE_RUNNER_TARGET
+        && artifact.asset.redistribution === 'allowed',
+    );
+    if (matchingArtifacts.length !== 1) {
+      return {
+        ok: false,
+        reason: `Step "${step.id}" (${refKey(tool.ref)}) has no single redistributable ${requiredAbi} browser WASM artifact.`,
+      };
+    }
+    let configObj: Record<string, unknown> = { ...tool.resolvedDefaults, ...step.config };
+    if (step.configText !== undefined) {
+      try {
+        const parsed: unknown = JSON.parse(step.configText);
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+          configObj = { ...tool.resolvedDefaults, ...(parsed as Record<string, unknown>) };
+        }
+      } catch {
+        // Validation already guards invalid JSON.
+      }
+    }
+    toolByStepId.set(step.id, tool);
+    artifactByStepId.set(step.id, matchingArtifacts[0]);
+    configByStepId.set(step.id, configObj);
+  }
+
+  const incomingByStep = new Map<string, ResolvedIncomingEdge[]>();
+  const outgoingByStep = new Map<string, ResolvedRecipeEdge[]>();
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'step') continue;
+    const inList = incomingByStep.get(edge.toStepId) ?? [];
+    inList.push({ fromStep: edge.fromStepId, fromPort: edge.fromPort, toPort: edge.toPort });
+    incomingByStep.set(edge.toStepId, inList);
+
+    const outList = outgoingByStep.get(edge.fromStepId) ?? [];
+    outList.push({ fromPort: edge.fromPort, toStep: edge.toStepId, toPort: edge.toPort });
+    outgoingByStep.set(edge.fromStepId, outList);
+  }
+
+  const hasExplicitInputs = validation.usesExplicitInputs;
+  const recipeInputs: ResolvedRecipeInput[] = [];
+  const externalByStep = new Map<string, { name: string; toPort: string }[]>();
+
+  if (hasExplicitInputs) {
+    const seenInputNames = new Set<string>();
+    for (const input of graph.inputs) {
+      const edges = graph.edges.filter(
+        (e): e is Extract<ComposerEdge, { kind: 'input' }> =>
+          e.kind === 'input' && e.fromInputId === input.id,
+      );
+      for (const edge of edges) {
+        const targetTool = toolByStepId.get(edge.toStepId);
+        const targetPort = targetTool?.inputs.find((p) => p.name === edge.toPort);
+        if (!targetTool || !targetPort) {
+          return {
+            ok: false,
+            reason: `Input "${input.id}" targets unknown port ${edge.toStepId}.${edge.toPort}.`,
+          };
+        }
+        if (!seenInputNames.has(input.id)) {
+          seenInputNames.add(input.id);
+          recipeInputs.push({
+            name: input.id,
+            toStep: edge.toStepId,
+            toPort: edge.toPort,
+            tool: targetTool,
+            port: targetPort,
+            implicit: false,
+          });
+        }
+        const list = externalByStep.get(edge.toStepId) ?? [];
+        list.push({ name: input.id, toPort: edge.toPort });
+        externalByStep.set(edge.toStepId, list);
+      }
+    }
+  } else {
+    const inputEdge = graph.edges.find(
+      (e): e is Extract<ComposerEdge, { kind: 'input' }> => e.kind === 'input',
+    );
+    if (!inputEdge) {
+      return { ok: false, reason: 'Recipe has no connected external input.' };
+    }
+    const rootTool = toolByStepId.get(inputEdge.toStepId);
+    const rootPort = rootTool?.inputs.find((p) => p.name === inputEdge.toPort);
+    if (!rootTool || !rootPort) {
+      return { ok: false, reason: `Root step "${inputEdge.toStepId}" has no matching input port.` };
+    }
+    recipeInputs.push({
+      name: 'input',
+      toStep: inputEdge.toStepId,
+      toPort: inputEdge.toPort,
+      tool: rootTool,
+      port: rootPort,
+      implicit: true,
+    });
+    externalByStep.set(inputEdge.toStepId, [{ name: 'input', toPort: inputEdge.toPort }]);
+  }
+
+  const recipeRef: Ref = { id: graph.meta.id, version: graph.meta.version };
+  const resolvedSteps: ResolvedRecipeStep[] = validation.topologicalStepIds
+    .map((id) => stepById.get(id))
+    .filter((s): s is ComposerStepNode => s !== undefined)
+    .map((step, index) => {
+      const tool = toolByStepId.get(step.id)!;
+      const artifact = artifactByStepId.get(step.id)!;
+      const config = configByStepId.get(step.id)!;
+      const incomingEdges = incomingByStep.get(step.id) ?? [];
+      const outgoingEdges = [...(outgoingByStep.get(step.id) ?? [])].sort(
+        (left, right) =>
+          (stepDeclOrder.get(left.toStep) ?? 0) - (stepDeclOrder.get(right.toStep) ?? 0),
+      );
+      const extInputs = externalByStep.get(step.id) ?? [];
+      return {
+        index,
+        stepId: step.id,
+        tool,
+        artifact,
+        config,
+        incomingEdge: incomingEdges.length === 1 ? incomingEdges[0] : undefined,
+        incomingEdges,
+        externalInputs: extInputs,
+        outgoingEdge: outgoingEdges.length === 1 ? outgoingEdges[0] : undefined,
+        outgoingEdges,
+        isSink: outgoingEdges.length === 0,
+        recipeRef,
+      };
+    });
+
+  const sinkStepIds = resolvedSteps.filter((s) => s.isSink).map((s) => s.stepId);
+  const topology = validation.topology === 'invalid' ? 'dag' : validation.topology;
+
+  return {
+    ok: true,
+    steps: resolvedSteps,
+    topology,
+    sinkStepIds,
+    recipeRef,
+    recipeInputs,
+    hasExplicitInputs,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,6 +1741,94 @@ export function addStepNode(
   return {
     graph: { ...graph, steps: [...graph.steps, node] },
     node,
+  };
+}
+
+export function addCustomWasmStepNode(
+  graph: ComposerGraph,
+  inspection: ByoWasmInspection,
+  options?: { stepId?: string; outputKind?: 'bytes' | 'json'; outputPort?: string },
+): { graph: ComposerGraph; node: ComposerStepNode } {
+  const stem = sanitizeCustomToolStem(inspection.filename);
+  const toolId = `custom.${stem}`;
+  const id = nextUniqueId(
+    options?.stepId ?? stem.replace(/-/g, '_'),
+    graph.steps.map((s) => s.id),
+  );
+  const maxStepX = graph.steps.reduce((m, s) => Math.max(m, s.x), 36 + INPUT_NODE_WIDTH);
+  const x = graph.steps.length === 0 ? 36 + INPUT_NODE_WIDTH + 104 : maxStepX + STEP_NODE_WIDTH + 80;
+  const y = 36 + (graph.steps.length % 3) * 44;
+
+  const customArtifact: CustomWasmArtifactDescriptor = {
+    sha256: inspection.sha256,
+    abi: inspection.abi,
+    source: 'user-local',
+    filename: inspection.filename,
+    inputPorts: defaultInputPortsForInspection(inspection),
+    outputPort: options?.outputPort ?? 'output',
+    outputKind: options?.outputKind ?? 'bytes',
+  };
+
+  const node: ComposerStepNode = {
+    kind: 'step',
+    id,
+    toolRef: { id: toolId, version: '0.1.0' },
+    config: {},
+    customArtifact,
+    x,
+    y,
+  };
+
+  return {
+    graph: { ...graph, steps: [...graph.steps, node] },
+    node,
+  };
+}
+
+export function updateCustomStepArtifact(
+  graph: ComposerGraph,
+  stepId: string,
+  updater: (prev: CustomWasmArtifactDescriptor) => CustomWasmArtifactDescriptor,
+  nextToolRef?: Ref,
+): ComposerGraph {
+  const target = graph.steps.find((s) => s.id === stepId);
+  if (!target?.customArtifact) return graph;
+  const prevArtifact = target.customArtifact;
+  const nextArtifact = updater(prevArtifact);
+
+  const outputRenamed = prevArtifact.outputPort !== nextArtifact.outputPort;
+  const nextEdges = outputRenamed
+    ? graph.edges.map((edge) => {
+        if (
+          edge.kind === 'step'
+          && edge.fromStepId === stepId
+          && edge.fromPort === prevArtifact.outputPort
+        ) {
+          return {
+            ...edge,
+            id: makeStepEdgeId(edge.fromStepId, nextArtifact.outputPort, edge.toStepId, edge.toPort),
+            fromPort: nextArtifact.outputPort,
+          };
+        }
+        return edge;
+      })
+    : graph.edges;
+
+  return {
+    ...graph,
+    steps: graph.steps.map((s) =>
+      s.id === stepId
+        ? {
+            ...s,
+            ...(nextToolRef ? { toolRef: nextToolRef } : {}),
+            customArtifact: {
+              ...nextArtifact,
+              inputPorts: [...nextArtifact.inputPorts],
+            },
+          }
+        : s,
+    ),
+    edges: nextEdges,
   };
 }
 

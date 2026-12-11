@@ -5,12 +5,26 @@ import { describe, expect, it } from 'vitest';
 import { findTool } from '../catalog/model.ts';
 import type { Catalog } from '../catalog/types.ts';
 import { validateCatalog } from '../catalog/validate.ts';
-import { resolveRecipePipeline } from '../workbench/recipeRunner.ts';
+import {
+  createAdapterStepExecutor,
+  resolveRecipePipeline,
+  runRecipePipeline,
+} from '../workbench/recipeRunner.ts';
+import { IncrementalSha256 } from '../workbench/sha256.ts';
+import {
+  buildCustomRunReport,
+  executeByoWasmStep,
+  inspectByoWasmModule,
+  isByoWasmArtifactId,
+  verifyByoWasmAttachment,
+  type ByoWasmModule,
+} from './byoWasm.ts';
 import { effectiveSemanticContract, portFormatBadge } from './formats.ts';
 import {
   INPUT_NODE_HEIGHT,
   INPUT_NODE_WIDTH,
   STEP_NODE_WIDTH,
+  addCustomWasmStepNode,
   addInputNode,
   addStepNode,
   autoLayout,
@@ -20,6 +34,7 @@ import {
   makeInputEdgeId,
   makeStepEdgeId,
   parseRecipeJson,
+  resolveComposerPipeline,
   stepNodeHeight,
   toCanonicalRecipe,
   toCanonicalRecipeJson,
@@ -921,5 +936,234 @@ describe('visual recipe composer model', () => {
     const badInVal = validateComposerGraph(augCatalog, badIncoming);
     expect(badInVal.composition).toBe('incompatible');
     expect(badInVal.edgeStatusById[inEdgeId]?.compatible).toBe(false);
+  });
+
+  it('inspectByoWasmModule accepts real zero-import streaming (seq-stats) and non-streaming (bed-merge) Moonwater WASM modules', async () => {
+    const seqStatsPath = join(
+      shippedCatalogDir,
+      'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm',
+    );
+    const seqStatsBytes = new Uint8Array(readFileSync(seqStatsPath));
+    const expectedSeqSha = new IncrementalSha256().update(seqStatsBytes).digestHex();
+
+    const seqInspection = await inspectByoWasmModule(seqStatsBytes, 'moonwater_seq_stats_wasm.wasm');
+    expect(seqInspection.filename).toBe('moonwater_seq_stats_wasm.wasm');
+    expect(seqInspection.byteLength).toBe(seqStatsBytes.byteLength);
+    expect(seqInspection.sha256).toBe(expectedSeqSha);
+    expect(seqInspection.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(seqInspection.abi).toBe('moonwater-stream-v1');
+    expect(seqInspection.baseAbiVersion).toBe(1);
+    expect(seqInspection.supportsStreaming).toBe(true);
+    expect(seqInspection.detectedPorts).toEqual(['sequences']);
+
+    const bedMergePath = join(
+      shippedCatalogDir,
+      'assets/moonwater.bed-merge/0.1.0/moonwater_bed_merge_wasm.wasm',
+    );
+    const bedMergeBytes = new Uint8Array(readFileSync(bedMergePath));
+    const expectedBedSha = new IncrementalSha256().update(bedMergeBytes).digestHex();
+
+    const bedInspection = await inspectByoWasmModule(bedMergeBytes, 'moonwater_bed_merge_wasm.wasm');
+    expect(bedInspection.filename).toBe('moonwater_bed_merge_wasm.wasm');
+    expect(bedInspection.byteLength).toBe(bedMergeBytes.byteLength);
+    expect(bedInspection.sha256).toBe(expectedBedSha);
+    expect(bedInspection.abi).toBe('moonwater-abi-v1');
+    expect(bedInspection.baseAbiVersion).toBe(1);
+    expect(bedInspection.supportsStreaming).toBe(false);
+    expect(bedInspection.detectedPorts).toEqual([]);
+  });
+
+  it('inspectByoWasmModule rejects fail-closed a valid WASM binary declaring host imports and invalid non-WASM bytes', async () => {
+    // Minimal valid WebAssembly binary: (module (import "env" "log" (func)))
+    const hostImportingWasm = new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, // \0asm
+      0x01, 0x00, 0x00, 0x00, // version 1
+      0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type section: () -> ()
+      0x02, 0x0b, 0x01, // import section: 1 import
+      0x03, 0x65, 0x6e, 0x76, // "env"
+      0x03, 0x6c, 0x6f, 0x67, // "log"
+      0x00, 0x00, // func import, type 0
+    ]);
+
+    await expect(inspectByoWasmModule(hostImportingWasm, 'evil-imports.wasm')).rejects.toThrow(
+      /requires 1 host import\(s\) \(env\.log\).*zero host imports/i,
+    );
+
+    const garbageBytes = new TextEncoder().encode('not a wasm binary at all');
+    await expect(inspectByoWasmModule(garbageBytes, 'not-wasm.wasm')).rejects.toThrow(
+      /not a valid WebAssembly binary/i,
+    );
+
+    await expect(inspectByoWasmModule(new Uint8Array(0), 'empty.wasm')).rejects.toThrow(
+      /empty \(0 bytes\)/i,
+    );
+  });
+
+  it('adds a BYO-WASM step, wires it to a catalog step, round-trips customArtifact JSON, and rejects mismatched SHA-256 attachment', async () => {
+    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
+    const seqStatsPath = join(
+      shippedCatalogDir,
+      'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm',
+    );
+    const bedMergePath = join(
+      shippedCatalogDir,
+      'assets/moonwater.bed-merge/0.1.0/moonwater_bed_merge_wasm.wasm',
+    );
+    const seqStatsBytes = new Uint8Array(readFileSync(seqStatsPath));
+    const bedMergeBytes = new Uint8Array(readFileSync(bedMergePath));
+
+    const seqInspection = await inspectByoWasmModule(seqStatsBytes, 'my_custom_stats.wasm');
+    const byoRegistry = new Map<string, ByoWasmModule>([[seqInspection.sha256, seqInspection]]);
+
+    let graph = createEmptyGraph({
+      id: 'moonwater.mixed-byo-qc',
+      version: '0.1.0',
+      name: 'Filter + Custom Stats',
+    });
+    graph = addInputNode(graph, { id: 'sequences', formats: ['fasta'] }).graph;
+    graph = addStepNode(graph, seqFilter, 'filter').graph;
+    const addedCustom = addCustomWasmStepNode(graph, seqInspection, {
+      stepId: 'custom_stats',
+      outputKind: 'json',
+    });
+    graph = addedCustom.graph;
+    expect(addedCustom.node.toolRef).toEqual({ id: 'custom.my-custom-stats', version: '0.1.0' });
+    expect(addedCustom.node.customArtifact).toEqual({
+      sha256: seqInspection.sha256,
+      abi: 'moonwater-stream-v1',
+      source: 'user-local',
+      filename: 'my_custom_stats.wasm',
+      inputPorts: ['sequences'],
+      outputPort: 'output',
+      outputKind: 'json',
+    });
+
+    graph = connectEdge(graph, {
+      id: makeInputEdgeId('sequences', 'filter', 'sequences'),
+      kind: 'input',
+      fromInputId: 'sequences',
+      toStepId: 'filter',
+      toPort: 'sequences',
+    });
+    graph = connectEdge(graph, {
+      id: makeStepEdgeId('filter', 'filtered', 'custom_stats', 'sequences'),
+      kind: 'step',
+      fromStepId: 'filter',
+      fromPort: 'filtered',
+      toStepId: 'custom_stats',
+      toPort: 'sequences',
+    });
+    graph = updateStepConfig(graph, 'custom_stats', { format: 'fasta' });
+    graph = autoLayout(graph, catalog);
+
+    const validation = validateComposerGraph(catalog, graph, byoRegistry);
+    expect(validation.errors).toEqual([]);
+    expect(validation.composition).toBe('compatible');
+    expect(validation.browserRunnable).toBe(true);
+    expect(validation.warnings.some((w) => w.code === 'custom-wasm-unverified')).toBe(true);
+
+    // Export recipe JSON carries customArtifact with sha256, abi, source: 'user-local'
+    const exportedRecipe = toCanonicalRecipe(catalog, graph, validation);
+    const exportedCustomStep = exportedRecipe.steps.find((s) => s.id === 'custom_stats');
+    expect(exportedCustomStep?.customArtifact).toEqual({
+      sha256: seqInspection.sha256,
+      abi: 'moonwater-stream-v1',
+      source: 'user-local',
+      inputPorts: ['sequences'],
+      outputPort: 'output',
+      outputKind: 'json',
+    });
+    expect(exportedRecipe.steps.find((s) => s.id === 'filter')?.customArtifact).toBeUndefined();
+
+    // Round-trip through JSON import with empty in-memory BYO registry
+    const exportedJson = toCanonicalRecipeJson(catalog, graph, validation);
+    const parsed = parseRecipeJson(catalog, exportedJson);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const restoredCustom = parsed.graph.steps.find((s) => s.id === 'custom_stats');
+    expect(restoredCustom?.customArtifact?.sha256).toBe(seqInspection.sha256);
+    expect(restoredCustom?.customArtifact?.source).toBe('user-local');
+
+    // Without the binary loaded, validation reports missing binary warning and browserRunnable: false
+    const emptyRegistryVal = validateComposerGraph(catalog, parsed.graph, new Map());
+    expect(emptyRegistryVal.composition).toBe('compatible');
+    expect(emptyRegistryVal.browserRunnable).toBe(false);
+    expect(emptyRegistryVal.warnings.some((w) => w.code === 'custom-wasm-missing-binary')).toBe(true);
+
+    // Attaching a DIFFERENT .wasm binary fails closed with SHA-256 mismatch
+    await expect(
+      verifyByoWasmAttachment(bedMergeBytes, 'wrong_module.wasm', seqInspection.sha256),
+    ).rejects.toThrow(/SHA-256 mismatch/i);
+
+    // Attaching the exact matching .wasm binary succeeds
+    const verified = await verifyByoWasmAttachment(
+      seqStatsBytes,
+      'moonwater_seq_stats_wasm.wasm',
+      seqInspection.sha256,
+    );
+    expect(verified.sha256).toBe(seqInspection.sha256);
+
+    // End-to-end mixed DAG execution: catalog seq-filter -> custom BYO-WASM seq-stats
+    const plan = resolveComposerPipeline(catalog, graph, validation, byoRegistry);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    const catalogExecutor = createAdapterStepExecutor();
+    const hybridExecutor = async (input: Parameters<typeof executeByoWasmStep>[0]) =>
+      isByoWasmArtifactId(input.step.artifact.id)
+        ? executeByoWasmStep(input)
+        : catalogExecutor(input);
+    Object.defineProperty(hybridExecutor, 'supportsStreaming', { value: true, enumerable: true });
+
+    const sampleFasta = new TextEncoder().encode('>seq1\nACGTACGT\n>seq2\nGGGG\n');
+    const runState = await runRecipePipeline(plan.steps, sampleFasta, {
+      recipeRef: plan.recipeRef,
+      loadModule: async (artifact) => {
+        if (isByoWasmArtifactId(artifact.id)) {
+          return byoRegistry.get(artifact.asset.sha256)!.bytes;
+        }
+        return new Uint8Array(readFileSync(join(shippedCatalogDir, artifact.asset.path)));
+      },
+      executeStep: hybridExecutor,
+    });
+
+    expect(runState.phase).toBe('completed');
+    expect(runState.finalOutputBytes).toBeDefined();
+    const parsedOut = JSON.parse(new TextDecoder().decode(runState.finalOutputBytes!)) as {
+      recordCount: number;
+      totalBases: number;
+    };
+    expect(parsedOut.recordCount).toBe(2);
+    expect(parsedOut.totalBases).toBe(12);
+
+    const report = JSON.parse(
+      buildCustomRunReport({
+        recipe: { id: graph.meta.id, version: graph.meta.version, sha256: '0'.repeat(64) },
+        customArtifacts: [
+          {
+            stepId: 'custom_stats',
+            toolId: 'custom.my-custom-stats',
+            sha256: seqInspection.sha256,
+            abi: seqInspection.abi,
+            source: 'user-local',
+          },
+        ],
+        inputs: runState.inputDigests!,
+        output: {
+          bytes: runState.finalOutputByteLength!,
+          sha256: runState.finalOutputSha256!,
+        },
+      }),
+    ) as {
+      provenance: string;
+      unverifiedByCatalog: boolean;
+      customArtifacts: { stepId: string; sha256: string; source: string }[];
+    };
+    expect(report.provenance).toBe('browser-byo-wasm');
+    expect(report.unverifiedByCatalog).toBe(true);
+    expect(report.customArtifacts).toHaveLength(1);
+    expect(report.customArtifacts[0].sha256).toBe(seqInspection.sha256);
+    expect(report.customArtifacts[0].source).toBe('user-local');
   });
 });

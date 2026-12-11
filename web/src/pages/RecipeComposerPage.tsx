@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   AlertTriangle,
   CheckCircle2,
   FileInput,
+  FolderOpen,
   Info,
   LayoutGrid,
   Plus,
@@ -22,10 +23,18 @@ import { Card, CardContent } from '../components/ui/card.tsx';
 import { Input } from '../components/ui/input.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.tsx';
+import {
+  defaultInputPortsForInspection,
+  inspectByoWasmModule,
+  sanitizeCustomToolStem,
+  verifyByoWasmAttachment,
+  type ByoWasmModule,
+} from '../composer/byoWasm.ts';
 import { ComposerCanvas } from '../composer/ComposerCanvas.tsx';
 import { ComposerExportPanel, ComposerImportPanel } from '../composer/ComposerExportPanel.tsx';
 import { ComposerRunnerPanel } from '../composer/ComposerRunnerPanel.tsx';
 import {
+  addCustomWasmStepNode,
   addInputNode,
   addStepNode,
   autoLayout,
@@ -39,6 +48,7 @@ import {
   renameInputNode,
   renameStepNode,
   toCanonicalRecipe,
+  updateCustomStepArtifact,
   updateInputNode,
   updateStepConfig,
   validateComposerGraph,
@@ -111,6 +121,11 @@ function RecipeComposerWorkspace({
   });
 
   const [selection, setSelection] = useState<ComposerSelection>(null);
+  // In-memory BYO-WASM registry keyed by 64-char SHA-256 (never persisted to localStorage, never transmitted).
+  const [byoModules, setByoModules] = useState<Map<string, ByoWasmModule>>(() => new Map());
+  const [byoError, setByoError] = useState<string | null>(null);
+  const byoFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [templateKey, setTemplateKey] = useState(() => {
     if (!initialRecipeId) return '';
     const match = catalog.documents.recipes.find(
@@ -154,7 +169,10 @@ function RecipeComposerWorkspace({
     ? selectedToolKey
     : (filteredTools[0] ? refKey(filteredTools[0].ref) : '');
 
-  const validation = useMemo(() => validateComposerGraph(catalog, graph), [catalog, graph]);
+  const validation = useMemo(
+    () => validateComposerGraph(catalog, graph, byoModules),
+    [byoModules, catalog, graph],
+  );
   const canonicalRecipe = useMemo(
     () => toCanonicalRecipe(catalog, graph, validation),
     [catalog, graph, validation],
@@ -162,6 +180,7 @@ function RecipeComposerWorkspace({
 
   function handleLoadTemplate(key: string) {
     setTemplateKey(key);
+    setByoError(null);
     if (!key) return;
     const match = catalog.documents.recipes.find((r) => refKey(r.ref) === key);
     if (!match) return;
@@ -188,6 +207,81 @@ function RecipeComposerWorkspace({
     if (tool) handleAddTool(tool);
   }
 
+  async function handleSelectNewByoWasm(file: File | undefined) {
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const inspected = await inspectByoWasmModule(bytes, file.name);
+      setByoModules((prev) => {
+        const next = new Map(prev);
+        next.set(inspected.sha256, inspected);
+        return next;
+      });
+      setByoError(null);
+      const { graph: nextGraph, node } = addCustomWasmStepNode(graph, inspected);
+      setGraph(nextGraph);
+      setSelection({ kind: 'step', id: node.id });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : `Could not inspect "${file.name}" as a Moonwater WASM module.`;
+      setByoError(message);
+    }
+  }
+
+  async function handleReplaceOrAttachByoWasm(
+    stepId: string,
+    file: File,
+    options: { requireSha256Match: boolean },
+  ): Promise<string | null> {
+    const step = graph.steps.find((s) => s.id === stepId);
+    if (!step?.customArtifact) return `Step "${stepId}" is not a custom BYO-WASM step.`;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (options.requireSha256Match) {
+        const verified = await verifyByoWasmAttachment(bytes, file.name, step.customArtifact.sha256);
+        setByoModules((prev) => {
+          const next = new Map(prev);
+          next.set(verified.sha256, verified);
+          return next;
+        });
+        setGraph((prev) =>
+          updateCustomStepArtifact(prev, stepId, (cur) => ({
+            ...cur,
+            filename: verified.filename,
+          })),
+        );
+        return null;
+      }
+
+      const inspected = await inspectByoWasmModule(bytes, file.name);
+      setByoModules((prev) => {
+        const next = new Map(prev);
+        next.set(inspected.sha256, inspected);
+        return next;
+      });
+      const nextToolId = `custom.${sanitizeCustomToolStem(inspected.filename)}`;
+      setGraph((prev) =>
+        updateCustomStepArtifact(
+          prev,
+          stepId,
+          (cur) => ({
+            ...cur,
+            sha256: inspected.sha256,
+            abi: inspected.abi,
+            filename: inspected.filename,
+            inputPorts: defaultInputPortsForInspection(inspected),
+          }),
+          { id: nextToolId, version: step.toolRef.version },
+        ),
+      );
+      return null;
+    } catch (err) {
+      return err instanceof Error
+        ? err.message
+        : `Could not load "${file.name}" for step "${stepId}".`;
+    }
+  }
+
   function handleAutoLayout() {
     setGraph((prev) => autoLayout(prev, catalog));
   }
@@ -196,6 +290,7 @@ function RecipeComposerWorkspace({
     setGraph(createEmptyGraph());
     setSelection(null);
     setTemplateKey('');
+    setByoError(null);
   }
 
   return (
@@ -203,7 +298,7 @@ function RecipeComposerWorkspace({
       <PageHeader
         eyebrow="Offline Visual Recipe Composer"
         title="Visual Recipe Composer"
-        description="Assemble, inspect, validate, and run single-input, fan-out (ADR-0009), and multi-port acyclic DAG (ADR-0011) Moonwater pipelines locally in your browser. Zero uploads, zero external requests."
+        description="Assemble, inspect, validate, and run single-input, fan-out (ADR-0009), multi-port acyclic DAG (ADR-0011), and local BYO-WASM pipelines directly in your browser. Offline, deterministic, zero external requests."
       />
 
       {/* Honest Evidence & Live Validation Strip */}
@@ -394,6 +489,57 @@ function RecipeComposerWorkspace({
             </div>
           </div>
 
+          {/* Bring-Your-Own WASM Step Card (Option 2A) */}
+          <div
+            data-testid="composer-add-byo-wasm-card"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-warning/40 bg-warning/5 px-3 py-2.5"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium text-foreground">Add custom WASM step</span>
+                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                  User-supplied · unverified
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Load a local zero-import <Mono>.wasm</Mono> module (<Mono>moonwater-abi-v1</Mono>,{' '}
+                <Mono>moonwater-abi-v2</Mono>, or <Mono>moonwater-stream-v1</Mono>). Kept strictly in browser memory; never transmitted or persisted.
+              </p>
+            </div>
+            <div className="shrink-0">
+              <input
+                ref={byoFileInputRef}
+                type="file"
+                accept=".wasm,application/wasm"
+                aria-label="Custom WASM module file"
+                data-testid="composer-byo-wasm-file-input"
+                className="hidden"
+                onChange={(event) => {
+                  void handleSelectNewByoWasm(event.target.files?.[0]);
+                  event.target.value = '';
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 bg-background"
+                aria-label="Select custom WASM module"
+                data-testid="composer-byo-wasm-button"
+                onClick={() => byoFileInputRef.current?.click()}
+              >
+                <FolderOpen className="size-3.5" /> Select .wasm module
+              </Button>
+            </div>
+          </div>
+
+          {byoError ? (
+            <Alert variant="destructive" data-testid="composer-byo-error">
+              <AlertTriangle />
+              <AlertDescription className="text-xs">{byoError}</AlertDescription>
+            </Alert>
+          ) : null}
+
           {/* Searchable Domain-Grouped Tool Catalog Palette */}
           {paletteOpen ? (
             <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
@@ -460,6 +606,7 @@ function RecipeComposerWorkspace({
           graph={graph}
           validation={validation}
           selection={selection}
+          byoModules={byoModules}
           onSelect={setSelection}
           onMoveNode={(kind, id, x, y) => setGraph((prev) => moveNode(prev, kind, id, x, y))}
           onConnectEdge={(edge) => setGraph((prev) => connectEdge(prev, edge))}
@@ -474,6 +621,7 @@ function RecipeComposerWorkspace({
           graph={graph}
           validation={validation}
           selection={selection}
+          byoModules={byoModules}
           onUpdateMeta={(patch) => setGraph((prev) => ({ ...prev, meta: { ...prev.meta, ...patch } }))}
           onRenameInput={(oldId, newId) => {
             setGraph((prev) => renameInputNode(prev, oldId, newId));
@@ -491,6 +639,10 @@ function RecipeComposerWorkspace({
           onUpdateStepConfig={(stepId, config, configText) =>
             setGraph((prev) => updateStepConfig(prev, stepId, config, configText))
           }
+          onUpdateCustomArtifact={(stepId, updater) =>
+            setGraph((prev) => updateCustomStepArtifact(prev, stepId, updater))
+          }
+          onReplaceByoWasm={handleReplaceOrAttachByoWasm}
           onRemoveStep={(stepId) => {
             setGraph((prev) => removeStepNode(prev, stepId));
             setSelection(null);
@@ -513,8 +665,13 @@ function RecipeComposerWorkspace({
         <TabsContent value="run">
           <ComposerRunnerPanel
             catalog={catalog}
+            graph={graph}
             recipe={canonicalRecipe}
             validation={validation}
+            byoModules={byoModules}
+            onAttachByoWasm={(stepId, file) =>
+              handleReplaceOrAttachByoWasm(stepId, file, { requireSha256Match: true })
+            }
           />
         </TabsContent>
 
@@ -534,6 +691,7 @@ function RecipeComposerWorkspace({
               setGraph(imported);
               setSelection(null);
               setTemplateKey('');
+              setByoError(null);
               setActiveTab('run');
             }}
           />
