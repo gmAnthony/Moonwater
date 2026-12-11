@@ -49,6 +49,10 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             "Ensure both truth and query VCFs declare more than sampleIndex sample columns, or set compareGenotypes to false."
                 .to_string(),
         ),
+        "insufficient_records" => Some(
+            "Reduce sampleSize or set whenFewer to \"keep_all\" to return all available intervals."
+                .to_string(),
+        ),
         "unknown_tool" => {
             Some("Run `moonwater list --json` to see available microtools.".to_string())
         }
@@ -433,6 +437,16 @@ const BED_MERGE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-merge/tests/merge.rs"),
 }];
 
+const BED_SAMPLE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_sample.rs",
+    contents: include_str!("../../bed-sample/src/lib.rs"),
+}];
+
+const BED_SAMPLE_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/bed_sample_conformance.rs",
+    contents: include_str!("../../bed-sample/tests/sample.rs"),
+}];
+
 const BED_SLOP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bed_slop.rs",
     contents: include_str!("../../bed-slop/src/lib.rs"),
@@ -757,6 +771,19 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-merge/moonwater-tool.json"),
         source_files: BED_MERGE_SOURCES,
         test_files: BED_MERGE_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-sample",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-sample",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-sample/moonwater-tool.json"),
+        source_files: BED_SAMPLE_SOURCES,
+        test_files: BED_SAMPLE_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-slop",
@@ -1201,6 +1228,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-sample", "0.1.0") => moonwater_bed_sample::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-slop", "0.1.0") => moonwater_bed_slop::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1326,6 +1356,15 @@ fn run_tool_inner<R: BufRead, W: Write>(
             moonwater_bed_merge::merge_intervals(reader, writer, &config, &merge_limits)
                 .map(|_| ())
                 .map_err(map_bed_merge_err)
+        }
+        ("moonwater.bed-sample", "0.1.0") => {
+            let config = moonwater_bed_sample::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let sample_limits =
+                moonwater_bed_sample::Limits::new(limits.max_line_bytes, limits.max_records);
+            moonwater_bed_sample::sample_intervals(reader, writer, &config, &sample_limits)
+                .map(|_| ())
+                .map_err(map_bed_sample_err)
         }
         ("moonwater.bed-slop", "0.1.0") => Err(CliError::usage(
             "moonwater.bed-slop requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
@@ -2154,6 +2193,17 @@ fn map_bed_merge_err(err: moonwater_bed_merge::Error) -> CliError {
         moonwater_bed_merge::Error::InvalidConfig(msg) => CliError::config(msg),
         moonwater_bed_merge::Error::Overflow => CliError::limit("overflow", err.to_string()),
         moonwater_bed_merge::Error::BedIo(bed_err) => map_bedio_err(bed_err),
+    }
+}
+
+fn map_bed_sample_err(err: moonwater_bed_sample::Error) -> CliError {
+    match err {
+        moonwater_bed_sample::Error::InvalidConfig(msg) => CliError::config(msg),
+        moonwater_bed_sample::Error::InsufficientRecords { .. } => {
+            CliError::input("insufficient_records", err.to_string(), None, None)
+        }
+        moonwater_bed_sample::Error::Io(e) => CliError::io(e.to_string()),
+        moonwater_bed_sample::Error::BedIo(bed_err) => map_bedio_err(bed_err),
     }
 }
 
