@@ -529,4 +529,61 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
       (err) => err instanceof MoonwaterWasmError && err.kind === 'cycle_detected',
     );
   });
+
+  it('runs moonwater.mlp-infer directly and executes recipes/nanopore-methylation-to-mlp-infer.json end-to-end', async () => {
+    const mlpWasm = readAsset('moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm');
+    const model = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
+    const features = readAsset('moonwater.mlp-infer/0.1.0/samples.tsv');
+    const expected = JSON.parse(new TextDecoder().decode(readAsset('moonwater.mlp-infer/0.1.0/expected-tsv.json')));
+
+    const info = await inspectMoonwaterModule(mlpWasm);
+    assert.equal(info.importCount, 0);
+    assert.equal(info.abiVersion, 2);
+    assert.equal(info.supportsStreaming, true);
+    assert.deepEqual(info.streamPortOrder, ['model', 'features']);
+
+    const mlpRun = await runMoonwaterTool({
+      module: mlpWasm,
+      tool: { id: 'moonwater.mlp-infer', version: '0.1.0' },
+      inputs: { model: new Blob([model]), features: new Blob([features]) },
+      config: {
+        format: 'tsv',
+        layers: [
+          { type: 'linear', weight: 'fc1.weight', bias: 'fc1.bias' },
+          { type: 'layer_norm', weight: 'ln1.weight', bias: 'ln1.bias', eps: '1e-5' },
+          { type: 'activation', fn: 'gelu' },
+          { type: 'linear', weight: 'fc2.weight', bias: 'fc2.bias' },
+        ],
+        outputActivation: 'softmax',
+        classLabels: ['class_alpha', 'class_beta', 'class_gamma'],
+        featureNames: ['cg000001', 'cg000002', 'cg000003', 'cg_uncovered'],
+      },
+      chunkBytes: 64,
+    });
+    assert.equal(mlpRun.streamed, true);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(mlpRun.outputBytes)), expected);
+
+    const recipeText = readFileSync(join(recipesDir, 'nanopore-methylation-to-mlp-infer.json'), 'utf8');
+    const alignments = readAsset('moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc-5hmc.bam');
+    const probes = readAsset('moonwater.bed-slop/0.1.0/intervals-unstranded.bed');
+    const genome = readAsset('moonwater.bed-slop/0.1.0/genome-unstranded.chrom.sizes');
+
+    const recipeRun = await runMoonwaterRecipe({
+      recipe: recipeText,
+      resolveModule,
+      inputs: {
+        alignments: new Blob([alignments]),
+        probes: new Blob([probes]),
+        genome: new Blob([genome]),
+        model: new Blob([model]),
+      },
+      chunkBytes: 128,
+    });
+    assert.equal(recipeRun.topology, 'dag');
+    assert.deepEqual(recipeRun.sinkStepIds, ['infer_mlp']);
+    const out = JSON.parse(new TextDecoder().decode(recipeRun.outputBytes));
+    assert.equal(out.modelSha256, sha256Hex(model));
+    assert.equal(out.sampleCount, 1);
+    assert.ok(recipeRun.receiptJson.includes('"kind":"recipe"'));
+  });
 });

@@ -78,6 +78,10 @@
       "defaultVersion": "0.1.0"
     },
     {
+      "id": "moonwater.mlp-infer",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.redact",
       "defaultVersion": "0.1.0"
     },
@@ -950,6 +954,53 @@
         "note": "Streaming CLI uses a fixed 64 KiB I/O chunk buffer plus the 32 KiB DEFLATE sliding window; WASM moonwater-abi-v1 linear memory materializes the input and output buffers up to max_output_bytes (10 MiB)."
       },
       "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
+    },
+    {
+      "id": "doc.moonwater.mlp-infer.0.1.0",
+      "title": "Frozen-model MLP inference 0.1.0",
+      "whenToUse": "Use it to run deterministic, offline, zero-dependency forward inference on user-supplied frozen MLP / dense classifiers exported in HuggingFace safetensors format (F32 or F64) over headered TSV feature tables or BED4+ genomic probe vectors (such as moonwater.bed-map / moonwater.bed-sample output), or copy crates/mlp-infer/src/lib.rs directly into your Rust crate.",
+      "whenNotToUse": "Do not use it for convolutional, attention/transformer, recurrent, quantized (F16/BF16/INT8), or arbitrary ONNX computation graphs; do not use it for training or cohort normalization; and do not treat synthetic demo fixtures or component conformance as clinical or biological validation.",
+      "assumptions": [
+        "Input port `model` is a valid HuggingFace safetensors binary containing F32 or F64 little-endian tensors; truncated headers, out-of-bounds data_offsets, unsupported dtypes, missing referenced tensors, shape mismatches, negative batch_norm runningVar, and any NaN/Inf weight fail closed with exit code 2.",
+        "Output JSON always embeds `modelSha256` (exact FIPS 180-4 SHA-256 hex of raw `model` bytes) for immutable model-identity provenance.",
+        "Input port `features` conforms to explicit `config.format` (`tsv` for headered multi-sample tables or `bed_values` for single-sample BED4+ probe calls); compressed inputs and NaN/Inf feature values fail closed with exit code 2.",
+        "All layer arithmetic executes deterministically in IEEE-754 `f64` (left-to-right dot products, population-variance `layer_norm`, frozen eval `batch_norm`, Cody rational Chebyshev `erf` for `gelu`, max-shifted `softmax`, 6-decimal round-half-to-even formatting with `-0.000000` normalized to `0.000000`, and lowest-index argmax tie-breaking).",
+        "Under Decision 4A, `features` dynamically resolves to `semantic.intervals.plain-text-bed3` when `config.format == \"bed_values\"` so upstream BED pipelines (`bam-mod-pileup` -> `bed-slop` -> `bed-map` -> `bed-sample`) plug directly into `mlp-infer.features`."
+      ],
+      "limitations": [
+        "Tier B generic dense/MLP runner only (`linear`, `layer_norm`, `batch_norm`, `relu`/`gelu`/`gelu_tanh`/`sigmoid`/`tanh`); no ONNX, CNN, attention, or quantized dtypes.",
+        "Project Moonwater ships zero clinical model weights; bundled fixtures are synthetic non-clinical conformance models only (`scientificValidation: not-provided`).",
+        "Shipped core has 0 external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`.",
+        "Component conformance is verified byte-for-byte against an independent pure-Python stdlib oracle across CLI, unified `moonwater run`, and WASM (`moonwater-abi-v2` + `moonwater-stream-v1`); whole-workflow scientific validation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/mlp-infer-v1.md",
+          "note": "Approved scientific contract for moonwater.mlp-infer 0.1.0 (ADR-0014 Option 3A, Decision 4A format-resolved `features` port typing)."
+        },
+        {
+          "label": "docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md",
+          "note": "ADR-0014 recording approval of Tier B generic frozen-model inference with zero clinical weights shipped."
+        },
+        {
+          "label": "validation/mlp-infer/verify_reference.py",
+          "note": "Independent pure-Python stdlib reference oracle verifying safetensors parsing, all layers/activations, rounding, CLI, and WASM parity."
+        }
+      ],
+      "complexity": {
+        "summary": "Compiles safetensors weights once on model EOF, then streams feature rows in O(inputDim) working scratch memory",
+        "time": "O(B_m + B_f + S * P)",
+        "space": "O(P + D_in + S * D_out + L_max)",
+        "variables": [
+          "B_m, B_f = input bytes on ports model and features",
+          "P = total scalar weight parameters referenced by config.layers",
+          "S = number of evaluated samples (1 for bed_values, N for tsv)",
+          "D_in, D_out = inputDim and outputDim of the MLP",
+          "L_max = longest single feature line in bytes (<= max_line_bytes)"
+        ],
+        "note": "Class 2 bounded-state streaming (ADR-0013): ingests and compiles `model` first (freeing raw safetensors bytes on end_port(\"model\")), then streams `features` line-by-line."
+      },
+      "markdown": "Tier B deterministic, zero-dependency frozen-model MLP inference runner (`moonwater-mlp-infer`).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.mlp-infer --out <DIR>`.\n- **Multi-input + streaming WebAssembly (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"model\",\"features\"]`.\n- **Safetensors + SHA-256 provenance**: validates `F32`/`F64` safetensors fail-closed (rejecting `NaN`/`Inf` weights) and embeds exact `modelSha256` in canonical JSON predictions.\n- **Decision 4A BED composition**: `format: \"bed_values\"` plugs directly downstream of `moonwater.bed-sample` / `moonwater.bed-map` (`semantic.intervals.plain-text-bed3`).\n- **Honest scope (Articles 2 & 7)**: zero clinical weights shipped; `scientificValidation: not-provided`."
     },
     {
       "id": "doc.moonwater.redact.0.1.0",
@@ -2104,6 +2155,112 @@
       "id": "schema.moonwater.gzip-decompress.v1",
       "version": "1",
       "fields": []
+    },
+    {
+      "id": "schema.moonwater.mlp-infer.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "tsv",
+            "bed_values"
+          ],
+          "default": "tsv"
+        },
+        {
+          "name": "layers",
+          "kind": "unsupported",
+          "construct": "layer-spec-array",
+          "note": "Non-empty JSON array of ordered layer specifications (`linear`, `layer_norm`, `batch_norm`, `activation`) referencing tensor names in the safetensors model.",
+          "default": [
+            {
+              "bias": "fc1.bias",
+              "type": "linear",
+              "weight": "fc1.weight"
+            },
+            {
+              "bias": "ln1.bias",
+              "eps": "1e-5",
+              "type": "layer_norm",
+              "weight": "ln1.weight"
+            },
+            {
+              "fn": "gelu",
+              "type": "activation"
+            },
+            {
+              "bias": "fc2.bias",
+              "type": "linear",
+              "weight": "fc2.weight"
+            }
+          ]
+        },
+        {
+          "name": "outputActivation",
+          "kind": "enum",
+          "values": [
+            "none",
+            "softmax",
+            "sigmoid"
+          ],
+          "default": "softmax"
+        },
+        {
+          "name": "featureNames",
+          "kind": "unsupported",
+          "construct": "nullable-string-array",
+          "note": "Optional ordered list of unique feature names (required when format is `bed_values`; reorders/selects columns in `tsv` mode).",
+          "default": null
+        },
+        {
+          "name": "classLabels",
+          "kind": "unsupported",
+          "construct": "nullable-string-array",
+          "note": "Optional class label array whose length must match outputDim.",
+          "default": null
+        },
+        {
+          "name": "sampleId",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "default": "sample_1"
+        },
+        {
+          "name": "featureNameColumn",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 4
+        },
+        {
+          "name": "valueColumn",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 5
+        },
+        {
+          "name": "missingFeaturePolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "zero"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "duplicateFeaturePolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "last"
+          ],
+          "default": "reject"
+        }
+      ]
     },
     {
       "id": "schema.moonwater.redact.v1",
@@ -6128,6 +6285,12 @@
       "note": "Cross-checked byte-for-byte against Python stdlib gzip in validation/gzip-decompress/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.mlp-infer-v1",
+      "version": "1",
+      "name": "mlp-infer v1 independent Python reference suite",
+      "note": "Cross-checked byte-for-byte against validation/mlp-infer/verify_reference.py across F32/F64 safetensors, Linear/LayerNorm/BatchNorm, all 5 activations, TSV & BED4+ inputs, CLI, and WASM (moonwater-abi-v2 + moonwater-stream-v1). Component conformance only; zero clinical weights shipped."
+    },
+    {
       "id": "suite.redact-v1",
       "version": "1",
       "name": "redact v1 independent reference suite",
@@ -6296,6 +6459,10 @@
       "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.mlp-infer-wasm.0.1.0",
+      "summary": "Release build of moonwater-mlp-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.redact-wasm.0.1.0",
       "summary": "Release build of moonwater-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -6450,6 +6617,18 @@
       "summary": "Exact canonical JSON annotation summary from moonwater.gff-stats v0.1.0 (exact integer counts, featureTypeCounts, per-seqid spans, strandCounts, discrete lower medianLength, explicit null on empty)."
     },
     {
+      "id": "semantic.inference.safetensors-v1",
+      "summary": "Frozen HuggingFace safetensors binary model containing finite F32 or F64 little-endian tensors; truncated headers, out-of-bounds offsets, unsupported dtypes, and NaN/Inf weights are rejected fail-closed."
+    },
+    {
+      "id": "semantic.inference.feature-table-v1",
+      "summary": "Plain-text UTF-8 headered TSV feature table (sample_id + numeric feature columns); under Decision 4A, dynamically resolves to semantic.intervals.plain-text-bed3 when config.format is `bed_values`."
+    },
+    {
+      "id": "semantic.inference.predictions-v1",
+      "summary": "Canonical JSON MLP prediction report (moonwater.mlp-infer.predictions v1) containing modelSha256, inputDim, outputDim, outputActivation, classLabels, sampleCount, and per-sample 6-decimal logits, probabilities, predictedIndex, and predictedLabel."
+    },
+    {
       "id": "semantic.privacy.plain-text-genomics-record",
       "summary": "Plain-text FASTA, FASTQ, BED3+, or VCF 4.x record stream conforming to moonwater-seqio, moonwater-bedio, or moonwater-vcfio according to the explicit format parameter; compressed container signatures rejected."
     },
@@ -6544,6 +6723,12 @@
       "version": "1",
       "name": "moonwater.gff-stats.summary",
       "summary": "Exact canonical JSON annotation summary emitted by moonwater.gff-stats v0.1.0."
+    },
+    {
+      "id": "moonwater.mlp-infer.predictions",
+      "version": "1",
+      "name": "moonwater.mlp-infer.predictions",
+      "summary": "Canonical JSON prediction report emitted by moonwater.mlp-infer v0.1.0."
     },
     {
       "id": "moonwater.seq-detect.result",
@@ -6676,6 +6861,10 @@
     {
       "id": "doc.command.gzip-decompress-v1",
       "markdown": "Run locally with `cargo run -p moonwater-gzip-decompress -- sample.fa.gz` or `moonwater run moonwater.gzip-decompress --config '{}' --input sample.fa.gz`, or verify via `python3 validation/gzip-decompress/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.mlp-infer-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-mlp-infer -- --model demo-mlp.safetensors --features samples.tsv --config '{...}'` or `moonwater run moonwater.mlp-infer --config '{...}' --input-port model=demo-mlp.safetensors --input-port features=samples.tsv`, or verify via `python3 validation/mlp-infer/verify_reference.py`."
     },
     {
       "id": "doc.command.redact-v1",
@@ -7586,6 +7775,178 @@
     },
     {
       "ref": {
+        "id": "moonwater.nanopore-methylation-to-mlp-infer",
+        "version": "0.1.0"
+      },
+      "name": "Nanopore methylation to frozen-model MLP inference (5mC+5hmC pileup + ±25 bp slop → map → sample → MLP)",
+      "summary": "Five-step multi-port DAG recipe composing Nanopore BAM 5mC+5hmC methylation extraction (moonwater.bam-mod-pileup), +/-25 bp CpG probe windowing clamped to reference .chrom.sizes (moonwater.bed-slop), exact rational threshold calling >= 0.5 onto probe windows (moonwater.bed-map), deterministic genomic-order probe subsampling (moonwater.bed-sample), and zero-dependency frozen-model MLP inference via Decision 4A format=bed_values port typing (moonwater.mlp-infer) in a single self-certifying SHA-256 provenance receipt. Zero clinical weights shipped; scientificValidation is not-provided.",
+      "maturity": "experimental",
+      "inputs": [
+        {
+          "name": "alignments",
+          "toStep": "pileup",
+          "toPort": "alignments"
+        },
+        {
+          "name": "probes",
+          "toStep": "expand_probes",
+          "toPort": "intervals"
+        },
+        {
+          "name": "genome",
+          "toStep": "expand_probes",
+          "toPort": "genome"
+        },
+        {
+          "name": "model",
+          "toStep": "infer_mlp",
+          "toPort": "model"
+        }
+      ],
+      "steps": [
+        {
+          "id": "pileup",
+          "tool": {
+            "id": "moonwater.bam-mod-pileup",
+            "version": "0.1.0"
+          },
+          "config": {
+            "base": "C",
+            "maxUnmodProbByte": 127,
+            "minMapq": 0,
+            "minModProbByte": 128,
+            "minValidCov": 1,
+            "modCodes": [
+              "m",
+              "h"
+            ],
+            "primaryOnly": true,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "expand_probes",
+          "tool": {
+            "id": "moonwater.bed-slop",
+            "version": "0.1.0"
+          },
+          "config": {
+            "chromMismatchPolicy": "reject",
+            "left": 25,
+            "right": 25,
+            "strandAware": false
+          }
+        },
+        {
+          "id": "map_probes",
+          "tool": {
+            "id": "moonwater.bed-map",
+            "version": "0.1.0"
+          },
+          "config": {
+            "callThreshold": "0.5",
+            "chromMismatchPolicy": "reject",
+            "dropEmpty": true,
+            "emptyValue": ".",
+            "operation": "threshold_call",
+            "valueColumn": 4
+          }
+        },
+        {
+          "id": "sample_probes",
+          "tool": {
+            "id": "moonwater.bed-sample",
+            "version": "0.1.0"
+          },
+          "config": {
+            "order": "input",
+            "sampleSize": 10000,
+            "seed": 20261210,
+            "whenFewer": "keep_all"
+          }
+        },
+        {
+          "id": "infer_mlp",
+          "tool": {
+            "id": "moonwater.mlp-infer",
+            "version": "0.1.0"
+          },
+          "config": {
+            "classLabels": [
+              "class_alpha",
+              "class_beta",
+              "class_gamma"
+            ],
+            "duplicateFeaturePolicy": "reject",
+            "featureNameColumn": 4,
+            "featureNames": [
+              "cg000001",
+              "cg000002",
+              "cg000003",
+              "cg_uncovered"
+            ],
+            "format": "bed_values",
+            "layers": [
+              {
+                "bias": "fc1.bias",
+                "type": "linear",
+                "weight": "fc1.weight"
+              },
+              {
+                "bias": "ln1.bias",
+                "eps": "1e-5",
+                "type": "layer_norm",
+                "weight": "ln1.weight"
+              },
+              {
+                "fn": "gelu",
+                "type": "activation"
+              },
+              {
+                "bias": "fc2.bias",
+                "type": "linear",
+                "weight": "fc2.weight"
+              }
+            ],
+            "missingFeaturePolicy": "zero",
+            "outputActivation": "softmax",
+            "sampleId": "nanopore_sample_1",
+            "valueColumn": 5
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "expand_probes",
+          "fromPort": "slopped",
+          "toStep": "map_probes",
+          "toPort": "targets"
+        },
+        {
+          "fromStep": "pileup",
+          "fromPort": "pileup",
+          "toStep": "map_probes",
+          "toPort": "values"
+        },
+        {
+          "fromStep": "map_probes",
+          "fromPort": "mapped",
+          "toStep": "sample_probes",
+          "toPort": "intervals"
+        },
+        {
+          "fromStep": "sample_probes",
+          "fromPort": "sampled",
+          "toStep": "infer_mlp",
+          "toPort": "features"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "External inputs bind alignments -> pileup.alignments (semantic.alignments.bam-v1), probes -> expand_probes.intervals (semantic.intervals.plain-text-bed3), genome -> expand_probes.genome (semantic.genomics.chrom-sizes), and model -> infer_mlp.model (semantic.inference.safetensors-v1). Under Decision 4A, infer_mlp (format=\"bed_values\") resolves its features port to semantic.intervals.plain-text-bed3, matching sample_probes.sampled cleanly. Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+      "scientificValidation": "not-provided"
+    },
+    {
+      "ref": {
         "id": "moonwater.nanopore-multimodal-bam-prep",
         "version": "0.1.0"
       },
@@ -7947,6 +8308,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
@@ -8102,6 +8470,13 @@
     {
       "subject": {
         "id": "moonwater.nanopore-methylation-probe-prep",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.nanopore-methylation-to-mlp-infer",
         "version": "0.1.0"
       },
       "state": "not-provided"

@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/mlp-infer/verify_reference.py confirming F64 safetensors decoding, frozen eval BatchNorm, ReLU, and sigmoid output probabilities. Component conformance only."}

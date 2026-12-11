@@ -1,7 +1,7 @@
 # Project Moonwater Roadmap
 
 > **Status note (Constitution Article 2):** This roadmap describes Project
-> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.8.0` foundations,
+> Moonwater's mission, scope boundaries, shipped `v0.1.0`–`v0.9.0` foundations,
 > and planned release horizons through `v1.0.0`. Passing component conformance
 > tests, Lean 4 specification proofs, differential characterization suites, and
 > recipe structural checks (`composition: "compatible"`) do **not** constitute
@@ -255,11 +255,13 @@ Lifts the `16 MiB` contiguous `mw_alloc` linear-memory allocation ceiling and th
 
 ---
 
-### `v0.9.0` — Embeddable JS/TS SDK, BYO-WASM Steps & Tier B Generic Inference Runner (Planned)
+### `v0.9.0` — Embeddable `@moonwater/wasm` SDK, BYO-WASM Steps & Tier B Generic Inference Runner (Shipped)
 
-1. **Zero-Dependency Embeddable `@moonwater/wasm` JS/TS SDK:** Let scientists drop any Moonwater microtool or multi-port streaming recipe directly into their own static websites or lab portals with a tiny zero-dependency browser/Node runner (`File.slice()` streaming + ADR-0008 receipts out of the box).
-2. **Bring-Your-Own WASM Step in Recipes & Visual Composer:** Allow local/custom user-supplied `moonwater-abi-v1`/`v2`/`moonwater-stream-v1` WASM modules to plug cleanly into DAG recipes and the Visual Recipe Composer with honest provenance tagging.
-3. **Tier B Generic Frozen-Model Inference Runner (`moonwater.mlp-infer`):** Pure zero-dependency deterministic inference over standard `safetensors` weights + optional `lineage.json` metadata with weight SHA-256 pinned directly inside the ADR-0008 receipt—keeping model training, weights, and clinical validation strictly owned by the scientist/lab (Constitution Articles 2 & 7).
+Closes the final platform gap for scientists building zero-upload, browser-runnable genomic classification and analysis portals on Moonwater—with **0 new external crates** in `Cargo.lock` and **33 microtools across 9 domains** (**18 streaming `moonwater-stream-v1` WASM modules**) + **13 curated recipes** ([ADR-0014](decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md)):
+
+1. **Zero-Dependency Embeddable `@moonwater/wasm` JS/TS SDK (Option 1A) — Shipped:** Pure TypeScript ESM package (`packages/moonwater-wasm/`, `0` runtime deps, browser + Node 22+) exposing `inspectMoonwaterModule`, `runMoonwaterTool`, `runMoonwaterRecipe`, `IncrementalSha256`, `resolveBrowserExecutionProfile`, and ADR-0008 receipts, consumed directly by `web/` as a single source of truth.
+2. **Bring-Your-Own WASM Steps in the Visual Recipe Composer (Option 2A) — Shipped:** Fail-closed zero-host-import `.wasm` inspector, unmistakable `User-supplied WASM · unverified` UI badges, `customArtifact` JSON export/import with SHA-256 verification on re-attachment, and mixed catalog + BYO-WASM local Chrome execution emitting `provenance: "browser-byo-wasm"` custom run reports while reserving catalog ADR-0008 CLI receipts strictly for sealed tools.
+3. **Tier B Generic Frozen-Model Inference Runner (`moonwater.mlp-infer`, [mlp-infer-v1](specs/tools/mlp-infer-v1.md), Option 3A) — Shipped:** Pure `#![forbid(unsafe_code)]`, zero-dependency deterministic `f64` inference over HuggingFace `safetensors` (`F32`/`F64`) supporting `Linear`, `LayerNorm`, `BatchNorm`, `ReLU`/`GELU`/`GELU_tanh`/`Sigmoid`/`Tanh`, `Softmax`/`Sigmoid`/`none`, `tsv` and `bed_values` inputs (`["model","features"]` streaming WASM), embedded `modelSha256`, and a 13th showcase recipe (`recipes/nanopore-methylation-to-mlp-infer.json`) piping Nanopore BAM methylation calls straight into deterministic classifier predictions—keeping model training, weights, and clinical validation strictly owned by the scientist/lab (`scientificValidation: "not-provided"`).
 
 ---
 
@@ -312,7 +314,7 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Showcase End-to-End Recipes (`nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`) | [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md) | **Shipped** | `v0.6.0` |
 | Multi-Modal Nanopore & Cytogenetics Prep (`bed-windows`, `bed-nuc`, `bam-allele-counts`, `chrom-rename`, Decision 4A port typing, 12 curated recipes) | [bed-windows-v1](specs/tools/bed-windows-v1.md), [bed-nuc-v1](specs/tools/bed-nuc-v1.md), [bam-allele-counts-v1](specs/tools/bam-allele-counts-v1.md), [chrom-rename-v1](specs/tools/chrom-rename-v1.md) | **Shipped** | `v0.7.0` |
 | Streaming Browser WASM (`moonwater-stream-v1`, 17 streaming microtools, environment-aware `File.slice()` & DAG recipe streaming) | [ADR-0013](decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [moonwater-stream-v1](specs/types/moonwater-stream-v1.md) | **Shipped** | `v0.8.0` |
-| Embeddable `@moonwater/wasm` SDK, BYO-WASM Recipe Steps & Tier B `mlp-infer` | Spec pending | **Planned** | `v0.9.0` |
+| Embeddable `@moonwater/wasm` SDK, BYO-WASM Recipe Steps & Tier B `mlp-infer` | [ADR-0014](decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md), [mlp-infer-v1](specs/tools/mlp-infer-v1.md) | **Shipped** | `v0.9.0` |
 | Frozen `1.0.0` Contracts, Continuous Fuzzing, Tier 2b Harnesses & Ecosystem Publication | Contract freeze pending | **Planned** | `v1.0.0` |
 
 ---

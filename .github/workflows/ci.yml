@@ -51,7 +51,7 @@ jobs:
           if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
             rust=true
           fi
-          if echo "$changed" | grep -Eq '^(web/|recipes/|docs/|formal/lean/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -Eq '^(web/|packages/|recipes/|docs/|formal/lean/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
             web=true
           fi
 
@@ -173,6 +173,12 @@ jobs:
         if: steps.changes.outputs.web == 'true'
         working-directory: web
         run: npm test
+
+      - name: Build and test @moonwater/wasm SDK
+        if: steps.changes.outputs.web == 'true'
+        run: |
+          web/node_modules/.bin/tsc -p packages/moonwater-wasm/tsconfig.json
+          node --test packages/moonwater-wasm/test/*.test.mjs
 
       - name: Web type-check and build
         if: steps.changes.outputs.web == 'true'

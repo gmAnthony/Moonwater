@@ -1619,6 +1619,122 @@
     },
     {
       "ref": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "name": "Frozen-model MLP inference",
+      "summary": "Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped).",
+      "domain": "inference",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "inference",
+        "mlp",
+        "neural-network",
+        "safetensors",
+        "classifier",
+        "methylation",
+        "bed",
+        "tsv",
+        "multi-input",
+        "streaming",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "model",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.inference.safetensors-v1"
+        },
+        {
+          "name": "features",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.inference.feature-table-v1"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "predictions",
+          "type": {
+            "id": "moonwater.mlp-infer.predictions",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.inference.predictions-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.mlp-infer.0.1.0",
+      "configSchemaRef": "schema.moonwater.mlp-infer.v1",
+      "resolvedDefaults": {
+        "classLabels": null,
+        "duplicateFeaturePolicy": "reject",
+        "featureNameColumn": 4,
+        "featureNames": null,
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "missingFeaturePolicy": "reject",
+        "outputActivation": "softmax",
+        "sampleId": "sample_1",
+        "valueColumn": 5
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.mlp-infer/0.1.0/lib.rs",
+          "sha256": "04b684dcd3109b8bbe1bc86265361a8fafcfd83991155ba660dfe5a43bf70253",
+          "bytes": 123313,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-mlp-infer-tsv",
+        "ex-mlp-infer-bed-values",
+        "ex-mlp-infer-bn-f64",
+        "ex-mlp-infer-malformed-safetensors",
+        "ex-mlp-infer-nan-feature"
+      ],
+      "evidenceIds": [
+        "ev-mlp-infer-tsv",
+        "ev-mlp-infer-bed-values",
+        "ev-mlp-infer-bn-f64"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-mlp-infer-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.redact",
         "version": "0.1.0"
       },
@@ -3055,6 +3171,25 @@
       },
       "buildManifestRef": "manifest.gzip-decompress-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v1"
+    },
+    {
+      "id": "art-mlp-infer-wasm",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm",
+        "sha256": "9b695e7c5dde21b37a5c2dc8ec67c2764e22b5b6b1e021e09aff302c18ac4695",
+        "bytes": 236366,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.mlp-infer-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
     },
     {
       "id": "art-redact-wasm",
@@ -6383,6 +6518,310 @@
       "config": {},
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-gzip-decompress-wasm"
+    },
+    {
+      "id": "ex-mlp-infer-tsv",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "label": "Multi-sample TSV inference on synthetic 2-layer F32 MLP (Linear + LayerNorm + GELU + Linear + Softmax)",
+      "inputs": {
+        "features": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/samples.tsv",
+          "sha256": "6ca4dd9e250e0b6284ea08bb6daa8339bfb8ea56567fec4f739eb9b4828493e1",
+          "bytes": 137,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "model": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/demo-mlp.safetensors",
+          "sha256": "9b71439b31d8afb4c4186ee7ffce3a8ea5493fabcebd2252455178e3b65bdb8e",
+          "bytes": 747,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "classLabels": [
+          "class_alpha",
+          "class_beta",
+          "class_gamma"
+        ],
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "outputActivation": "softmax"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/expected-tsv.json",
+        "sha256": "bc7cd931b340e77b58bb6e3787ed7d8f52cb19eb27f8a99a4ffeb06f178b8525",
+        "bytes": 751,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-mlp-infer-wasm"
+    },
+    {
+      "id": "ex-mlp-infer-bed-values",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "label": "Genomic CpG probe BED5 vector inference (format=bed_values, missingFeaturePolicy=zero)",
+      "inputs": {
+        "features": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/probes.bed",
+          "sha256": "a9ffbc4650f5bdf9df747ca9626822edc257fc6410e2737935e05ff3cd54b2c1",
+          "bytes": 132,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "model": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/demo-mlp-bed.safetensors",
+          "sha256": "9b71439b31d8afb4c4186ee7ffce3a8ea5493fabcebd2252455178e3b65bdb8e",
+          "bytes": 747,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "classLabels": [
+          "class_alpha",
+          "class_beta",
+          "class_gamma"
+        ],
+        "duplicateFeaturePolicy": "reject",
+        "featureNameColumn": 4,
+        "featureNames": [
+          "cg000001",
+          "cg000002",
+          "cg000003",
+          "cg_uncovered"
+        ],
+        "format": "bed_values",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "missingFeaturePolicy": "zero",
+        "outputActivation": "softmax",
+        "sampleId": "probe_sample_1",
+        "valueColumn": 5
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/expected-bed-values.json",
+        "sha256": "ac43d24168914122e4929bda38f08a087f2a5cba28f2bfe95c8e39cfde405f2b",
+        "bytes": 404,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-mlp-infer-wasm"
+    },
+    {
+      "id": "ex-mlp-infer-bn-f64",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "label": "F64 BatchNorm + ReLU + Linear with sigmoid probabilities (format=tsv)",
+      "inputs": {
+        "features": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/samples-bn.tsv",
+          "sha256": "6ca4dd9e250e0b6284ea08bb6daa8339bfb8ea56567fec4f739eb9b4828493e1",
+          "bytes": 137,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "model": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/demo-bn-f64.safetensors",
+          "sha256": "42b198aea5c02b4718cb3405b629498c1f0ce05259c402c8d0f411118d2432d0",
+          "bytes": 711,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "classLabels": [
+          "neg",
+          "pos"
+        ],
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "bn0.bias",
+            "eps": "1e-5",
+            "runningMean": "bn0.running_mean",
+            "runningVar": "bn0.running_var",
+            "type": "batch_norm",
+            "weight": "bn0.weight"
+          },
+          {
+            "fn": "relu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          }
+        ],
+        "outputActivation": "sigmoid"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/expected-bn-f64.json",
+        "sha256": "e17abdeb728e294c0efc218af0c6d9bd31274f185b68cd4986b083d1f1309211",
+        "bytes": 629,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-mlp-infer-wasm"
+    },
+    {
+      "id": "ex-mlp-infer-malformed-safetensors",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "label": "Malformed safetensors binary fails closed (rejected)",
+      "inputs": {
+        "features": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/samples-malformed.tsv",
+          "sha256": "6ca4dd9e250e0b6284ea08bb6daa8339bfb8ea56567fec4f739eb9b4828493e1",
+          "bytes": 137,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "model": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/malformed.safetensors",
+          "sha256": "3ad9665de28260af3ed998fe5f10c0068a44fb72d531e7cc3b3eebb4cac6925e",
+          "bytes": 22,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          }
+        ],
+        "outputActivation": "softmax"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-mlp-infer-wasm"
+    },
+    {
+      "id": "ex-mlp-infer-nan-feature",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "label": "NaN feature value in TSV fails closed (rejected)",
+      "inputs": {
+        "features": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/nan-feature.tsv",
+          "sha256": "a059e3b92299a3ed5fd1f7b749aa834359a5db8a782b3cb9a0a65557d7778c22",
+          "bytes": 77,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "model": {
+          "path": "assets/moonwater.mlp-infer/0.1.0/demo-mlp-nan.safetensors",
+          "sha256": "9b71439b31d8afb4c4186ee7ffce3a8ea5493fabcebd2252455178e3b65bdb8e",
+          "bytes": 747,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "outputActivation": "softmax"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-mlp-infer-wasm"
     },
     {
       "id": "ex-redact-fastq-keep",
@@ -10202,6 +10641,105 @@
         "path": "assets/moonwater.gzip-decompress/0.1.0/evidence-bgzf-multi.json",
         "sha256": "4dec00c758a52b80a123dcf29d0f02d22e3ee9f46f5665df056bc0a96f90d281",
         "bytes": 194,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-mlp-infer-tsv",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "9b695e7c5dde21b37a5c2dc8ec67c2764e22b5b6b1e021e09aff302c18ac4695",
+      "configSha256": "b4110fd0a07365907943f335d7b9b5f8bdd82491350cd6a3564a24a595ab2243",
+      "fixtureSha256": "5033440ec40d05bb48afbb648c33d03ebbd0a858a06e3a721bb79f5081ff8350",
+      "expectedSha256": "bc7cd931b340e77b58bb6e3787ed7d8f52cb19eb27f8a99a4ffeb06f178b8525",
+      "reference": {
+        "name": "moonwater-mlp-infer-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.mlp-infer-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.mlp-infer-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/evidence-tsv.json",
+        "sha256": "d3b93df37ce6bfa4e1af0d4366de0a992f7013ef64c03db3ed61f5adba5bd780",
+        "bytes": 285,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-mlp-infer-bed-values",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "9b695e7c5dde21b37a5c2dc8ec67c2764e22b5b6b1e021e09aff302c18ac4695",
+      "configSha256": "d92fb88ee53bc6cdcc49378765d57b4238588dc88cbf6a1cf82582159ac184fc",
+      "fixtureSha256": "53c38cd5516807b91ecf0dd16ce1548c920b5e2d707b2004c35345672d211ed7",
+      "expectedSha256": "ac43d24168914122e4929bda38f08a087f2a5cba28f2bfe95c8e39cfde405f2b",
+      "reference": {
+        "name": "moonwater-mlp-infer-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.mlp-infer-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.mlp-infer-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/evidence-bed-values.json",
+        "sha256": "9b039babfd1e5e151495bda823a682c93ffb9edc6091d840b09a305820e05400",
+        "bytes": 247,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-mlp-infer-bn-f64",
+      "subject": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "9b695e7c5dde21b37a5c2dc8ec67c2764e22b5b6b1e021e09aff302c18ac4695",
+      "configSha256": "1434c042c4a96d5c82d356f3a600640967ec5c73747d09864b58ef01bd6d1435",
+      "fixtureSha256": "87c2c3c8d9b7277dc55d57c63acaee2f5fb5751f71360278ce3ce0ced1e0b5e6",
+      "expectedSha256": "e17abdeb728e294c0efc218af0c6d9bd31274f185b68cd4986b083d1f1309211",
+      "reference": {
+        "name": "moonwater-mlp-infer-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.mlp-infer-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.mlp-infer-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.mlp-infer/0.1.0/evidence-bn-f64.json",
+        "sha256": "b6c7cf368bdfffe214b6e3eddb94ce17893f3807850c4ae8f9ef43f9b37dcf25",
+        "bytes": 227,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

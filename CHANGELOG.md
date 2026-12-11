@@ -5,6 +5,37 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] — Unreleased
+
+Ships **ADR-0014** — completing the browser-runnable end-to-end pipeline and
+embeddable SDK milestone across **33 microtools** (**9 domains**, **18 streaming
+`moonwater-stream-v1` WASM modules**) and **13 curated recipes**, with **0
+external dependencies** across all 59 scientific-core crates and **zero new
+external crates** in `Cargo.lock`:
+
+### Added
+
+#### ADR-0014: `@moonwater/wasm` SDK, BYO-WASM Composer Steps & Tier B Frozen-Model Inference
+- **Architecture Decision Record**:
+  - `docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md` (published automatically on `/about/decisions`).
+- **Zero-Dependency Embeddable `@moonwater/wasm` JS/TS SDK (`packages/moonwater-wasm/`, Option 1A)**:
+  - Pure TypeScript ESM package (`0` runtime dependencies, `.d.ts` declarations, runs in Chrome/Firefox/Safari browsers and Node 22+) exporting `inspectMoonwaterModule`, `encodeMultiInputs`, `runMoonwaterTool`, `runMoonwaterRecipe`, `IncrementalSha256`, `resolveBrowserExecutionProfile`, and ADR-0008 `buildToolReceipt`/`buildRecipeReceipt`/`parseReceiptJson`/`compareReceiptVerification`.
+  - Deduplicated `web/src/` core primitives (`hash.ts`, `sha256.ts`, `environment.ts`, `receipt.ts`) to re-export directly from `packages/moonwater-wasm/src/` as a single source of truth, backed by a standalone Node 22 test suite (`packages/moonwater-wasm/test/sdk.test.mjs`) running against real sealed `.wasm` binaries and curated recipes.
+- **Bring-Your-Own WASM Steps in the Visual Recipe Composer (`web/src/composer/`, Option 2A)**:
+  - Fail-closed `inspectByoWasmModule` enforcing **zero host imports** (`WebAssembly.Module.imports(mod).length === 0`), validating Moonwater ABI conformance (`moonwater-abi-v1`, `moonwater-abi-v2`, `moonwater-stream-v1`), and computing exact module SHA-256.
+  - Visual Recipe Composer UI (`<FolderOpen /> Select .wasm module`, amber `User-supplied WASM · unverified` badges, `customArtifact` serialization/re-import with fail-closed SHA-256 verification on re-attachment) and mixed catalog + BYO-WASM local Chrome execution emitting `provenance: "browser-byo-wasm"` custom run reports while keeping catalog ADR-0008 `schemaVersion: "1"` CLI receipts strictly reserved for sealed catalog tools.
+- **Tier B Generic Frozen-Model Inference Microtool (`moonwater.mlp-infer` v0.1.0, Tool #33, Domain `"inference"`, Option 3A)**:
+  - Pure-Rust, `#![forbid(unsafe_code)]`, zero-dependency (`0` external crates, `0` internal crate deps) deterministic `f64` MLP/dense neural network inference runner (`crates/mlp-infer`, `crates/mlp-infer-wasm`, `specs/tools/mlp-infer-v1.md`) supporting HuggingFace `safetensors` (`F32`/`F64`, rejecting NaN/Inf weights fail-closed), `Linear`, `LayerNorm`, `BatchNorm` (eval), `ReLU`, `GELU` (Cody `erf`), `GELU_tanh`, `Sigmoid`, `Tanh`, `Softmax`/`Sigmoid`/`none` output activations, exact 6-decimal round-half-to-even JSON formatting, embedded `modelSha256`, and both `tsv` multi-sample and `bed_values` BED4+ genomic probe inputs (Decision 4A format-resolved port typing).
+  - Exports both `moonwater-abi-v2` and `moonwater-stream-v1` (`["model","features"]`, `0` host imports, `230.8 KiB` WASM), verified byte-for-byte against an independent pure-Python stdlib reference oracle (`validation/mlp-infer/verify_reference.py`), registered in the unified CLI (`moonwater mlp-infer`, `vendor`), typed Python SDK (`moonwater.mlp_infer`, `MlpInferResult`, `MlpPrediction`), and benchmark harness (`benchmarks/run_benchmarks.py`).
+  - **Zero clinical weights shipped by Moonwater** (`scientificValidation: "not-provided"`).
+- **13th Curated Recipe (`recipes/nanopore-methylation-to-mlp-infer.json`)**:
+  - 5-step end-to-end multi-port DAG composing `bam-mod-pileup` + `bed-slop` → `bed-map` → `bed-sample` → `mlp-infer` (`format: "bed_values"`, `missingFeaturePolicy: "zero"`) running offline in both native CLI and Chrome WASM (4/5 steps streaming via `moonwater-stream-v1`) under one ADR-0008 provenance receipt.
+
+### Changed
+
+- Updated distribution version from `0.8.0` to `0.9.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, `packages/moonwater-wasm`, `README.md`, `python/README.md`, `docs/roadmap.md`, and test suites.
+- Added `@moonwater/wasm` build & Node 22 test verification step to `.github/workflows/ci.yml`.
+
 ## [0.8.0] — 2026-12-11
 
 Ships **ADR-0013 (`moonwater-stream-v1`)** — Moonwater's additive, zero-host-import

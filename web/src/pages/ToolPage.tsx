@@ -731,7 +731,7 @@ function ExamplesPanel(props: {
                 type="file"
                 aria-label="Select local input file"
                 className="hidden"
-                accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.bam,.txt,.tsv,.csv,.gz,.bgz,.bgzf,application/gzip,text/plain"
+                accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.bed,.vcf,.gff,.gff3,.gtf,.bam,.safetensors,.txt,.tsv,.csv,.gz,.bgz,.bgzf,application/gzip,text/plain"
                 onChange={(event) => {
                   void props.onUploadFile(event.target.files?.[0]);
                   event.target.value = '';
@@ -1156,7 +1156,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
             setReceiptText(event.target.value);
             setCheckState({ status: 'idle' });
           }}
-          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"0.8.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"0.1.0"}}'
+          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"0.9.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"0.1.0"}}'
           className="w-full rounded-md border border-input bg-transparent p-3 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
 

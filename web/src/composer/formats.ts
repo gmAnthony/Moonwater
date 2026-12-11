@@ -127,6 +127,12 @@ export function effectiveSemanticContract(
     if (cfgFormat === 'gff') return 'semantic.annotations.gff3-or-gtf';
     if (cfgFormat === 'chrom_sizes') return 'semantic.genomics.chrom-sizes';
   }
+  if (
+    port.semanticContractRef === 'semantic.inference.feature-table-v1'
+    && stepConfig?.format === 'bed_values'
+  ) {
+    return 'semantic.intervals.plain-text-bed3';
+  }
   return port.semanticContractRef;
 }
 
@@ -163,6 +169,10 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
       return 'VCF4';
     case 'semantic.annotations.gff3-or-gtf':
       return 'GFF3/GTF';
+    case 'semantic.inference.safetensors-v1':
+      return 'safetensors';
+    case 'semantic.inference.feature-table-v1':
+      return 'TSV';
     case 'semantic.io.gzip-stream':
       return 'GZIP';
     case 'semantic.io.raw-bytes':

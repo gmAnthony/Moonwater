@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/mlp-infer/verify_reference.py confirming safetensors F32 decode, modelSha256 provenance, LayerNorm + GELU forward pass, softmax probabilities, and 6-decimal round-half-to-even formatting. Component conformance only."}

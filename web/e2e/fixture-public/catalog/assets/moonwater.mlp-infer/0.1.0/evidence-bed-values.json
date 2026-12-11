@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/mlp-infer/verify_reference.py confirming BED4+ probe assembly, `.` zero imputation under missingFeaturePolicy=zero, and deterministic classification. Component conformance only."}
