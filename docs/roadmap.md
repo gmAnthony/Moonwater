@@ -46,35 +46,52 @@ improved variants strictly explicit (Constitution Article 2).
 
 ## Scope, Verification Philosophy & Ecosystem Stewardship
 
-### Moonwater's Role: Building Blocks, Not Lookalike Forks
+### Moonwater's Role: Complete Within Its Lane, Not Lookalike Monoliths
 
-Moonwater does **not** set out to write drive-by AI ports of empirically
-calibrated aligners, variant callers, or UMI consensus engines (such as
-`BWA-MEM`, `GATK HaplotypeCaller`, `Mutect2`, or `Picard MarkDuplicates`).
-Moonwater builds the auditable, zero-dependency, copy-pasteable microtools,
-contracts, and verification primitives that **others—including original domain
-authors, clinical teams, LMIC labs, and AI agents—can inspect and compose to
-build larger tools and trustworthy pipelines.**
+Moonwater aims to be **cohesive and complete across the deterministic genomics
+plumbing layer**—format parsing, exact QC, preprocessing, interval algebra,
+variant preparation, concordance auditing, redaction, and single-receipt DAG
+composition. If one missing glue step forces a researcher, clinical lab, LMIC
+team, or AI agent back into a multi-gigabyte container image, Moonwater's core
+guarantees (zero-upload browser execution, `< 2 MiB` offline binaries, and
+single-receipt provenance) break at that seam.
 
-### Testable Scope Criterion: Specification vs. Empirical Heuristics
+At the same time, Moonwater does **not** set out to write drive-by ports of
+empirically calibrated aligners, basecallers, or variant callers (such as
+`BWA-MEM`, `Minimap2`, `STAR`, `GATK HaplotypeCaller`, `Mutect2`,
+`DeepVariant`, or `Dorado`). Around those heavy domain engines, Moonwater
+builds the auditable, zero-dependency, copy-pasteable microtools, contracts,
+and verification primitives that **domain authors, clinical teams, LMIC labs,
+and AI agents can inspect and compose cleanly.**
 
-We decide what belongs in Moonwater using two objective engineering criteria—not
-lines of code or popularity:
+### Testable Scope Criterion: Three-Tier Rewrite Policy
 
-1. **Closed-form specifiability:** Can we write a complete, unambiguous
-   mathematical contract where two independent implementations *must* agree on
-   every valid input? Format parsers, exact QC summaries, interval algebra,
-   deterministic filters, concordance gates, variant normalization, bounded
-   streaming backpressure, deterministic threading, SHA-256 receipts, and
-   grammar-preserving anonymizers all meet this bar.
-2. **Validation ownership:** Complex aligners and callers encode years of
-   interacting empirical heuristics calibrated against real sequencing physics
-   (soft-clipping vs. gap penalties, MAPQ calibration, active-region assembly,
-   paralog handling such as `FLT3-ITD`, `SMN1`/`SMN2`, or `CYP2D6`). Crossing
-   into empirical biological heuristics (`ReferenceCompatible` rather than
-   `Exact`) requires real biological/clinical edge-case validation ownership
-   or active collaboration with the domain authors—never a synthetic unit test
-   suite alone.
+We decide whether an operation belongs in Moonwater—including when a
+pre-existing bioinformatics tool already performs it—using three explicit tiers
+grounded in specification clarity and validation ownership, rather than lines
+of code or novelty:
+
+| Tier | Scope & Examples | Policy |
+| --- | --- | --- |
+| **Tier A: Closed-form & deployment-painful tools** | Unambiguous mathematical contracts where independent implementations *must* agree, plus legacy QC/preprocessing glue trapped in heavy JVM/Perl/Conda stacks (format parsers, exact QC and Picard-style metrics, `bed-merge`/`bed-map`/`bed-subtract`, `vcf-normalize`/`vcf-decompose`, `bam-stats`/`bam-mod-pileup`/`bam-depth`/`bam-filter`, `faidx`, deterministic filters, concordance gates, bounded streaming, SHA-256 receipts, grammar-preserving redaction). | **Actively in scope.** Deliberately built to make Moonwater's lane cohesive and complete, backed by differential characterization against established reference tools with explicit agreement and divergence tables. |
+| **Tier B: Algorithmic tools with clear specs & public benchmarks** | Operations beyond pure plumbing (such as lightweight targeted k-mer/minimizer classification, deterministic UMI grouping/consensus, or frozen-model inference runners under [Constitution Article 7](../CONSTITUTION.md#article-7-scientific-configuration-and-models)). | **Selective, high bar.** In scope only when Moonwater's fundamentals unlock a capability the incumbent cannot provide (e.g., zero-upload browser WASM for PHI or air-gapped LMIC execution) *and* Moonwater explicitly owns a real benchmark corpus and scientific validation scope. |
+| **Tier C: Empirically calibrated monoliths** | Aligners, assemblers, basecallers, and germline/somatic callers encoding years of interacting heuristics tuned to sequencing physics and clinical edge cases (soft-clipping vs. gap penalties, MAPQ calibration, active-region assembly, paralogs such as `FLT3-ITD`, `SMN1`/`SMN2`, `CYP2D6`). | **Out of scope without validation ownership.** Crossing into empirical biological heuristics (`ReferenceCompatible` rather than `Exact`) requires dedicated biological/clinical validation ownership or active collaboration with domain authors—never synthetic unit tests alone. |
+
+Before approving a rewrite of an existing capability into Moonwater, we apply
+three concrete questions:
+
+1. **Does it close a real pipeline seam or replace painful deployment?** For
+   example, eliminating a JVM/Conda/C++ dependency, unlocking zero-upload
+   browser WASM, or keeping a real DAG under one self-certifying SHA-256
+   receipt.
+2. **Can we verify it honestly?** Either a closed-form contract with a
+   differential oracle against the incumbent (Tier A), or an owned benchmark
+   corpus with explicit scientific scope (Tier B).
+3. **Is the incumbent weak where Moonwater is strong?** Replacing heavy
+   Java/Perl/Conda tooling or non-WASM C utilities has high ROI; duplicating an
+   already-fast, actively maintained modern Rust tool purely for parity has low
+   ROI unless zero-dependency copyability or offline WASM is the specific
+   unlock.
 
 ### The Three-Tier Evidence Ladder
 
@@ -90,14 +107,16 @@ distinct activities visibly separate across code, CLI output, and
 
 ### Ecosystem Stewardship
 
-Moonwater exists to complement—not fragment—the open-source bioinformatics
-ecosystem. Established projects such as `htslib`/`bcftools`, `bedtools`,
-`seqkit`, `noodles`, `rust-htslib`, and Fulcrum Genomics' `fgumi`, `bwa-mem3`,
-and `Riker` carry years of deep domain maintenance. Where a workflow needs a
-heavy domain engine, Moonwater's role is to provide clean pre-flight checks,
-streaming plumbing, provenance receipts, and differential verification around
-it—or to contribute improvements upstream—while clearly documenting both
-agreements and deliberate divergences.
+Moonwater exists to complement—not needlessly churn—the open-source
+bioinformatics ecosystem. Established projects such as `htslib`/`bcftools`,
+`bedtools`, `seqkit`, `noodles`, `rust-htslib`, and Fulcrum Genomics' `fgumi`,
+`bwa-mem3`, and `Riker` carry years of deep domain maintenance. Where a
+workflow needs a heavy empirical engine, Moonwater provides clean pre-flight
+checks, streaming plumbing, provenance receipts, and differential verification
+around it. Where Moonwater implements an overlapping closed-form tool to keep
+pipelines cohesive, offline, and self-certifying, we characterize it directly
+against the incumbent—or contribute improvements upstream—while documenting
+both exact agreements and deliberate divergences transparently.
 
 ---
 
