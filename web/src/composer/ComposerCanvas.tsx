@@ -388,7 +388,7 @@ export function ComposerCanvas({
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
               <p className="text-sm font-medium text-foreground">Blank recipe canvas</p>
               <p className="max-w-md text-xs text-muted-foreground">
-                Add an Input Port and one or more Tool Steps from the toolbar above, or load one of the 8 curated recipes to inspect and customize it offline.
+                Add an Input Port and one or more Tool Steps from the toolbar above, or load one of the {catalog.documents.recipes.length} curated recipes to inspect and customize it offline.
               </p>
             </div>
           ) : null}

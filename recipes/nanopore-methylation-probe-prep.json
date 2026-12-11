@@ -1,0 +1,112 @@
+{
+  "ref": {
+    "id": "moonwater.nanopore-methylation-probe-prep",
+    "version": "0.1.0"
+  },
+  "name": "Nanopore methylation probe prep (5mC+5hmC pileup + ±25 bp slop → map → sample)",
+  "summary": "Four-step multi-port DAG recipe for Nanopore methylation-to-classifier data preparation (following UMCUGenetics/tucan and Sturgeon conventions): extract combined 5mC + 5hmC per-site methylation calls from a BGZF/gzip BAM stream (moonwater.bam-mod-pileup), expand array CpG probe coordinates by +/-25 bp clamped to a .chrom.sizes/.fa.fai reference genome (moonwater.bed-slop), map bedMethyl fractions onto expanded probe windows with exact rational threshold calling >= 0.5 while preserving probe IDs and dropping uncovered probes (moonwater.bed-map), and deterministically cap to 10,000 CpG sites in genomic input order (moonwater.bed-sample).",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "alignments",
+      "toStep": "pileup",
+      "toPort": "alignments"
+    },
+    {
+      "name": "probes",
+      "toStep": "expand_probes",
+      "toPort": "intervals"
+    },
+    {
+      "name": "genome",
+      "toStep": "expand_probes",
+      "toPort": "genome"
+    }
+  ],
+  "steps": [
+    {
+      "id": "pileup",
+      "tool": {
+        "id": "moonwater.bam-mod-pileup",
+        "version": "0.1.0"
+      },
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m",
+          "h"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "expand_probes",
+      "tool": {
+        "id": "moonwater.bed-slop",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "left": 25,
+        "right": 25,
+        "strandAware": false
+      }
+    },
+    {
+      "id": "map_probes",
+      "tool": {
+        "id": "moonwater.bed-map",
+        "version": "0.1.0"
+      },
+      "config": {
+        "callThreshold": "0.5",
+        "chromMismatchPolicy": "reject",
+        "dropEmpty": true,
+        "emptyValue": ".",
+        "operation": "threshold_call",
+        "valueColumn": 4
+      }
+    },
+    {
+      "id": "sample_probes",
+      "tool": {
+        "id": "moonwater.bed-sample",
+        "version": "0.1.0"
+      },
+      "config": {
+        "order": "input",
+        "sampleSize": 10000,
+        "seed": 20261210,
+        "whenFewer": "keep_all"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "expand_probes",
+      "fromPort": "slopped",
+      "toStep": "map_probes",
+      "toPort": "targets"
+    },
+    {
+      "fromStep": "pileup",
+      "fromPort": "pileup",
+      "toStep": "map_probes",
+      "toPort": "values"
+    },
+    {
+      "fromStep": "map_probes",
+      "fromPort": "mapped",
+      "toStep": "sample_probes",
+      "toPort": "intervals"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind alignments -> pileup.alignments (semantic.alignments.bam-v1), probes -> expand_probes.intervals (semantic.intervals.plain-text-bed3), and genome -> expand_probes.genome (semantic.genomics.chrom-sizes). expand_probes.slopped -> map_probes.targets, pileup.pileup -> map_probes.values, and map_probes.mapped -> sample_probes.intervals all share type bytes v1 with semantic.intervals.plain-text-bed3. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

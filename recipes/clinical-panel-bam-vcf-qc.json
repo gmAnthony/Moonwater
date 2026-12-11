@@ -1,0 +1,143 @@
+{
+  "ref": {
+    "id": "moonwater.clinical-panel-bam-vcf-qc",
+    "version": "0.1.0"
+  },
+  "name": "Clinical panel BAM + VCF QC bundle (panel merge → BAM depth + VCF normalize/filter/intersect/stats)",
+  "summary": "Six-step multi-port, dual-sink DAG recipe combining alignment depth and normalized variant QC for a targeted clinical panel into one canonical JSON bundle and ADR-0008 provenance receipt: canonically sort and merge an unsorted BED3+ target panel (moonwater.bed-merge), fan the merged panel into exact per-base BAM coverage depth (moonwater.bam-depth) and on-target variant intersection (moonwater.vcf-bed-intersect), while jointly left-aligning/normalizing VCF 4.x variants against a FASTA reference (moonwater.vcf-normalize), filtering to PASS biallelic sites with QUAL >= 30 (moonwater.vcf-filter), and summarizing on-target variants (moonwater.vcf-stats).",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "alignments",
+      "toStep": "panel_depth",
+      "toPort": "alignments"
+    },
+    {
+      "name": "panel",
+      "toStep": "merge_panel",
+      "toPort": "intervals"
+    },
+    {
+      "name": "variants",
+      "toStep": "norm_vcf",
+      "toPort": "variants"
+    },
+    {
+      "name": "reference",
+      "toStep": "norm_vcf",
+      "toPort": "reference"
+    }
+  ],
+  "steps": [
+    {
+      "id": "merge_panel",
+      "tool": {
+        "id": "moonwater.bed-merge",
+        "version": "0.1.0"
+      },
+      "config": {
+        "distance": 0
+      }
+    },
+    {
+      "id": "panel_depth",
+      "tool": {
+        "id": "moonwater.bam-depth",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          10,
+          20,
+          30
+        ],
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "norm_vcf",
+      "tool": {
+        "id": "moonwater.vcf-normalize",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "refMismatchPolicy": "reject"
+      }
+    },
+    {
+      "id": "filter_vcf",
+      "tool": {
+        "id": "moonwater.vcf-filter",
+        "version": "0.1.0"
+      },
+      "config": {
+        "biallelicOnly": true,
+        "chrom": "",
+        "minQual": 30,
+        "missingQualPolicy": "drop",
+        "passOnly": true,
+        "variantType": "all"
+      }
+    },
+    {
+      "id": "intersect",
+      "tool": {
+        "id": "moonwater.vcf-bed-intersect",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "mode": "keep"
+      }
+    },
+    {
+      "id": "variant_qc",
+      "tool": {
+        "id": "moonwater.vcf-stats",
+        "version": "0.1.0"
+      },
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "merge_panel",
+      "fromPort": "merged",
+      "toStep": "panel_depth",
+      "toPort": "targets"
+    },
+    {
+      "fromStep": "merge_panel",
+      "fromPort": "merged",
+      "toStep": "intersect",
+      "toPort": "regions"
+    },
+    {
+      "fromStep": "norm_vcf",
+      "fromPort": "normalized",
+      "toStep": "filter_vcf",
+      "toPort": "variants"
+    },
+    {
+      "fromStep": "filter_vcf",
+      "fromPort": "filtered",
+      "toStep": "intersect",
+      "toPort": "variants"
+    },
+    {
+      "fromStep": "intersect",
+      "fromPort": "filtered",
+      "toStep": "variant_qc",
+      "toPort": "variants"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind alignments -> panel_depth.alignments (semantic.alignments.bam-v1), panel -> merge_panel.intervals (semantic.intervals.plain-text-bed3), variants -> norm_vcf.variants (semantic.variants.plain-text-vcf4), and reference -> norm_vcf.reference (semantic.sequence.plain-text-fasta). merge_panel.merged fans out to panel_depth.targets and intersect.regions under bytes v1 with semantic.intervals.plain-text-bed3; norm_vcf.normalized -> filter_vcf.variants -> intersect.variants -> variant_qc.variants all share bytes v1 with semantic.variants.plain-text-vcf4. Both terminal sinks (panel_depth and variant_qc) emit exact canonical JSON for the ADR-0009 multi-sink bundle. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+  "scientificValidation": "not-provided"
+}

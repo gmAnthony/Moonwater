@@ -379,7 +379,7 @@ export function validateComposerGraph(
       code: 'empty-graph',
       severity: 'error',
       message: 'Add at least one tool step to compose a recipe.',
-      hint: 'Pick a microtool from the toolbar palette or load one of the 8 curated templates.',
+      hint: `Pick a microtool from the toolbar palette or load one of the ${catalog.documents.recipes.length} curated templates.`,
     });
   }
 
