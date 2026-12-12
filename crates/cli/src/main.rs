@@ -113,6 +113,10 @@ Commands:
       Deterministically rename chromosome/contig names across BED3+, VCF 4.x, GFF3/GTF, or .chrom.sizes/.fa.fai (moonwater.chrom-rename).
       Options: --format/-f <FORMAT>, --aliases/-a <FILE>, --unmapped-policy/-u <reject|keep|drop>, --input/-i <FILE>, --output/-o <FILE>, --decompress gzip, --receipt <FILE>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>
 
+  mlp-infer --model <SAFETENSORS> --config <JSON|@FILE> [OPTIONS]
+      Deterministic, zero-dependency frozen-model MLP/dense inference over TSV or BED4+ features (moonwater.mlp-infer; scientificValidation: not-provided).
+      Options: --model/-m <FILE>, --features/-f <FILE>, --config/-c <JSON|@FILE>, --output/-o <FILE>, --receipt <FILE>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>
+
   check-recipe <recipe.json> [--json]
       Validate pinned tool versions, step configs, and port/semantic compatibility.
 
@@ -268,6 +272,7 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
         "bed-nuc" => cmd_bed_nuc(&args[1..]),
         "bed-windows" => cmd_bed_windows(&args[1..]),
         "chrom-rename" => cmd_chrom_rename(&args[1..]),
+        "mlp-infer" => cmd_mlp_infer(&args[1..]),
         "check-recipe" => cmd_check_recipe(&args[1..]),
         "run-recipe" => cmd_run_recipe(&args[1..]),
         "verify-receipt" => cmd_verify_receipt(&args[1..]),
@@ -1745,6 +1750,241 @@ fn cmd_chrom_rename(args: &[String]) -> Result<ExitCode, CliError> {
     } else {
         let mut writer = raw_writer;
         run_tool_multi(tool, config_bytes, &mut readers, writer.as_mut(), &limits)?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+    }
+
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+const MLP_INFER_USAGE: &str = "\
+Usage: moonwater mlp-infer --model <SAFETENSORS> --config <JSON|@FILE> [OPTIONS]
+
+Deterministic, zero-dependency frozen-model MLP/dense neural network inference
+runner (`moonwater.mlp-infer` v0.1.0; scientificValidation: not-provided).
+
+Required options:
+  -m, --model <FILE>             Frozen HuggingFace safetensors model (F32/F64, or `-` for stdin)
+  -c, --config <JSON|@FILE>      Scientific configuration JSON string or @path/to/config.json
+
+I/O, provenance, and execution limits:
+  -f, --features <FILE>          Input features file (TSV or BED4+, default: stdin or `-`)
+  -o, --output <FILE>            Output canonical JSON file (default: stdout or `-`)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --max-line-bytes <BYTES>       Maximum bytes per feature line (default: 1048576)
+  --max-records <COUNT>          Maximum sample/BED records (default: 50000000)
+  --max-input-bytes <BYTES>      Maximum input bytes per port (default: 268435456)
+  --max-output-bytes <BYTES>     Maximum output JSON size (default: 1073741824)
+  -h, --help                     Show this help message
+
+Exit codes: 0=ok, 1=io_error, 2=input_error, 3=config_or_usage_error, 4=limit_exceeded.
+";
+
+fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.mlp-infer")?;
+    let mut model_path: Option<String> = None;
+    let mut features_path: Option<String> = None;
+    let mut config_arg: Option<String> = None;
+    let mut output_path: Option<String> = None;
+    let mut receipt_path: Option<String> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{MLP_INFER_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "-m" | "--model" => {
+                i += 1;
+                let path = args.get(i).ok_or_else(|| {
+                    CliError::usage("--model requires a file path or `-`").with_tool(tool.id)
+                })?;
+                if model_path.replace(path.clone()).is_some() {
+                    return Err(CliError::usage("duplicate `--model` option").with_tool(tool.id));
+                }
+            }
+            "-f" | "--features" => {
+                i += 1;
+                let path = args.get(i).ok_or_else(|| {
+                    CliError::usage("--features requires a file path or `-`").with_tool(tool.id)
+                })?;
+                if features_path.replace(path.clone()).is_some() {
+                    return Err(CliError::usage("duplicate `--features` option").with_tool(tool.id));
+                }
+            }
+            "-c" | "--config" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--config requires JSON or @FILE").with_tool(tool.id)
+                })?;
+                if config_arg.replace(raw.clone()).is_some() {
+                    return Err(CliError::usage("duplicate `--config` option").with_tool(tool.id));
+                }
+            }
+            "-o" | "--output" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            "--receipt" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--receipt requires a path"))?;
+                if path.is_empty() {
+                    return Err(CliError::usage("--receipt path must be non-empty"));
+                }
+                receipt_path = Some(path.clone());
+            }
+            "--max-line-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-line-bytes requires an integer"))?;
+                limits.max_line_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-line-bytes `{raw}`")))?;
+            }
+            "--max-records" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-records requires an integer"))?;
+                limits.max_records = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-records `{raw}`")))?;
+            }
+            "--max-input-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-input-bytes requires an integer"))?;
+                limits.max_input_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-input-bytes `{raw}`")))?;
+            }
+            "--max-output-bytes" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--max-output-bytes requires an integer"))?;
+                limits.max_output_bytes = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --max-output-bytes `{raw}`")))?;
+            }
+            other => {
+                return Err(
+                    CliError::usage(format!("unknown option `{other}` for `mlp-infer`"))
+                        .with_tool(tool.id),
+                );
+            }
+        }
+        i += 1;
+    }
+
+    let model_path = model_path.ok_or_else(|| {
+        CliError::usage("missing required `--model <SAFETENSORS>` for `mlp-infer`")
+            .with_tool(tool.id)
+            .with_port("model")
+    })?;
+    let config_raw = config_arg.ok_or_else(|| {
+        CliError::config("missing required `--config <JSON|@FILE>` for `mlp-infer`")
+            .with_tool(tool.id)
+    })?;
+    let config_bytes = if let Some(path) = config_raw.strip_prefix('@') {
+        std::fs::read(path).map_err(|e| {
+            CliError::io(format!("failed to read config `{path}`: {e}")).with_tool(tool.id)
+        })?
+    } else {
+        config_raw.into_bytes()
+    };
+    validate_tool_config(tool, &config_bytes)?;
+
+    let features_path = features_path.unwrap_or_else(|| "-".to_string());
+    if model_path == "-" && features_path == "-" {
+        return Err(CliError::usage(
+            "at most one of `--model` or `--features` may read from stdin (`-`)",
+        )
+        .with_tool(tool.id));
+    }
+
+    let mut input_ports = BTreeMap::new();
+    input_ports.insert("model".to_string(), model_path);
+    input_ports.insert("features".to_string(), features_path);
+
+    let want_receipt = receipt_path.is_some();
+    let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
+    let mut handles = BTreeMap::new();
+    let mut precomputed_digests: BTreeMap<String, StreamDigest> = BTreeMap::new();
+
+    for (port_name, path) in &input_ports {
+        let opened = open_port_reader_with_optional_gzip(
+            tool.id,
+            port_name,
+            path,
+            None,
+            &limits,
+            want_receipt,
+        )?;
+        readers.insert(port_name.clone(), opened.reader);
+        if let Some(h) = opened.handle {
+            handles.insert(port_name.clone(), h);
+        }
+        if let Some(d) = opened.pre_digest {
+            precomputed_digests.insert(port_name.clone(), d);
+        }
+    }
+
+    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+        Some(path) => {
+            let file = File::create(path).map_err(|e| {
+                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
+            })?;
+            Box::new(BufWriter::new(file))
+        }
+    };
+
+    if let Some(rpath) = receipt_path.as_deref() {
+        let mut hashing_writer = HashingWriter::new(raw_writer);
+        run_tool_multi(
+            tool,
+            &config_bytes,
+            &mut readers,
+            &mut hashing_writer,
+            &limits,
+        )?;
+        hashing_writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+        drop(readers);
+
+        let mut input_digests = precomputed_digests;
+        for (port_name, handle) in handles {
+            let (sha256, bytes) = handle.snapshot();
+            input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
+        }
+        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let config_val =
+            parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+        let receipt = Receipt::for_tool(
+            tool.id,
+            tool.version,
+            config_val,
+            None,
+            input_digests,
+            StreamDigest::new(out_sha256, out_bytes),
+        );
+        write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
+    } else {
+        let mut writer = raw_writer;
+        run_tool_multi(tool, &config_bytes, &mut readers, writer.as_mut(), &limits)?;
         writer
             .flush()
             .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;

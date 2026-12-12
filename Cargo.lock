@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "moonwater-bam-allele-counts",
  "moonwater-bam-depth",
@@ -315,6 +315,7 @@ dependencies = [
  "moonwater-gff-to-bed",
  "moonwater-gffio",
  "moonwater-gzip-decompress",
+ "moonwater-mlp-infer",
  "moonwater-redact",
  "moonwater-seq-detect",
  "moonwater-seq-filter",
@@ -396,6 +397,18 @@ name = "moonwater-gzip-decompress-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-gzip-decompress",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-mlp-infer"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-mlp-infer-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-mlp-infer",
  "moonwater-wasm-abi",
 ]
 

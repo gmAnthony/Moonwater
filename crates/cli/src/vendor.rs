@@ -24,9 +24,9 @@ Emit a zero-external-dependency, immediately compilable vendored copy of a
 Moonwater microtool (MIT OR Apache-2.0) into <DIR> without network access.
 
 Layouts:
-  single-file  Pure-std tools (moonwater.chrom-rename, moonwater.seq-detect)
-               emit <DIR>/<module>.rs verbatim plus a short README.md showing
-               `mod <module>;` usage.
+  single-file  Pure-std tools (moonwater.chrom-rename, moonwater.mlp-infer,
+               moonwater.seq-detect) emit <DIR>/<module>.rs verbatim plus a
+               short README.md showing `mod <module>;` usage.
   path-crates  seqio-, bedio-, vcfio-, gffio-, and bamio-backed tools emit
                standalone Cargo path crates under
                <DIR>/moonwater-{seqio,bedio,vcfio,gffio,bamio}/ and
@@ -451,6 +451,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../gzip-decompress/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.mlp-infer",
+        version: "0.1.0",
+        crate_name: "moonwater-mlp-infer",
+        lib_name: "moonwater_mlp_infer",
+        layout: VendorLayout::SingleFile,
+        external_dependencies: 0,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../mlp-infer/Cargo.toml"),
+        lib_rs: include_str!("../../mlp-infer/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.redact",
         version: "0.1.0",
         crate_name: "moonwater-redact",
@@ -700,6 +711,22 @@ fn single_file_readme(tool: &VendorTool) -> String {
                  let aliases: &[u8] = b\"1\\tchr1\\n\";\n\
                  let mut out = Vec::new();\n\
                  rename_chroms(bed, aliases, &mut out, &Config::new(Format::Bed), &Limits::default())?;\n\
+                 print!(\"{{}}\", String::from_utf8_lossy(&out));\n\
+                 Ok(())\n\
+             }}"
+        )
+    } else if tool.id == "moonwater.mlp-infer" {
+        format!(
+            "mod {module};\n\
+             \n\
+             use {module}::{{infer, parse_config, Limits}};\n\
+             \n\
+             fn main() -> Result<(), {module}::Error> {{\n\
+                 let model = std::fs::read(\"model.safetensors\")?;\n\
+                 let features = std::fs::read(\"samples.tsv\")?;\n\
+                 let cfg = parse_config(br#\"{{\"format\":\"tsv\",\"layers\":[{{\"type\":\"linear\",\"weight\":\"fc1.weight\"}}]}}\"#)?;\n\
+                 let mut out = Vec::new();\n\
+                 infer(model.as_slice(), features.as_slice(), &mut out, &cfg, &Limits::default())?;\n\
                  print!(\"{{}}\", String::from_utf8_lossy(&out));\n\
                  Ok(())\n\
              }}"
@@ -1161,6 +1188,8 @@ mod tests {
         assert!(human.contains("moonwater.gff-to-bed@0.1.0 [path-crates]"));
         assert!(human.contains("moonwater-gff-to-bed/Cargo.toml"));
         assert!(human.contains("moonwater-gffio/Cargo.toml"));
+        assert!(human.contains("moonwater.mlp-infer@0.1.0 [single-file]"));
+        assert!(human.contains("mlp_infer.rs"));
         assert!(human.contains("moonwater.seq-detect@0.1.0 [single-file]"));
         assert!(human.contains("seq_detect.rs"));
         assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));

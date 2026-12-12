@@ -8,6 +8,7 @@ import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import {
+  hasCustomWasmSteps,
   parseRecipeJson,
   recipeFilename,
   toCanonicalRecipeJson,
@@ -29,6 +30,7 @@ export function ComposerExportPanel({
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
 
+  const hasCustomWasm = hasCustomWasmSteps(graph);
   const jsonText = toCanonicalRecipeJson(catalog, graph, validation);
   const filename = recipeFilename(recipe.ref.id);
   const cliCommand = toCliCommand(recipe, graph, filename);
@@ -74,8 +76,16 @@ export function ComposerExportPanel({
             </div>
           </div>
           <CardDescription className="text-xs">
-            Pinned Moonwater recipe manifest compatible with <Mono>moonwater check-recipe</Mono>,{' '}
-            <Mono>moonwater run-recipe</Mono>, and catalog validation.
+            {hasCustomWasm ? (
+              <>
+                Reproducible recipe manifest carrying additive <Mono>customArtifact</Mono> SHA-256 descriptors for local user-supplied WASM steps.
+              </>
+            ) : (
+              <>
+                Pinned Moonwater recipe manifest compatible with <Mono>moonwater check-recipe</Mono>,{' '}
+                <Mono>moonwater run-recipe</Mono>, and catalog validation.
+              </>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 px-5">
@@ -89,6 +99,9 @@ export function ComposerExportPanel({
             ) : (
               <Badge variant="secondary">single-input</Badge>
             )}
+            {hasCustomWasm ? (
+              <Badge variant="warning">BYO-WASM · unverified</Badge>
+            ) : null}
           </div>
           <CodeBlock
             aria-label="Exported recipe JSON"
@@ -104,40 +117,70 @@ export function ComposerExportPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Terminal className="size-4 text-muted-foreground" />
-              <CardTitle className="text-sm">Moonwater CLI Command</CardTitle>
+              <CardTitle className="text-sm">
+                {hasCustomWasm ? 'CLI & Runtime Scope' : 'Moonwater CLI Command'}
+              </CardTitle>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void copyText(cliCommand, setCopiedCli)}
-            >
-              {copiedCli ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              {copiedCli ? 'Copied CLI' : 'Copy command'}
-            </Button>
+            {!hasCustomWasm ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void copyText(cliCommand, setCopiedCli)}
+              >
+                {copiedCli ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {copiedCli ? 'Copied CLI' : 'Copy command'}
+              </Button>
+            ) : null}
           </div>
           <CardDescription className="text-xs">
-            Run this exported recipe offline on large local files with bounded streaming/DAG execution and an ADR-0008 SHA-256 provenance receipt.
+            {hasCustomWasm
+              ? 'CLI moonwater run-recipe only runs sealed catalog tools. Recipes with user-supplied BYO-WASM steps execute locally in the browser or via @moonwater/wasm.'
+              : 'Run this exported recipe offline on large local files with bounded streaming/DAG execution and an ADR-0008 SHA-256 provenance receipt.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 px-5">
-          <CodeBlock
-            aria-label="Exported CLI command"
-            className="whitespace-pre-wrap break-all p-3 text-xs"
-          >
-            {cliCommand}
-          </CodeBlock>
-          <div className="space-y-1.5 rounded-lg border bg-muted/25 p-3 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">Verify structure before running:</p>
-            <p className="font-mono text-[11px] text-foreground">
-              moonwater check-recipe {filename} --json
-            </p>
-            <p className="pt-1">
-              {validation.usesExplicitInputs
-                ? 'Multi-port recipes pass one --input-port <name>=<file> flag per external input port (ADR-0011).'
-                : 'Single-input recipes accept --input <file> (or stdin) and optional --decompress gzip.'}
-            </p>
-          </div>
+          {hasCustomWasm ? (
+            <>
+              <Alert variant="warning" data-testid="composer-export-byo-cli-notice">
+                <AlertTriangle />
+                <AlertDescription className="text-xs">
+                  <strong className="font-medium text-foreground">
+                    CLI <Mono>moonwater run-recipe</Mono> only runs sealed catalog tools.
+                  </strong>{' '}
+                  This recipe contains user-supplied BYO-WASM step(s) pinned by local SHA-256. Execute it locally in this browser composer (re-selecting the matching <Mono>.wasm</Mono> file on import) or programmatically via <Mono>@moonwater/wasm</Mono>.
+                </AlertDescription>
+              </Alert>
+              <div className="space-y-1.5 rounded-lg border bg-muted/25 p-3 text-xs text-muted-foreground">
+                <p className="font-medium text-foreground">Reproducibility boundary:</p>
+                <p>
+                  Exported JSON records each custom module&apos;s <Mono>sha256</Mono>, detected{' '}
+                  <Mono>abi</Mono>, and <Mono>source: &quot;user-local&quot;</Mono> without bundling or transmitting binary bytes. When re-imported, Moonwater verifies the selected local{' '}
+                  <Mono>.wasm</Mono> SHA-256 fail-closed before running.
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <CodeBlock
+                aria-label="Exported CLI command"
+                className="whitespace-pre-wrap break-all p-3 text-xs"
+              >
+                {cliCommand}
+              </CodeBlock>
+              <div className="space-y-1.5 rounded-lg border bg-muted/25 p-3 text-xs text-muted-foreground">
+                <p className="font-medium text-foreground">Verify structure before running:</p>
+                <p className="font-mono text-[11px] text-foreground">
+                  moonwater check-recipe {filename} --json
+                </p>
+                <p className="pt-1">
+                  {validation.usesExplicitInputs
+                    ? 'Multi-port recipes pass one --input-port <name>=<file> flag per external input port (ADR-0011).'
+                    : 'Single-input recipes accept --input <file> (or stdin) and optional --decompress gzip.'}
+                </p>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -164,7 +207,12 @@ export function ComposerImportPanel({
       return;
     }
     setError(null);
-    setSuccessMsg(`Loaded "${result.graph.meta.name}" (${result.graph.steps.length} steps) onto the canvas.`);
+    const customCount = result.graph.steps.filter((s) => Boolean(s.customArtifact)).length;
+    setSuccessMsg(
+      customCount > 0
+        ? `Loaded "${result.graph.meta.name}" (${result.graph.steps.length} steps, including ${customCount} BYO-WASM ${customCount === 1 ? 'step' : 'steps'}). Select the matching local .wasm file(s) to run.`
+        : `Loaded "${result.graph.meta.name}" (${result.graph.steps.length} steps) onto the canvas.`,
+    );
     onImportGraph(result.graph);
   }
 

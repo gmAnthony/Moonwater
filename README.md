@@ -11,22 +11,23 @@ microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
 into your own codebase, or adopted independently as crates, CLI tools, Python
 bindings, or WASM modules.
 
-## Project status (`v0.8.0` experimental release)
+## Project status (`v0.9.0` experimental release)
 
-All 32 shipped microtools and 12 curated recipes carry maturity `experimental`
+All 33 shipped microtools and 13 curated recipes carry maturity `experimental`
 and `scientificValidation: "not-provided"` (component conformance is verified
 byte-for-byte against independent Python reference implementations and real
 bioinformatics tools on synthetic and public real-data fixtures; whole-workflow
 scientific validation is not claimed):
 
-- **Shared plumbing**:
+- **Shared plumbing & embeddable SDK**:
   - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers, push decoders (`PushSeqDecoder`), and writers (0 external dependencies).
   - [`crates/bedio`](crates/bedio/README.md): streaming plain-text BED3+ reading, canonical BED3 writing, `.chrom.sizes` / `.fa.fai` genome-table parsing, and canonical contig normalization (0 external dependencies).
   - [`crates/vcfio`](crates/vcfio/README.md): streaming plain-text VCF 4.x reading for native and WebAssembly targets (0 external dependencies).
   - [`crates/gffio`](crates/gffio/README.md): streaming plain-text GFF3 and GTF 9-column gene annotation reading with strict coordinate/attribute validation and `##FASTA` termination (0 external dependencies).
   - `crates/bamio`: streaming read-only SAMv1 §4.2 BAM header, record, push decoder (`PushBamDecoder`), CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`) reader reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
-  - `crates/wasm-abi`: isolates the `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 17 high-volume WASM microtools, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md)) linear-memory FFI boundaries (zero host imports).
-- **32 experimental microtools across 8 domains**:
+  - `crates/wasm-abi`: isolates the `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 18 high-volume WASM microtools, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md)) linear-memory FFI boundaries (zero host imports).
+  - [`packages/moonwater-wasm`](packages/moonwater-wasm/README.md) (`@moonwater/wasm`, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md)): zero-dependency embeddable TypeScript/ESM SDK for browsers and Node 22+ (`inspectMoonwaterModule`, `runMoonwaterTool`, `runMoonwaterRecipe`, `IncrementalSha256`, environment-aware `File.slice()` streaming, and ADR-0008 receipts).
+- **33 experimental microtools across 9 domains** (including Tier B deterministic frozen-model inference [`crates/mlp-infer`](crates/mlp-infer/README.md) / `moonwater.mlp-infer` v0.1.0 over HuggingFace `safetensors` `F32`/`F64` with zero external crates and zero clinical weights shipped):
   - **Sequence** (`crates/seq-*`, `crates/fastq-*`, 0 external dependencies):
     - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v0.1.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
     - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v0.1.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`, optional deterministic `--threads <N>`).

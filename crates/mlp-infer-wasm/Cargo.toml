@@ -1,0 +1,16 @@
+[package]
+name = "moonwater-mlp-infer-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v2 and moonwater-stream-v1 cdylib wrapper for moonwater-mlp-infer."
+
+[lib]
+name = "moonwater_mlp_infer_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Zero external dependencies (Constitution, Article 10).
+[dependencies]
+moonwater-mlp-infer = { path = "../mlp-infer" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 32)
+            self.assertEqual(len(client.list_tools()), 33)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -148,6 +148,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.gff-stats",
                 "moonwater.gff-to-bed",
                 "moonwater.gzip-decompress",
+                "moonwater.mlp-infer",
                 "moonwater.redact",
                 "moonwater.seq-detect",
                 "moonwater.seq-filter",
@@ -171,9 +172,10 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 32)
+        self.assertEqual(len(entries), 33)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
+        self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.seq-detect"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.seq-stats"]["layout"], "path-crates")
 
@@ -528,7 +530,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 12)
+        self.assertEqual(len(recipe_files), 13)
 
         cases = [
             (
@@ -950,6 +952,37 @@ class RecipeTests(unittest.TestCase):
             harmonized_out.decode("utf-8"),
             "chr1\t0\t20\t0.400000\t0.400000\t4\t4\t4\t4\t4\t0\t4\t20\n",
         )
+
+        # 13th curated recipe: Nanopore BAM 5mC+5hmC -> bed-slop -> bed-map -> bed-sample -> mlp-infer
+        mlp_recipe = RECIPES_DIR / "nanopore-methylation-to-mlp-infer.json"
+        mlp_check = moonwater.check_recipe(mlp_recipe)
+        self.assertTrue(mlp_check["ok"])
+        self.assertEqual(mlp_check["composition"], "compatible")
+        self.assertEqual(
+            mlp_check["recipe"]["id"], "moonwater.nanopore-methylation-to-mlp-infer"
+        )
+        self.assertEqual(mlp_check["scientificValidation"], "not-provided")
+        self.assertEqual(len(mlp_check["steps"]), 5)
+        self.assertEqual(mlp_check.get("topology"), "dag")
+
+        mlp_out = moonwater.run_recipe(
+            mlp_recipe,
+            input_ports={
+                "alignments": CRATES_DIR / "bam-mod-pileup" / "fixtures" / "sample-mods.bam",
+                "probes": (
+                    b"chr1\t10\t12\tcg000001\n"
+                    b"chr2\t34\t35\tcg000002\n"
+                    b"chr2\t2\t4\tcg000003\n"
+                    b"chr1\t500\t502\tcg_uncovered\n"
+                ),
+                "genome": b"chr1\t1000\nchr2\t1000\n",
+                "model": CRATES_DIR / "mlp-infer" / "fixtures" / "demo-mlp.safetensors",
+            },
+        )
+        mlp_parsed = json.loads(mlp_out.decode("utf-8"))
+        self.assertEqual(mlp_parsed["sampleCount"], 1)
+        self.assertEqual(mlp_parsed["predictions"][0]["sampleId"], "nanopore_sample_1")
+        self.assertEqual(mlp_parsed["predictions"][0]["predictedLabel"], "class_alpha")
 
         # Opt-in gzip and BGZF decompression on vcf-filter-and-stats recipe
         vcf_raw = vcf_path.read_bytes()
@@ -3388,7 +3421,7 @@ class BamStatsTests(unittest.TestCase):
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
     def test_sdk_version_is_0_7_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "0.8.0")
+        self.assertEqual(moonwater.__version__, "0.9.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -4503,6 +4536,178 @@ class ChromRenameTests(unittest.TestCase):
             self.assertEqual(verified.tool_id, "moonwater.chrom-rename")
             self.assertEqual(verified.tool_version, "0.1.0")
             self.assertEqual(set(verified.inputs.keys()), {"input", "aliases"})
+
+
+class MlpInferTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+        self.fx = CRATES_DIR / "mlp-infer" / "fixtures"
+        self.demo_layers = [
+            {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"},
+            {
+                "type": "layer_norm",
+                "weight": "ln1.weight",
+                "bias": "ln1.bias",
+                "eps": "1e-5",
+            },
+            {"type": "activation", "fn": "gelu"},
+            {"type": "linear", "weight": "fc2.weight", "bias": "fc2.bias"},
+        ]
+
+    def test_mlp_infer_tsv_bed_values_bn_f64_and_output_path(self) -> None:
+        model_path = self.fx / "demo-mlp.safetensors"
+        samples_path = self.fx / "samples.tsv"
+        probes_path = self.fx / "probes.bed"
+
+        res_tsv = moonwater.mlp_infer(
+            model_path,
+            samples_path,
+            layers=self.demo_layers,
+            format="tsv",
+            output_activation="softmax",
+            class_labels=["class_alpha", "class_beta", "class_gamma"],
+        )
+        self.assertIsInstance(res_tsv, moonwater.MlpInferResult)
+        self.assertEqual(res_tsv.sample_count, 3)
+        self.assertEqual(res_tsv.input_dim, 4)
+        self.assertEqual(res_tsv.output_dim, 3)
+        self.assertEqual(
+            [p.predicted_label for p in res_tsv.predictions],
+            ["class_alpha", "class_beta", "class_gamma"],
+        )
+        self.assertEqual(
+            res_tsv.to_dict(),
+            json.loads((self.fx / "expected-tsv.json").read_text(encoding="utf-8")),
+        )
+
+        # Bytes inputs match Path inputs identically
+        res_bytes = self.client.mlp_infer(
+            model_path.read_bytes(),
+            samples_path.read_bytes(),
+            layers=self.demo_layers,
+            format="tsv",
+            output_activation="softmax",
+            class_labels=["class_alpha", "class_beta", "class_gamma"],
+        )
+        self.assertEqual(res_bytes, res_tsv)
+
+        # bed_values format with missingFeaturePolicy="zero"
+        res_bed = moonwater.mlp_infer(
+            model_path,
+            probes_path,
+            layers=self.demo_layers,
+            format="bed_values",
+            feature_names=["cg000001", "cg000002", "cg000003", "cg_uncovered"],
+            class_labels=["class_alpha", "class_beta", "class_gamma"],
+            sample_id="probe_sample_1",
+            missing_feature_policy="zero",
+        )
+        self.assertEqual(
+            res_bed.to_dict(),
+            json.loads((self.fx / "expected-bed-values.json").read_text(encoding="utf-8")),
+        )
+
+        # F64 BatchNorm + ReLU + Linear + sigmoid
+        bn_layers = [
+            {
+                "type": "batch_norm",
+                "runningMean": "bn0.running_mean",
+                "runningVar": "bn0.running_var",
+                "weight": "bn0.weight",
+                "bias": "bn0.bias",
+                "eps": "1e-5",
+            },
+            {"type": "activation", "fn": "relu"},
+            {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"},
+        ]
+        res_bn = moonwater.mlp_infer(
+            self.fx / "demo-bn-f64.safetensors",
+            samples_path,
+            layers=bn_layers,
+            format="tsv",
+            output_activation="sigmoid",
+            class_labels=["neg", "pos"],
+        )
+        self.assertEqual(
+            res_bn.to_dict(),
+            json.loads((self.fx / "expected-bn-f64.json").read_text(encoding="utf-8")),
+        )
+
+        # output_path writes canonical JSON and returns parsed MlpInferResult
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "preds.json"
+            res_out = moonwater.mlp_infer(
+                model_path,
+                samples_path,
+                layers=self.demo_layers,
+                class_labels=["class_alpha", "class_beta", "class_gamma"],
+                output_path=out_file,
+            )
+            self.assertEqual(res_out, res_tsv)
+            self.assertEqual(
+                out_file.read_bytes(), (self.fx / "expected-tsv.json").read_bytes()
+            )
+
+    def test_mlp_infer_errors_limits_type_guards_and_receipt(self) -> None:
+        model_path = self.fx / "demo-mlp.safetensors"
+        samples_path = self.fx / "samples.tsv"
+
+        # Malformed safetensors -> EXIT_INPUT
+        with self.assertRaises(MoonwaterInputError) as mal_ctx:
+            moonwater.mlp_infer(
+                self.fx / "malformed.safetensors",
+                samples_path,
+                layers=self.demo_layers,
+            )
+        self.assertEqual(mal_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(mal_ctx.exception.kind, "malformed_safetensors")
+
+        # NaN feature -> EXIT_INPUT
+        with self.assertRaises(MoonwaterInputError) as nan_ctx:
+            moonwater.mlp_infer(
+                model_path,
+                self.fx / "nan-feature.tsv",
+                layers=self.demo_layers,
+            )
+        self.assertEqual(nan_ctx.exception.exit_code, EXIT_INPUT)
+        self.assertEqual(nan_ctx.exception.kind, "non_finite_feature")
+
+        # max_records limit -> EXIT_LIMIT
+        with self.assertRaises(MoonwaterLimitError) as lim_ctx:
+            moonwater.mlp_infer(
+                model_path,
+                samples_path,
+                layers=self.demo_layers,
+                limits=ExecLimits(max_records=1),
+            )
+        self.assertEqual(lim_ctx.exception.exit_code, EXIT_LIMIT)
+        self.assertEqual(lim_ctx.exception.kind, "too_many_records")
+
+        # Type guard: str rejected in favor of bytes | Path
+        with self.assertRaises(TypeError):
+            moonwater.mlp_infer(str(model_path), samples_path, layers=self.demo_layers)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            moonwater.mlp_infer(model_path, str(samples_path), layers=self.demo_layers)  # type: ignore[arg-type]
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "mlp-infer.receipt.json"
+            res = moonwater.mlp_infer(
+                model_path,
+                samples_path,
+                layers=self.demo_layers,
+                class_labels=["class_alpha", "class_beta", "class_gamma"],
+                receipt_path=receipt_file,
+            )
+            self.assertEqual(res.sample_count, 3)
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"model": model_path, "features": samples_path},
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.mlp-infer")
+            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(set(verified.inputs.keys()), {"model", "features"})
 
 
 if __name__ == "__main__":

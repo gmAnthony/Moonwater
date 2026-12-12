@@ -1,4 +1,5 @@
 import type { Port, ToolVersion } from '../catalog/types.ts';
+import { CUSTOM_WASM_BYTES_SEMANTIC, CUSTOM_WASM_JSON_SEMANTIC } from './byoWasm.ts';
 import type { FormatId } from './types.ts';
 
 export type FormatDescriptor = {
@@ -126,6 +127,12 @@ export function effectiveSemanticContract(
     if (cfgFormat === 'gff') return 'semantic.annotations.gff3-or-gtf';
     if (cfgFormat === 'chrom_sizes') return 'semantic.genomics.chrom-sizes';
   }
+  if (
+    port.semanticContractRef === 'semantic.inference.feature-table-v1'
+    && stepConfig?.format === 'bed_values'
+  ) {
+    return 'semantic.intervals.plain-text-bed3';
+  }
   return port.semanticContractRef;
 }
 
@@ -162,10 +169,18 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
       return 'VCF4';
     case 'semantic.annotations.gff3-or-gtf':
       return 'GFF3/GTF';
+    case 'semantic.inference.safetensors-v1':
+      return 'safetensors';
+    case 'semantic.inference.feature-table-v1':
+      return 'TSV';
     case 'semantic.io.gzip-stream':
       return 'GZIP';
     case 'semantic.io.raw-bytes':
       return 'Raw bytes';
+    case CUSTOM_WASM_BYTES_SEMANTIC:
+      return 'BYO bytes';
+    case CUSTOM_WASM_JSON_SEMANTIC:
+      return 'JSON';
     case 'semantic.privacy.plain-text-genomics-record':
     case 'semantic.genomics.plain-text-record-v1':
       return 'Genomics text';
@@ -211,6 +226,7 @@ export function inferFormatsForPort(port: Port, stepConfig?: Record<string, unkn
       return ['bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes'];
     case 'semantic.sequence.raw-bytes':
     case 'semantic.io.raw-bytes':
+    case CUSTOM_WASM_BYTES_SEMANTIC:
     default:
       return ['raw-bytes'];
   }
@@ -254,6 +270,7 @@ export function acceptedFormatsForPort(port: Port, stepConfig?: Record<string, u
       return ['bed3', 'vcf4', 'gff3-gtf', 'chrom-sizes'];
     case 'semantic.sequence.raw-bytes':
     case 'semantic.io.raw-bytes':
+    case CUSTOM_WASM_BYTES_SEMANTIC:
       return [
         'raw-bytes',
         'fasta',
@@ -309,11 +326,13 @@ export function checkInputToStepPortCompatibility(
       compatible: true,
       reason: `Input "${inputName}" (${label}) satisfies ${targetStepId}.${targetPort.name} (${effectiveTargetSem}).`,
       note:
-        targetPort.semanticContractRef === 'semantic.privacy.plain-text-genomics-record'
-          ? 'Format-preserving privacy transform: accepts plain-text FASTA, FASTQ, BED, VCF, or GFF.'
-          : targetPort.semanticContractRef === 'semantic.genomics.plain-text-record-v1'
-            ? `Format-resolved contig rename port (${effectiveTargetSem}) via format="${String(targetConfig.format ?? 'unset')}".`
-            : undefined,
+        targetPort.semanticContractRef === CUSTOM_WASM_BYTES_SEMANTIC
+          ? 'User-supplied WASM step accepts generic bytes@1 (unverified by Moonwater catalog).'
+          : targetPort.semanticContractRef === 'semantic.privacy.plain-text-genomics-record'
+            ? 'Format-preserving privacy transform: accepts plain-text FASTA, FASTQ, BED, VCF, or GFF.'
+            : targetPort.semanticContractRef === 'semantic.genomics.plain-text-record-v1'
+              ? `Format-resolved contig rename port (${effectiveTargetSem}) via format="${String(targetConfig.format ?? 'unset')}".`
+              : undefined,
     };
   }
 
@@ -354,15 +373,31 @@ export function checkStepToStepPortCompatibility(
 
   if (fromSemantic === toSemantic) {
     const note =
-      fromTool.ref.id === 'moonwater.redact'
-        ? 'Format-preserving redaction step preserves record structure while stripping identifiers.'
-        : dynamicResolved
-          ? `Format-resolved semantic port typing (${fromSemantic}) via chrom-rename config.format.`
-          : undefined;
+      fromSemantic === CUSTOM_WASM_BYTES_SEMANTIC || fromSemantic === CUSTOM_WASM_JSON_SEMANTIC
+        ? 'Both ends are user-supplied WASM steps (unverified by Moonwater catalog).'
+        : fromTool.ref.id === 'moonwater.redact'
+          ? 'Format-preserving redaction step preserves record structure while stripping identifiers.'
+          : dynamicResolved
+            ? `Format-resolved semantic port typing (${fromSemantic}) via chrom-rename config.format.`
+            : undefined;
     return {
       compatible: true,
       reason: `${fromStepId}.${fromPort.name} → ${toStepId}.${toPort.name} share ${fromPort.type.id}@${fromPort.type.version} (${fromSemantic}).`,
       note,
+    };
+  }
+
+  // User-supplied BYO-WASM bytes@1 ports accept/emit generic bytes@1 so scientists
+  // can wire local custom steps alongside catalog tools while keeping provenance honest.
+  if (
+    fromPort.type.id === 'bytes'
+    && fromPort.type.version === '1'
+    && (toSemantic === CUSTOM_WASM_BYTES_SEMANTIC || fromSemantic === CUSTOM_WASM_BYTES_SEMANTIC)
+  ) {
+    return {
+      compatible: true,
+      reason: `${fromStepId}.${fromPort.name} (${fromSemantic}) connects to ${toStepId}.${toPort.name} (${toSemantic}) via generic bytes@1.`,
+      note: 'Edge crosses a user-supplied WASM boundary (unverified by the Moonwater catalog).',
     };
   }
 

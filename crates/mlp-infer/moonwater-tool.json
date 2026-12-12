@@ -1,0 +1,551 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.mlp-infer",
+      "version": "0.1.0"
+    },
+    "name": "Frozen-model MLP inference",
+    "summary": "Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped).",
+    "domain": "inference",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "inference",
+      "mlp",
+      "neural-network",
+      "safetensors",
+      "classifier",
+      "methylation",
+      "bed",
+      "tsv",
+      "multi-input",
+      "streaming",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "model",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.safetensors-v1"
+      },
+      {
+        "name": "features",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.feature-table-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "predictions",
+        "type": {
+          "id": "moonwater.mlp-infer.predictions",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.inference.predictions-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.mlp-infer.0.1.0",
+    "configSchemaRef": "schema.moonwater.mlp-infer.v1",
+    "resolvedDefaults": {
+      "classLabels": null,
+      "duplicateFeaturePolicy": "reject",
+      "featureNameColumn": 4,
+      "featureNames": null,
+      "format": "tsv",
+      "layers": [
+        {
+          "bias": "fc1.bias",
+          "type": "linear",
+          "weight": "fc1.weight"
+        },
+        {
+          "bias": "ln1.bias",
+          "eps": "1e-5",
+          "type": "layer_norm",
+          "weight": "ln1.weight"
+        },
+        {
+          "fn": "gelu",
+          "type": "activation"
+        },
+        {
+          "bias": "fc2.bias",
+          "type": "linear",
+          "weight": "fc2.weight"
+        }
+      ],
+      "missingFeaturePolicy": "reject",
+      "outputActivation": "softmax",
+      "sampleId": "sample_1",
+      "valueColumn": 5
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.mlp-infer.0.1.0",
+    "title": "Frozen-model MLP inference 0.1.0",
+    "whenToUse": "Use it to run deterministic, offline, zero-dependency forward inference on user-supplied frozen MLP / dense classifiers exported in HuggingFace safetensors format (F32 or F64) over headered TSV feature tables or BED4+ genomic probe vectors (such as moonwater.bed-map / moonwater.bed-sample output), or copy crates/mlp-infer/src/lib.rs directly into your Rust crate.",
+    "whenNotToUse": "Do not use it for convolutional, attention/transformer, recurrent, quantized (F16/BF16/INT8), or arbitrary ONNX computation graphs; do not use it for training or cohort normalization; and do not treat synthetic demo fixtures or component conformance as clinical or biological validation.",
+    "assumptions": [
+      "Input port `model` is a valid HuggingFace safetensors binary containing F32 or F64 little-endian tensors; truncated headers, out-of-bounds data_offsets, unsupported dtypes, missing referenced tensors, shape mismatches, negative batch_norm runningVar, and any NaN/Inf weight fail closed with exit code 2.",
+      "Output JSON always embeds `modelSha256` (exact FIPS 180-4 SHA-256 hex of raw `model` bytes) for immutable model-identity provenance.",
+      "Input port `features` conforms to explicit `config.format` (`tsv` for headered multi-sample tables or `bed_values` for single-sample BED4+ probe calls); compressed inputs and NaN/Inf feature values fail closed with exit code 2.",
+      "All layer arithmetic executes deterministically in IEEE-754 `f64` (left-to-right dot products, population-variance `layer_norm`, frozen eval `batch_norm`, Cody rational Chebyshev `erf` for `gelu`, max-shifted `softmax`, 6-decimal round-half-to-even formatting with `-0.000000` normalized to `0.000000`, and lowest-index argmax tie-breaking).",
+      "Under Decision 4A, `features` dynamically resolves to `semantic.intervals.plain-text-bed3` when `config.format == \"bed_values\"` so upstream BED pipelines (`bam-mod-pileup` -> `bed-slop` -> `bed-map` -> `bed-sample`) plug directly into `mlp-infer.features`."
+    ],
+    "limitations": [
+      "Tier B generic dense/MLP runner only (`linear`, `layer_norm`, `batch_norm`, `relu`/`gelu`/`gelu_tanh`/`sigmoid`/`tanh`); no ONNX, CNN, attention, or quantized dtypes.",
+      "Project Moonwater ships zero clinical model weights; bundled fixtures are synthetic non-clinical conformance models only (`scientificValidation: not-provided`).",
+      "Shipped core has 0 external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`.",
+      "Component conformance is verified byte-for-byte against an independent pure-Python stdlib oracle across CLI, unified `moonwater run`, and WASM (`moonwater-abi-v2` + `moonwater-stream-v1`); whole-workflow scientific validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/mlp-infer-v1.md",
+        "note": "Approved scientific contract for moonwater.mlp-infer 0.1.0 (ADR-0014 Option 3A, Decision 4A format-resolved `features` port typing)."
+      },
+      {
+        "label": "docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md",
+        "note": "ADR-0014 recording approval of Tier B generic frozen-model inference with zero clinical weights shipped."
+      },
+      {
+        "label": "validation/mlp-infer/verify_reference.py",
+        "note": "Independent pure-Python stdlib reference oracle verifying safetensors parsing, all layers/activations, rounding, CLI, and WASM parity."
+      }
+    ],
+    "complexity": {
+      "summary": "Compiles safetensors weights once on model EOF, then streams feature rows in O(inputDim) working scratch memory",
+      "time": "O(B_m + B_f + S * P)",
+      "space": "O(P + D_in + S * D_out + L_max)",
+      "variables": [
+        "B_m, B_f = input bytes on ports model and features",
+        "P = total scalar weight parameters referenced by config.layers",
+        "S = number of evaluated samples (1 for bed_values, N for tsv)",
+        "D_in, D_out = inputDim and outputDim of the MLP",
+        "L_max = longest single feature line in bytes (<= max_line_bytes)"
+      ],
+      "note": "Class 2 bounded-state streaming (ADR-0013): ingests and compiles `model` first (freeing raw safetensors bytes on end_port(\"model\")), then streams `features` line-by-line."
+    },
+    "markdown": "Tier B deterministic, zero-dependency frozen-model MLP inference runner (`moonwater-mlp-infer`).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.mlp-infer --out <DIR>`.\n- **Multi-input + streaming WebAssembly (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"model\",\"features\"]`.\n- **Safetensors + SHA-256 provenance**: validates `F32`/`F64` safetensors fail-closed (rejecting `NaN`/`Inf` weights) and embeds exact `modelSha256` in canonical JSON predictions.\n- **Decision 4A BED composition**: `format: \"bed_values\"` plugs directly downstream of `moonwater.bed-sample` / `moonwater.bed-map` (`semantic.intervals.plain-text-bed3`).\n- **Honest scope (Articles 2 & 7)**: zero clinical weights shipped; `scientificValidation: not-provided`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.mlp-infer.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "format",
+        "kind": "enum",
+        "values": [
+          "tsv",
+          "bed_values"
+        ],
+        "default": "tsv"
+      },
+      {
+        "name": "layers",
+        "kind": "unsupported",
+        "construct": "layer-spec-array",
+        "note": "Non-empty JSON array of ordered layer specifications (`linear`, `layer_norm`, `batch_norm`, `activation`) referencing tensor names in the safetensors model.",
+        "default": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ]
+      },
+      {
+        "name": "outputActivation",
+        "kind": "enum",
+        "values": [
+          "none",
+          "softmax",
+          "sigmoid"
+        ],
+        "default": "softmax"
+      },
+      {
+        "name": "featureNames",
+        "kind": "unsupported",
+        "construct": "nullable-string-array",
+        "note": "Optional ordered list of unique feature names (required when format is `bed_values`; reorders/selects columns in `tsv` mode).",
+        "default": null
+      },
+      {
+        "name": "classLabels",
+        "kind": "unsupported",
+        "construct": "nullable-string-array",
+        "note": "Optional class label array whose length must match outputDim.",
+        "default": null
+      },
+      {
+        "name": "sampleId",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "default": "sample_1"
+      },
+      {
+        "name": "featureNameColumn",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000,
+        "default": 4
+      },
+      {
+        "name": "valueColumn",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000,
+        "default": 5
+      },
+      {
+        "name": "missingFeaturePolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "zero"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "duplicateFeaturePolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "last"
+        ],
+        "default": "reject"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.inference.safetensors-v1",
+      "summary": "Frozen HuggingFace safetensors binary model containing finite F32 or F64 little-endian tensors; truncated headers, out-of-bounds offsets, unsupported dtypes, and NaN/Inf weights are rejected fail-closed."
+    },
+    {
+      "id": "semantic.inference.feature-table-v1",
+      "summary": "Plain-text UTF-8 headered TSV feature table (sample_id + numeric feature columns); under Decision 4A, dynamically resolves to semantic.intervals.plain-text-bed3 when config.format is `bed_values`."
+    },
+    {
+      "id": "semantic.inference.predictions-v1",
+      "summary": "Canonical JSON MLP prediction report (moonwater.mlp-infer.predictions v1) containing modelSha256, inputDim, outputDim, outputActivation, classLabels, sampleCount, and per-sample 6-decimal logits, probabilities, predictedIndex, and predictedLabel."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.mlp-infer.predictions",
+      "version": "1",
+      "name": "moonwater.mlp-infer.predictions",
+      "summary": "Canonical JSON prediction report emitted by moonwater.mlp-infer v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.mlp-infer-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-mlp-infer -- --model demo-mlp.safetensors --features samples.tsv --config '{...}'` or `moonwater run moonwater.mlp-infer --config '{...}' --input-port model=demo-mlp.safetensors --input-port features=samples.tsv`, or verify via `python3 validation/mlp-infer/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.mlp-infer-v1",
+    "version": "1",
+    "name": "mlp-infer v1 independent Python reference suite",
+    "note": "Cross-checked byte-for-byte against validation/mlp-infer/verify_reference.py across F32/F64 safetensors, Linear/LayerNorm/BatchNorm, all 5 activations, TSV & BED4+ inputs, CLI, and WASM (moonwater-abi-v2 + moonwater-stream-v1). Component conformance only; zero clinical weights shipped."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/mlp-infer/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-mlp-infer-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_mlp_infer_wasm.wasm",
+    "assetName": "moonwater_mlp_infer_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.mlp-infer-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-mlp-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-mlp-infer-tsv",
+      "label": "Multi-sample TSV inference on synthetic 2-layer F32 MLP (Linear + LayerNorm + GELU + Linear + Softmax)",
+      "inputPaths": {
+        "features": "fixtures/samples.tsv",
+        "model": "fixtures/demo-mlp.safetensors"
+      },
+      "assetNames": {
+        "features": "samples.tsv",
+        "model": "demo-mlp.safetensors"
+      },
+      "config": {
+        "classLabels": [
+          "class_alpha",
+          "class_beta",
+          "class_gamma"
+        ],
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "outputActivation": "softmax"
+      },
+      "expectedPath": "fixtures/expected-tsv.json",
+      "expectedAssetName": "expected-tsv.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mlp-infer-tsv",
+        "detailsAssetName": "evidence-tsv.json",
+        "referenceName": "moonwater-mlp-infer-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/mlp-infer/verify_reference.py confirming safetensors F32 decode, modelSha256 provenance, LayerNorm + GELU forward pass, softmax probabilities, and 6-decimal round-half-to-even formatting. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-mlp-infer-bed-values",
+      "label": "Genomic CpG probe BED5 vector inference (format=bed_values, missingFeaturePolicy=zero)",
+      "inputPaths": {
+        "features": "fixtures/probes.bed",
+        "model": "fixtures/demo-mlp.safetensors"
+      },
+      "assetNames": {
+        "features": "probes.bed",
+        "model": "demo-mlp-bed.safetensors"
+      },
+      "config": {
+        "classLabels": [
+          "class_alpha",
+          "class_beta",
+          "class_gamma"
+        ],
+        "duplicateFeaturePolicy": "reject",
+        "featureNameColumn": 4,
+        "featureNames": [
+          "cg000001",
+          "cg000002",
+          "cg000003",
+          "cg_uncovered"
+        ],
+        "format": "bed_values",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "missingFeaturePolicy": "zero",
+        "outputActivation": "softmax",
+        "sampleId": "probe_sample_1",
+        "valueColumn": 5
+      },
+      "expectedPath": "fixtures/expected-bed-values.json",
+      "expectedAssetName": "expected-bed-values.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mlp-infer-bed-values",
+        "detailsAssetName": "evidence-bed-values.json",
+        "referenceName": "moonwater-mlp-infer-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/mlp-infer/verify_reference.py confirming BED4+ probe assembly, `.` zero imputation under missingFeaturePolicy=zero, and deterministic classification. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-mlp-infer-bn-f64",
+      "label": "F64 BatchNorm + ReLU + Linear with sigmoid probabilities (format=tsv)",
+      "inputPaths": {
+        "features": "fixtures/samples.tsv",
+        "model": "fixtures/demo-bn-f64.safetensors"
+      },
+      "assetNames": {
+        "features": "samples-bn.tsv",
+        "model": "demo-bn-f64.safetensors"
+      },
+      "config": {
+        "classLabels": [
+          "neg",
+          "pos"
+        ],
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "bn0.bias",
+            "eps": "1e-5",
+            "runningMean": "bn0.running_mean",
+            "runningVar": "bn0.running_var",
+            "type": "batch_norm",
+            "weight": "bn0.weight"
+          },
+          {
+            "fn": "relu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          }
+        ],
+        "outputActivation": "sigmoid"
+      },
+      "expectedPath": "fixtures/expected-bn-f64.json",
+      "expectedAssetName": "expected-bn-f64.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mlp-infer-bn-f64",
+        "detailsAssetName": "evidence-bn-f64.json",
+        "referenceName": "moonwater-mlp-infer-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/mlp-infer/verify_reference.py confirming F64 safetensors decoding, frozen eval BatchNorm, ReLU, and sigmoid output probabilities. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-mlp-infer-malformed-safetensors",
+      "label": "Malformed safetensors binary fails closed (rejected)",
+      "inputPaths": {
+        "features": "fixtures/samples.tsv",
+        "model": "fixtures/malformed.safetensors"
+      },
+      "assetNames": {
+        "features": "samples-malformed.tsv",
+        "model": "malformed.safetensors"
+      },
+      "config": {
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          }
+        ],
+        "outputActivation": "softmax"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-mlp-infer-nan-feature",
+      "label": "NaN feature value in TSV fails closed (rejected)",
+      "inputPaths": {
+        "features": "fixtures/nan-feature.tsv",
+        "model": "fixtures/demo-mlp.safetensors"
+      },
+      "assetNames": {
+        "features": "nan-feature.tsv",
+        "model": "demo-mlp-nan.safetensors"
+      },
+      "config": {
+        "format": "tsv",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "outputActivation": "softmax"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

@@ -72,7 +72,17 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
             "Recipes must form a valid acyclic DAG (no cycles or self-loops; declare `inputs` for multi-input recipes)."
                 .to_string(),
         ),
+        "non_finite_weight" => Some(
+            "Re-export the safetensors model with finite F32 or F64 weights (no NaN or Inf values)."
+                .to_string(),
+        ),
+        "missing_feature" => Some(
+            "Ensure all required featureNames appear in the features input, or set missingFeaturePolicy to \"zero\" in bed_values mode."
+                .to_string(),
+        ),
         "limit_exceeded"
+        | "header_too_large"
+        | "model_too_large"
         | "input_too_large"
         | "output_too_large"
         | "decompressed_too_large"
@@ -551,6 +561,16 @@ const GZIP_DECOMPRESS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 const GZIP_DECOMPRESS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "tests/gzip_decompress_conformance.rs",
     contents: include_str!("../../gzip-decompress/tests/gzip.rs"),
+}];
+
+const MLP_INFER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "mlp_infer.rs",
+    contents: include_str!("../../mlp-infer/src/lib.rs"),
+}];
+
+const MLP_INFER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "tests/mlp_infer_conformance.rs",
+    contents: include_str!("../../mlp-infer/tests/infer.rs"),
 }];
 
 const REDACT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -1054,6 +1074,19 @@ pub const TOOLS: &[ToolEntry] = &[
         test_files: GZIP_DECOMPRESS_TESTS,
     },
     ToolEntry {
+        id: "moonwater.mlp-infer",
+        version: "0.1.0",
+        crate_name: "moonwater-mlp-infer",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../mlp-infer/moonwater-tool.json"),
+        source_files: MLP_INFER_SOURCES,
+        test_files: MLP_INFER_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.redact",
         version: "0.1.0",
         crate_name: "moonwater-redact",
@@ -1458,6 +1491,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.mlp-infer", "0.1.0") => moonwater_mlp_infer::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.redact", "0.1.0") => moonwater_redact::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1665,6 +1701,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
+        ("moonwater.mlp-infer", "0.1.0") => Err(CliError::usage(
+            "moonwater.mlp-infer requires multiple named input ports (`model`, `features`); pass `--input-port model=<SAFETENSORS> --input-port features=<FILE>`",
+        )),
         ("moonwater.redact", "0.1.0") => {
             let config = moonwater_redact::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2054,6 +2093,35 @@ fn run_tool_multi_inner<W: Write>(
                 .write_all(&report.to_canonical_json())
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.mlp-infer", "0.1.0") => {
+            let config = moonwater_mlp_infer::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let mlp_limits = moonwater_mlp_infer::Limits::new(
+                moonwater_mlp_infer::Limits::DEFAULT_MAX_HEADER_BYTES,
+                limits.max_input_bytes,
+                limits.max_input_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+                limits.max_output_bytes,
+            );
+            let model_reader = inputs.remove("model").ok_or_else(|| {
+                CliError::usage("missing required input port `model`").with_port("model")
+            })?;
+            let features_reader = inputs.remove("features").ok_or_else(|| {
+                CliError::usage("missing required input port `features`").with_port("features")
+            })?;
+            moonwater_mlp_infer::infer(
+                model_reader,
+                features_reader,
+                &mut writer,
+                &config,
+                &mlp_limits,
+            )
+            .map_err(map_mlp_infer_err)?;
+            writer
+                .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
         ("moonwater.vcf-bed-intersect", "0.1.0") => {
@@ -2518,6 +2586,21 @@ fn map_chrom_rename_err(err: moonwater_chrom_rename::Error) -> CliError {
         cli_err = cli_err.with_port(port);
     }
     cli_err
+}
+
+fn map_mlp_infer_err(err: moonwater_mlp_infer::Error) -> CliError {
+    if matches!(err, moonwater_mlp_infer::Error::Io(_)) {
+        CliError::io(err.to_string())
+    } else if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        let mut e = CliError::limit(err.kind_name(), err.to_string());
+        e.line = err.line();
+        e.record = err.record();
+        e
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    }
 }
 
 fn map_redact_err(err: moonwater_redact::Error) -> CliError {
@@ -2995,9 +3078,9 @@ struct PortContract {
     semantic: String,
 }
 
-/// Decision 4A: resolve `moonwater.chrom-rename`'s generic
-/// `semantic.genomics.plain-text-record-v1` port contract to the concrete
-/// downstream/upstream semantic contract pinned by its validated `config.format`.
+/// Decision 4A: resolve format-dependent port contracts (`moonwater.chrom-rename`
+/// and `moonwater.mlp-infer`) to the concrete semantic contract pinned by
+/// their validated `config.format`.
 fn effective_port_semantic<'a>(
     tool_id: &str,
     port: &'a PortContract,
@@ -3017,6 +3100,16 @@ fn effective_port_semantic<'a>(
             Some("chrom_sizes") => return "semantic.genomics.chrom-sizes",
             _ => {}
         }
+    }
+    if tool_id == "moonwater.mlp-infer"
+        && port.semantic == "semantic.inference.feature-table-v1"
+        && config
+            .as_object()
+            .and_then(|o| o.get("format"))
+            .and_then(JsonValue::as_str)
+            == Some("bed_values")
+    {
+        return "semantic.intervals.plain-text-bed3";
     }
     port.semantic.as_str()
 }

@@ -444,6 +444,9 @@ function resolveRecipeSemantic(semantic: string, config: Record<string, unknown>
     if (fmt === 'gff') return 'semantic.annotations.gff3-or-gtf';
     if (fmt === 'chrom_sizes') return 'semantic.genomics.chrom-sizes';
   }
+  if (semantic === 'semantic.inference.feature-table-v1' && config.format === 'bed_values') {
+    return 'semantic.intervals.plain-text-bed3';
+  }
   return semantic;
 }
 

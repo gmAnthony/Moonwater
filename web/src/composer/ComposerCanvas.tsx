@@ -9,15 +9,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { findTool } from '../catalog/model.ts';
 import type { Catalog, ToolVersion } from '../catalog/types.ts';
 import { Mono } from '../components/design.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { cn } from '../lib/utils.ts';
+import type { ByoWasmModule } from './byoWasm.ts';
 import { formatShortLabel, portFormatBadge } from './formats.ts';
 import {
+  CUSTOM_STEP_HEADER_HEIGHT,
   INPUT_NODE_HEIGHT,
   INPUT_NODE_WIDTH,
   PORT_ROW_HEIGHT,
@@ -26,6 +27,7 @@ import {
   inputOutputAnchor,
   makeInputEdgeId,
   makeStepEdgeId,
+  resolveStepTool,
   stepInputAnchor,
   stepNodeHeight,
   stepOutputAnchor,
@@ -63,6 +65,7 @@ export function ComposerCanvas({
   graph,
   validation,
   selection,
+  byoModules,
   onSelect,
   onMoveNode,
   onConnectEdge,
@@ -72,6 +75,7 @@ export function ComposerCanvas({
   graph: ComposerGraph;
   validation: ComposerValidationResult;
   selection: ComposerSelection;
+  byoModules?: ReadonlyMap<string, ByoWasmModule>;
   onSelect: (next: ComposerSelection) => void;
   onMoveNode: (kind: 'input' | 'step', id: string, x: number, y: number) => void;
   onConnectEdge: (edge: ComposerEdge) => void;
@@ -90,7 +94,7 @@ export function ComposerCanvas({
   const toolByStepId = useMemo(() => {
     const map = new Map<string, ToolVersion>();
     for (const step of graph.steps) {
-      const tool = findTool(catalog, step.toolRef.id, step.toolRef.version);
+      const tool = resolveStepTool(catalog, step);
       if (tool) map.set(step.id, tool);
     }
     return map;
@@ -145,7 +149,7 @@ export function ComposerCanvas({
       maxY = Math.max(maxY, inp.y + INPUT_NODE_HEIGHT + 80);
     }
     for (const step of graph.steps) {
-      const h = stepNodeHeight(toolByStepId.get(step.id));
+      const h = stepNodeHeight(toolByStepId.get(step.id), Boolean(step.customArtifact));
       maxX = Math.max(maxX, step.x + STEP_NODE_WIDTH + 80);
       maxY = Math.max(maxY, step.y + h + 80);
     }
@@ -595,12 +599,16 @@ export function ComposerCanvas({
           {/* Tool Step Nodes */}
           {graph.steps.map((step) => {
             const tool = toolByStepId.get(step.id);
+            const custom = step.customArtifact;
+            const isCustom = Boolean(custom);
             const isSelected = selection?.kind === 'step' && selection.id === step.id;
             const hasError = errorNodeIds.has(step.id);
             const isSink = sinkSet.has(step.id);
             const isMultiInput = (tool?.inputs.length ?? 0) > 1;
-            const height = stepNodeHeight(tool);
+            const height = stepNodeHeight(tool, isCustom);
+            const headerHeight = isCustom ? CUSTOM_STEP_HEADER_HEIGHT : STEP_HEADER_HEIGHT;
             const rows = Math.max(tool?.inputs.length ?? 1, tool?.outputs.length ?? 1, 1);
+            const missingByoBinary = Boolean(custom && byoModules && !byoModules.has(custom.sha256));
 
             return (
               <div
@@ -618,7 +626,9 @@ export function ComposerCanvas({
                     ? 'border-foreground ring-2 ring-foreground/15'
                     : hasError
                       ? 'border-destructive/70'
-                      : 'border-border hover:border-foreground/40',
+                      : isCustom
+                        ? 'border-warning/70 hover:border-warning'
+                        : 'border-border hover:border-foreground/40',
                 )}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -627,8 +637,11 @@ export function ComposerCanvas({
               >
                 {/* Draggable step header */}
                 <div
-                  style={{ height: STEP_HEADER_HEIGHT }}
-                  className="flex cursor-grab flex-col justify-center gap-1 rounded-t-xl border-b bg-muted/35 px-3 py-2 active:cursor-grabbing"
+                  style={{ height: headerHeight }}
+                  className={cn(
+                    'flex cursor-grab flex-col justify-center gap-1 rounded-t-xl border-b px-3 py-2 active:cursor-grabbing',
+                    isCustom ? 'bg-warning/10 border-warning/30' : 'bg-muted/35',
+                  )}
                   onPointerDown={(event) => startDrag(event, 'step', step.id, step.x, step.y)}
                   onPointerMove={handleDragMove}
                   onPointerUp={endDrag}
@@ -641,7 +654,7 @@ export function ComposerCanvas({
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      {isMultiInput ? (
+                      {!isCustom && isMultiInput ? (
                         <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
                           abi-v2
                         </Badge>
@@ -656,6 +669,11 @@ export function ComposerCanvas({
                           aria-label={`Step ${step.id} has validation errors`}
                           className="size-3.5 text-destructive"
                         />
+                      ) : isCustom ? (
+                        <AlertTriangle
+                          aria-label={`Step ${step.id} is user-supplied unverified WASM`}
+                          className="size-3.5 text-warning"
+                        />
                       ) : (
                         <CheckCircle2
                           aria-label={`Step ${step.id} is valid`}
@@ -664,12 +682,34 @@ export function ComposerCanvas({
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <span className="truncate font-medium text-foreground/85">
-                      {tool?.name ?? step.toolRef.id}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px]">{step.toolRef.version}</span>
-                  </div>
+                  {custom ? (
+                    <>
+                      <div className="flex items-center gap-1">
+                        <Badge
+                          variant="warning"
+                          data-testid={`composer-byo-badge-${step.id}`}
+                          className="px-1.5 py-0 text-[10px]"
+                        >
+                          User-supplied WASM · unverified
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5 font-mono text-[10px] text-muted-foreground">
+                        <span className="truncate" title={custom.sha256}>
+                          sha256:{custom.sha256.slice(0, 10)}
+                        </span>
+                        <span className="shrink-0 text-foreground/80">
+                          {missingByoBinary ? 'select .wasm' : custom.abi}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="truncate font-medium text-foreground/85">
+                        {tool?.name ?? step.toolRef.id}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px]">{step.toolRef.version}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Ports area */}

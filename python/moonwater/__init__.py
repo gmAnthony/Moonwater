@@ -74,6 +74,12 @@ from .types import (
     GffStrandCounts,
     KmerCount,
     MissingQualPolicy,
+    MlpDuplicateFeaturePolicy,
+    MlpFeatureFormat,
+    MlpInferResult,
+    MlpMissingFeaturePolicy,
+    MlpOutputActivation,
+    MlpPrediction,
     PhredEncoding,
     PhredOffset,
     QualHistogramBin,
@@ -107,7 +113,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -986,6 +992,48 @@ def chrom_rename(
     )
 
 
+def mlp_infer(
+    model: DataInput,
+    features: DataInput,
+    *,
+    layers: Sequence[Mapping[str, Any]],
+    format: MlpFeatureFormat = "tsv",
+    output_activation: MlpOutputActivation = "softmax",
+    feature_names: Sequence[str] | None = None,
+    class_labels: Sequence[str] | None = None,
+    sample_id: str = "sample_1",
+    feature_name_column: int = 4,
+    value_column: int = 5,
+    missing_feature_policy: MlpMissingFeaturePolicy = "reject",
+    duplicate_feature_policy: MlpDuplicateFeaturePolicy = "reject",
+    output_path: str | Path | None = None,
+    max_input_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> MlpInferResult:
+    """Run deterministic frozen-model MLP/dense inference over TSV or BED4+ features."""
+    return _DEFAULT_CLIENT.mlp_infer(
+        model,
+        features,
+        layers=layers,
+        format=format,
+        output_activation=output_activation,
+        feature_names=feature_names,
+        class_labels=class_labels,
+        sample_id=sample_id,
+        feature_name_column=feature_name_column,
+        value_column=value_column,
+        missing_feature_policy=missing_feature_policy,
+        duplicate_feature_policy=duplicate_feature_policy,
+        output_path=output_path,
+        max_input_bytes=max_input_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 __all__ = [
     "Alphabet",
     "AmbiguousBasePolicy",
@@ -1041,6 +1089,12 @@ __all__ = [
     "GffStrandCounts",
     "KmerCount",
     "MissingQualPolicy",
+    "MlpDuplicateFeaturePolicy",
+    "MlpFeatureFormat",
+    "MlpInferResult",
+    "MlpMissingFeaturePolicy",
+    "MlpOutputActivation",
+    "MlpPrediction",
     "Moonwater",
     "MoonwaterBinaryNotFoundError",
     "MoonwaterConfigError",
@@ -1103,6 +1157,7 @@ __all__ = [
     "gff_to_bed",
     "gzip_decompress",
     "list_tools",
+    "mlp_infer",
     "redact",
     "resolve_binary",
     "run",

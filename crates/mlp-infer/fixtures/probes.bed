@@ -1,0 +1,5 @@
+# synthetic non-clinical CpG probe calls
+chr1	0	37	cg000001	1
+chr2	9	60	cg000002	0
+chr2	0	29	cg000003	1
+chr1	475	527	cg_uncovered	.

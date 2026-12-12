@@ -1,0 +1,33 @@
+{
+  "name": "@moonwater/wasm",
+  "version": "0.9.0",
+  "description": "Zero-dependency embeddable WASM SDK for Project Moonwater scientific microtools and deterministic DAG recipes (browsers + Node 22+).",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "moonwater",
+    "wasm",
+    "webassembly",
+    "bioinformatics",
+    "reproducibility",
+    "provenance",
+    "streaming"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  }
+}
