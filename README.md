@@ -238,9 +238,8 @@ See [`web/README.md`](web/README.md) for catalog fixtures, Content Security
 Policy headers (`web/deploy-headers.txt`), tested browser matrix, and privacy
 details.
 
-## License
+## Contributing, Security & License
 
-Core Moonwater microtools and `calibration/` are dual-licensed under
-`MIT OR Apache-2.0` (see
-[ADR-0001](docs/decisions/0001-licensing-source-model-and-first-tool.md) and
-[CONSTITUTION.md](CONSTITUTION.md), Article 11).
+- See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- See [SECURITY.md](SECURITY.md) for Private Vulnerability Reporting and PHI/redaction rules.
+- Core Moonwater microtools, `packages/moonwater-wasm/`, `python/`, and `calibration/` are dual-licensed under `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE); see [ADR-0001](docs/decisions/0001-licensing-source-model-and-first-tool.md) and [CONSTITUTION.md](CONSTITUTION.md), Article 11).
