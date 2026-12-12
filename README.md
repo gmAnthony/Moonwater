@@ -138,7 +138,8 @@ scientific validation is not claimed):
   catalog website and WASM workbench specification
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
   validation gates, and human/agent authority boundaries
-- [AGENTS.md](AGENTS.md) — short working instructions for coding agents
+- [AGENTS.md](AGENTS.md) — short working instructions for coding agents developing Moonwater
+- [docs/for-agents.md](docs/for-agents.md) — guide for external AI agents building CLI, Python, and `@moonwater/wasm` pipelines (paired with auto-generated [`moonwater.dev/llms.txt`](web/public/llms.txt))
 - [skills/moonwater/SKILL.md](skills/moonwater/SKILL.md) — agent skill for
   using Moonwater microtools via the `moonwater` CLI
 - [docs/decisions/](docs/decisions/) — recorded maintainer architecture,

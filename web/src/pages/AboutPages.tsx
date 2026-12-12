@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import constitutionSource from '../../../CONSTITUTION.md?raw';
 import differentialSource from '../../../docs/differential-characterization.md?raw';
+import forAgentsSource from '../../../docs/for-agents.md?raw';
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
 import { InlineCode, PageHeader } from '../components/design.tsx';
@@ -47,6 +48,19 @@ function DocumentToc({
         ))}
       </ul>
     </nav>
+  );
+}
+
+export function AgentsAboutPage() {
+  return (
+    <article className="space-y-8">
+      <PageHeader
+        title="For AI Agents"
+        description="Zero-clone machine-readable discovery (/llms.txt, /catalog/snapshot.json), deterministic CLI & DAG recipe authoring, @moonwater/wasm browser embedding, and Error Contract v2 recovery."
+      />
+      <DocumentToc source={forAgentsSource} />
+      <Markdown source={forAgentsSource} variant="article" docDir="docs" skipFirstH1 />
+    </article>
   );
 }
 
