@@ -449,6 +449,17 @@ class TestPythonPackagingMetadata(unittest.TestCase):
         self.assertEqual(project["urls"]["Homepage"], "https://moonwater.dev")
         self.assertTrue((REPO_ROOT / "python" / "moonwater" / "py.typed").is_file())
 
+    def test_python_readme_has_no_relative_links(self) -> None:
+        readme = (REPO_ROOT / "python" / "README.md").read_text(encoding="utf-8")
+        links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", readme)
+        self.assertGreater(len(links), 0)
+        relative = [href for href in links if not href.startswith(("https://", "http://", "#"))]
+        self.assertEqual(
+            relative,
+            [],
+            msg=f"python/README.md must use absolute URLs so links do not 404 on PyPI: {relative}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
