@@ -2485,7 +2485,7 @@ fn parse_finite_f64(
         return Err(Error::InvalidFeatureValue {
             line,
             record,
-            message: format!("invalid numeric feature value `{raw}` in {col_desc} at line {line}"),
+            message: format!("invalid numeric feature value in {col_desc} at line {line}"),
         });
     }
     match raw.parse::<f64>() {
@@ -2493,12 +2493,12 @@ fn parse_finite_f64(
         Ok(_) => Err(Error::NonFiniteFeature {
             line,
             record,
-            message: format!("non-finite feature value `{raw}` in {col_desc} at line {line}"),
+            message: format!("non-finite feature value in {col_desc} at line {line}"),
         }),
         Err(_) => Err(Error::InvalidFeatureValue {
             line,
             record,
-            message: format!("invalid numeric feature value `{raw}` in {col_desc} at line {line}"),
+            message: format!("invalid numeric feature value in {col_desc} at line {line}"),
         }),
     }
 }
@@ -3054,18 +3054,18 @@ impl MlpInferStream {
                     return Err(Error::MalformedBed {
                         line: line_num,
                         record: rec_idx,
-                        message: format!("invalid BED chrom `{}` at line {line_num}", cols[0]),
+                        message: format!("invalid BED chrom at line {line_num}"),
                     });
                 }
                 let start = cols[1].parse::<u64>().map_err(|_| Error::MalformedBed {
                     line: line_num,
                     record: rec_idx,
-                    message: format!("invalid BED start `{}` at line {line_num}", cols[1]),
+                    message: format!("invalid BED start at line {line_num}"),
                 })?;
                 let end = cols[2].parse::<u64>().map_err(|_| Error::MalformedBed {
                     line: line_num,
                     record: rec_idx,
-                    message: format!("invalid BED end `{}` at line {line_num}", cols[2]),
+                    message: format!("invalid BED end at line {line_num}"),
                 })?;
                 if start >= end {
                     return Err(Error::MalformedBed {

@@ -1,0 +1,800 @@
+#!/usr/bin/env python3
+"""Executable Tier 2b Component Conformance Harness for Project Moonwater.
+
+Zero external dependencies (Python 3.10+ stdlib only). Verifies:
+  1. Constitution Article 10 dependency boundary (`scripts/ci/check-deps.py`).
+  2. All 33 sealed tool manifests and passing golden examples via native
+     `moonwater run --receipt` + `moonwater verify-receipt` + sealed expected
+     asset verification (honoring each example's declared comparisonPolicyRef).
+  3. All 13 curated recipes (`recipes/*.json`) via `moonwater check-recipe --json`,
+     `moonwater run-recipe --receipt`, and offline `moonwater verify-receipt`.
+  4. `@moonwater/wasm` SDK suite, 33-WASM zero-host-import audit, and 18-tool
+     streaming chunk-boundary invariance & adversarial zero-trap tests
+     (`node --test packages/moonwater-wasm/test/*.test.mjs`).
+  5. Optional WASI target test suite (`cargo test --target wasm32-wasip1 --workspace`),
+     skipped when `--skip-wasi` is provided.
+
+Scientific honesty notice: Tier 2b conformance demonstrates component-level
+reproducibility, contract adherence, receipt verification, and portability
+(`scientificValidation: "not-provided"`). It does NOT claim biological or
+clinical accuracy.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+CATALOG_DIR = REPO_ROOT / "web" / "public" / "catalog"
+SNAPSHOT_PATH = CATALOG_DIR / "snapshot.json"
+DOCUMENTS_PATH = CATALOG_DIR / "documents.json"
+RECIPES_DIR = REPO_ROOT / "recipes"
+WASM_PKG_DIR = REPO_ROOT / "packages" / "moonwater-wasm"
+CHECK_DEPS_SCRIPT = REPO_ROOT / "scripts" / "ci" / "check-deps.py"
+WASI_RUNNER_SCRIPT = REPO_ROOT / "scripts" / "wasi-runner.mjs"
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def canonical_json_bytes(data: bytes) -> bytes:
+    parsed = json.loads(data.decode("utf-8"))
+    return json.dumps(parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: Path = REPO_ROOT,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+
+
+def resolve_cli_binary(explicit_path: str | None) -> Path:
+    if explicit_path:
+        candidate = Path(explicit_path).resolve()
+        if not candidate.is_file():
+            raise FileNotFoundError(f"--cli-bin not found: {candidate}")
+        return candidate
+
+    debug_bin = REPO_ROOT / "target" / "debug" / "moonwater"
+    release_bin = REPO_ROOT / "target" / "release" / "moonwater"
+    if debug_bin.is_file():
+        return debug_bin
+    if release_bin.is_file():
+        return release_bin
+
+    print("Building debug moonwater CLI (`cargo build --bin moonwater`)...", flush=True)
+    res = run_cmd(["cargo", "build", "--bin", "moonwater"])
+    if res.returncode != 0:
+        sys.stderr.write(res.stderr.decode("utf-8", errors="replace"))
+        raise RuntimeError("Failed to build `moonwater` CLI binary")
+    if not debug_bin.is_file():
+        raise FileNotFoundError(f"Built CLI binary not found at {debug_bin}")
+    return debug_bin
+
+
+def check_dependencies_gate() -> dict[str, Any]:
+    res = run_cmd([sys.executable, str(CHECK_DEPS_SCRIPT)])
+    ok = res.returncode == 0
+    detail = (res.stdout.decode("utf-8", errors="replace").strip() or
+              res.stderr.decode("utf-8", errors="replace").strip())
+    return {
+        "status": "pass" if ok else "fail",
+        "passed": 1 if ok else 0,
+        "failed": 0 if ok else 1,
+        "detail": detail,
+        "failures": [] if ok else [detail or f"check-deps.py exited {res.returncode}"],
+    }
+
+
+def check_sealed_tools(
+    cli_bin: Path,
+    snapshot: dict[str, Any],
+    *,
+    quick: bool,
+) -> dict[str, Any]:
+    tools = snapshot.get("tools", [])
+    examples = snapshot.get("examples", [])
+
+    # Verify crate manifests match catalog count.
+    crate_manifests = sorted(REPO_ROOT.glob("crates/*/moonwater-tool.json"))
+    failures: list[str] = []
+    if len(crate_manifests) != len(tools):
+        failures.append(
+            f"manifest count mismatch: {len(crate_manifests)} crates/*/moonwater-tool.json "
+            f"vs {len(tools)} tools in snapshot.json"
+        )
+
+    passing_examples = [ex for ex in examples if ex.get("expected") is not None]
+    if quick:
+        seen_tools: set[str] = set()
+        selected: list[dict[str, Any]] = []
+        for ex in passing_examples:
+            key = f"{ex['subject']['id']}@{ex['subject']['version']}"
+            if key not in seen_tools:
+                seen_tools.add(key)
+                selected.append(ex)
+        examples_to_run = selected
+    else:
+        examples_to_run = passing_examples
+
+    covered_tools: set[str] = set()
+    passed_count = 0
+
+    with tempfile.TemporaryDirectory(prefix="moonwater-tier2b-tools-") as tmp:
+        tmp_dir = Path(tmp)
+        for idx, ex in enumerate(examples_to_run):
+            tool_id = ex["subject"]["id"]
+            tool_ver = ex["subject"]["version"]
+            tool_ref = f"{tool_id}@{tool_ver}"
+            ex_id = ex["id"]
+            covered_tools.add(tool_ref)
+
+            out_path = tmp_dir / f"ex_{idx}.out"
+            receipt_path = tmp_dir / f"ex_{idx}.receipt.json"
+            config_str = json.dumps(ex.get("config", {}), sort_keys=True, separators=(",", ":"))
+
+            run_args = [
+                str(cli_bin),
+                "run",
+                tool_ref,
+                "--config",
+                config_str,
+                "--output",
+                str(out_path),
+                "--receipt",
+                str(receipt_path),
+            ]
+            verify_args = [
+                str(cli_bin),
+                "verify-receipt",
+                str(receipt_path),
+                "--output",
+                str(out_path),
+                "--json",
+            ]
+
+            if "input" in ex:
+                in_path = CATALOG_DIR / ex["input"]["path"]
+                run_args += ["--input", str(in_path)]
+                verify_args += ["--input", str(in_path)]
+            elif "inputs" in ex:
+                for port_name in sorted(ex["inputs"].keys()):
+                    port_path = CATALOG_DIR / ex["inputs"][port_name]["path"]
+                    binding = f"{port_name}={port_path}"
+                    run_args += ["--input-port", binding]
+                    verify_args += ["--input-port", binding]
+            else:
+                failures.append(f"{ex_id}: missing input/inputs in snapshot.json")
+                continue
+
+            r_run = run_cmd(run_args)
+            if r_run.returncode != 0:
+                stderr = r_run.stderr.decode("utf-8", errors="replace").strip()
+                failures.append(f"{ex_id} ({tool_ref}): run failed (rc={r_run.returncode}): {stderr}")
+                continue
+
+            actual_bytes = out_path.read_bytes()
+            expected_meta = ex["expected"]
+            expected_path = CATALOG_DIR / expected_meta["path"]
+            expected_bytes = expected_path.read_bytes()
+
+            # Check sealed golden asset SHA-256 first.
+            if sha256_bytes(expected_bytes) != expected_meta["sha256"]:
+                failures.append(
+                    f"{ex_id}: golden asset {expected_meta['path']} SHA-256 does not match snapshot.json"
+                )
+                continue
+
+            policy = ex.get("comparisonPolicyRef", "policy.exact.raw-bytes")
+            if policy == "policy.exact.raw-bytes":
+                matched = actual_bytes == expected_bytes
+            elif policy == "policy.exact.canonical-json":
+                # CLI appends a trailing newline to canonical JSON; require exact canonical JSON bytes.
+                try:
+                    matched = (
+                        actual_bytes.rstrip(b"\n") == expected_bytes.rstrip(b"\n")
+                        and canonical_json_bytes(actual_bytes) == canonical_json_bytes(expected_bytes)
+                    )
+                except Exception as exc:
+                    failures.append(f"{ex_id}: invalid JSON comparison ({exc})")
+                    continue
+            else:
+                failures.append(f"{ex_id}: unsupported comparisonPolicyRef `{policy}`")
+                continue
+
+            if not matched:
+                failures.append(
+                    f"{ex_id} ({tool_ref}): output diverged from golden {expected_meta['path']} "
+                    f"(policy={policy}, actual={len(actual_bytes)}B, expected={len(expected_bytes)}B)"
+                )
+                continue
+
+            r_verify = run_cmd(verify_args)
+            if r_verify.returncode != 0:
+                stderr = r_verify.stderr.decode("utf-8", errors="replace").strip()
+                failures.append(
+                    f"{ex_id} ({tool_ref}): verify-receipt failed (rc={r_verify.returncode}): {stderr}"
+                )
+                continue
+
+            try:
+                verify_doc = json.loads(r_verify.stdout.decode("utf-8"))
+            except Exception as exc:
+                failures.append(f"{ex_id} ({tool_ref}): verify-receipt invalid JSON: {exc}")
+                continue
+
+            if verify_doc.get("verified") is not True:
+                failures.append(f"{ex_id} ({tool_ref}): verify-receipt returned verified != true")
+                continue
+
+            passed_count += 1
+
+    expected_tool_refs = {f"{t['ref']['id']}@{t['ref']['version']}" for t in tools}
+    missing_tools = sorted(expected_tool_refs - covered_tools)
+    if missing_tools:
+        failures.append(f"tools with 0 verified passing examples: {', '.join(missing_tools)}")
+
+    return {
+        "status": "pass" if not failures else "fail",
+        "toolCount": len(tools),
+        "toolsCovered": len(covered_tools),
+        "examplesChecked": len(examples_to_run),
+        "passed": passed_count,
+        "failed": len(failures),
+        "failures": failures,
+    }
+
+
+def prepare_recipe_inputs(recipe_name: str, work_dir: Path) -> tuple[str, Path | dict[str, Path]]:
+    """Return ('single', Path) or ('multi', {port: Path}) sample inputs for each curated recipe."""
+    if recipe_name == "bed-merge-and-stats.json":
+        return ("single", REPO_ROOT / "crates" / "bed-merge" / "fixtures" / "unsorted.bed")
+
+    if recipe_name in (
+        "filter-and-stats.json",
+        "filter-revcomp-stats.json",
+        "filter-and-kmer.json",
+    ):
+        return ("single", REPO_ROOT / "crates" / "seq-filter" / "fixtures" / "contigs.fa")
+
+    if recipe_name == "fastq-qc-bundle.json":
+        return ("single", REPO_ROOT / "crates" / "seq-stats" / "fixtures" / "sample-reads.fq")
+
+    if recipe_name == "vcf-filter-and-stats.json":
+        return ("single", REPO_ROOT / "crates" / "vcf-filter" / "fixtures" / "sample.vcf")
+
+    if recipe_name == "clinical-panel-vcf-qc.json":
+        vcf = work_dir / "clinical-variants.vcf"
+        panel = work_dir / "clinical-panel.bed"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t105\t.\tA\tG\t50\tPASS\t.\n"
+            "chr1\t110\t.\tC\tT\t15\tPASS\t.\n"
+            "chr1\t118\t.\tAT\tA\t45\tPASS\t.\n"
+            "chr2\t205\t.\tC\tG\t35\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        panel.write_text(
+            "chr2\t200\t220\tgeneB\n"
+            "chr1\t110\t120\texon2\n"
+            "chr1\t100\t112\texon1\n",
+            encoding="utf-8",
+        )
+        return ("multi", {"variants": vcf, "panel": panel})
+
+    if recipe_name == "gff-exon-panel-vcf-stats.json":
+        gff = work_dir / "ann.gff3"
+        vcf = work_dir / "exon-variants.vcf"
+        gff.write_text(
+            "##gff-version 3\n"
+            "chr1\tsrc\tgene\t1\t500\t.\t+\t.\tID=g1\n"
+            "chr1\tsrc\texon\t101\t115\t.\t+\t.\tID=e1\n"
+            "chr1\tsrc\texon\t110\t120\t.\t+\t.\tID=e2\n"
+            "chr1\tsrc\tCDS\t300\t350\t.\t+\t0\tID=c1\n",
+            encoding="utf-8",
+        )
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t105\t.\tA\tG\t40\tPASS\t.\n"
+            "chr1\t120\t.\tC\tT\t40\tPASS\t.\n"
+            "chr1\t121\t.\tG\tA\t40\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        return ("multi", {"annotations": gff, "variants": vcf})
+
+    if recipe_name == "clinical-panel-bam-vcf-qc.json":
+        panel = work_dir / "bam-panel.bed"
+        ref = work_dir / "bam-ref.fa"
+        vcf = work_dir / "bam-variants.vcf"
+        panel.write_text(
+            "chr2\t20\t25\tTP53_ex4\n"
+            "chr1\t110\t120\tBRCA1_ex2\n"
+            "chr1\t100\t110\tBRCA1_ex1\n"
+            "chrM\t10\t16\tMT_ND1\n",
+            encoding="utf-8",
+        )
+        chr1 = bytearray(b"A" * 320)
+        chr1[104] = ord("A")
+        chr1[109] = ord("C")
+        chr1[112] = ord("G")
+        chr1[114] = ord("G")
+        chr1[119] = ord("C")
+        chr1[299] = ord("T")
+        chr2 = bytearray(b"C" * 100)
+        chr2[21] = ord("C")
+        chr2[22] = ord("G")
+        chrm = b"T" * 64
+        ref.write_bytes(b">chr1\n" + bytes(chr1) + b"\n>chr2\n" + bytes(chr2) + b"\n>chrM\n" + chrm + b"\n")
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t105\t.\tA\tG\t50\tPASS\t.\n"
+            "chr1\t118\t.\tAA\tA\t45\tPASS\t.\n"
+            "chr2\t22\t.\tC\tG\t35\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        return (
+            "multi",
+            {
+                "alignments": REPO_ROOT / "crates" / "bam-depth" / "fixtures" / "sample.bam",
+                "panel": panel,
+                "variants": vcf,
+                "reference": ref,
+            },
+        )
+
+    if recipe_name == "nanopore-methylation-probe-prep.json":
+        probes = work_dir / "probes.bed"
+        genome = work_dir / "genome.chrom.sizes"
+        probes.write_text(
+            "chr1\t10\t12\tcg000001\n"
+            "chr2\t34\t35\tcg000002\n"
+            "chr2\t2\t4\tcg000003\n"
+            "chr1\t500\t502\tcg_uncovered\n",
+            encoding="utf-8",
+        )
+        genome.write_text("chr1\t1000\nchr2\t1000\n", encoding="utf-8")
+        return (
+            "multi",
+            {
+                "alignments": REPO_ROOT / "crates" / "bam-mod-pileup" / "fixtures" / "sample-mods.bam",
+                "probes": probes,
+                "genome": genome,
+            },
+        )
+
+    if recipe_name == "nanopore-methylation-to-mlp-infer.json":
+        probes = work_dir / "mlp-probes.bed"
+        genome = work_dir / "mlp-genome.chrom.sizes"
+        probes.write_text(
+            "chr1\t10\t12\tcg000001\n"
+            "chr2\t34\t35\tcg000002\n"
+            "chr2\t2\t4\tcg000003\n"
+            "chr1\t500\t502\tcg_uncovered\n",
+            encoding="utf-8",
+        )
+        genome.write_text("chr1\t1000\nchr2\t1000\n", encoding="utf-8")
+        return (
+            "multi",
+            {
+                "alignments": REPO_ROOT / "crates" / "bam-mod-pileup" / "fixtures" / "sample-mods.bam",
+                "probes": probes,
+                "genome": genome,
+                "model": REPO_ROOT / "crates" / "mlp-infer" / "fixtures" / "demo-mlp.safetensors",
+            },
+        )
+
+    if recipe_name == "nanopore-multimodal-bam-prep.json":
+        genome = work_dir / "mm-genome.chrom.sizes"
+        repeats = work_dir / "mm-repeats.bed"
+        genome.write_text("chr1\t250000\nchr2\t150000\nchrM\t16569\n", encoding="utf-8")
+        repeats.write_text("chr1\t150000\t160000\trepeat_centromere\n", encoding="utf-8")
+        return (
+            "multi",
+            {
+                "alignments": REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures" / "sample.bam",
+                "genome": genome,
+                "repeats": repeats,
+                "sites": REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures" / "sites-with-indels.vcf",
+            },
+        )
+
+    if recipe_name == "harmonized-window-gc-profile.json":
+        genome = work_dir / "harm-genome.fa.fai"
+        aliases = work_dir / "harm-aliases.tsv"
+        repeats = work_dir / "harm-repeats.bed"
+        ref = work_dir / "harm-ref.fa"
+        genome.write_text(
+            "NC_060925.1\t250000\t6\t250000\t250001\n"
+            "MT\t100\t250013\t100\t101\n",
+            encoding="utf-8",
+        )
+        aliases.write_text("# RefSeq + Ensembl to UCSC\nNC_060925.1\tchr1\nMT\tchrM\n", encoding="utf-8")
+        repeats.write_text("chr1\t120000\t125000\trepeat_line1\n", encoding="utf-8")
+        chr1_seq = (
+            b"A" * 50_000
+            + b"C" * 25_000
+            + b"g" * 25_000
+            + b"N" * 100_000
+            + b"T" * 30_000
+            + b"G" * 10_000
+            + b"N" * 10_000
+        )
+        chrm_seq = b"a" * 25 + b"c" * 25 + b"G" * 25 + b"T" * 25
+        ref.write_bytes(b">chr1\n" + chr1_seq + b"\n>chrM\n" + chrm_seq + b"\n")
+        return (
+            "multi",
+            {
+                "genome": genome,
+                "aliases": aliases,
+                "repeats": repeats,
+                "reference": ref,
+            },
+        )
+
+    raise KeyError(f"No Tier 2b sample inputs registered for recipe `{recipe_name}`")
+
+
+def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
+    recipe_paths = sorted(RECIPES_DIR.glob("*.json"))
+    catalog_recipes = documents.get("recipes", [])
+    failures: list[str] = []
+
+    if len(recipe_paths) != len(catalog_recipes):
+        failures.append(
+            f"recipe count mismatch: {len(recipe_paths)} files in recipes/ vs "
+            f"{len(catalog_recipes)} in documents.json"
+        )
+
+    passed_count = 0
+    with tempfile.TemporaryDirectory(prefix="moonwater-tier2b-recipes-") as tmp:
+        tmp_dir = Path(tmp)
+        for idx, recipe_path in enumerate(recipe_paths):
+            name = recipe_path.name
+            r_check = run_cmd([str(cli_bin), "check-recipe", str(recipe_path), "--json"])
+            if r_check.returncode != 0:
+                stderr = r_check.stderr.decode("utf-8", errors="replace").strip()
+                failures.append(f"{name}: check-recipe failed (rc={r_check.returncode}): {stderr}")
+                continue
+            try:
+                check_doc = json.loads(r_check.stdout.decode("utf-8"))
+            except Exception as exc:
+                failures.append(f"{name}: check-recipe returned invalid JSON: {exc}")
+                continue
+            if check_doc.get("composition") != "compatible":
+                failures.append(
+                    f"{name}: check-recipe composition={check_doc.get('composition')!r}, expected 'compatible'"
+                )
+                continue
+
+            sub_dir = tmp_dir / f"r_{idx}"
+            sub_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                mode, binding = prepare_recipe_inputs(name, sub_dir)
+            except Exception as exc:
+                failures.append(f"{name}: failed preparing inputs: {exc}")
+                continue
+
+            out_path = sub_dir / "recipe.out"
+            receipt_path = sub_dir / "recipe.receipt.json"
+
+            run_args = [
+                str(cli_bin),
+                "run-recipe",
+                str(recipe_path),
+                "--output",
+                str(out_path),
+                "--receipt",
+                str(receipt_path),
+            ]
+            verify_args = [
+                str(cli_bin),
+                "verify-receipt",
+                str(receipt_path),
+                "--recipe",
+                str(recipe_path),
+                "--output",
+                str(out_path),
+                "--json",
+            ]
+            if mode == "single":
+                assert isinstance(binding, Path)
+                run_args += ["--input", str(binding)]
+                verify_args += ["--input", str(binding)]
+            else:
+                assert isinstance(binding, dict)
+                for port_name in sorted(binding.keys()):
+                    b_arg = f"{port_name}={binding[port_name]}"
+                    run_args += ["--input-port", b_arg]
+                    verify_args += ["--input-port", b_arg]
+
+            r_run = run_cmd(run_args)
+            if r_run.returncode != 0:
+                stderr = r_run.stderr.decode("utf-8", errors="replace").strip()
+                failures.append(f"{name}: run-recipe failed (rc={r_run.returncode}): {stderr}")
+                continue
+
+            r_verify = run_cmd(verify_args)
+            if r_verify.returncode != 0:
+                stderr = r_verify.stderr.decode("utf-8", errors="replace").strip()
+                failures.append(f"{name}: verify-receipt failed (rc={r_verify.returncode}): {stderr}")
+                continue
+            try:
+                verify_doc = json.loads(r_verify.stdout.decode("utf-8"))
+            except Exception as exc:
+                failures.append(f"{name}: verify-receipt returned invalid JSON: {exc}")
+                continue
+            if verify_doc.get("verified") is not True:
+                failures.append(f"{name}: verify-receipt returned verified != true")
+                continue
+
+            passed_count += 1
+
+    return {
+        "status": "pass" if not failures else "fail",
+        "recipeCount": len(recipe_paths),
+        "passed": passed_count,
+        "failed": len(failures),
+        "failures": failures,
+    }
+
+
+def check_wasm_sdk_and_streaming() -> dict[str, Any]:
+    test_files = sorted(glob.glob(str(WASM_PKG_DIR / "test" / "*.test.mjs")))
+    if not test_files:
+        return {
+            "status": "fail",
+            "passed": 0,
+            "failed": 1,
+            "testFiles": [],
+            "failures": ["No test files found under packages/moonwater-wasm/test/*.test.mjs"],
+        }
+
+    # Ensure dist/ exists (build with local tsc if needed).
+    if not (WASM_PKG_DIR / "dist" / "index.js").is_file():
+        env = os.environ.copy()
+        web_bin = REPO_ROOT / "web" / "node_modules" / ".bin"
+        if web_bin.is_dir():
+            env["PATH"] = f"{web_bin}{os.pathsep}{env.get('PATH', '')}"
+        r_build = run_cmd(["npm", "--prefix", str(WASM_PKG_DIR), "run", "build"], env=env)
+        if r_build.returncode != 0:
+            err = r_build.stderr.decode("utf-8", errors="replace").strip()
+            return {
+                "status": "fail",
+                "passed": 0,
+                "failed": 1,
+                "testFiles": [Path(f).name for f in test_files],
+                "failures": [f"@moonwater/wasm build failed: {err}"],
+            }
+
+    res = run_cmd(["node", "--test", *test_files])
+    stdout = res.stdout.decode("utf-8", errors="replace")
+    stderr = res.stderr.decode("utf-8", errors="replace")
+
+    # Parse TAP summary lines (`# pass N`, `# fail N`) when available.
+    passed_tests = 0
+    failed_tests = 0
+    for line in stdout.splitlines():
+        s = line.strip()
+        if s.startswith("# pass "):
+            try:
+                passed_tests = int(s.split()[2])
+            except ValueError:
+                pass
+        elif s.startswith("# fail "):
+            try:
+                failed_tests = int(s.split()[2])
+            except ValueError:
+                pass
+
+    ok = res.returncode == 0 and failed_tests == 0 and passed_tests > 0
+    failures: list[str] = []
+    if not ok:
+        failures.append(
+            f"node --test exited {res.returncode} (pass={passed_tests}, fail={failed_tests}): "
+            f"{stderr.strip() or stdout[-400:].strip()}"
+        )
+
+    return {
+        "status": "pass" if ok else "fail",
+        "testFiles": [Path(f).name for f in test_files],
+        "passed": passed_tests,
+        "failed": failed_tests if not ok else 0,
+        "failures": failures,
+    }
+
+
+def check_wasi_workspace() -> dict[str, Any]:
+    env = os.environ.copy()
+    env["CARGO_TARGET_WASM32_WASIP1_RUNNER"] = f"node {WASI_RUNNER_SCRIPT}"
+    res = run_cmd(["cargo", "test", "--target", "wasm32-wasip1", "--workspace"], env=env)
+    ok = res.returncode == 0
+    failures: list[str] = []
+    if not ok:
+        stderr = res.stderr.decode("utf-8", errors="replace")
+        stdout = res.stdout.decode("utf-8", errors="replace")
+        failures.append(
+            f"cargo test --target wasm32-wasip1 --workspace exited {res.returncode}: "
+            f"{(stderr or stdout)[-600:].strip()}"
+        )
+    return {
+        "status": "pass" if ok else "fail",
+        "passed": 1 if ok else 0,
+        "failed": 0 if ok else 1,
+        "failures": failures,
+    }
+
+
+def count_streaming_tools(snapshot: dict[str, Any]) -> int:
+    # Discover streaming count dynamically by checking documents/manifests or wasm exports via node.
+    node_probe = (
+        "import { readFileSync } from 'node:fs';"
+        "import { inspectMoonwaterModule } from './packages/moonwater-wasm/dist/index.js';"
+        "const snap = JSON.parse(readFileSync('./web/public/catalog/snapshot.json', 'utf8'));"
+        "let n = 0;"
+        "for (const a of snap.artifacts) {"
+        "  if (!a.asset?.path?.endsWith('.wasm')) continue;"
+        "  const bytes = readFileSync('./web/public/catalog/' + a.asset.path);"
+        "  const info = await inspectMoonwaterModule(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));"
+        "  if (info.supportsStreaming) n++;"
+        "}"
+        "console.log(n);"
+    )
+    res = run_cmd(["node", "--input-type=module", "-e", node_probe])
+    if res.returncode == 0:
+        try:
+            return int(res.stdout.decode("utf-8").strip())
+        except ValueError:
+            pass
+    return 0
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Project Moonwater Tier 2b executable component conformance harness."
+    )
+    parser.add_argument(
+        "--json",
+        dest="json_out",
+        default=None,
+        help="Optional output path for deterministic structured JSON conformance report.",
+    )
+    parser.add_argument(
+        "--skip-wasi",
+        action="store_true",
+        help="Skip `cargo test --target wasm32-wasip1 --workspace`.",
+    )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="Run a fast subset (first passing golden example per tool, still covering all 33 tools and 13 recipes).",
+    )
+    parser.add_argument(
+        "--cli-bin",
+        default=None,
+        help="Path to `moonwater` CLI binary (defaults to target/debug or target/release, building debug if absent).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+
+    snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    documents = json.loads(DOCUMENTS_PATH.read_text(encoding="utf-8"))
+    cli_bin = resolve_cli_binary(args.cli_bin)
+
+    print("=== Project Moonwater Tier 2b Component Conformance Harness ===")
+    print("Scientific validation: not-provided (component conformance only)")
+    print()
+
+    sections: dict[str, dict[str, Any]] = {}
+
+    print("[1/5] Zero-external-dependency gate (Constitution Article 10)...", flush=True)
+    sections["dependencyGate"] = check_dependencies_gate()
+    print(f"      -> {sections['dependencyGate']['status'].upper()}: {sections['dependencyGate']['detail']}")
+
+    mode_label = "quick (1 example/tool)" if args.quick else "full (all passing goldens)"
+    print(f"[2/5] Sealed tool goldens & ADR-0008 receipts ({mode_label})...", flush=True)
+    sections["sealedTools"] = check_sealed_tools(cli_bin, snapshot, quick=args.quick)
+    st = sections["sealedTools"]
+    print(
+        f"      -> {st['status'].upper()}: {st['passed']}/{st['examplesChecked']} passing examples "
+        f"across {st['toolsCovered']}/{st['toolCount']} tools verified"
+    )
+
+    print("[3/5] Curated recipes (check-recipe + run-recipe + verify-receipt)...", flush=True)
+    sections["curatedRecipes"] = check_recipes(cli_bin, documents)
+    cr = sections["curatedRecipes"]
+    print(f"      -> {cr['status'].upper()}: {cr['passed']}/{cr['recipeCount']} recipes verified")
+
+    print("[4/5] @moonwater/wasm SDK, 33-WASM zero-host-import & 18-tool streaming invariance...", flush=True)
+    sections["wasmSdkAndStreaming"] = check_wasm_sdk_and_streaming()
+    ws = sections["wasmSdkAndStreaming"]
+    print(
+        f"      -> {ws['status'].upper()}: {ws['passed']} node:test checks passed "
+        f"({', '.join(ws['testFiles'])})"
+    )
+
+    if args.skip_wasi:
+        print("[5/5] WASI target workspace tests... SKIPPED (--skip-wasi)")
+        sections["wasiWorkspace"] = {
+            "status": "skipped",
+            "passed": 0,
+            "failed": 0,
+            "failures": [],
+        }
+    else:
+        print("[5/5] WASI target workspace tests (wasm32-wasip1)...", flush=True)
+        sections["wasiWorkspace"] = check_wasi_workspace()
+        ww = sections["wasiWorkspace"]
+        print(f"      -> {ww['status'].upper()}")
+
+    streaming_tool_count = count_streaming_tools(snapshot)
+    tool_count = len(snapshot.get("tools", []))
+    recipe_count = len(sorted(RECIPES_DIR.glob("*.json")))
+
+    overall_ok = all(sec["status"] in ("pass", "skipped") for sec in sections.values())
+
+    report: dict[str, Any] = {
+        "schemaVersion": "1",
+        "tier": "2b-component-conformance",
+        "scientificValidation": "not-provided",
+        "mode": "quick" if args.quick else "full",
+        "toolCount": tool_count,
+        "streamingToolCount": streaming_tool_count,
+        "recipeCount": recipe_count,
+        "passed": overall_ok,
+        "sections": sections,
+    }
+
+    if args.json_out:
+        out_file = Path(args.json_out)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"\nWrote structured conformance report to {out_file}")
+
+    print()
+    if overall_ok:
+        print(
+            f"PASS Tier 2b conformance: {tool_count} tools ({streaming_tool_count} streaming), "
+            f"{recipe_count} recipes."
+        )
+        return 0
+
+    print("FAIL Tier 2b conformance:", file=sys.stderr)
+    for sec_name, sec in sections.items():
+        for err in sec.get("failures", []):
+            print(f"  [{sec_name}] {err}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

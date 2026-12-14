@@ -38,7 +38,7 @@
 
 ### Domain: inference
 
-- [moonwater.mlp-infer@0.1.0](/tools/moonwater.mlp-infer/versions/0.1.0): Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped). | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [model -> features]` | Inputs: model (semantic.inference.safetensors-v1), features (semantic.inference.feature-table-v1) | Outputs: predictions (moonwater.mlp-infer.predictions) · WASM: `/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm` (236366 B)
+- [moonwater.mlp-infer@0.1.0](/tools/moonwater.mlp-infer/versions/0.1.0): Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped). | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [model -> features]` | Inputs: model (semantic.inference.safetensors-v1), features (semantic.inference.feature-table-v1) | Outputs: predictions (moonwater.mlp-infer.predictions) · WASM: `/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm` (235976 B)
 
 ### Domain: intervals
 
