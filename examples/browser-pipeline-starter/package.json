@@ -1,0 +1,21 @@
+{
+  "name": "moonwater-browser-pipeline-starter",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "description": "Zero-upload browser portal starter powered by @moonwater/wasm: Nanopore BAM 5mC+5hmC methylation pileup -> probe windowing/mapping/sampling -> frozen-model MLP inference with ADR-0008 provenance receipts.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --test test/starter.test.mjs"
+  },
+  "dependencies": {
+    "@moonwater/wasm": "file:../../packages/moonwater-wasm"
+  },
+  "devDependencies": {
+    "typescript": "~7.0.2",
+    "vite": "^8.3.5"
+  }
+}

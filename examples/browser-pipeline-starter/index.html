@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Moonwater Zero-Upload Browser Pipeline Starter (@moonwater/wasm)</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <p class="eyebrow">Project Moonwater · @moonwater/wasm Starter</p>
+        <h1>Nanopore Methylation → Frozen-Model MLP Inference</h1>
+        <p class="subtitle">
+          Five-step deterministic WebAssembly DAG (<code>bam-mod-pileup</code> + <code>bed-slop</code>
+          → <code>bed-map</code> → <code>bed-sample</code> → <code>mlp-infer</code>) streaming local files
+          directly via <code>File.slice()</code> with zero host imports.
+        </p>
+        <div class="notice-banner" role="note">
+          <strong>Runs 100% locally in your browser · Zero uploads · scientificValidation: not-provided</strong>
+          <span>
+            Moonwater never ships clinical weights. Supply your own frozen <code>.safetensors</code> model
+            or run the bundled synthetic non-clinical demo below.
+          </span>
+        </div>
+      </header>
+
+      <section class="card" aria-labelledby="inputs-heading">
+        <div class="section-head">
+          <h2 id="inputs-heading">1. Select local files</h2>
+          <button id="load-demo-btn" type="button" class="btn btn-secondary">
+            Load bundled synthetic demo
+          </button>
+        </div>
+
+        <div class="file-grid">
+          <label class="file-slot">
+            <span class="file-title">Alignments (<code>alignments</code>)</span>
+            <span class="file-hint">Select local <code>.bam</code> with <code>MM</code>/<code>ML</code> base-modification tags</span>
+            <input id="input-alignments" type="file" accept=".bam,application/octet-stream" />
+            <span id="meta-alignments" class="file-meta">No file selected</span>
+          </label>
+
+          <label class="file-slot">
+            <span class="file-title">CpG Probes (<code>probes</code>)</span>
+            <span class="file-hint">Select local <code>.bed</code> probe intervals</span>
+            <input id="input-probes" type="file" accept=".bed,.txt,text/plain" />
+            <span id="meta-probes" class="file-meta">No file selected</span>
+          </label>
+
+          <label class="file-slot">
+            <span class="file-title">Reference Genome Sizes (<code>genome</code>)</span>
+            <span class="file-hint">Select local <code>.chrom.sizes</code> or <code>.fa.fai</code></span>
+            <input id="input-genome" type="file" accept=".sizes,.fai,.tsv,.txt,text/plain" />
+            <span id="meta-genome" class="file-meta">No file selected</span>
+          </label>
+
+          <label class="file-slot">
+            <span class="file-title">Frozen Model Weights (<code>model</code>)</span>
+            <span class="file-hint">Select local <code>.safetensors</code> (scientist-supplied; zero clinical weights shipped)</span>
+            <input id="input-model" type="file" accept=".safetensors,application/octet-stream" />
+            <span id="meta-model" class="file-meta">No file selected</span>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button id="run-btn" type="button" class="btn btn-primary" disabled>
+            Run pipeline locally (WASM)
+          </button>
+          <span id="streaming-profile" class="profile-pill"></span>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="progress-heading">
+        <h2 id="progress-heading">2. Live local WASM execution &amp; streaming status</h2>
+        <p id="status-line" class="status-line" role="status">
+          Select all four local files (or load the bundled synthetic demo) to run locally.
+        </p>
+        <ol id="step-list" class="step-list"></ol>
+      </section>
+
+      <section id="results-section" class="card" aria-labelledby="results-heading" hidden>
+        <div class="section-head">
+          <h2 id="results-heading">3. Predictions &amp; ADR-0008 Provenance Receipt</h2>
+          <button id="download-receipt-btn" type="button" class="btn btn-secondary">
+            Download ADR-0008 receipt (.json)
+          </button>
+        </div>
+
+        <p id="model-meta" class="model-meta"></p>
+
+        <div class="table-wrap">
+          <table id="results-table" class="results-table">
+            <thead>
+              <tr>
+                <th>Sample ID</th>
+                <th>Predicted Label</th>
+                <th>Top Probability</th>
+                <th>Class Probabilities</th>
+              </tr>
+            </thead>
+            <tbody id="results-tbody"></tbody>
+          </table>
+        </div>
+
+        <details class="raw-panel" open>
+          <summary>Canonical JSON output (ready for Observable Plot, Plotly, Vega-Lite, or Recharts)</summary>
+          <pre id="raw-json" class="code-block"></pre>
+        </details>
+
+        <details class="raw-panel">
+          <summary>ADR-0008 receipt JSON &amp; offline CLI verification command</summary>
+          <pre id="receipt-json" class="code-block"></pre>
+          <pre id="verify-cmd" class="code-block"></pre>
+        </details>
+      </section>
+    </main>
+
+    <script type="module" src="./src/main.mjs"></script>
+  </body>
+</html>
