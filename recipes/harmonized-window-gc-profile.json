@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.harmonized-window-gc-profile",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Harmonized window GC profile (contig rename → 100 kb windows → exclude repeats → exact nucleotide composition)",
   "summary": "Four-step multi-port DAG recipe showcasing Decision 4A format-resolved port typing across contig harmonization and interval GC profiling: rename RefSeq or Ensembl chromosome names in a .chrom.sizes/.fa.fai genome table via an explicit 2-column alias map (moonwater.chrom-rename with format=chrom_sizes), tile 100 kb named genomic windows (moonwater.bed-windows), exclude repeat-masked intervals (moonwater.bed-intersect exclude-a), and profile exact per-window AT/GC fractions, base counts, and soft-masked repeat counts against a FASTA reference (moonwater.bed-nuc).",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "genome",
@@ -33,7 +33,7 @@
       "id": "harmonize_genome",
       "tool": {
         "id": "moonwater.chrom-rename",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "format": "chrom_sizes",
@@ -44,7 +44,7 @@
       "id": "make_windows",
       "tool": {
         "id": "moonwater.bed-windows",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "emitName": true,
@@ -57,7 +57,7 @@
       "id": "mask_repeats",
       "tool": {
         "id": "moonwater.bed-intersect",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "mode": "exclude-a"
@@ -67,7 +67,7 @@
       "id": "window_gc",
       "tool": {
         "id": "moonwater.bed-nuc",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",

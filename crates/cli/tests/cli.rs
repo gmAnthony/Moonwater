@@ -21,7 +21,7 @@ fn list_and_describe_emit_valid_machine_readable_json() {
     assert_eq!(arr.len(), 33);
 
     let desc_out = moonwater_bin()
-        .args(["describe", "moonwater.seq-filter@0.1.0", "--json"])
+        .args(["describe", "moonwater.seq-filter@1.0.0", "--json"])
         .output()
         .unwrap();
     assert!(desc_out.status.success());

@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-slop",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED interval slop",
     "summary": "Exact streaming 2-input genomic interval extension (slop) clamped to chromosome sizes from a .chrom.sizes or .fa.fai table, with optional strand-aware 5'/3' padding and BED4+ passthrough.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -52,7 +52,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-slop.0.1.0",
+    "documentationRef": "doc.moonwater.bed-slop.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-slop.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -62,8 +62,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-slop.0.1.0",
-    "title": "BED interval slop 0.1.0",
+    "id": "doc.moonwater.bed-slop.1.0.0",
+    "title": "BED interval slop 1.0.0",
     "whenToUse": "Use it to deterministically extend (pad/slop) plain-text BED3+ intervals left and right by exact integer base counts, clamped strictly to [0, chrom_size] from a UCSC .chrom.sizes or SAMtools .fa.fai genome table, while streaming in O(G + L_max) memory and preserving record order and BED4+ annotation columns.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you need fractional/percentage extension (-pct) or negative interval shrinking.",
     "assumptions": [
@@ -80,7 +80,7 @@
     "references": [
       {
         "label": "specs/tools/bed-slop-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-slop 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-slop 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -183,7 +183,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-slop-wasm.0.1.0",
+    "manifestId": "manifest.bed-slop-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-slop-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

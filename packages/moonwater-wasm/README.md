@@ -15,12 +15,12 @@ Zero-dependency embeddable TypeScript/JavaScript SDK for running sealed [Project
 ```ts
 import { runMoonwaterTool } from '@moonwater/wasm';
 
-const wasmBytes = await (await fetch('/catalog/assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm')).arrayBuffer();
+const wasmBytes = await (await fetch('/catalog/assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm')).arrayBuffer();
 const file = document.querySelector<HTMLInputElement>('#fastq-file')!.files![0];
 
 const result = await runMoonwaterTool({
   module: wasmBytes,
-  tool: { id: 'moonwater.seq-stats', version: '0.1.0' },
+  tool: { id: 'moonwater.seq-stats', version: '1.0.0' },
   input: file, // streamed via File.slice() in O(1) RAM
   config: { format: 'fastq' },
   onProgress: ({ bytesProcessed, totalBytes }) => console.log(`${bytesProcessed}/${totalBytes} B`),
@@ -41,7 +41,7 @@ const info = await inspectMoonwaterModule(wasm); // { abiVersion: 2, supportsStr
 
 const depth = await runMoonwaterTool({
   module: wasm,
-  tool: { id: 'moonwater.bam-depth', version: '0.1.0' },
+  tool: { id: 'moonwater.bam-depth', version: '1.0.0' },
   inputs: {
     targets: await readFile('targets.bed'),
     alignments: await readFile('sample.bam'),
@@ -56,6 +56,8 @@ const recipeRun = await runMoonwaterRecipe({
 });
 console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 ```
+
+> **Versioning:** All 32 Tier A scientific microtools ship at `1.0.0` (`maturity: "released"`). The Tier B frozen-model inference runner (`moonwater.mlp-infer`) remains at `0.1.0` (`maturity: "experimental"`, asset path `/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm`). `scientificValidation` is `"not-provided"` for all tools and recipes.
 
 ## API Overview
 

@@ -132,7 +132,7 @@ fn nanopore_methylation_probe_prep_matches_manual_pipeline_and_verifies_receipt(
     let limits = ExecLimits::default();
     let mut pileup_bed = Vec::new();
     run_tool(
-        find_tool("moonwater.bam-mod-pileup@0.1.0").unwrap(),
+        find_tool("moonwater.bam-mod-pileup@1.0.0").unwrap(),
         br#"{"base":"C","maxUnmodProbByte":127,"minMapq":0,"minModProbByte":128,"minValidCov":1,"modCodes":["m","h"],"primaryOnly":true,"requireBgzfEof":false}"#,
         Cursor::new(&bam_bytes),
         &mut pileup_bed,
@@ -145,7 +145,7 @@ fn nanopore_methylation_probe_prep_matches_manual_pipeline_and_verifies_receipt(
     slop_inputs.insert("intervals".to_string(), Box::new(Cursor::new(probes_bytes)));
     slop_inputs.insert("genome".to_string(), Box::new(Cursor::new(genome_bytes)));
     run_tool_multi(
-        find_tool("moonwater.bed-slop@0.1.0").unwrap(),
+        find_tool("moonwater.bed-slop@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","left":25,"right":25,"strandAware":false}"#,
         &mut slop_inputs,
         &mut slopped_probes,
@@ -161,7 +161,7 @@ fn nanopore_methylation_probe_prep_matches_manual_pipeline_and_verifies_receipt(
     );
     map_inputs.insert("values".to_string(), Box::new(Cursor::new(pileup_bed)));
     run_tool_multi(
-        find_tool("moonwater.bed-map@0.1.0").unwrap(),
+        find_tool("moonwater.bed-map@1.0.0").unwrap(),
         br#"{"callThreshold":"0.5","chromMismatchPolicy":"reject","dropEmpty":true,"emptyValue":".","operation":"threshold_call","valueColumn":4}"#,
         &mut map_inputs,
         &mut mapped_probes,
@@ -171,7 +171,7 @@ fn nanopore_methylation_probe_prep_matches_manual_pipeline_and_verifies_receipt(
 
     let mut expected_bed = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-sample@0.1.0").unwrap(),
+        find_tool("moonwater.bed-sample@1.0.0").unwrap(),
         br#"{"order":"input","sampleSize":10000,"seed":20261210,"whenFewer":"keep_all"}"#,
         Cursor::new(&mapped_probes),
         &mut expected_bed,
@@ -420,7 +420,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
     let limits = ExecLimits::default();
     let mut merged_panel = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-merge@0.1.0").unwrap(),
+        find_tool("moonwater.bed-merge@1.0.0").unwrap(),
         br#"{"distance":0}"#,
         Cursor::new(panel_bytes),
         &mut merged_panel,
@@ -439,7 +439,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
         Box::new(Cursor::new(merged_panel.clone())),
     );
     run_tool_multi(
-        find_tool("moonwater.bam-depth@0.1.0").unwrap(),
+        find_tool("moonwater.bam-depth@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","countDeletions":false,"depthThresholds":[1,10,20,30],"minMapq":0,"primaryOnly":true,"requireBgzfEof":false}"#,
         &mut depth_inputs,
         &mut expected_depth_bytes,
@@ -452,7 +452,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
     norm_inputs.insert("variants".to_string(), Box::new(Cursor::new(vcf_bytes)));
     norm_inputs.insert("reference".to_string(), Box::new(Cursor::new(fasta_bytes)));
     run_tool_multi(
-        find_tool("moonwater.vcf-normalize@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-normalize@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","refMismatchPolicy":"reject"}"#,
         &mut norm_inputs,
         &mut normalized_vcf,
@@ -469,7 +469,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
 
     let mut filtered_vcf = Vec::new();
     run_tool(
-        find_tool("moonwater.vcf-filter@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-filter@1.0.0").unwrap(),
         br#"{"biallelicOnly":true,"chrom":"","minQual":30,"missingQualPolicy":"drop","passOnly":true,"variantType":"all"}"#,
         Cursor::new(&normalized_vcf),
         &mut filtered_vcf,
@@ -482,7 +482,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
     intersect_inputs.insert("variants".to_string(), Box::new(Cursor::new(filtered_vcf)));
     intersect_inputs.insert("regions".to_string(), Box::new(Cursor::new(merged_panel)));
     run_tool_multi(
-        find_tool("moonwater.vcf-bed-intersect@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-bed-intersect@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
         &mut intersect_inputs,
         &mut intersected_vcf,
@@ -492,7 +492,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
 
     let mut expected_vcf_stats_bytes = Vec::new();
     run_tool(
-        find_tool("moonwater.vcf-stats@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-stats@1.0.0").unwrap(),
         b"{}",
         Cursor::new(&intersected_vcf),
         &mut expected_vcf_stats_bytes,
@@ -516,7 +516,7 @@ fn clinical_panel_bam_vcf_qc_matches_manual_dual_sink_bundle_and_verifies_receip
     );
     expected_recipe_ref.insert(
         "version".to_string(),
-        JsonValue::String("0.1.0".to_string()),
+        JsonValue::String("1.0.0".to_string()),
     );
     let mut expected_bundle = BTreeMap::new();
     expected_bundle.insert("outputs".to_string(), JsonValue::Object(expected_outputs));

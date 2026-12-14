@@ -115,7 +115,7 @@ export const PIPELINE_RECIPE = {
   steps: [
     {
       id: 'pileup',
-      tool: { id: 'moonwater.bam-mod-pileup', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-mod-pileup', version: '1.0.0' },
       config: {
         base: 'C',
         maxUnmodProbByte: 127,
@@ -129,7 +129,7 @@ export const PIPELINE_RECIPE = {
     },
     {
       id: 'expand_probes',
-      tool: { id: 'moonwater.bed-slop', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-slop', version: '1.0.0' },
       config: {
         chromMismatchPolicy: 'reject',
         left: 25,
@@ -139,7 +139,7 @@ export const PIPELINE_RECIPE = {
     },
     {
       id: 'map_probes',
-      tool: { id: 'moonwater.bed-map', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-map', version: '1.0.0' },
       config: {
         callThreshold: '0.5',
         chromMismatchPolicy: 'reject',
@@ -151,7 +151,7 @@ export const PIPELINE_RECIPE = {
     },
     {
       id: 'sample_probes',
-      tool: { id: 'moonwater.bed-sample', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-sample', version: '1.0.0' },
       config: {
         order: 'input',
         sampleSize: 10000,
@@ -198,9 +198,9 @@ export const PIPELINE_RECIPE = {
  * Zero clinical weights or patient data are shipped.
  */
 export const DEMO_ASSET_PATHS = {
-  alignments: '/catalog/assets/moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc-5hmc.bam',
-  probes: '/catalog/assets/moonwater.bed-slop/0.1.0/intervals-unstranded.bed',
-  genome: '/catalog/assets/moonwater.bed-slop/0.1.0/genome-unstranded.chrom.sizes',
+  alignments: '/catalog/assets/moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam',
+  probes: '/catalog/assets/moonwater.bed-slop/1.0.0/intervals-unstranded.bed',
+  genome: '/catalog/assets/moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes',
   model: '/catalog/assets/moonwater.mlp-infer/0.1.0/demo-mlp.safetensors',
 };
 

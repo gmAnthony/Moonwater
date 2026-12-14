@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.clinical-panel-bam-vcf-qc",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Clinical panel BAM + VCF QC bundle (panel merge → BAM depth + VCF normalize/filter/intersect/stats)",
   "summary": "Six-step multi-port, dual-sink DAG recipe combining alignment depth and normalized variant QC for a targeted clinical panel into one canonical JSON bundle and ADR-0008 provenance receipt: canonically sort and merge an unsorted BED3+ target panel (moonwater.bed-merge), fan the merged panel into exact per-base BAM coverage depth (moonwater.bam-depth) and on-target variant intersection (moonwater.vcf-bed-intersect), while jointly left-aligning/normalizing VCF 4.x variants against a FASTA reference (moonwater.vcf-normalize), filtering to PASS biallelic sites with QUAL >= 30 (moonwater.vcf-filter), and summarizing on-target variants (moonwater.vcf-stats).",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "alignments",
@@ -33,7 +33,7 @@
       "id": "merge_panel",
       "tool": {
         "id": "moonwater.bed-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "distance": 0
@@ -43,7 +43,7 @@
       "id": "panel_depth",
       "tool": {
         "id": "moonwater.bam-depth",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -63,7 +63,7 @@
       "id": "norm_vcf",
       "tool": {
         "id": "moonwater.vcf-normalize",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -74,7 +74,7 @@
       "id": "filter_vcf",
       "tool": {
         "id": "moonwater.vcf-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "biallelicOnly": true,
@@ -89,7 +89,7 @@
       "id": "intersect",
       "tool": {
         "id": "moonwater.vcf-bed-intersect",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -100,7 +100,7 @@
       "id": "variant_qc",
       "tool": {
         "id": "moonwater.vcf-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {}
     }

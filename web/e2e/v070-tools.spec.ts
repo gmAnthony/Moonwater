@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.bed-windows tiling, Decision 1A sliding, BED4 names, and fail-closed zero-length in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-windows/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bed-windows/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BED genome windows' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
@@ -43,7 +43,7 @@ test('runs moonwater.bed-windows tiling, Decision 1A sliding, BED4 names, and fa
 });
 
 test('runs moonwater.bed-nuc total, acgt, and chrom_naming_mismatch in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-nuc/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bed-nuc/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BED nucleotide composition' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
@@ -72,7 +72,7 @@ test('runs moonwater.bed-nuc total, acgt, and chrom_naming_mismatch in Chrome WA
 });
 
 test('runs moonwater.bam-allele-counts default, minBaseq=20, nonSnpPolicy=skip, and chrom_naming_mismatch in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bam-allele-counts/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-allele-counts/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BAM per-site allele counts' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
@@ -113,7 +113,7 @@ test('runs moonwater.bam-allele-counts default, minBaseq=20, nonSnpPolicy=skip, 
 });
 
 test('runs moonwater.chrom-rename BED, VCF ##contig, .fa.fai chrom_sizes, and unmapped_chrom in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.chrom-rename/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.chrom-rename/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'Chromosome / contig renamer' })).toBeVisible();
   const observed = page.getByLabel('Observed output');

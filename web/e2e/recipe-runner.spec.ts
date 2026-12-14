@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs 3-step moonwater.filter-revcomp-stats live in the browser worker and inspects intermediate outputs', async ({ page }) => {
-  await page.goto('/recipes/moonwater.filter-revcomp-stats/versions/0.1.0');
+  await page.goto('/recipes/moonwater.filter-revcomp-stats/versions/1.0.0');
   await expect(page.getByRole('heading', { name: 'Filter, reverse-complement, and summarize' })).toBeVisible();
   await expect(page.getByLabel('Recipe input')).toContainText('>contig1 gc-rich with gap');
 
@@ -26,7 +26,7 @@ test('runs 3-step moonwater.filter-revcomp-stats live in the browser worker and 
 });
 
 test('runs moonwater.filter-and-kmer live in Chrome and fails fast on invalid FASTA input', async ({ page }) => {
-  await page.goto('/recipes/moonwater.filter-and-kmer/versions/0.1.0');
+  await page.goto('/recipes/moonwater.filter-and-kmer/versions/1.0.0');
   await expect(page.getByLabel('Recipe input')).toContainText('>contig5');
 
   await page.getByRole('button', { name: 'Run recipe' }).click();
@@ -43,7 +43,7 @@ test('runs moonwater.filter-and-kmer live in Chrome and fails fast on invalid FA
 });
 
 test('runs single-pass fan-out moonwater.fastq-qc-bundle live in Chrome and renders canonical multi-sink JSON bundle', async ({ page }) => {
-  await page.goto('/recipes/moonwater.fastq-qc-bundle/versions/0.1.0');
+  await page.goto('/recipes/moonwater.fastq-qc-bundle/versions/1.0.0');
   await expect(page.getByRole('heading', { name: 'Single-pass FASTQ QC bundle (filter → stats + qual + kmer)' })).toBeVisible();
   await expect(page.getByLabel('Recipe input')).toContainText('@read1');
 
@@ -55,7 +55,7 @@ test('runs single-pass fan-out moonwater.fastq-qc-bundle live in Chrome and rend
 
   const finalOutput = page.getByLabel('Recipe final output');
   await expect(finalOutput).toContainText('"schemaVersion":"1"');
-  await expect(finalOutput).toContainText('"recipe":{"id":"moonwater.fastq-qc-bundle","version":"0.1.0"}');
+  await expect(finalOutput).toContainText('"recipe":{"id":"moonwater.fastq-qc-bundle","version":"1.0.0"}');
   await expect(finalOutput).toContainText('"outputs":{"kmer":');
   await expect(finalOutput).toContainText('"emittedKmers":2');
   await expect(finalOutput).toContainText('"encoding":"phred33"');

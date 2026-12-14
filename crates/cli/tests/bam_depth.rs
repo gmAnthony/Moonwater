@@ -266,7 +266,7 @@ fn enforces_chrom_mismatch_guardrail_config_and_bomb_limit() {
 #[test]
 fn describe_and_vendor_support_bam_depth() {
     let desc = moonwater_bin()
-        .args(["describe", "moonwater.bam-depth@0.1.0", "--json"])
+        .args(["describe", "moonwater.bam-depth@1.0.0", "--json"])
         .output()
         .unwrap();
     assert!(desc.status.success());

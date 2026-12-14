@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.gzip-decompress",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Gzip / BGZF decompress",
     "summary": "Exact streaming RFC 1952 single-member gzip, concatenated multi-member gzip, and BGZF decompression boundary adapter with strict bomb-protection limits (ADR-0004).",
     "domain": "io",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "io",
       "gzip",
@@ -40,13 +40,13 @@
         "semanticContractRef": "semantic.io.raw-bytes"
       }
     ],
-    "documentationRef": "doc.moonwater.gzip-decompress.0.1.0",
+    "documentationRef": "doc.moonwater.gzip-decompress.1.0.0",
     "configSchemaRef": "schema.moonwater.gzip-decompress.v1",
     "resolvedDefaults": {}
   },
   "documentation": {
-    "id": "doc.moonwater.gzip-decompress.0.1.0",
-    "title": "Gzip / BGZF decompress 0.1.0",
+    "id": "doc.moonwater.gzip-decompress.1.0.0",
+    "title": "Gzip / BGZF decompress 1.0.0",
     "whenToUse": "Use it at the I/O boundary to decompress RFC 1952 gzip or multi-member BGZF streams (.fa.gz, .fq.gz, .bed.gz) into exact uncompressed bytes before passing them to Moonwater's zero-dependency sequence or interval microtools.",
     "whenNotToUse": "Do not use it on bzip2, xz, zstd, or uncompressed plain-text inputs (inspect unknown streams with moonwater.seq-detect first), and do not expect it to validate downstream FASTA/FASTQ/BED syntax.",
     "assumptions": [
@@ -62,7 +62,7 @@
     "references": [
       {
         "label": "specs/tools/gzip-decompress-v1.md",
-        "note": "Approved adapter contract for moonwater.gzip-decompress 0.1.0 (Exact numerical profile)."
+        "note": "Approved adapter contract for moonwater.gzip-decompress 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "docs/decisions/0004-gzip-decompression-adapter-dependency.md",
@@ -135,7 +135,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.gzip-decompress-wasm.0.1.0",
+    "manifestId": "manifest.gzip-decompress-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). {{rustc}}."
   },
   "examples": [

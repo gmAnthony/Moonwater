@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-stats",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM alignment statistics",
     "summary": "Exact streaming read-only SAMv1 \u00a74.2 BAM alignment summary (samtools flagstat, idxstats, header metadata, read lengths, MAPQ, and CIGAR op totals) reusing ADR-0004 flate2 with zero new external crates.",
     "domain": "alignments",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -42,15 +42,15 @@
         "semanticContractRef": "semantic.alignments.exact-summary-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-stats.0.1.0",
+    "documentationRef": "doc.moonwater.bam-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-stats.v1",
     "resolvedDefaults": {
       "requireBgzfEof": false
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-stats.0.1.0",
-    "title": "BAM alignment statistics 0.1.0",
+    "id": "doc.moonwater.bam-stats.1.0.0",
+    "title": "BAM alignment statistics 1.0.0",
     "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 \u00a74.2 BAM files in O(n_ref) memory (zero per-read heap retention) and compute exact samtools-1.19.2-compatible flagstat, per-reference mapped/unmapped counts (idxstats without requiring a .bai index), header metadata, read-length bounds, MAPQ counts, and CIGAR op totals\u2014offline on native CLI, WASI, or locally in Chrome WASM with zero upload.",
     "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2), and do not use it for BAM sorting, indexing, duplicate marking, alignment, or BAM writing.",
     "assumptions": [
@@ -67,7 +67,7 @@
     "references": [
       {
         "label": "specs/tools/bam-stats-v1.md",
-        "note": "Approved contract for moonwater.bam-stats 0.1.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools 1.19.2 parity)."
+        "note": "Approved contract for moonwater.bam-stats 1.0.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools 1.19.2 parity)."
       },
       {
         "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
@@ -109,7 +109,7 @@
     },
     {
       "id": "semantic.alignments.exact-summary-v1",
-      "summary": "Exact canonical JSON alignment summary from moonwater.bam-stats v0.1.0 (header metadata, samtools-1.19.2-compatible qcPass/qcFail flagstat, per-reference mapped/unmapped counts, unplacedUnmapped, readLength, mapq, and cigarOps)."
+      "summary": "Exact canonical JSON alignment summary from moonwater.bam-stats v1.0.0 (header metadata, samtools-1.19.2-compatible qcPass/qcFail flagstat, per-reference mapped/unmapped counts, unplacedUnmapped, readLength, mapq, and cigarOps)."
     }
   ],
   "typeDocs": [
@@ -123,7 +123,7 @@
       "id": "moonwater.bam-stats.summary",
       "version": "1",
       "name": "moonwater.bam-stats.summary",
-      "summary": "Exact canonical JSON BAM alignment summary emitted by moonwater.bam-stats v0.1.0."
+      "summary": "Exact canonical JSON BAM alignment summary emitted by moonwater.bam-stats v1.0.0."
     }
   ],
   "commandDoc": {
@@ -153,7 +153,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-stats-wasm.0.1.0",
+    "manifestId": "manifest.bam-stats-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
   },
   "examples": [

@@ -217,7 +217,7 @@ fn cli_vendor_bgzf_compress_emits_standalone_path_crate() {
     let obj = parsed.as_object().unwrap();
     assert_eq!(
         obj.get("tool").and_then(JsonValue::as_str),
-        Some("moonwater.bgzf-compress@0.1.0")
+        Some("moonwater.bgzf-compress@1.0.0")
     );
     assert_eq!(
         obj.get("layout").and_then(JsonValue::as_str),
@@ -284,16 +284,16 @@ fn recipe_pipe_seq_filter_to_bgzf_compress_to_gzip_decompress_roundtrips() {
     let tmp = TempDir::new("recipe");
     let recipe_path = tmp.path.join("filter-compress-decompress.json");
     let recipe_json = r#"{
-  "ref": { "id": "moonwater.test-filter-bgzf-roundtrip", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-filter-bgzf-roundtrip", "version": "1.0.0" },
   "name": "Filter -> BGZF compress -> Gzip decompress",
-  "maturity": "experimental",
+  "maturity": "released",
   "composition": "compatible",
   "compositionReason": "seq-filter bytes@1 upcasts to bgzf-compress semantic.io.raw-bytes, whose semantic.io.gzip-stream matches gzip-decompress.",
   "scientificValidation": "not-provided",
   "steps": [
     {
       "id": "filter",
-      "tool": { "id": "moonwater.seq-filter", "version": "0.1.0" },
+      "tool": { "id": "moonwater.seq-filter", "version": "1.0.0" },
       "config": {
         "format": "fasta",
         "lineWidth": 0,
@@ -304,12 +304,12 @@ fn recipe_pipe_seq_filter_to_bgzf_compress_to_gzip_decompress_roundtrips() {
     },
     {
       "id": "compress",
-      "tool": { "id": "moonwater.bgzf-compress", "version": "0.1.0" },
+      "tool": { "id": "moonwater.bgzf-compress", "version": "1.0.0" },
       "config": { "format": "bgzf", "compressionLevel": 6 }
     },
     {
       "id": "decompress",
-      "tool": { "id": "moonwater.gzip-decompress", "version": "0.1.0" },
+      "tool": { "id": "moonwater.gzip-decompress", "version": "1.0.0" },
       "config": {}
     }
   ],

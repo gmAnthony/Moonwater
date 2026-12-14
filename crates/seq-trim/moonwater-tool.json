@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.seq-trim",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "FASTQ trimmer",
     "summary": "Explicit, deterministic plain-text FASTQ trimmer with fixed cropping, exact 3' adapter removal, tail-threshold or Mott quality trimming, and length filtering.",
     "domain": "sequence",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fastq",
@@ -42,7 +42,7 @@
         "semanticContractRef": "semantic.sequence.plain-text-fastq"
       }
     ],
-    "documentationRef": "doc.moonwater.seq-trim.0.1.0",
+    "documentationRef": "doc.moonwater.seq-trim.1.0.0",
     "configSchemaRef": "schema.moonwater.seq-trim.v1",
     "resolvedDefaults": {
       "adapter3Prime": null,
@@ -57,8 +57,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.seq-trim.0.1.0",
-    "title": "FASTQ trimmer 0.1.0",
+    "id": "doc.moonwater.seq-trim.1.0.0",
+    "title": "FASTQ trimmer 1.0.0",
     "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing\u2014fixed 5'/3' cropping, exact full and partial-suffix 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering\u2014before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
     "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when fuzzy/mismatch-tolerant adapter alignment or poly-G auto-detection heuristics are required.",
     "assumptions": [
@@ -75,7 +75,7 @@
     "references": [
       {
         "label": "specs/tools/seq-trim-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-trim 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/seq-trim/verify_reference.py",
@@ -207,7 +207,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.seq-trim-wasm.0.1.0",
+    "manifestId": "manifest.seq-trim-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-seq-trim-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

@@ -347,7 +347,7 @@ fn enforces_non_snp_chrom_mismatch_config_and_limit_guards() {
 #[test]
 fn describe_and_vendor_support_bam_allele_counts() {
     let desc = moonwater_bin()
-        .args(["describe", "moonwater.bam-allele-counts@0.1.0", "--json"])
+        .args(["describe", "moonwater.bam-allele-counts@1.0.0", "--json"])
         .output()
         .unwrap();
     assert!(desc.status.success());

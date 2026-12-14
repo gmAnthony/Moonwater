@@ -7,8 +7,10 @@ import { buildDevFixtures } from './catalog/dev-fixtures.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-const snapshotId = 'dev-2026-12-08';
-const publishedAt = '2026-12-08T14:40:00.000Z';
+const RELEASE_SNAPSHOT_ID = 'v1.0.0';
+const RELEASE_PUBLISHED_AT = '2026-12-14T15:00:00.000Z';
+const DEV_FIXTURE_SNAPSHOT_ID = 'dev-2026-12-08';
+const DEV_FIXTURE_PUBLISHED_AT = '2026-12-08T14:40:00.000Z';
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -195,6 +197,8 @@ for (const { outDir, withDevFixtures } of outputs) {
 copyFileSync(join(root, 'web/public/favicon.svg'), join(root, 'web/e2e/fixture-public/favicon.svg'));
 
 async function seal(outDir, withDevFixtures) {
+const snapshotId = withDevFixtures ? DEV_FIXTURE_SNAPSHOT_ID : RELEASE_SNAPSHOT_ID;
+const publishedAt = withDevFixtures ? DEV_FIXTURE_PUBLISHED_AT : RELEASE_PUBLISHED_AT;
 const files = new Map();
 function add(record) {
   if (files.has(record.path)) throw new Error(`duplicate asset ${record.path}`);
@@ -491,8 +495,14 @@ for (const { crateDir, manifest } of discoveredTools) {
     benchmarkIds.push(bench.id);
   }
 
+  const sealedToolMaturity =
+    withDevFixtures && manifest.tool.maturity === 'released'
+      ? 'experimental'
+      : manifest.tool.maturity;
+
   snapshot.tools.push({
     ...manifest.tool,
+    maturity: sealedToolMaturity,
     ...(sourceFiles.length > 0 ? { sourceFiles } : {}),
     exampleIds,
     evidenceIds,
@@ -516,11 +526,15 @@ for (const { crateDir, manifest } of discoveredTools) {
 
 // 2. Discover curated recipes under recipes/*.json
 for (const recipe of discoverRecipes()) {
-  documents.recipes.push(recipe);
+  const sealedRecipe =
+    withDevFixtures && recipe.maturity === 'released'
+      ? { ...recipe, maturity: 'experimental' }
+      : recipe;
+  documents.recipes.push(sealedRecipe);
   documents.scientificValidation.push({
-    subject: recipe.ref,
-    state: recipe.scientificValidation ?? 'not-provided',
-    ...(recipe.validationScope ? { scope: recipe.validationScope } : {}),
+    subject: sealedRecipe.ref,
+    state: sealedRecipe.scientificValidation ?? 'not-provided',
+    ...(sealedRecipe.validationScope ? { scope: sealedRecipe.validationScope } : {}),
   });
 }
 
@@ -602,10 +616,23 @@ for (const tool of realTools) {
   toolsByDomain.set(tool.domain, list);
 }
 
+const manifestMaturityCounts = new Map();
+for (const { manifest } of discoveredTools) {
+  const maturity = manifest.tool.maturity;
+  manifestMaturityCounts.set(maturity, (manifestMaturityCounts.get(maturity) ?? 0) + 1);
+}
+const maturityOrder = ['released', 'experimental', 'planned', 'deprecated'];
+const maturitySummary = [
+  ...maturityOrder.filter((m) => manifestMaturityCounts.has(m)),
+  ...[...manifestMaturityCounts.keys()].filter((m) => !maturityOrder.includes(m)).sort(),
+]
+  .map((m) => `${manifestMaturityCounts.get(m)} \`${m}\``)
+  .join(', ');
+
 llmsLines.push('# Project Moonwater');
 llmsLines.push('');
 llmsLines.push(
-  `> Clean, zero-dependency, \`#![forbid(unsafe_code)]\`, dual-licensed (\`MIT OR Apache-2.0\`) Rust bioinformatics microtools and streaming WebAssembly modules. ${realTools.length} sealed microtools across ${toolsByDomain.size} domains (${streamingTools.length} supporting \`moonwater-stream-v1\` chunked \`File.slice()\` streaming with 0 host imports) and ${realRecipes.length} curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: \`experimental\`, \`scientificValidation: "not-provided"\`.`,
+  `> Clean, zero-dependency, \`#![forbid(unsafe_code)]\`, dual-licensed (\`MIT OR Apache-2.0\`) Rust bioinformatics microtools and streaming WebAssembly modules. ${realTools.length} sealed microtools across ${toolsByDomain.size} domains (${streamingTools.length} supporting \`moonwater-stream-v1\` chunked \`File.slice()\` streaming with 0 host imports) and ${realRecipes.length} curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: ${maturitySummary}; \`scientificValidation: "not-provided"\`.`,
 );
 llmsLines.push('');
 llmsLines.push('## Machine-Readable Catalog & Docs');

@@ -828,7 +828,7 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
 pub const TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.bam-allele-counts",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-allele-counts",
         uses_seqio: false,
         uses_bedio: false,
@@ -841,7 +841,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bam-depth",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-depth",
         uses_seqio: false,
         uses_bedio: true,
@@ -854,7 +854,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bam-mod-pileup",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-mod-pileup",
         uses_seqio: false,
         uses_bedio: false,
@@ -867,7 +867,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bam-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-stats",
         uses_seqio: false,
         uses_bedio: false,
@@ -880,7 +880,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-complement",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-complement",
         uses_seqio: false,
         uses_bedio: true,
@@ -893,7 +893,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-intersect",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-intersect",
         uses_seqio: false,
         uses_bedio: true,
@@ -906,7 +906,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-map",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-map",
         uses_seqio: false,
         uses_bedio: true,
@@ -919,7 +919,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-merge",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-merge",
         uses_seqio: false,
         uses_bedio: true,
@@ -932,7 +932,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-nuc",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-nuc",
         uses_seqio: true,
         uses_bedio: true,
@@ -945,7 +945,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-sample",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-sample",
         uses_seqio: false,
         uses_bedio: true,
@@ -958,7 +958,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-slop",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-slop",
         uses_seqio: false,
         uses_bedio: true,
@@ -971,7 +971,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-stats",
         uses_seqio: false,
         uses_bedio: true,
@@ -984,7 +984,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bed-windows",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-windows",
         uses_seqio: false,
         uses_bedio: true,
@@ -997,7 +997,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.bgzf-compress",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bgzf-compress",
         uses_seqio: false,
         uses_bedio: false,
@@ -1010,7 +1010,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.chrom-rename",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-chrom-rename",
         uses_seqio: false,
         uses_bedio: false,
@@ -1023,7 +1023,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.fastq-pair-check",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-fastq-pair-check",
         uses_seqio: true,
         uses_bedio: false,
@@ -1036,7 +1036,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.gff-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-gff-stats",
         uses_seqio: false,
         uses_bedio: false,
@@ -1049,7 +1049,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.gff-to-bed",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-gff-to-bed",
         uses_seqio: false,
         uses_bedio: false,
@@ -1062,7 +1062,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.gzip-decompress",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-gzip-decompress",
         uses_seqio: false,
         uses_bedio: false,
@@ -1088,7 +1088,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.redact",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-redact",
         uses_seqio: true,
         uses_bedio: true,
@@ -1101,7 +1101,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-detect",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-detect",
         uses_seqio: false,
         uses_bedio: false,
@@ -1114,7 +1114,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-filter",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-filter",
         uses_seqio: true,
         uses_bedio: false,
@@ -1127,7 +1127,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-kmer",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-kmer",
         uses_seqio: true,
         uses_bedio: false,
@@ -1140,7 +1140,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-qual",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-qual",
         uses_seqio: true,
         uses_bedio: false,
@@ -1153,7 +1153,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-revcomp",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-revcomp",
         uses_seqio: true,
         uses_bedio: false,
@@ -1166,7 +1166,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-stats",
         uses_seqio: true,
         uses_bedio: false,
@@ -1179,7 +1179,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.seq-trim",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-trim",
         uses_seqio: true,
         uses_bedio: false,
@@ -1192,7 +1192,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.vcf-bed-intersect",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-bed-intersect",
         uses_seqio: false,
         uses_bedio: true,
@@ -1205,7 +1205,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.vcf-concordance",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-concordance",
         uses_seqio: false,
         uses_bedio: false,
@@ -1218,7 +1218,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.vcf-filter",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-filter",
         uses_seqio: false,
         uses_bedio: false,
@@ -1231,7 +1231,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.vcf-normalize",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-normalize",
         uses_seqio: true,
         uses_bedio: false,
@@ -1244,7 +1244,7 @@ pub const TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.vcf-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-stats",
         uses_seqio: false,
         uses_bedio: false,
@@ -1424,69 +1424,69 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
-        ("moonwater.bam-allele-counts", "0.1.0") => {
+        ("moonwater.bam-allele-counts", "1.0.0") => {
             moonwater_bam_allele_counts::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.bam-depth", "0.1.0") => moonwater_bam_depth::parse_config(config_json)
+        ("moonwater.bam-depth", "1.0.0") => moonwater_bam_depth::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bam-mod-pileup", "0.1.0") => {
+        ("moonwater.bam-mod-pileup", "1.0.0") => {
             moonwater_bam_mod_pileup::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.bam-stats", "0.1.0") => moonwater_bam_stats::parse_config(config_json)
+        ("moonwater.bam-stats", "1.0.0") => moonwater_bam_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-complement", "0.1.0") => {
+        ("moonwater.bed-complement", "1.0.0") => {
             moonwater_bed_complement::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.bed-intersect", "0.1.0") => moonwater_bed_intersect::parse_config(config_json)
+        ("moonwater.bed-intersect", "1.0.0") => moonwater_bed_intersect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-map", "0.1.0") => moonwater_bed_map::parse_config(config_json)
+        ("moonwater.bed-map", "1.0.0") => moonwater_bed_map::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-merge", "0.1.0") => moonwater_bed_merge::parse_config(config_json)
+        ("moonwater.bed-merge", "1.0.0") => moonwater_bed_merge::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-nuc", "0.1.0") => moonwater_bed_nuc::parse_config(config_json)
+        ("moonwater.bed-nuc", "1.0.0") => moonwater_bed_nuc::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-sample", "0.1.0") => moonwater_bed_sample::parse_config(config_json)
+        ("moonwater.bed-sample", "1.0.0") => moonwater_bed_sample::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-slop", "0.1.0") => moonwater_bed_slop::parse_config(config_json)
+        ("moonwater.bed-slop", "1.0.0") => moonwater_bed_slop::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-stats", "0.1.0") => moonwater_bed_stats::parse_config(config_json)
+        ("moonwater.bed-stats", "1.0.0") => moonwater_bed_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bed-windows", "0.1.0") => moonwater_bed_windows::parse_config(config_json)
+        ("moonwater.bed-windows", "1.0.0") => moonwater_bed_windows::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.bgzf-compress", "0.1.0") => moonwater_bgzf_compress::parse_config(config_json)
+        ("moonwater.bgzf-compress", "1.0.0") => moonwater_bgzf_compress::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.chrom-rename", "0.1.0") => moonwater_chrom_rename::parse_config(config_json)
+        ("moonwater.chrom-rename", "1.0.0") => moonwater_chrom_rename::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.fastq-pair-check", "0.1.0") => {
+        ("moonwater.fastq-pair-check", "1.0.0") => {
             moonwater_fastq_pair_check::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.gff-stats", "0.1.0") => moonwater_gff_stats::parse_config(config_json)
+        ("moonwater.gff-stats", "1.0.0") => moonwater_gff_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.gff-to-bed", "0.1.0") => moonwater_gff_to_bed::parse_config(config_json)
+        ("moonwater.gff-to-bed", "1.0.0") => moonwater_gff_to_bed::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.gzip-decompress", "0.1.0") => {
+        ("moonwater.gzip-decompress", "1.0.0") => {
             moonwater_gzip_decompress::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
@@ -1494,47 +1494,47 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.mlp-infer", "0.1.0") => moonwater_mlp_infer::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.redact", "0.1.0") => moonwater_redact::parse_config(config_json)
+        ("moonwater.redact", "1.0.0") => moonwater_redact::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-detect", "0.1.0") => moonwater_seq_detect::parse_config(config_json)
+        ("moonwater.seq-detect", "1.0.0") => moonwater_seq_detect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-filter", "0.1.0") => moonwater_seq_filter::parse_config(config_json)
+        ("moonwater.seq-filter", "1.0.0") => moonwater_seq_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-kmer", "0.1.0") => moonwater_seq_kmer::parse_config(config_json)
+        ("moonwater.seq-kmer", "1.0.0") => moonwater_seq_kmer::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-qual", "0.1.0") => moonwater_seq_qual::parse_config(config_json)
+        ("moonwater.seq-qual", "1.0.0") => moonwater_seq_qual::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-revcomp", "0.1.0") => moonwater_seq_revcomp::parse_config(config_json)
+        ("moonwater.seq-revcomp", "1.0.0") => moonwater_seq_revcomp::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-stats", "0.1.0") => moonwater_seq_stats::parse_config(config_json)
+        ("moonwater.seq-stats", "1.0.0") => moonwater_seq_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.seq-trim", "0.1.0") => moonwater_seq_trim::parse_config(config_json)
+        ("moonwater.seq-trim", "1.0.0") => moonwater_seq_trim::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.vcf-bed-intersect", "0.1.0") => {
+        ("moonwater.vcf-bed-intersect", "1.0.0") => {
             moonwater_vcf_bed_intersect::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.vcf-concordance", "0.1.0") => {
+        ("moonwater.vcf-concordance", "1.0.0") => {
             moonwater_vcf_concordance::parse_config(config_json)
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.vcf-filter", "0.1.0") => moonwater_vcf_filter::parse_config(config_json)
+        ("moonwater.vcf-filter", "1.0.0") => moonwater_vcf_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.vcf-normalize", "0.1.0") => moonwater_vcf_normalize::parse_config(config_json)
+        ("moonwater.vcf-normalize", "1.0.0") => moonwater_vcf_normalize::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
-        ("moonwater.vcf-stats", "0.1.0") => moonwater_vcf_stats::parse_config(config_json)
+        ("moonwater.vcf-stats", "1.0.0") => moonwater_vcf_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         _ => Err(CliError::config(format!(
@@ -1568,13 +1568,13 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
-        ("moonwater.bam-allele-counts", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bam-allele-counts", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-allele-counts requires multiple named input ports (`alignments`, `sites`); pass `--input-port alignments=<BAM> --input-port sites=<VCF>`",
         )),
-        ("moonwater.bam-depth", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bam-depth", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-depth requires multiple named input ports (`alignments`, `targets`); pass `--input-port alignments=<BAM> --input-port targets=<BED>`",
         )),
-        ("moonwater.bam-mod-pileup", "0.1.0") => {
+        ("moonwater.bam-mod-pileup", "1.0.0") => {
             let config = moonwater_bam_mod_pileup::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let bam_limits =
@@ -1583,7 +1583,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_bam_mod_pileup_err)
         }
-        ("moonwater.bam-stats", "0.1.0") => {
+        ("moonwater.bam-stats", "1.0.0") => {
             let config = moonwater_bam_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let bam_limits = moonwater_bam_stats::Limits::new(limits.max_decompressed_bytes);
@@ -1595,16 +1595,16 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.bed-complement", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bed-complement", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-complement requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
         )),
-        ("moonwater.bed-intersect", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bed-intersect", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-intersect requires multiple named input ports (`a`, `b`); pass `--input-port a=<PATH> --input-port b=<PATH>`",
         )),
-        ("moonwater.bed-map", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bed-map", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-map requires multiple named input ports (`targets`, `values`); pass `--input-port targets=<BED> --input-port values=<BED>`",
         )),
-        ("moonwater.bed-merge", "0.1.0") => {
+        ("moonwater.bed-merge", "1.0.0") => {
             let config = moonwater_bed_merge::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let merge_limits =
@@ -1613,10 +1613,10 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_bed_merge_err)
         }
-        ("moonwater.bed-nuc", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bed-nuc", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-nuc requires multiple named input ports (`intervals`, `reference`); pass `--input-port intervals=<BED> --input-port reference=<FASTA>`",
         )),
-        ("moonwater.bed-sample", "0.1.0") => {
+        ("moonwater.bed-sample", "1.0.0") => {
             let config = moonwater_bed_sample::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let sample_limits =
@@ -1625,10 +1625,10 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_bed_sample_err)
         }
-        ("moonwater.bed-slop", "0.1.0") => Err(CliError::usage(
+        ("moonwater.bed-slop", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-slop requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
         )),
-        ("moonwater.bed-stats", "0.1.0") => {
+        ("moonwater.bed-stats", "1.0.0") => {
             let config = moonwater_bed_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let stats_limits =
@@ -1641,7 +1641,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.bed-windows", "0.1.0") => {
+        ("moonwater.bed-windows", "1.0.0") => {
             let config = moonwater_bed_windows::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let win_limits = moonwater_bed_windows::Limits::new(
@@ -1654,7 +1654,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_bed_windows_err)
         }
-        ("moonwater.bgzf-compress", "0.1.0") => {
+        ("moonwater.bgzf-compress", "1.0.0") => {
             let config = moonwater_bgzf_compress::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             moonwater_bgzf_compress::compress(reader, &mut writer, &config)
@@ -1663,13 +1663,13 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.chrom-rename", "0.1.0") => Err(CliError::usage(
+        ("moonwater.chrom-rename", "1.0.0") => Err(CliError::usage(
             "moonwater.chrom-rename requires multiple named input ports (`input`, `aliases`); pass `--input-port input=<FILE> --input-port aliases=<TSV>`",
         )),
-        ("moonwater.fastq-pair-check", "0.1.0") => Err(CliError::usage(
+        ("moonwater.fastq-pair-check", "1.0.0") => Err(CliError::usage(
             "moonwater.fastq-pair-check requires multiple named input ports (`r1`, `r2`); pass `--input-port r1=<R1.fq> --input-port r2=<R2.fq>`",
         )),
-        ("moonwater.gff-stats", "0.1.0") => {
+        ("moonwater.gff-stats", "1.0.0") => {
             let config = moonwater_gff_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let stats_limits =
@@ -1682,7 +1682,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.gff-to-bed", "0.1.0") => {
+        ("moonwater.gff-to-bed", "1.0.0") => {
             let config = moonwater_gff_to_bed::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let conv_limits =
@@ -1691,7 +1691,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_gff_to_bed_err)
         }
-        ("moonwater.gzip-decompress", "0.1.0") => {
+        ("moonwater.gzip-decompress", "1.0.0") => {
             let config = moonwater_gzip_decompress::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
@@ -1704,7 +1704,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.mlp-infer", "0.1.0") => Err(CliError::usage(
             "moonwater.mlp-infer requires multiple named input ports (`model`, `features`); pass `--input-port model=<SAFETENSORS> --input-port features=<FILE>`",
         )),
-        ("moonwater.redact", "0.1.0") => {
+        ("moonwater.redact", "1.0.0") => {
             let config = moonwater_redact::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let redact_limits = moonwater_redact::Limits::new(
@@ -1716,7 +1716,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_redact_err)
         }
-        ("moonwater.seq-detect", "0.1.0") => {
+        ("moonwater.seq-detect", "1.0.0") => {
             let config = moonwater_seq_detect::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let detect_limits = moonwater_seq_detect::Limits::new(limits.max_leading_empty_lines);
@@ -1728,7 +1728,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.seq-filter", "0.1.0") => {
+        ("moonwater.seq-filter", "1.0.0") => {
             let config = moonwater_seq_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let filter_limits = moonwater_seq_filter::Limits::new(limits.max_record_bytes)
@@ -1737,7 +1737,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_seq_filter_err)
         }
-        ("moonwater.seq-kmer", "0.1.0") => {
+        ("moonwater.seq-kmer", "1.0.0") => {
             let config = moonwater_seq_kmer::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let kmer_limits =
@@ -1751,7 +1751,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.seq-qual", "0.1.0") => {
+        ("moonwater.seq-qual", "1.0.0") => {
             let config = moonwater_seq_qual::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let qual_limits = moonwater_seq_qual::Limits::new(limits.max_record_bytes)
@@ -1764,7 +1764,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.seq-revcomp", "0.1.0") => {
+        ("moonwater.seq-revcomp", "1.0.0") => {
             let config = moonwater_seq_revcomp::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let revcomp_limits = moonwater_seq_revcomp::Limits::new(limits.max_record_bytes)
@@ -1773,7 +1773,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_seq_revcomp_err)
         }
-        ("moonwater.seq-stats", "0.1.0") => {
+        ("moonwater.seq-stats", "1.0.0") => {
             let config = moonwater_seq_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let stats_limits =
@@ -1787,7 +1787,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.seq-trim", "0.1.0") => {
+        ("moonwater.seq-trim", "1.0.0") => {
             let config = moonwater_seq_trim::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let trim_limits =
@@ -1797,13 +1797,13 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_seq_trim_err)
         }
-        ("moonwater.vcf-bed-intersect", "0.1.0") => Err(CliError::usage(
+        ("moonwater.vcf-bed-intersect", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-bed-intersect requires multiple named input ports (`regions`, `variants`); pass `--input-port regions=<BED> --input-port variants=<VCF>`",
         )),
-        ("moonwater.vcf-concordance", "0.1.0") => Err(CliError::usage(
+        ("moonwater.vcf-concordance", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-concordance requires multiple named input ports (`truth`, `query`); pass `--input-port truth=<VCF> --input-port query=<VCF>`",
         )),
-        ("moonwater.vcf-filter", "0.1.0") => {
+        ("moonwater.vcf-filter", "1.0.0") => {
             let config = moonwater_vcf_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let filter_limits =
@@ -1813,10 +1813,10 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .map(|_| ())
                 .map_err(map_vcf_filter_err)
         }
-        ("moonwater.vcf-normalize", "0.1.0") => Err(CliError::usage(
+        ("moonwater.vcf-normalize", "1.0.0") => Err(CliError::usage(
             "moonwater.vcf-normalize requires multiple named input ports (`reference`, `variants`); pass `--input-port reference=<FASTA> --input-port variants=<VCF>`",
         )),
-        ("moonwater.vcf-stats", "0.1.0") => {
+        ("moonwater.vcf-stats", "1.0.0") => {
             let config = moonwater_vcf_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let stats_limits =
@@ -1881,7 +1881,7 @@ fn run_tool_multi_inner<W: Write>(
     }
 
     match (tool.id, tool.version) {
-        ("moonwater.bam-allele-counts", "0.1.0") => {
+        ("moonwater.bam-allele-counts", "1.0.0") => {
             let config = moonwater_bam_allele_counts::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let counts_limits = moonwater_bam_allele_counts::Limits::new(
@@ -1907,7 +1907,7 @@ fn run_tool_multi_inner<W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.bam-depth", "0.1.0") => {
+        ("moonwater.bam-depth", "1.0.0") => {
             let config = moonwater_bam_depth::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let depth_limits = moonwater_bam_depth::Limits::new(
@@ -1934,7 +1934,7 @@ fn run_tool_multi_inner<W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.bed-complement", "0.1.0") => {
+        ("moonwater.bed-complement", "1.0.0") => {
             let config = moonwater_bed_complement::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let comp_limits =
@@ -1955,7 +1955,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_bed_complement_err)
         }
-        ("moonwater.bed-intersect", "0.1.0") => {
+        ("moonwater.bed-intersect", "1.0.0") => {
             let config = moonwater_bed_intersect::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let intersect_limits =
@@ -1976,7 +1976,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_bed_intersect_err)
         }
-        ("moonwater.bed-map", "0.1.0") => {
+        ("moonwater.bed-map", "1.0.0") => {
             let config = moonwater_bed_map::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let map_limits =
@@ -1997,7 +1997,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_bed_map_err)
         }
-        ("moonwater.bed-nuc", "0.1.0") => {
+        ("moonwater.bed-nuc", "1.0.0") => {
             let config = moonwater_bed_nuc::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let nuc_limits = moonwater_bed_nuc::Limits::new(
@@ -2023,7 +2023,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_bed_nuc_err)
         }
-        ("moonwater.bed-slop", "0.1.0") => {
+        ("moonwater.bed-slop", "1.0.0") => {
             let config = moonwater_bed_slop::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let slop_limits =
@@ -2044,7 +2044,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_bed_slop_err)
         }
-        ("moonwater.chrom-rename", "0.1.0") => {
+        ("moonwater.chrom-rename", "1.0.0") => {
             let config = moonwater_chrom_rename::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let rename_limits = moonwater_chrom_rename::Limits::new(
@@ -2069,7 +2069,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_chrom_rename_err)
         }
-        ("moonwater.fastq-pair-check", "0.1.0") => {
+        ("moonwater.fastq-pair-check", "1.0.0") => {
             let config = moonwater_fastq_pair_check::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let pair_limits = moonwater_fastq_pair_check::Limits::new(
@@ -2124,7 +2124,7 @@ fn run_tool_multi_inner<W: Write>(
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.vcf-bed-intersect", "0.1.0") => {
+        ("moonwater.vcf-bed-intersect", "1.0.0") => {
             let config = moonwater_vcf_bed_intersect::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let intersect_limits =
@@ -2145,7 +2145,7 @@ fn run_tool_multi_inner<W: Write>(
             .map(|_| ())
             .map_err(map_vcf_bed_intersect_err)
         }
-        ("moonwater.vcf-concordance", "0.1.0") => {
+        ("moonwater.vcf-concordance", "1.0.0") => {
             let config = moonwater_vcf_concordance::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let concordance_limits =
@@ -2168,7 +2168,7 @@ fn run_tool_multi_inner<W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.vcf-normalize", "0.1.0") => {
+        ("moonwater.vcf-normalize", "1.0.0") => {
             let config = moonwater_vcf_normalize::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let norm_limits = moonwater_vcf_normalize::Limits::new(

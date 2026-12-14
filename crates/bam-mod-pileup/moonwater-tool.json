@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-mod-pileup",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM base-modification pileup",
     "summary": "Exact streaming SAMv1 \u00a71.7 MM/ML BAM base-modification pileup (5mC, combined 5mC+5hmC, 6mA) projecting per-read calls through CIGAR alignments into 8-column BED3+ TSV composable with moonwater.bed-map.",
     "domain": "alignments",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -46,7 +46,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-mod-pileup.0.1.0",
+    "documentationRef": "doc.moonwater.bam-mod-pileup.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-mod-pileup.v1",
     "resolvedDefaults": {
       "base": "C",
@@ -62,8 +62,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-mod-pileup.0.1.0",
-    "title": "BAM base-modification pileup 0.1.0",
+    "id": "doc.moonwater.bam-mod-pileup.1.0.0",
+    "title": "BAM base-modification pileup 1.0.0",
     "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 \u00a74.2 BAM files carrying SAMv1 \u00a71.7 MM:Z:/ML:B:C (or legacy Mm:Z:/Ml:B:C) base-modification tags, combine one or more requested modification codes per read/position (for example [\"m\"] for 5mC or [\"m\",\"h\"] for 5mC+5hmC), project calls through CIGAR alignments (including CG:B,I long CIGARs) onto exact 0-based genomic coordinates, and emit 8-column BED3+ TSV that pipes directly into moonwater.bed-map.",
     "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2), and do not use it when you need motif-specific filtering against a reference FASTA, strand collapsing, or adaptive threshold estimation (use explicit minModProbByte/maxUnmodProbByte thresholds).",
     "assumptions": [
@@ -80,7 +80,7 @@
     "references": [
       {
         "label": "specs/tools/bam-mod-pileup-v1.md",
-        "note": "Approved contract for moonwater.bam-mod-pileup 0.1.0 (Exact numerical profile, SAMv1 \u00a71.7 MM/ML semantics)."
+        "note": "Approved contract for moonwater.bam-mod-pileup 1.0.0 (Exact numerical profile, SAMv1 \u00a71.7 MM/ML semantics)."
       },
       {
         "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
@@ -216,7 +216,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-mod-pileup-wasm.0.1.0",
+    "manifestId": "manifest.bam-mod-pileup-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
   },
   "examples": [

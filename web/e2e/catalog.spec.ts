@@ -199,7 +199,7 @@ test('moves tool sections with the keyboard', async ({ page }) => {
 });
 
 test('runs moonwater.seq-stats in the browser and exposes copyable Rust source', async ({ page }) => {
-  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=contract');
+  await page.goto('/tools/moonwater.seq-stats/versions/1.0.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'O(B + R log R)' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'O(L_max + R)' })).toBeVisible();
@@ -260,7 +260,7 @@ test('summarizes measured benchmarks in one table with the setup collapsed', asy
 });
 
 test('runs moonwater.seq-filter in the browser and displays the filter-and-stats recipe', async ({ page }) => {
-  await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=contract');
+  await page.goto('/tools/moonwater.seq-filter/versions/1.0.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
 
   await expect(page.getByRole('cell', { name: 'O(B)' })).toBeVisible();
@@ -282,14 +282,14 @@ test('runs moonwater.seq-filter in the browser and displays the filter-and-stats
   await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
   await expect(page.getByLabel('Observed output')).toContainText('@read1');
 
-  await page.goto('/recipes/moonwater.filter-and-stats/versions/0.1.0');
+  await page.goto('/recipes/moonwater.filter-and-stats/versions/1.0.0');
   await expect(page.getByRole('heading', { name: 'Filter sequences and summarize' })).toBeVisible();
   await expect(page.getByText('filter.filtered → stats.sequences')).toBeVisible();
   await expect(page.getByText('Scientific validation: not-provided.')).toBeVisible();
 });
 
 test('runs multi-input moonwater.bed-intersect (moonwater-abi-v2) live in Chrome across all three modes', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-intersect/versions/0.1.0?tab=contract');
+  await page.goto('/tools/moonwater.bed-intersect/versions/1.0.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'BED interval intersect' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'a', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'b', exact: true })).toBeVisible();
@@ -330,7 +330,7 @@ test('runs multi-input moonwater.bed-intersect (moonwater-abi-v2) live in Chrome
 });
 
 test('runs multi-input moonwater.vcf-bed-intersect (moonwater-abi-v2) live in Chrome with keep, exclude, and chrom mismatch guardrail', async ({ page }) => {
-  await page.goto('/tools/moonwater.vcf-bed-intersect/versions/0.1.0?tab=contract');
+  await page.goto('/tools/moonwater.vcf-bed-intersect/versions/1.0.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'VCF × BED interval intersect' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'regions', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'variants', exact: true })).toBeVisible();
@@ -365,7 +365,7 @@ test('runs multi-input moonwater.vcf-bed-intersect (moonwater-abi-v2) live in Ch
 });
 
 test('runs multi-input moonwater.fastq-pair-check (moonwater-abi-v2) live in Chrome across sync, report, and reject policies', async ({ page }) => {
-  await page.goto('/tools/moonwater.fastq-pair-check/versions/0.1.0?tab=contract');
+  await page.goto('/tools/moonwater.fastq-pair-check/versions/1.0.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Paired-end FASTQ pair check' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'r1', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'r2', exact: true })).toBeVisible();

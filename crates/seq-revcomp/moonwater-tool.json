@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.seq-revcomp",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Sequence reverse-complement",
     "summary": "Exact streaming DNA/RNA IUPAC reverse-complement for plain-text FASTA and FASTQ, reversing FASTQ qualities in lockstep.",
     "domain": "sequence",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fasta",
@@ -42,7 +42,7 @@
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
     ],
-    "documentationRef": "doc.moonwater.seq-revcomp.0.1.0",
+    "documentationRef": "doc.moonwater.seq-revcomp.1.0.0",
     "configSchemaRef": "schema.moonwater.seq-revcomp.v1",
     "resolvedDefaults": {
       "alphabet": "dna",
@@ -52,8 +52,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.seq-revcomp.0.1.0",
-    "title": "Sequence reverse-complement 0.1.0",
+    "id": "doc.moonwater.seq-revcomp.1.0.0",
+    "title": "Sequence reverse-complement 1.0.0",
     "whenToUse": "Use it to stream-compute exact DNA or RNA IUPAC reverse-complements over plain-text FASTA or FASTQ streams with case preservation and lockstep FASTQ quality reversal.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly (inspect with moonwater.seq-detect and decompress first), and do not use it on protein/amino-acid sequences.",
     "assumptions": [
@@ -70,7 +70,7 @@
     "references": [
       {
         "label": "specs/tools/seq-revcomp-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-revcomp 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.seq-revcomp 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/seq-revcomp/verify_reference.py",
@@ -170,7 +170,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.seq-revcomp-wasm.0.1.0",
+    "manifestId": "manifest.seq-revcomp-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-seq-revcomp-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

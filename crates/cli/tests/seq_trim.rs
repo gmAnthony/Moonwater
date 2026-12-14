@@ -43,7 +43,7 @@ impl Drop for TempDir {
 #[test]
 fn describe_and_run_seq_trim_mott_adapter_and_threads_parity() {
     let desc = moonwater_bin()
-        .args(["describe", "moonwater.seq-trim@0.1.0", "--json"])
+        .args(["describe", "moonwater.seq-trim@1.0.0", "--json"])
         .output()
         .unwrap();
     assert!(desc.status.success());

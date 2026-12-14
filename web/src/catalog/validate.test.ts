@@ -52,6 +52,27 @@ describe('shipped catalog', () => {
     expect(documents.recipes.map((recipe: { ref: { id: string } }) => recipe.ref.id).filter(isFixture)).toEqual([]);
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
+
+  it('publishes official v1.0.0 release snapshot with 32 released Tier A tools, 1 experimental Tier B tool, 12 released recipes, and 1 experimental recipe', async () => {
+    const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
+    expect(snapshot.snapshotId).toBe('v1.0.0');
+
+    const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
+    const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');
+    expect(releasedTools).toHaveLength(32);
+    expect(releasedTools.every((tool: { ref: { version: string } }) => tool.ref.version === '1.0.0')).toBe(true);
+    expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
+      'moonwater.mlp-infer@0.1.0',
+    ]);
+
+    const releasedRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'released');
+    const experimentalRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'experimental');
+    expect(releasedRecipes).toHaveLength(12);
+    expect(releasedRecipes.every((recipe: { ref: { version: string } }) => recipe.ref.version === '1.0.0')).toBe(true);
+    expect(experimentalRecipes.map((recipe: { ref: { id: string; version: string } }) => `${recipe.ref.id}@${recipe.ref.version}`)).toEqual([
+      'moonwater.nanopore-methylation-to-mlp-infer@0.1.0',
+    ]);
+  });
 });
 
 describe('test catalog with development fixtures', () => {
@@ -164,7 +185,8 @@ describe('test catalog with development fixtures', () => {
 
   it('rejects a malformed complexity declaration', async () => {
     const { snapshot, documents } = await loadCatalog();
-    const doc = documents.documentation.find((item: { id: string }) => item.id === 'doc.moonwater.seq-stats.0.1.0');
+    const seqStats = snapshot.tools.find((item: { ref: { id: string } }) => item.ref.id === 'moonwater.seq-stats');
+    const doc = documents.documentation.find((item: { id: string }) => item.id === seqStats.documentationRef);
     doc.complexity = { time: 'O(B)', space: '', variables: [], note: 'incomplete' };
     const result = await validateCatalog(snapshot, documents);
     expect(result.ok).toBe(false);

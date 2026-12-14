@@ -1,17 +1,17 @@
 {
   "ref": {
     "id": "moonwater.filter-and-kmer",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Filter sequences and count canonical k-mers",
   "summary": "Two-step recipe: filter plain-text FASTA contigs by length and N-count with moonwater.seq-filter, then count exact canonical DNA 4-mers (minCount >= 2) with moonwater.seq-kmer.",
-  "maturity": "experimental",
+  "maturity": "released",
   "steps": [
     {
       "id": "filter",
       "tool": {
         "id": "moonwater.seq-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "format": "fasta",
@@ -25,7 +25,7 @@
       "id": "kmer",
       "tool": {
         "id": "moonwater.seq-kmer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "alphabet": "dna",

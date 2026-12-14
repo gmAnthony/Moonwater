@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.vcf-stats",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "VCF variant statistics",
     "summary": "Exact streaming genome-wide and per-chromosome VCF 4.x variant statistics (SNPs, Ts/Tv, indels, MNPs, multiallelics, PASS, samples) as canonical JSON.",
     "domain": "variants",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "variants",
       "vcf",
@@ -42,13 +42,13 @@
         "semanticContractRef": "semantic.variants.exact-summary-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.vcf-stats.0.1.0",
+    "documentationRef": "doc.moonwater.vcf-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-stats.v1",
     "resolvedDefaults": {}
   },
   "documentation": {
-    "id": "doc.moonwater.vcf-stats.0.1.0",
-    "title": "VCF variant statistics 0.1.0",
+    "id": "doc.moonwater.vcf-stats.1.0.0",
+    "title": "VCF variant statistics 1.0.0",
     "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or copy crates/vcf-stats/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) streams directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, genotype-level allele frequencies, or variant normalization/left-alignment.",
     "assumptions": [
@@ -65,7 +65,7 @@
     "references": [
       {
         "label": "specs/tools/vcf-stats-v1.md",
-        "note": "Approved scientific contract for moonwater.vcf-stats 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.vcf-stats 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/vcf-stats/verify_reference.py",
@@ -97,7 +97,7 @@
     },
     {
       "id": "semantic.variants.exact-summary-v1",
-      "summary": "Exact canonical JSON variant summary from moonwater.vcf-stats v0.1.0 (exact integer counts for samples, records, PASS, SNPs, Ts/Tv, indels, MNPs, multiallelic sites, other alleles, and ASCII-sorted per-chromosome breakdown)."
+      "summary": "Exact canonical JSON variant summary from moonwater.vcf-stats v1.0.0 (exact integer counts for samples, records, PASS, SNPs, Ts/Tv, indels, MNPs, multiallelic sites, other alleles, and ASCII-sorted per-chromosome breakdown)."
     }
   ],
   "typeDocs": [
@@ -111,7 +111,7 @@
       "id": "moonwater.vcf-stats.summary",
       "version": "1",
       "name": "moonwater.vcf-stats.summary",
-      "summary": "Exact canonical JSON variant summary emitted by moonwater.vcf-stats v0.1.0."
+      "summary": "Exact canonical JSON variant summary emitted by moonwater.vcf-stats v1.0.0."
     }
   ],
   "commandDoc": {
@@ -141,7 +141,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.vcf-stats-wasm.0.1.0",
+    "manifestId": "manifest.vcf-stats-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-vcf-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

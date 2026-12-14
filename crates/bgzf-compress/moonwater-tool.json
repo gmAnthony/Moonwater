@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bgzf-compress",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BGZF / Gzip compress",
     "summary": "Deterministic streaming SAMv1 BGZF and RFC 1952 gzip compression boundary adapter with zero ambient header metadata (ADR-0012 Option 1A).",
     "domain": "compression",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "compression",
       "bgzf",
@@ -40,7 +40,7 @@
         "semanticContractRef": "semantic.io.gzip-stream"
       }
     ],
-    "documentationRef": "doc.moonwater.bgzf-compress.0.1.0",
+    "documentationRef": "doc.moonwater.bgzf-compress.1.0.0",
     "configSchemaRef": "schema.moonwater.bgzf-compress.v1",
     "resolvedDefaults": {
       "compressionLevel": 6,
@@ -48,8 +48,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bgzf-compress.0.1.0",
-    "title": "BGZF / Gzip compress 0.1.0",
+    "id": "doc.moonwater.bgzf-compress.1.0.0",
+    "title": "BGZF / Gzip compress 1.0.0",
     "whenToUse": "Use it at the output boundary to deterministically compress plain-text bioinformatics streams (FASTA, FASTQ, BED, VCF, GFF3/GTF, or arbitrary raw bytes) into SAMv1 \u00a74.1 BGZF (bgzip/tabix/samtools-compatible) or single-member RFC 1952 gzip with bit-for-bit cross-platform reproducibility and self-certifying SHA-256 provenance receipts.",
     "whenNotToUse": "Do not use it when you need zstd/bzip2/xz compression or tabix/CSI index generation (index BGZF outputs downstream with tabix or samtools).",
     "assumptions": [
@@ -66,7 +66,7 @@
     "references": [
       {
         "label": "specs/tools/bgzf-compress-v1.md",
-        "note": "Approved adapter contract for moonwater.bgzf-compress 0.1.0 (Exact numerical profile)."
+        "note": "Approved adapter contract for moonwater.bgzf-compress 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
@@ -155,7 +155,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bgzf-compress-wasm.0.1.0",
+    "manifestId": "manifest.bgzf-compress-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bgzf-compress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0012 Option 1A / ADR-0004). {{rustc}}."
   },
   "examples": [

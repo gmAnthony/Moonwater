@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-map",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED interval map",
     "summary": "Exact 2-input genomic interval value mapping and aggregation (count, sum, mean, median, min, max, threshold_call) with exact base-10 decimal arithmetic, target-order BED3+ preservation, optional dropEmpty, and fail-closed contig-mismatch guardrails.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -53,7 +53,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-map.0.1.0",
+    "documentationRef": "doc.moonwater.bed-map.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-map.v1",
     "resolvedDefaults": {
       "callThreshold": "0.5",
@@ -65,8 +65,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-map.0.1.0",
-    "title": "BED interval map 0.1.0",
+    "id": "doc.moonwater.bed-map.1.0.0",
+    "title": "BED interval map 1.0.0",
     "whenToUse": "Use it to deterministically map and aggregate numeric column values from an unsorted plain-text BED3+/BED4+ values stream onto unsorted plain-text BED3+ target windows (such as +/-25 bp methylation probe windows or capture regions) with exact base-10 decimal arithmetic, verbatim target column passthrough, exact rational threshold calling, and fail-closed chromosome-naming checks.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you require simultaneous multi-column aggregation, strand-specific overlap matching (-s/-S), fractional overlap thresholds (-f/-F), or string collapse operations.",
     "assumptions": [
@@ -84,7 +84,7 @@
     "references": [
       {
         "label": "specs/tools/bed-map-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-map 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-map 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -205,7 +205,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-map-wasm.0.1.0",
+    "manifestId": "manifest.bed-map-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-map-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

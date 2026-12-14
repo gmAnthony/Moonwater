@@ -173,8 +173,8 @@ describe('visual recipe composer model', () => {
   });
 
   it('builds a custom 2-step linear FASTA pipeline and generates exact single-input CLI command', async () => {
-    const filterTool = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
-    const statsTool = findTool(catalog, 'moonwater.seq-stats', '0.1.0')!;
+    const filterTool = findTool(catalog, 'moonwater.seq-filter', '1.0.0')!;
+    const statsTool = findTool(catalog, 'moonwater.seq-stats', '1.0.0')!;
 
     let graph = createEmptyGraph({
       id: 'moonwater.custom-fasta-qc',
@@ -242,8 +242,8 @@ describe('visual recipe composer model', () => {
   });
 
   it('detects cycles via Kahn topological sort and rejects self-loops', () => {
-    const filterTool = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
-    const revcompTool = findTool(catalog, 'moonwater.seq-revcomp', '0.1.0')!;
+    const filterTool = findTool(catalog, 'moonwater.seq-filter', '1.0.0')!;
+    const revcompTool = findTool(catalog, 'moonwater.seq-revcomp', '1.0.0')!;
 
     let graph = createEmptyGraph();
     const s1 = addStepNode(graph, filterTool, 'step_a');
@@ -299,8 +299,8 @@ describe('visual recipe composer model', () => {
     expect(badInputVal.errors.some((e) => e.code === 'format-mismatch')).toBe(true);
 
     // 2. Wiring BED output into VCF input
-    const bedMerge = findTool(catalog, 'moonwater.bed-merge', '0.1.0')!;
-    const vcfStats = findTool(catalog, 'moonwater.vcf-stats', '0.1.0')!;
+    const bedMerge = findTool(catalog, 'moonwater.bed-merge', '1.0.0')!;
+    const vcfStats = findTool(catalog, 'moonwater.vcf-stats', '1.0.0')!;
     let crossDomain = createEmptyGraph();
     const bedIn = addInputNode(crossDomain, { id: 'bed', formats: ['bed3'] });
     crossDomain = bedIn.graph;
@@ -328,8 +328,8 @@ describe('visual recipe composer model', () => {
     expect(crossVal.errors.some((e) => e.code === 'format-mismatch')).toBe(true);
 
     // 3. ADR-0009 FASTQ refinement: seq-filter(fasta) -> seq-qual fails; seq-filter(fastq) -> seq-qual passes
-    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
-    const seqQual = findTool(catalog, 'moonwater.seq-qual', '0.1.0')!;
+    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '1.0.0')!;
+    const seqQual = findTool(catalog, 'moonwater.seq-qual', '1.0.0')!;
     let refineGraph = createEmptyGraph();
     refineGraph = addInputNode(refineGraph, { id: 'reads', formats: ['fastq'] }).graph;
     refineGraph = addStepNode(refineGraph, seqFilter, 'filter').graph;
@@ -365,8 +365,8 @@ describe('visual recipe composer model', () => {
     expect(refinePass.composition).toBe('compatible');
 
     // 4. gzip-decompress wired directly into typed seq-stats surfaces explicit guidance
-    const gzipTool = findTool(catalog, 'moonwater.gzip-decompress', '0.1.0')!;
-    const seqStats = findTool(catalog, 'moonwater.seq-stats', '0.1.0')!;
+    const gzipTool = findTool(catalog, 'moonwater.gzip-decompress', '1.0.0')!;
+    const seqStats = findTool(catalog, 'moonwater.seq-stats', '1.0.0')!;
     let gzipGraph = createEmptyGraph();
     gzipGraph = addInputNode(gzipGraph, { id: 'gz', formats: ['gzip'] }).graph;
     gzipGraph = addStepNode(gzipGraph, gzipTool, 'unzip').graph;
@@ -393,7 +393,7 @@ describe('visual recipe composer model', () => {
   });
 
   it('detects missing required ports, duplicate incoming wires, external fan-out, and raw-bytes multi-sink', () => {
-    const intersectTool = findTool(catalog, 'moonwater.vcf-bed-intersect', '0.1.0')!;
+    const intersectTool = findTool(catalog, 'moonwater.vcf-bed-intersect', '1.0.0')!;
     let missingPortGraph = createEmptyGraph();
     missingPortGraph = addInputNode(missingPortGraph, { id: 'variants', formats: ['vcf4'] }).graph;
     missingPortGraph = addStepNode(missingPortGraph, intersectTool, 'intersect').graph;
@@ -421,8 +421,8 @@ describe('visual recipe composer model', () => {
     expect(dupVal.errors.some((e) => e.code === 'duplicate-binding')).toBe(true);
 
     // Multi-sink raw-bytes rejection (ADR-0009)
-    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
-    const seqRevcomp = findTool(catalog, 'moonwater.seq-revcomp', '0.1.0')!;
+    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '1.0.0')!;
+    const seqRevcomp = findTool(catalog, 'moonwater.seq-revcomp', '1.0.0')!;
     let rawSinkGraph = createEmptyGraph();
     rawSinkGraph = addInputNode(rawSinkGraph, { id: 'input', formats: ['fasta'] }).graph;
     rawSinkGraph = addStepNode(rawSinkGraph, seqFilter, 'filter').graph;
@@ -457,7 +457,7 @@ describe('visual recipe composer model', () => {
   });
 
   it('validates step config JSON syntax and schema constraints', () => {
-    const filterTool = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
+    const filterTool = findTool(catalog, 'moonwater.seq-filter', '1.0.0')!;
     let graph = createEmptyGraph();
     graph = addInputNode(graph, { id: 'input', formats: ['fasta'] }).graph;
     graph = addStepNode(graph, filterTool, 'filter').graph;
@@ -687,7 +687,7 @@ describe('visual recipe composer model', () => {
     );
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
-    const existing = findTool(catalog, 'moonwater.chrom-rename', '0.1.0');
+    const existing = findTool(catalog, 'moonwater.chrom-rename', '1.0.0');
     const augCatalog: Catalog = existing
       ? catalog
       : {
@@ -712,9 +712,9 @@ describe('visual recipe composer model', () => {
                 target: 'wasm32-browser',
                 interface: 'moonwater-abi-v2',
                 demoAdapterId: 'moonwater-abi-v2',
-                buildManifestRef: 'manifest.chrom-rename-wasm.0.1.0',
+                buildManifestRef: 'manifest.chrom-rename-wasm.1.0.0',
                 asset: {
-                  path: 'assets/moonwater.chrom-rename/0.1.0/moonwater_chrom_rename_wasm.wasm',
+                  path: 'assets/moonwater.chrom-rename/1.0.0/moonwater_chrom_rename_wasm.wasm',
                   sha256: '0'.repeat(64),
                   bytes: 1024,
                   mediaType: 'application/wasm',
@@ -728,7 +728,7 @@ describe('visual recipe composer model', () => {
             ...catalog.documents,
             toolIndex: [
               ...catalog.documents.toolIndex,
-              { id: 'moonwater.chrom-rename', defaultVersion: '0.1.0' },
+              { id: 'moonwater.chrom-rename', defaultVersion: '1.0.0' },
             ],
             documentation: [...catalog.documents.documentation, manifest.documentation],
             configSchemas: [...catalog.documents.configSchemas, manifest.configSchema],
@@ -736,7 +736,7 @@ describe('visual recipe composer model', () => {
             manifests: [
               ...catalog.documents.manifests,
               {
-                id: 'manifest.chrom-rename-wasm.0.1.0',
+                id: 'manifest.chrom-rename-wasm.1.0.0',
                 summary: 'Synthetic test manifest for Decision 4A composer validation.',
               },
             ],
@@ -747,12 +747,12 @@ describe('visual recipe composer model', () => {
           },
         };
 
-    const chromRename = findTool(augCatalog, 'moonwater.chrom-rename', '0.1.0')!;
-    const bedMap = findTool(augCatalog, 'moonwater.bed-map', '0.1.0')!;
-    const vcfFilter = findTool(augCatalog, 'moonwater.vcf-filter', '0.1.0')!;
-    const gffToBed = findTool(augCatalog, 'moonwater.gff-to-bed', '0.1.0')!;
-    const bedComplement = findTool(augCatalog, 'moonwater.bed-complement', '0.1.0')!;
-    const bedMerge = findTool(augCatalog, 'moonwater.bed-merge', '0.1.0')!;
+    const chromRename = findTool(augCatalog, 'moonwater.chrom-rename', '1.0.0')!;
+    const bedMap = findTool(augCatalog, 'moonwater.bed-map', '1.0.0')!;
+    const vcfFilter = findTool(augCatalog, 'moonwater.vcf-filter', '1.0.0')!;
+    const gffToBed = findTool(augCatalog, 'moonwater.gff-to-bed', '1.0.0')!;
+    const bedComplement = findTool(augCatalog, 'moonwater.bed-complement', '1.0.0')!;
+    const bedMerge = findTool(augCatalog, 'moonwater.bed-merge', '1.0.0')!;
 
     // 1. Live port badges & effective semantic contracts across all 4 formats + aliases.
     const inputPort = chromRename.inputs.find((p) => p.name === 'input')!;
@@ -946,7 +946,7 @@ describe('visual recipe composer model', () => {
   it('inspectByoWasmModule accepts real zero-import streaming (seq-stats) and non-streaming (bed-merge) Moonwater WASM modules', async () => {
     const seqStatsPath = join(
       shippedCatalogDir,
-      'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm',
+      'assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm',
     );
     const seqStatsBytes = new Uint8Array(readFileSync(seqStatsPath));
     const expectedSeqSha = new IncrementalSha256().update(seqStatsBytes).digestHex();
@@ -963,7 +963,7 @@ describe('visual recipe composer model', () => {
 
     const bedMergePath = join(
       shippedCatalogDir,
-      'assets/moonwater.bed-merge/0.1.0/moonwater_bed_merge_wasm.wasm',
+      'assets/moonwater.bed-merge/1.0.0/moonwater_bed_merge_wasm.wasm',
     );
     const bedMergeBytes = new Uint8Array(readFileSync(bedMergePath));
     const expectedBedSha = new IncrementalSha256().update(bedMergeBytes).digestHex();
@@ -1005,14 +1005,14 @@ describe('visual recipe composer model', () => {
   });
 
   it('adds a BYO-WASM step, wires it to a catalog step, round-trips customArtifact JSON, and rejects mismatched SHA-256 attachment', async () => {
-    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '0.1.0')!;
+    const seqFilter = findTool(catalog, 'moonwater.seq-filter', '1.0.0')!;
     const seqStatsPath = join(
       shippedCatalogDir,
-      'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm',
+      'assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm',
     );
     const bedMergePath = join(
       shippedCatalogDir,
-      'assets/moonwater.bed-merge/0.1.0/moonwater_bed_merge_wasm.wasm',
+      'assets/moonwater.bed-merge/1.0.0/moonwater_bed_merge_wasm.wasm',
     );
     const seqStatsBytes = new Uint8Array(readFileSync(seqStatsPath));
     const bedMergeBytes = new Uint8Array(readFileSync(bedMergePath));

@@ -243,7 +243,7 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
 pub const VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
         id: "moonwater.bam-allele-counts",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-allele-counts",
         lib_name: "moonwater_bam_allele_counts",
         layout: VendorLayout::PathCrates,
@@ -254,7 +254,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-depth",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-depth",
         lib_name: "moonwater_bam_depth",
         layout: VendorLayout::PathCrates,
@@ -265,7 +265,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-mod-pileup",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-mod-pileup",
         lib_name: "moonwater_bam_mod_pileup",
         layout: VendorLayout::PathCrates,
@@ -276,7 +276,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-stats",
         lib_name: "moonwater_bam_stats",
         layout: VendorLayout::PathCrates,
@@ -287,7 +287,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-complement",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-complement",
         lib_name: "moonwater_bed_complement",
         layout: VendorLayout::PathCrates,
@@ -298,7 +298,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-intersect",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-intersect",
         lib_name: "moonwater_bed_intersect",
         layout: VendorLayout::PathCrates,
@@ -309,7 +309,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-map",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-map",
         lib_name: "moonwater_bed_map",
         layout: VendorLayout::PathCrates,
@@ -320,7 +320,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-merge",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-merge",
         lib_name: "moonwater_bed_merge",
         layout: VendorLayout::PathCrates,
@@ -331,7 +331,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-nuc",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-nuc",
         lib_name: "moonwater_bed_nuc",
         layout: VendorLayout::PathCrates,
@@ -342,7 +342,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-sample",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-sample",
         lib_name: "moonwater_bed_sample",
         layout: VendorLayout::PathCrates,
@@ -353,7 +353,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-slop",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-slop",
         lib_name: "moonwater_bed_slop",
         layout: VendorLayout::PathCrates,
@@ -364,7 +364,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-stats",
         lib_name: "moonwater_bed_stats",
         layout: VendorLayout::PathCrates,
@@ -375,7 +375,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-windows",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-windows",
         lib_name: "moonwater_bed_windows",
         layout: VendorLayout::PathCrates,
@@ -386,7 +386,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bgzf-compress",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bgzf-compress",
         lib_name: "moonwater_bgzf_compress",
         layout: VendorLayout::PathCrates,
@@ -397,7 +397,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.chrom-rename",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-chrom-rename",
         lib_name: "moonwater_chrom_rename",
         layout: VendorLayout::SingleFile,
@@ -408,7 +408,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.fastq-pair-check",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-fastq-pair-check",
         lib_name: "moonwater_fastq_pair_check",
         layout: VendorLayout::PathCrates,
@@ -419,7 +419,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.gff-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-gff-stats",
         lib_name: "moonwater_gff_stats",
         layout: VendorLayout::PathCrates,
@@ -430,7 +430,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.gff-to-bed",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-gff-to-bed",
         lib_name: "moonwater_gff_to_bed",
         layout: VendorLayout::PathCrates,
@@ -441,7 +441,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.gzip-decompress",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-gzip-decompress",
         lib_name: "moonwater_gzip_decompress",
         layout: VendorLayout::PathCrates,
@@ -463,7 +463,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.redact",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-redact",
         lib_name: "moonwater_redact",
         layout: VendorLayout::PathCrates,
@@ -474,7 +474,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-detect",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-detect",
         lib_name: "moonwater_seq_detect",
         layout: VendorLayout::SingleFile,
@@ -485,7 +485,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-filter",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-filter",
         lib_name: "moonwater_seq_filter",
         layout: VendorLayout::PathCrates,
@@ -496,7 +496,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-kmer",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-kmer",
         lib_name: "moonwater_seq_kmer",
         layout: VendorLayout::PathCrates,
@@ -507,7 +507,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-qual",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-qual",
         lib_name: "moonwater_seq_qual",
         layout: VendorLayout::PathCrates,
@@ -518,7 +518,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-revcomp",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-revcomp",
         lib_name: "moonwater_seq_revcomp",
         layout: VendorLayout::PathCrates,
@@ -529,7 +529,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-stats",
         lib_name: "moonwater_seq_stats",
         layout: VendorLayout::PathCrates,
@@ -540,7 +540,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.seq-trim",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-seq-trim",
         lib_name: "moonwater_seq_trim",
         layout: VendorLayout::PathCrates,
@@ -551,7 +551,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.vcf-bed-intersect",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-bed-intersect",
         lib_name: "moonwater_vcf_bed_intersect",
         layout: VendorLayout::PathCrates,
@@ -562,7 +562,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.vcf-concordance",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-concordance",
         lib_name: "moonwater_vcf_concordance",
         layout: VendorLayout::PathCrates,
@@ -573,7 +573,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.vcf-filter",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-filter",
         lib_name: "moonwater_vcf_filter",
         layout: VendorLayout::PathCrates,
@@ -584,7 +584,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.vcf-normalize",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-normalize",
         lib_name: "moonwater_vcf_normalize",
         layout: VendorLayout::PathCrates,
@@ -595,7 +595,7 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.vcf-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-stats",
         lib_name: "moonwater_vcf_stats",
         layout: VendorLayout::PathCrates,
@@ -1167,39 +1167,39 @@ mod tests {
     #[test]
     fn list_vendor_formats_all_tools_and_paths() {
         let human = list_vendor_human();
-        assert!(human.contains("moonwater.bam-allele-counts@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.bam-allele-counts@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-bam-allele-counts/Cargo.toml"));
-        assert!(human.contains("moonwater.bam-depth@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.bam-depth@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-bam-depth/Cargo.toml"));
-        assert!(human.contains("moonwater.bam-mod-pileup@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.bam-mod-pileup@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-bam-mod-pileup/Cargo.toml"));
-        assert!(human.contains("moonwater.bam-stats@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.bam-stats@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-bam-stats/Cargo.toml"));
         assert!(human.contains("moonwater-bamio/Cargo.toml"));
-        assert!(human.contains("moonwater.bed-merge@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.bed-merge@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-bed-merge/Cargo.toml"));
         assert!(human.contains("moonwater-bedio/Cargo.toml"));
-        assert!(human.contains("moonwater.chrom-rename@0.1.0 [single-file]"));
+        assert!(human.contains("moonwater.chrom-rename@1.0.0 [single-file]"));
         assert!(human.contains("chrom_rename.rs"));
-        assert!(human.contains("moonwater.fastq-pair-check@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.fastq-pair-check@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-fastq-pair-check/Cargo.toml"));
-        assert!(human.contains("moonwater.gff-stats@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.gff-stats@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-gff-stats/Cargo.toml"));
-        assert!(human.contains("moonwater.gff-to-bed@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.gff-to-bed@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-gff-to-bed/Cargo.toml"));
         assert!(human.contains("moonwater-gffio/Cargo.toml"));
         assert!(human.contains("moonwater.mlp-infer@0.1.0 [single-file]"));
         assert!(human.contains("mlp_infer.rs"));
-        assert!(human.contains("moonwater.seq-detect@0.1.0 [single-file]"));
+        assert!(human.contains("moonwater.seq-detect@1.0.0 [single-file]"));
         assert!(human.contains("seq_detect.rs"));
-        assert!(human.contains("moonwater.seq-qual@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.seq-qual@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-seq-qual/Cargo.toml"));
         assert!(human.contains("moonwater-seqio/Cargo.toml"));
-        assert!(human.contains("moonwater.vcf-bed-intersect@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.vcf-bed-intersect@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-vcf-bed-intersect/Cargo.toml"));
-        assert!(human.contains("moonwater.vcf-filter@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.vcf-filter@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-vcf-filter/Cargo.toml"));
-        assert!(human.contains("moonwater.vcf-stats@0.1.0 [path-crates]"));
+        assert!(human.contains("moonwater.vcf-stats@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-vcf-stats/Cargo.toml"));
         assert!(human.contains("moonwater-vcfio/Cargo.toml"));
 

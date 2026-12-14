@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.gff-stats GFF3, GTF, empty, and malformed examples in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.gff-stats/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.gff-stats/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'GFF3/GTF annotation statistics' })).toBeVisible();
 
@@ -34,7 +34,7 @@ test('runs moonwater.gff-stats GFF3, GTF, empty, and malformed examples in Chrom
 });
 
 test('runs moonwater.gff-to-bed GFF3 BED6, GTF exons BED6, BED3, and malformed examples in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.gff-to-bed/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.gff-to-bed/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'GFF3/GTF to BED converter' })).toBeVisible();
 

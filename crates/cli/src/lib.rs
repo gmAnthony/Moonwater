@@ -34,7 +34,7 @@ mod tests {
         let arr = parsed.as_array().unwrap();
         assert_eq!(arr.len(), TOOLS.len());
 
-        let stats = find_tool("moonwater.seq-stats@0.1.0").unwrap();
+        let stats = find_tool("moonwater.seq-stats@1.0.0").unwrap();
         let manifest = json::parse_json(stats.manifest_json).unwrap();
         assert_eq!(
             manifest
@@ -71,7 +71,7 @@ mod tests {
             r#"{"baseCounts":{"a":4,"c":5,"g":5,"n":0,"other":0,"t":4,"u":0},"calledBases":18,"emptyRecordCount":0,"gcBases":10,"l50":1,"maxLength":10,"minLength":8,"n50":10,"recordCount":2,"totalBases":18}"#
         );
 
-        let detect = find_tool("moonwater.seq-detect@0.1.0").unwrap();
+        let detect = find_tool("moonwater.seq-detect@1.0.0").unwrap();
         let mut det_out = Vec::new();
         run_tool(
             detect,
@@ -86,7 +86,7 @@ mod tests {
             r#"{"bytesInspected":1,"compression":null,"format":"fasta","leadingEmptyLines":0}"#
         );
 
-        let qual = find_tool("moonwater.seq-qual@0.1.0").unwrap();
+        let qual = find_tool("moonwater.seq-qual@1.0.0").unwrap();
         let mut qual_out = Vec::new();
         run_tool(
             qual,
@@ -139,10 +139,10 @@ mod tests {
     fn check_recipe_rejects_incompatible_ports_and_cycles() {
         // Reversing the edge tries to wire seq-stats's JSON summary into seq-filter's FASTA/FASTQ port.
         let bad_ports = r#"{
-            "ref": {"id": "bad.recipe", "version": "0.1.0"},
+            "ref": {"id": "bad.recipe", "version": "1.0.0"},
             "steps": [
-                {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"}, "config": {"format": "fasta"}},
-                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
+                {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "1.0.0"}, "config": {"format": "fasta"}},
+                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
             ],
             "edges": [{"fromStep": "stats", "fromPort": "stats", "toStep": "filter", "toPort": "sequences"}]
         }"#;
@@ -151,10 +151,10 @@ mod tests {
         assert!(err.message.contains("incompatible edge"));
 
         let cycle = r#"{
-            "ref": {"id": "bad.cycle", "version": "0.1.0"},
+            "ref": {"id": "bad.cycle", "version": "1.0.0"},
             "steps": [
-                {"id": "a", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}},
-                {"id": "b", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
+                {"id": "a", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}},
+                {"id": "b", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
             ],
             "edges": [
                 {"fromStep": "a", "fromPort": "filtered", "toStep": "b", "toPort": "sequences"},

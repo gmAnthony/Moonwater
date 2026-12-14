@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.gff-exon-panel-vcf-stats",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "GFF3 exon panel VCF statistics (exons → merge → intersect → stats)",
   "summary": "Four-step multi-port DAG recipe: project GFF3 exon annotations into 0-based half-open BED3 intervals (moonwater.gff-to-bed), sort and merge overlapping exons (moonwater.bed-merge), keep VCF 4.x variants overlapping the merged exon targets with silent chromosome-mismatch rejection (moonwater.vcf-bed-intersect), and summarize exonic variants (moonwater.vcf-stats).",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "annotations",
@@ -23,7 +23,7 @@
       "id": "exons",
       "tool": {
         "id": "moonwater.gff-to-bed",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "bedColumns": 3,
@@ -36,7 +36,7 @@
       "id": "merge_exons",
       "tool": {
         "id": "moonwater.bed-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "distance": 0
@@ -46,7 +46,7 @@
       "id": "intersect",
       "tool": {
         "id": "moonwater.vcf-bed-intersect",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -57,7 +57,7 @@
       "id": "stats",
       "tool": {
         "id": "moonwater.vcf-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {}
     }

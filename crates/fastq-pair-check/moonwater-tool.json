@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.fastq-pair-check",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Paired-end FASTQ pair check",
     "summary": "Streaming O(L_max)-RAM 2-input paired-end FASTQ (R1/R2) lockstep synchronization auditor catching swapped mates, ID mismatches, and truncated read files.",
     "domain": "sequence",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fastq",
@@ -52,7 +52,7 @@
         "semanticContractRef": "semantic.sequence.exact-pair-audit-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.fastq-pair-check.0.1.0",
+    "documentationRef": "doc.moonwater.fastq-pair-check.1.0.0",
     "configSchemaRef": "schema.moonwater.fastq-pair-check.v1",
     "resolvedDefaults": {
       "idMatching": "illumina",
@@ -60,8 +60,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.fastq-pair-check.0.1.0",
-    "title": "Paired-end FASTQ pair check 0.1.0",
+    "id": "doc.moonwater.fastq-pair-check.1.0.0",
+    "title": "Paired-end FASTQ pair check 1.0.0",
     "whenToUse": "Use it as a streaming O(L_max)-RAM pre-flight gate on plain-text paired-end FASTQ Read 1 (r1) and Read 2 (r2) streams before alignment or variant calling to catch desynchronized read pairs, swapped R1/R2 files (/2 in R1 or /1 in R2), or truncated files.",
     "whenNotToUse": "Do not feed compressed (.fastq.gz, BGZF, .bz2, .xz, .zst) streams directly (decompress at the boundary first), and do not use it on FASTA files, interleaved single-file FASTQ, or to re-sort/repair out-of-order read pairs in memory.",
     "assumptions": [
@@ -78,7 +78,7 @@
     "references": [
       {
         "label": "specs/tools/fastq-pair-check-v1.md",
-        "note": "Approved scientific contract for moonwater.fastq-pair-check 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.fastq-pair-check 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -132,7 +132,7 @@
     },
     {
       "id": "semantic.sequence.exact-pair-audit-v1",
-      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report from moonwater.fastq-pair-check v0.1.0 (exact integer counts, boolean synchronized flag, conservation matchedPairs + mismatchCount == max(r1Records, r2Records), and firstMismatch object or null)."
+      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report from moonwater.fastq-pair-check v1.0.0 (exact integer counts, boolean synchronized flag, conservation matchedPairs + mismatchCount == max(r1Records, r2Records), and firstMismatch object or null)."
     }
   ],
   "typeDocs": [
@@ -146,7 +146,7 @@
       "id": "moonwater.fastq-pair-check.report",
       "version": "1",
       "name": "moonwater.fastq-pair-check.report",
-      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report emitted by moonwater.fastq-pair-check v0.1.0."
+      "summary": "Exact canonical JSON paired-end FASTQ synchronization audit report emitted by moonwater.fastq-pair-check v1.0.0."
     }
   ],
   "commandDoc": {
@@ -176,7 +176,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.fastq-pair-check-wasm.0.1.0",
+    "manifestId": "manifest.fastq-pair-check-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-fastq-pair-check-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

@@ -127,7 +127,7 @@ fn clinical_panel_vcf_qc_matches_manual_step_by_step_and_verifies_receipt() {
     let limits = ExecLimits::default();
     let mut filtered_vcf = Vec::new();
     run_tool(
-        find_tool("moonwater.vcf-filter@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-filter@1.0.0").unwrap(),
         br#"{"biallelicOnly":true,"chrom":"","minQual":30,"missingQualPolicy":"drop","passOnly":true,"variantType":"all"}"#,
         Cursor::new(vcf_bytes),
         &mut filtered_vcf,
@@ -136,7 +136,7 @@ fn clinical_panel_vcf_qc_matches_manual_step_by_step_and_verifies_receipt() {
     .unwrap();
     let mut merged_panel = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-merge@0.1.0").unwrap(),
+        find_tool("moonwater.bed-merge@1.0.0").unwrap(),
         br#"{"distance":0}"#,
         Cursor::new(panel_bytes),
         &mut merged_panel,
@@ -154,7 +154,7 @@ fn clinical_panel_vcf_qc_matches_manual_step_by_step_and_verifies_receipt() {
         Box::new(Cursor::new(merged_panel.clone())),
     );
     run_tool_multi(
-        find_tool("moonwater.vcf-bed-intersect@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-bed-intersect@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
         &mut multi_inputs,
         &mut intersected_vcf,
@@ -163,7 +163,7 @@ fn clinical_panel_vcf_qc_matches_manual_step_by_step_and_verifies_receipt() {
     .unwrap();
     let mut expected_stats = Vec::new();
     run_tool(
-        find_tool("moonwater.vcf-stats@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-stats@1.0.0").unwrap(),
         b"{}",
         Cursor::new(&intersected_vcf),
         &mut expected_stats,
@@ -323,7 +323,7 @@ fn gff_exon_panel_vcf_stats_matches_manual_step_by_step_and_verifies_receipt() {
     let limits = ExecLimits::default();
     let mut exons_bed = Vec::new();
     run_tool(
-        find_tool("moonwater.gff-to-bed@0.1.0").unwrap(),
+        find_tool("moonwater.gff-to-bed@1.0.0").unwrap(),
         br#"{"bedColumns":3,"featureType":"exon","format":"gff3","nameAttribute":"ID"}"#,
         Cursor::new(gff3_bytes),
         &mut exons_bed,
@@ -332,7 +332,7 @@ fn gff_exon_panel_vcf_stats_matches_manual_step_by_step_and_verifies_receipt() {
     .unwrap();
     let mut merged_exons = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-merge@0.1.0").unwrap(),
+        find_tool("moonwater.bed-merge@1.0.0").unwrap(),
         br#"{"distance":0}"#,
         Cursor::new(&exons_bed),
         &mut merged_exons,
@@ -347,7 +347,7 @@ fn gff_exon_panel_vcf_stats_matches_manual_step_by_step_and_verifies_receipt() {
     );
     multi_inputs.insert("variants".to_string(), Box::new(Cursor::new(vcf_bytes)));
     run_tool_multi(
-        find_tool("moonwater.vcf-bed-intersect@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-bed-intersect@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","mode":"keep"}"#,
         &mut multi_inputs,
         &mut exonic_vcf,
@@ -356,7 +356,7 @@ fn gff_exon_panel_vcf_stats_matches_manual_step_by_step_and_verifies_receipt() {
     .unwrap();
     let mut expected_stats = Vec::new();
     run_tool(
-        find_tool("moonwater.vcf-stats@0.1.0").unwrap(),
+        find_tool("moonwater.vcf-stats@1.0.0").unwrap(),
         b"{}",
         Cursor::new(&exonic_vcf),
         &mut expected_stats,
@@ -428,13 +428,13 @@ fn diamond_dag_single_input_reconverging_at_bed_intersect_runs_without_deadlock(
     // drains `b` to EOF before reading `a`; ADR-0011 staged topological evaluation
     // is mathematically deadlock-free.
     let diamond_json = r#"{
-        "ref": {"id": "test.bed-diamond", "version": "0.1.0"},
+        "ref": {"id": "test.bed-diamond", "version": "1.0.0"},
         "steps": [
-            {"id": "root", "tool": {"id": "moonwater.bed-merge", "version": "0.1.0"}, "config": {"distance": 0}},
-            {"id": "branch_a", "tool": {"id": "moonwater.bed-merge", "version": "0.1.0"}, "config": {"distance": 5}},
-            {"id": "branch_b", "tool": {"id": "moonwater.bed-merge", "version": "0.1.0"}, "config": {"distance": 25}},
-            {"id": "join", "tool": {"id": "moonwater.bed-intersect", "version": "0.1.0"}, "config": {"mode": "intersect"}},
-            {"id": "stats", "tool": {"id": "moonwater.bed-stats", "version": "0.1.0"}, "config": {}}
+            {"id": "root", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 0}},
+            {"id": "branch_a", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 5}},
+            {"id": "branch_b", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 25}},
+            {"id": "join", "tool": {"id": "moonwater.bed-intersect", "version": "1.0.0"}, "config": {"mode": "intersect"}},
+            {"id": "stats", "tool": {"id": "moonwater.bed-stats", "version": "1.0.0"}, "config": {}}
         ],
         "edges": [
             {"fromStep": "root", "fromPort": "merged", "toStep": "branch_a", "toPort": "intervals"},
@@ -490,7 +490,7 @@ fn diamond_dag_single_input_reconverging_at_bed_intersect_runs_without_deadlock(
     // intersecting branch_a with branch_b reproduces branch_a's intervals exactly.
     let mut expected_branch_a = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-merge@0.1.0").unwrap(),
+        find_tool("moonwater.bed-merge@1.0.0").unwrap(),
         br#"{"distance":5}"#,
         Cursor::new(&big_bed),
         &mut expected_branch_a,
@@ -499,7 +499,7 @@ fn diamond_dag_single_input_reconverging_at_bed_intersect_runs_without_deadlock(
     .unwrap();
     let mut expected_stats = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-stats@0.1.0").unwrap(),
+        find_tool("moonwater.bed-stats@1.0.0").unwrap(),
         b"{}",
         Cursor::new(&expected_branch_a),
         &mut expected_stats,
@@ -647,13 +647,13 @@ fn multi_port_recipe_surfaces_adr0010_errors_and_rejects_invalid_topologies_and_
 
     // 6. Multi-port cycle rejected with `unsupported_topology`.
     let cycle_with_inputs = r#"{
-        "ref": {"id": "bad.dag-cycle", "version": "0.1.0"},
+        "ref": {"id": "bad.dag-cycle", "version": "1.0.0"},
         "inputs": [
             {"name": "seed", "toStep": "a", "toPort": "a"}
         ],
         "steps": [
-            {"id": "a", "tool": {"id": "moonwater.bed-intersect", "version": "0.1.0"}, "config": {"mode": "intersect"}},
-            {"id": "b", "tool": {"id": "moonwater.bed-merge", "version": "0.1.0"}, "config": {"distance": 0}}
+            {"id": "a", "tool": {"id": "moonwater.bed-intersect", "version": "1.0.0"}, "config": {"mode": "intersect"}},
+            {"id": "b", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 0}}
         ],
         "edges": [
             {"fromStep": "a", "fromPort": "intersected", "toStep": "b", "toPort": "intervals"},
@@ -666,14 +666,14 @@ fn multi_port_recipe_surfaces_adr0010_errors_and_rejects_invalid_topologies_and_
 
     // 7. Duplicate port binding (external input + edge targeting the same port) -> `incompatible_recipe`.
     let dup_port = r#"{
-        "ref": {"id": "bad.dup-binding", "version": "0.1.0"},
+        "ref": {"id": "bad.dup-binding", "version": "1.0.0"},
         "inputs": [
             {"name": "a_in", "toStep": "m", "toPort": "intervals"},
             {"name": "b_in", "toStep": "j", "toPort": "a"}
         ],
         "steps": [
-            {"id": "m", "tool": {"id": "moonwater.bed-merge", "version": "0.1.0"}, "config": {"distance": 0}},
-            {"id": "j", "tool": {"id": "moonwater.bed-intersect", "version": "0.1.0"}, "config": {"mode": "intersect"}}
+            {"id": "m", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 0}},
+            {"id": "j", "tool": {"id": "moonwater.bed-intersect", "version": "1.0.0"}, "config": {"mode": "intersect"}}
         ],
         "edges": [
             {"fromStep": "m", "fromPort": "merged", "toStep": "j", "toPort": "a"}
@@ -687,12 +687,12 @@ fn multi_port_recipe_surfaces_adr0010_errors_and_rejects_invalid_topologies_and_
 
     // 8. Unbound input port (`j.b` never bound) -> `incompatible_recipe`.
     let missing_binding = r#"{
-        "ref": {"id": "bad.unbound", "version": "0.1.0"},
+        "ref": {"id": "bad.unbound", "version": "1.0.0"},
         "inputs": [
             {"name": "a_in", "toStep": "j", "toPort": "a"}
         ],
         "steps": [
-            {"id": "j", "tool": {"id": "moonwater.bed-intersect", "version": "0.1.0"}, "config": {"mode": "intersect"}}
+            {"id": "j", "tool": {"id": "moonwater.bed-intersect", "version": "1.0.0"}, "config": {"mode": "intersect"}}
         ],
         "edges": []
     }"#;

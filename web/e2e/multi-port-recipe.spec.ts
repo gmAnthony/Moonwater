@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs multi-port DAG moonwater.clinical-panel-vcf-qc live in Chrome WASM with 2 local files and rejects chrom_naming_mismatch', async ({ page }) => {
-  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/0.1.0');
+  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/1.0.0');
   await expect(
     page.getByRole('heading', { name: 'Clinical panel VCF QC (filter + panel merge → intersect → stats)' }),
   ).toBeVisible();

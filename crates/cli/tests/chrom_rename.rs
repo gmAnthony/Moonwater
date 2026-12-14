@@ -322,7 +322,7 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
     std::fs::write(
         &bed_map_recipe,
         r#"{
-  "ref": { "id": "moonwater.test-rename-bed-map", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-rename-bed-map", "version": "1.0.0" },
   "inputs": [
     { "name": "raw_targets", "toStep": "rename", "toPort": "input" },
     { "name": "aliases", "toStep": "rename", "toPort": "aliases" },
@@ -331,12 +331,12 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
   "steps": [
     {
       "id": "rename",
-      "tool": { "id": "moonwater.chrom-rename", "version": "0.1.0" },
+      "tool": { "id": "moonwater.chrom-rename", "version": "1.0.0" },
       "config": { "format": "bed", "unmappedPolicy": "reject" }
     },
     {
       "id": "map",
-      "tool": { "id": "moonwater.bed-map", "version": "0.1.0" },
+      "tool": { "id": "moonwater.bed-map", "version": "1.0.0" },
       "config": { "operation": "mean", "valueColumn": 4, "chromMismatchPolicy": "reject" }
     }
   ],
@@ -401,7 +401,7 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
     std::fs::write(
         &vcf_recipe,
         r#"{
-  "ref": { "id": "moonwater.test-rename-vcf", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-rename-vcf", "version": "1.0.0" },
   "inputs": [
     { "name": "vcf", "toStep": "rename", "toPort": "input" },
     { "name": "aliases", "toStep": "rename", "toPort": "aliases" }
@@ -409,12 +409,12 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
   "steps": [
     {
       "id": "rename",
-      "tool": { "id": "moonwater.chrom-rename", "version": "0.1.0" },
+      "tool": { "id": "moonwater.chrom-rename", "version": "1.0.0" },
       "config": { "format": "vcf", "unmappedPolicy": "drop" }
     },
     {
       "id": "flt",
-      "tool": { "id": "moonwater.vcf-filter", "version": "0.1.0" },
+      "tool": { "id": "moonwater.vcf-filter", "version": "1.0.0" },
       "config": { "biallelicOnly": false, "chrom": "chr1", "minQual": 0, "missingQualPolicy": "keep", "passOnly": true, "variantType": "all" }
     }
   ],
@@ -452,7 +452,7 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
     std::fs::write(
         &gff_recipe,
         r#"{
-  "ref": { "id": "moonwater.test-rename-gff", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-rename-gff", "version": "1.0.0" },
   "inputs": [
     { "name": "gff", "toStep": "rename", "toPort": "input" },
     { "name": "aliases", "toStep": "rename", "toPort": "aliases" }
@@ -460,12 +460,12 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
   "steps": [
     {
       "id": "rename",
-      "tool": { "id": "moonwater.chrom-rename", "version": "0.1.0" },
+      "tool": { "id": "moonwater.chrom-rename", "version": "1.0.0" },
       "config": { "format": "gff", "unmappedPolicy": "drop" }
     },
     {
       "id": "to_bed",
-      "tool": { "id": "moonwater.gff-to-bed", "version": "0.1.0" },
+      "tool": { "id": "moonwater.gff-to-bed", "version": "1.0.0" },
       "config": { "bedColumns": 3, "featureType": "", "format": "gff3", "nameAttribute": "ID" }
     }
   ],
@@ -501,7 +501,7 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
     std::fs::write(
         &sizes_recipe,
         r#"{
-  "ref": { "id": "moonwater.test-rename-sizes", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-rename-sizes", "version": "1.0.0" },
   "inputs": [
     { "name": "fai", "toStep": "rename", "toPort": "input" },
     { "name": "aliases", "toStep": "rename", "toPort": "aliases" }
@@ -509,12 +509,12 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
   "steps": [
     {
       "id": "rename",
-      "tool": { "id": "moonwater.chrom-rename", "version": "0.1.0" },
+      "tool": { "id": "moonwater.chrom-rename", "version": "1.0.0" },
       "config": { "format": "chrom_sizes", "unmappedPolicy": "reject" }
     },
     {
       "id": "win",
-      "tool": { "id": "moonwater.bed-windows", "version": "0.1.0" },
+      "tool": { "id": "moonwater.bed-windows", "version": "1.0.0" },
       "config": { "windowSize": 10000 }
     }
   ],
@@ -537,7 +537,7 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
     std::fs::write(
         &bad_recipe,
         r#"{
-  "ref": { "id": "moonwater.test-bad-vcf-bed", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-bad-vcf-bed", "version": "1.0.0" },
   "inputs": [
     { "name": "raw", "toStep": "rename", "toPort": "input" },
     { "name": "aliases", "toStep": "rename", "toPort": "aliases" },
@@ -546,12 +546,12 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
   "steps": [
     {
       "id": "rename",
-      "tool": { "id": "moonwater.chrom-rename", "version": "0.1.0" },
+      "tool": { "id": "moonwater.chrom-rename", "version": "1.0.0" },
       "config": { "format": "vcf", "unmappedPolicy": "reject" }
     },
     {
       "id": "map",
-      "tool": { "id": "moonwater.bed-map", "version": "0.1.0" },
+      "tool": { "id": "moonwater.bed-map", "version": "1.0.0" },
       "config": { "operation": "mean", "valueColumn": 4 }
     }
   ],
@@ -588,7 +588,7 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
     std::fs::write(
         &bad_in,
         r#"{
-  "ref": { "id": "moonwater.test-bad-in", "version": "0.1.0" },
+  "ref": { "id": "moonwater.test-bad-in", "version": "1.0.0" },
   "inputs": [
     { "name": "vcf", "toStep": "flt", "toPort": "variants" },
     { "name": "aliases", "toStep": "rename", "toPort": "aliases" }
@@ -596,12 +596,12 @@ fn decision_4a_check_recipe_and_run_recipe_resolve_format_typed_dags() {
   "steps": [
     {
       "id": "flt",
-      "tool": { "id": "moonwater.vcf-filter", "version": "0.1.0" },
+      "tool": { "id": "moonwater.vcf-filter", "version": "1.0.0" },
       "config": { "biallelicOnly": false, "chrom": "", "minQual": 0, "missingQualPolicy": "keep", "passOnly": true, "variantType": "all" }
     },
     {
       "id": "rename",
-      "tool": { "id": "moonwater.chrom-rename", "version": "0.1.0" },
+      "tool": { "id": "moonwater.chrom-rename", "version": "1.0.0" },
       "config": { "format": "bed" }
     }
   ],

@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-depth",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM per-base target coverage depth",
     "summary": "Exact streaming read-only SAMv1 \u00a74.2 BAM per-base coverage depth across BED3+ target panels (mean/min/max depth, coverage thresholds, deletion toggle, CG:B,I long CIGARs, and silent chromosome-mismatch guardrail) reusing ADR-0004 flate2 with zero new external crates.",
     "domain": "alignments",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -54,7 +54,7 @@
         "semanticContractRef": "semantic.alignments.exact-depth-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-depth.0.1.0",
+    "documentationRef": "doc.moonwater.bam-depth.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-depth.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -71,8 +71,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-depth.0.1.0",
-    "title": "BAM per-base target coverage depth 0.1.0",
+    "id": "doc.moonwater.bam-depth.1.0.0",
+    "title": "BAM per-base target coverage depth 1.0.0",
     "whenToUse": "Use it to compute exact per-base alignment coverage depth (totalBaseDepth, minDepth, maxDepth, exact 6-decimal round-half-to-even meanDepth, and exact basesAtLeast/fractionAtLeast coverage thresholds) across BED3+ clinical gene panels or capture targets directly from a BGZF/gzip SAMv1 \u00a74.2 BAM stream without requiring a .bai index, external C libraries, or cloud upload.",
     "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, uncompressed BAM, or compressed BED streams directly (rejected fail-closed with exit code 2). Do not use it for whole-genome per-base bedGraph output across multi-gigabase regions exceeding max_total_target_bases.",
     "assumptions": [
@@ -91,7 +91,7 @@
     "references": [
       {
         "label": "specs/tools/bam-depth-v1.md",
-        "note": "Approved contract for moonwater.bam-depth 0.1.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools depth 1.19.2 parity)."
+        "note": "Approved contract for moonwater.bam-depth 1.0.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools depth 1.19.2 parity)."
       },
       {
         "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
@@ -179,7 +179,7 @@
     },
     {
       "id": "semantic.alignments.exact-depth-v1",
-      "summary": "Exact canonical JSON per-base target coverage summary emitted by moonwater.bam-depth v0.1.0 (bgzfEofPresent, global meanDepth/totalBaseDepth/totalTargetBases/thresholds, and BED-ordered targets with basesAtLeast)."
+      "summary": "Exact canonical JSON per-base target coverage summary emitted by moonwater.bam-depth v1.0.0 (bgzfEofPresent, global meanDepth/totalBaseDepth/totalTargetBases/thresholds, and BED-ordered targets with basesAtLeast)."
     }
   ],
   "typeDocs": [
@@ -193,7 +193,7 @@
       "id": "moonwater.bam-depth.summary",
       "version": "1",
       "name": "moonwater.bam-depth.summary",
-      "summary": "Exact canonical JSON per-base BAM target coverage depth summary emitted by moonwater.bam-depth v0.1.0."
+      "summary": "Exact canonical JSON per-base BAM target coverage depth summary emitted by moonwater.bam-depth v1.0.0."
     }
   ],
   "commandDoc": {
@@ -223,7 +223,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-depth-wasm.0.1.0",
+    "manifestId": "manifest.bam-depth-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-depth-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
   },
   "examples": [

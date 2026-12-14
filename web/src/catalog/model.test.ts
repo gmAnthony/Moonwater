@@ -41,8 +41,8 @@ describe('catalog search', () => {
       .map((tool) => `${tool.ref.id}@${tool.ref.version}`);
     expect(runnableIds).toEqual(expectedRunnableIds);
     expect(runnableIds).toContain('dev.byte-census@0.1.0');
-    expect(runnableIds).toContain('moonwater.seq-filter@0.1.0');
-    expect(runnableIds).toContain('moonwater.seq-stats@0.1.0');
+    expect(runnableIds).toContain('moonwater.seq-filter@1.0.0');
+    expect(runnableIds).toContain('moonwater.seq-stats@1.0.0');
     expect(filterTools(loaded, { ...empty, target: 'x86_64-unknown-linux-gnu' })).toHaveLength(1);
   });
 });

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.bgzf-compress BGZF, gzip, and empty examples in Chrome WASM with exact golden hash verification', async ({ page }) => {
-  await page.goto('/tools/moonwater.bgzf-compress/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bgzf-compress/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BGZF / Gzip compress' })).toBeVisible();
 
@@ -45,8 +45,8 @@ test('runs moonwater.bgzf-compress BGZF, gzip, and empty examples in Chrome WASM
       config: { format: string; compressionLevel: number };
       output: { bytes: number; sha256: string };
     };
-    expect(parsed.moonwaterVersion).toBe('0.9.0');
-    expect(parsed.tool).toEqual({ id: 'moonwater.bgzf-compress', version: '0.1.0' });
+    expect(parsed.moonwaterVersion).toBe('1.0.0');
+    expect(parsed.tool).toEqual({ id: 'moonwater.bgzf-compress', version: '1.0.0' });
     expect(parsed.config).toEqual({ format: item.expectedFormat, compressionLevel: 6 });
     expect(parsed.output).toEqual({
       bytes: item.expectedBytes,
@@ -56,7 +56,7 @@ test('runs moonwater.bgzf-compress BGZF, gzip, and empty examples in Chrome WASM
 });
 
 test('runs moonwater.bam-stats sample, empty, strict no-EOF, plain-SAM, and truncated examples in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bam-stats/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-stats/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BAM alignment statistics' })).toBeVisible();
 

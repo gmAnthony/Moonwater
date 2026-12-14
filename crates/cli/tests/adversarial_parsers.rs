@@ -724,9 +724,9 @@ fn adversarial_cli_json_recipe_and_receipt_parsers() {
     let receipt_seed = concat!(
         r#"{"config":{"format":"fasta"},"decompress":null,"inputs":{"input":{"bytes":10,"#,
         r#""sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}},"#,
-        r#""kind":"tool","moonwaterVersion":"0.9.0","output":{"bytes":20,"#,
+        r#""kind":"tool","moonwaterVersion":"1.0.0","output":{"bytes":20,"#,
         r#""sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"#,
-        r#""schemaVersion":"1","tool":{"id":"moonwater.seq-stats","version":"0.1.0"}}"#,
+        r#""schemaVersion":"1","tool":{"id":"moonwater.seq-stats","version":"1.0.0"}}"#,
     );
 
     assert!(check_recipe(recipe_seed).is_ok());

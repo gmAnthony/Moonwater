@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.clinical-panel-vcf-qc",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Clinical panel VCF QC (filter + panel merge → intersect → stats)",
   "summary": "Four-step multi-port DAG recipe: filter plain-text VCF 4.x variants to PASS biallelic sites with QUAL >= 30 (moonwater.vcf-filter), canonically sort and merge an unsorted BED3+ target panel (moonwater.bed-merge), intersect filtered variants against the merged panel with silent chromosome-mismatch rejection (moonwater.vcf-bed-intersect), and compute exact variant summary statistics (moonwater.vcf-stats).",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "variants",
@@ -23,7 +23,7 @@
       "id": "filter_vcf",
       "tool": {
         "id": "moonwater.vcf-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "biallelicOnly": true,
@@ -38,7 +38,7 @@
       "id": "merge_panel",
       "tool": {
         "id": "moonwater.bed-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "distance": 0
@@ -48,7 +48,7 @@
       "id": "intersect",
       "tool": {
         "id": "moonwater.vcf-bed-intersect",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -59,7 +59,7 @@
       "id": "stats",
       "tool": {
         "id": "moonwater.vcf-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {}
     }

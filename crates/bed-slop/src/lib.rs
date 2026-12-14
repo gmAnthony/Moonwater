@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.bed-slop`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bed-slop-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: `moonwater-bedio` (internal, 0 external dependencies)
@@ -7,7 +7,7 @@
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its
 //! provenance identifier—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 //!
 //! # Example
 //!

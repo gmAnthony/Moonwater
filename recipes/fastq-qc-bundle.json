@@ -1,17 +1,17 @@
 {
   "ref": {
     "id": "moonwater.fastq-qc-bundle",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Single-pass FASTQ QC bundle (filter → stats + qual + kmer)",
   "summary": "Single-pass 1-to-3 fan-out QC recipe: filter plain-text FASTQ reads once with moonwater.seq-filter and stream filtered reads concurrently into moonwater.seq-stats, moonwater.seq-qual, and moonwater.seq-kmer to emit a single deterministic canonical JSON bundle.",
-  "maturity": "experimental",
+  "maturity": "released",
   "steps": [
     {
       "id": "filter",
       "tool": {
         "id": "moonwater.seq-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "format": "fastq",
@@ -25,7 +25,7 @@
       "id": "stats",
       "tool": {
         "id": "moonwater.seq-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "format": "fastq"
@@ -35,7 +35,7 @@
       "id": "qual",
       "tool": {
         "id": "moonwater.seq-qual",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "encoding": "phred33"
@@ -45,7 +45,7 @@
       "id": "kmer",
       "tool": {
         "id": "moonwater.seq-kmer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "alphabet": "dna",

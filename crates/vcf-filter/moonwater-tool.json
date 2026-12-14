@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.vcf-filter",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "VCF variant filter",
     "summary": "Exact streaming plain-text VCF 4.x record filter by PASS, biallelic status, strict site variant type, arbitrary-precision decimal QUAL, missing-QUAL policy, and chromosome.",
     "domain": "variants",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "variants",
       "vcf",
@@ -42,7 +42,7 @@
         "semanticContractRef": "semantic.variants.plain-text-vcf4"
       }
     ],
-    "documentationRef": "doc.moonwater.vcf-filter.0.1.0",
+    "documentationRef": "doc.moonwater.vcf-filter.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-filter.v1",
     "resolvedDefaults": {
       "biallelicOnly": false,
@@ -54,8 +54,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.vcf-filter.0.1.0",
-    "title": "VCF variant filter 0.1.0",
+    "id": "doc.moonwater.vcf-filter.1.0.0",
+    "title": "VCF variant filter 1.0.0",
     "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, and exact chromosome name before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, sample-level genotype/INFO expression filtering, or variant normalization/left-alignment.",
     "assumptions": [
@@ -73,7 +73,7 @@
     "references": [
       {
         "label": "specs/tools/vcf-filter-v1.md",
-        "note": "Approved scientific contract for moonwater.vcf-filter 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.vcf-filter 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/vcf-filter/verify_reference.py",
@@ -185,7 +185,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.vcf-filter-wasm.0.1.0",
+    "manifestId": "manifest.vcf-filter-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-vcf-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

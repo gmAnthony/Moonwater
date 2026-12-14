@@ -212,10 +212,10 @@ describe('resolveRecipePipeline', () => {
       summary: 'Single-root diamond DAG reconverging at bed-intersect.',
       maturity: 'experimental',
       steps: [
-        { id: 'root', tool: { id: 'moonwater.bed-merge', version: '0.1.0' }, config: { distance: 0 } },
-        { id: 'branch_a', tool: { id: 'moonwater.bed-merge', version: '0.1.0' }, config: { distance: 5 } },
-        { id: 'branch_b', tool: { id: 'moonwater.bed-merge', version: '0.1.0' }, config: { distance: 25 } },
-        { id: 'join', tool: { id: 'moonwater.bed-intersect', version: '0.1.0' }, config: { mode: 'intersect' } },
+        { id: 'root', tool: { id: 'moonwater.bed-merge', version: '1.0.0' }, config: { distance: 0 } },
+        { id: 'branch_a', tool: { id: 'moonwater.bed-merge', version: '1.0.0' }, config: { distance: 5 } },
+        { id: 'branch_b', tool: { id: 'moonwater.bed-merge', version: '1.0.0' }, config: { distance: 25 } },
+        { id: 'join', tool: { id: 'moonwater.bed-intersect', version: '1.0.0' }, config: { mode: 'intersect' } },
       ],
       edges: [
         { fromStep: 'root', fromPort: 'merged', toStep: 'branch_a', toPort: 'intervals' },
@@ -440,9 +440,9 @@ describe('runRecipePipeline (mocked step executor)', () => {
 
 describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe execution', () => {
   const publicCatalog = loadCatalog(publicCatalogDir);
-  const contigsFa = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/0.1.0/contigs.fa'));
-  const expectedFilteredFa = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/0.1.0/expected-contigs.fa'));
-  const readsFq = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/0.1.0/reads.fq'));
+  const contigsFa = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/1.0.0/contigs.fa'));
+  const expectedFilteredFa = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/1.0.0/expected-contigs.fa'));
+  const readsFq = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/1.0.0/reads.fq'));
 
   const toUint8 = (buf: Buffer) => new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
 
@@ -611,7 +611,7 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
 
     const expectedCanonicalBundle = `${canonicalJson({
       outputs: independentOutputs,
-      recipe: { id: 'moonwater.fastq-qc-bundle', version: '0.1.0' },
+      recipe: { id: 'moonwater.fastq-qc-bundle', version: '1.0.0' },
       schemaVersion: '1',
     })}\n`;
 
@@ -629,7 +629,7 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
       };
     };
     expect(parsed.schemaVersion).toBe('1');
-    expect(parsed.recipe).toEqual({ id: 'moonwater.fastq-qc-bundle', version: '0.1.0' });
+    expect(parsed.recipe).toEqual({ id: 'moonwater.fastq-qc-bundle', version: '1.0.0' });
     expect(Object.keys(parsed.outputs)).toEqual(['kmer', 'qual', 'stats']);
     expect(parsed.outputs.stats.recordCount).toBe(3);
     expect(parsed.outputs.qual.encoding).toBe('phred33');
@@ -832,10 +832,10 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
     if (!plan.ok) return;
 
     const bamBytes = toUint8(
-      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-allele-counts/0.1.0/sample-default.bam')),
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-allele-counts/1.0.0/sample-default.bam')),
     );
     const sitesBytes = toUint8(
-      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-allele-counts/0.1.0/sites-default.vcf')),
+      readFileSync(join(publicCatalogDir, 'assets/moonwater.bam-allele-counts/1.0.0/sites-default.vcf')),
     );
     const genomeBytes = new TextEncoder().encode('chr1\t500\nchr2\t300\nchrM\t200\n');
     const repeatsBytes = new TextEncoder().encode('chr1\t0\t50\n');

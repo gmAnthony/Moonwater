@@ -1,17 +1,17 @@
 {
   "ref": {
     "id": "moonwater.vcf-filter-and-stats",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Filter VCF variants and summarize",
   "summary": "Two-step genomic variants recipe: stream-filter plain-text VCF 4.x records to PASS biallelic sites with exact QUAL >= 30 using moonwater.vcf-filter, then compute exact genome-wide and per-chromosome variant statistics with moonwater.vcf-stats.",
-  "maturity": "experimental",
+  "maturity": "released",
   "steps": [
     {
       "id": "filter",
       "tool": {
         "id": "moonwater.vcf-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "biallelicOnly": true,
@@ -26,7 +26,7 @@
       "id": "stats",
       "tool": {
         "id": "moonwater.vcf-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {}
     }

@@ -34,6 +34,7 @@ import {
   StatusBadge,
   type BadgeKind,
 } from '../components/design.tsx';
+import { maturityKind } from '../components/status.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -710,6 +711,7 @@ function RecipeDetailPage({
       >
         <div className="flex flex-wrap items-center gap-2 pt-1 text-sm text-muted-foreground">
           <Badge variant="outline">{recipe.ref.version}</Badge>
+          <StatusBadge kind={maturityKind(recipe.maturity)}>{recipe.maturity}</StatusBadge>
           <span>{pinned ? 'Pinned version' : 'Default version'} {recipe.ref.version}</span>
           {plan.ok && plan.topology === 'dag' ? <Badge variant="outline">Multi-port DAG</Badge> : null}
           {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
@@ -736,7 +738,9 @@ function RecipeDetailPage({
         <AlertDescription>
           {isFixture
             ? 'Development fixture. Not a released Moonwater recipe. Not scientifically validated.'
-            : 'Experimental Moonwater recipe in a development snapshot. Composition compatibility is structural/contract-level, not scientific validation.'}
+            : recipe.maturity === 'released'
+              ? 'Released Moonwater curated recipe. Composition compatibility is structural/contract-level, not scientific validation.'
+              : 'Experimental Moonwater curated recipe. Not yet frozen at 1.0.0. Composition compatibility is structural/contract-level, not scientific validation.'}
         </AlertDescription>
       </Alert>
 

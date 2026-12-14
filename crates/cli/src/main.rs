@@ -839,7 +839,7 @@ Usage: moonwater bam-allele-counts --alignments <BAM> --sites <VCF> [OPTIONS]
 Compute exact per-site base and deletion allele counts (A/C/G/T/N/del, depth,
 refCount, altCount, otherCount, and exact 6-decimal round-half-to-even altFraction
 and maf) from a BGZF/gzip SAMv1 §4.2 BAM stream at plain-text VCF 4.x biallelic
-SNP sites (`moonwater.bam-allele-counts` v0.1.0).
+SNP sites (`moonwater.bam-allele-counts` v1.0.0).
 
 Required inputs:
   -a, --alignments <FILE>            Input BGZF/gzip SAMv1 BAM file (or `-` for stdin)
@@ -1506,7 +1506,7 @@ const CHROM_RENAME_USAGE: &str = "\
 Usage: moonwater chrom-rename --format <bed|vcf|gff|chrom_sizes> --aliases <FILE> [OPTIONS]
 
 Deterministically rename chromosomes/contigs across plain-text BED3+, VCF 4.x,
-GFF3/GTF, or .chrom.sizes/.fa.fai streams (`moonwater.chrom-rename` v0.1.0).
+GFF3/GTF, or .chrom.sizes/.fa.fai streams (`moonwater.chrom-rename` v1.0.0).
 
 Required options:
   -f, --format <FORMAT>          Explicit format: bed | vcf | gff | chrom_sizes
@@ -1997,7 +1997,7 @@ const BED_WINDOWS_USAGE: &str = "\
 Usage: moonwater bed-windows --window-size <N> [OPTIONS] [FILE]
 
 Partition a plain-text .chrom.sizes or .fa.fai genome table into exact 0-based
-half-open BED3 (or BED4 with --emit-name) windows (`moonwater.bed-windows` v0.1.0).
+half-open BED3 (or BED4 with --emit-name) windows (`moonwater.bed-windows` v1.0.0).
 
 Required scientific configuration:
   -w, --window-size <N>          Window size in base pairs (>= 1)
@@ -2020,7 +2020,7 @@ Execution and I/O options:
 ";
 
 fn cmd_bed_windows(args: &[String]) -> Result<ExitCode, CliError> {
-    let tool = find_tool("moonwater.bed-windows@0.1.0")?;
+    let tool = find_tool("moonwater.bed-windows@1.0.0")?;
     let mut window_size: Option<u64> = None;
     let mut step_size: Option<u64> = None;
     let mut min_window_size: Option<u64> = None;

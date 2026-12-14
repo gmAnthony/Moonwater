@@ -1,8 +1,20 @@
 {
   "name": "@moonwater/wasm",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "Zero-dependency embeddable WASM SDK for Project Moonwater scientific microtools and deterministic DAG recipes (browsers + Node 22+).",
   "license": "MIT OR Apache-2.0",
+  "homepage": "https://moonwater.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gmAnthony/Moonwater.git",
+    "directory": "packages/moonwater-wasm"
+  },
+  "bugs": {
+    "url": "https://github.com/gmAnthony/Moonwater/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "exports": {
     ".": {

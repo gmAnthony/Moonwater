@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-sample",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED reservoir sampler",
     "summary": "Exact deterministic single-pass reservoir sampler (Algorithm R + SplitMix64 + Lemire unbiased u128 bounds) for plain-text BED3+ intervals, preserving all columns verbatim.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -42,7 +42,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-sample.0.1.0",
+    "documentationRef": "doc.moonwater.bed-sample.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-sample.v1",
     "resolvedDefaults": {
       "order": "input",
@@ -52,8 +52,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-sample.0.1.0",
-    "title": "BED reservoir sampler 0.1.0",
+    "id": "doc.moonwater.bed-sample.1.0.0",
+    "title": "BED reservoir sampler 1.0.0",
     "whenToUse": "Use it to deterministically sample a fixed number of plain-text BED3+ intervals uniformly without replacement in a single pass using O(sampleSize) memory while preserving all BED3+ annotation columns verbatim, or to deterministically shuffle a BED3+ file (sampleSize >= N, order=\"shuffled\"). You can also copy crates/bed-sample/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first (for example via moonwater.gzip-decompress or --decompress gzip), and do not use it when weighted sampling, stratified per-chromosome sampling, sampling with replacement, or cryptographic randomness is required.",
     "assumptions": [
@@ -70,7 +70,7 @@
     "references": [
       {
         "label": "specs/tools/bed-sample-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-sample 0.1.0 (Exact numerical profile, bit-for-bit SplitMix64 + Lemire u128 + Algorithm R specification)."
+        "note": "Approved scientific contract for moonwater.bed-sample 1.0.0 (Exact numerical profile, bit-for-bit SplitMix64 + Lemire u128 + Algorithm R specification)."
       },
       {
         "label": "validation/bed-sample/verify_reference.py",
@@ -170,7 +170,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-sample-wasm.0.1.0",
+    "manifestId": "manifest.bed-sample-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-sample-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

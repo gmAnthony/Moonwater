@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-allele-counts"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "moonwater-bamio",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-allele-counts-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-allele-counts",
  "moonwater-wasm-abi",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-depth"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "moonwater-bamio",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-depth-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-depth",
  "moonwater-wasm-abi",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-mod-pileup"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "moonwater-bamio",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-mod-pileup-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-mod-pileup",
  "moonwater-wasm-abi",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-stats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "moonwater-bamio",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bam-stats-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-stats",
  "moonwater-wasm-abi",
@@ -111,21 +111,21 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bamio"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "moonwater-bed-complement"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-complement-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-complement",
  "moonwater-bedio",
@@ -134,14 +134,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-intersect"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-intersect-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-intersect",
  "moonwater-bedio",
@@ -150,14 +150,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-map"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-map-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-map",
  "moonwater-bedio",
@@ -166,14 +166,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-merge"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-merge-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-merge",
  "moonwater-bedio",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-nuc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
  "moonwater-seqio",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-nuc-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-nuc",
  "moonwater-wasm-abi",
@@ -198,14 +198,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-sample"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-sample-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-sample",
  "moonwater-bedio",
@@ -214,14 +214,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-slop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-slop-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-slop",
  "moonwater-bedio",
@@ -230,14 +230,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-stats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-stats-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-stats",
  "moonwater-bedio",
@@ -246,14 +246,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bed-windows"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
 ]
 
 [[package]]
 name = "moonwater-bed-windows-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bed-windows",
  "moonwater-wasm-abi",
@@ -261,18 +261,18 @@ dependencies = [
 
 [[package]]
 name = "moonwater-bedio"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "moonwater-bgzf-compress"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "moonwater-bgzf-compress-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bgzf-compress",
  "moonwater-wasm-abi",
@@ -280,11 +280,11 @@ dependencies = [
 
 [[package]]
 name = "moonwater-chrom-rename"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "moonwater-chrom-rename-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-chrom-rename",
  "moonwater-wasm-abi",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-cli"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bam-allele-counts",
  "moonwater-bam-depth",
@@ -335,14 +335,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-fastq-pair-check"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-fastq-pair-check-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-fastq-pair-check",
  "moonwater-seqio",
@@ -351,14 +351,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-gff-stats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-gffio",
 ]
 
 [[package]]
 name = "moonwater-gff-stats-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-gff-stats",
  "moonwater-gffio",
@@ -367,14 +367,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-gff-to-bed"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-gffio",
 ]
 
 [[package]]
 name = "moonwater-gff-to-bed-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-gff-to-bed",
  "moonwater-gffio",
@@ -383,18 +383,18 @@ dependencies = [
 
 [[package]]
 name = "moonwater-gffio"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "moonwater-gzip-decompress"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "moonwater-gzip-decompress-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-gzip-decompress",
  "moonwater-wasm-abi",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-redact"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
  "moonwater-seqio",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-redact-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
  "moonwater-redact",
@@ -434,11 +434,11 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-detect"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "moonwater-seq-detect-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-detect",
  "moonwater-wasm-abi",
@@ -446,14 +446,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-filter"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-seq-filter-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-filter",
  "moonwater-seqio",
@@ -462,14 +462,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-kmer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-seq-kmer-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-kmer",
  "moonwater-seqio",
@@ -478,14 +478,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-qual"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-seq-qual-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-qual",
  "moonwater-seqio",
@@ -494,14 +494,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-revcomp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-seq-revcomp-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-revcomp",
  "moonwater-seqio",
@@ -510,14 +510,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-stats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-seq-stats-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-stats",
  "moonwater-seqio",
@@ -526,14 +526,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seq-trim"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
 ]
 
 [[package]]
 name = "moonwater-seq-trim-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seq-trim",
  "moonwater-seqio",
@@ -542,11 +542,11 @@ dependencies = [
 
 [[package]]
 name = "moonwater-seqio"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "moonwater-vcf-bed-intersect"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
  "moonwater-vcfio",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcf-bed-intersect-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-bedio",
  "moonwater-vcf-bed-intersect",
@@ -564,14 +564,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcf-concordance"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-vcfio",
 ]
 
 [[package]]
 name = "moonwater-vcf-concordance-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-vcf-concordance",
  "moonwater-vcfio",
@@ -580,14 +580,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcf-filter"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-vcfio",
 ]
 
 [[package]]
 name = "moonwater-vcf-filter-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-vcf-filter",
  "moonwater-vcfio",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcf-normalize"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
  "moonwater-vcfio",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcf-normalize-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-seqio",
  "moonwater-vcf-normalize",
@@ -614,14 +614,14 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcf-stats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-vcfio",
 ]
 
 [[package]]
 name = "moonwater-vcf-stats-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "moonwater-vcf-stats",
  "moonwater-vcfio",
@@ -630,11 +630,11 @@ dependencies = [
 
 [[package]]
 name = "moonwater-vcfio"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "moonwater-wasm-abi"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "simd-adler32"

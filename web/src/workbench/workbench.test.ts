@@ -47,9 +47,9 @@ describe('calibration adapter', () => {
 
 describe('moonwater-abi-v1 adapter', () => {
   it('executes moonwater.seq-stats WASM on FASTA/FASTQ, handles >64 KiB inputs, and maps malformed input errors', async () => {
-    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm'));
-    const fastaInput = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/0.1.0/mixed-contigs.fa'));
-    const fastaExpected = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/0.1.0/expected-mixed-contigs.json'));
+    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm'));
+    const fastaInput = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/1.0.0/mixed-contigs.fa'));
+    const fastaExpected = readFileSync(join(catalogDir, 'assets/moonwater.seq-stats/1.0.0/expected-mixed-contigs.json'));
     const adapter = new MoonwaterAbiV1Adapter();
     await adapter.prepare(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
 
@@ -97,12 +97,12 @@ describe('moonwater-abi-v2 adapter', () => {
     expect(new TextDecoder().decode(env.slice(8, 9))).toBe('a');
     expect(view.getUint32(9, true)).toBe(2);
 
-    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/moonwater_bed_intersect_wasm.wasm'));
-    const aBytes = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/a-intersect.bed'));
-    const bBytes = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/b-intersect.bed'));
-    const expIntersect = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/expected-intersect.bed'));
-    const expKeepA = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/expected-keep-a.bed'));
-    const expExcludeA = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/expected-exclude-a.bed'));
+    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/moonwater_bed_intersect_wasm.wasm'));
+    const aBytes = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/a-intersect.bed'));
+    const bBytes = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/b-intersect.bed'));
+    const expIntersect = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/expected-intersect.bed'));
+    const expKeepA = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/expected-keep-a.bed'));
+    const expExcludeA = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/expected-exclude-a.bed'));
 
     const adapter = new MoonwaterAbiV2Adapter();
     await adapter.prepare(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));

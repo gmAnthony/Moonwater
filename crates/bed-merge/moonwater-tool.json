@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-merge",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED interval merge",
     "summary": "Exact deterministic sorter and merger for unsorted plain-text BED3+ intervals by ASCII chromosome order, start, and configurable gap distance.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -40,15 +40,15 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-merge.0.1.0",
+    "documentationRef": "doc.moonwater.bed-merge.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-merge.v1",
     "resolvedDefaults": {
       "distance": 0
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-merge.0.1.0",
-    "title": "BED interval merge 0.1.0",
+    "id": "doc.moonwater.bed-merge.1.0.0",
+    "title": "BED interval merge 1.0.0",
     "whenToUse": "Use it to deterministically sort unsorted plain-text BED3+ intervals and merge overlapping, book-ended, or within-distance intervals on each chromosome into canonical BED3, or copy crates/bed-merge/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you need strand-partitioned merging or BED4+ column aggregation.",
     "assumptions": [
@@ -64,7 +64,7 @@
     "references": [
       {
         "label": "specs/tools/bed-merge-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-merge 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-merge 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/bed-merge/verify_reference.py",
@@ -137,7 +137,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-merge-wasm.0.1.0",
+    "manifestId": "manifest.bed-merge-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

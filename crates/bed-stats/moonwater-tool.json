@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-stats",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED interval statistics",
     "summary": "Exact genome-wide and per-chromosome BED3+ interval summary statistics (counts, raw/merged union bases, min/lower-median/max length) as canonical JSON.",
     "domain": "intervals",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -41,13 +41,13 @@
         "semanticContractRef": "semantic.intervals.exact-summary-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-stats.0.1.0",
+    "documentationRef": "doc.moonwater.bed-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-stats.v1",
     "resolvedDefaults": {}
   },
   "documentation": {
-    "id": "doc.moonwater.bed-stats.0.1.0",
-    "title": "BED interval statistics 0.1.0",
+    "id": "doc.moonwater.bed-stats.1.0.0",
+    "title": "BED interval statistics 1.0.0",
     "whenToUse": "Use it to compute exact integer summary statistics (interval counts, raw totalBases, union mergedBases, mergedIntervalCount, min/lower-median/max length, and per-chromosome breakdowns) over unsorted plain-text BED3+ streams, or copy crates/bed-stats/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it for strand-specific coverage or BED4+ score summaries.",
     "assumptions": [
@@ -64,7 +64,7 @@
     "references": [
       {
         "label": "specs/tools/bed-stats-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-stats 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-stats 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/bed-stats/verify_reference.py",
@@ -95,7 +95,7 @@
     },
     {
       "id": "semantic.intervals.exact-summary-v1",
-      "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v0.1.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
+      "summary": "Exact canonical JSON genomic interval summary from moonwater.bed-stats v1.0.0 (exact integer counts, raw/merged union bases, discrete lower medianLength, ASCII-sorted per-chromosome breakdown, explicit null on empty)."
     }
   ],
   "typeDocs": [
@@ -109,7 +109,7 @@
       "id": "moonwater.bed-stats.summary",
       "version": "1",
       "name": "moonwater.bed-stats.summary",
-      "summary": "Exact canonical JSON interval summary emitted by moonwater.bed-stats v0.1.0."
+      "summary": "Exact canonical JSON interval summary emitted by moonwater.bed-stats v1.0.0."
     }
   ],
   "commandDoc": {
@@ -139,7 +139,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-stats-wasm.0.1.0",
+    "manifestId": "manifest.bed-stats-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

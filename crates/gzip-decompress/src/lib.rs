@@ -1,7 +1,7 @@
 //! Exact streaming RFC 1952 gzip and BGZF decompression adapter (`moonwater.gzip-decompress`).
 //!
 //! Tool ID: `moonwater.gzip-decompress`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/gzip-decompress-v1.md`
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional I/O boundary adapter (Constitution Article 10, ADR-0004).
@@ -9,7 +9,7 @@
 //! pure-Rust DEFLATE via `miniz_oxide` + `crc32fast`, zero C dependencies, portable
 //! across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`.
 //! Provenance notice: upstream Moonwater conformance evidence applies only to the
-//! unmodified `0.1.0` source. If you copy and edit this file, update this header
+//! unmodified `1.0.0` source. If you copy and edit this file, update this header
 //! and re-validate against your own tests.
 //!
 //! ```

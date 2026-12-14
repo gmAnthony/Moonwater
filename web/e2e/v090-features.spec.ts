@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 const seqStatsWasmPath = fileURLToPath(
-  new URL('../public/catalog/assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm', import.meta.url),
+  new URL('../public/catalog/assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm', import.meta.url),
 );
 
 test('runs moonwater.mlp-infer (TSV, bed_values, F64 BatchNorm, fail-closed errors, streaming badge, and ADR-0008 receipt) in Chrome', async ({ page }) => {
@@ -179,6 +179,17 @@ test('publishes ADR-0014 on the /about/decisions page', async ({ page }) => {
   await expect(page.getByText(/moonwater\.mlp-infer/i).first()).toBeVisible();
 });
 
+test('publishes ADR-0015 on the /about/decisions page', async ({ page }) => {
+  await page.goto('/about/decisions');
+  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  const adrLink = page.getByRole('link', { name: /ADR-0015/i });
+  await expect(adrLink).toBeVisible();
+  await adrLink.click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText('ADR-0015').first()).toBeVisible();
+  await expect(page.getByText(/v1\.0\.0/i).first()).toBeVisible();
+});
+
 test('publishes the /about/agents guide and auto-generated /llms.txt machine-readable index', async ({ page, request }) => {
   await page.goto('/about/agents');
   await expect(page.getByRole('heading', { level: 1, name: 'For AI Agents' })).toBeVisible();
@@ -191,6 +202,8 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('# Project Moonwater');
   expect(body).toContain('33 sealed microtools across 9 domains');
   expect(body).toContain('18 supporting `moonwater-stream-v1`');
+  expect(body).toContain('32 `released`, 1 `experimental`');
+  expect(body).toContain('moonwater.seq-stats@1.0.0');
   expect(body).toContain('moonwater.mlp-infer@0.1.0');
   expect(body).toContain('moonwater-stream-v1 [model -> features]');
   expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@0.1.0');

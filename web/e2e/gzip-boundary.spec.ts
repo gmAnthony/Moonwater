@@ -5,7 +5,7 @@ const sampleFaGz = fileURLToPath(new URL('../../crates/gzip-decompress/fixtures/
 const bgzfBedGz = fileURLToPath(new URL('../../crates/gzip-decompress/fixtures/bgzf-multi.bed.gz', import.meta.url));
 
 test('uploads binary sample.fa.gz on moonwater.seq-stats, rejects without opt-in, and succeeds with explicit gzip opt-in', async ({ page }) => {
-  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.seq-stats/versions/1.0.0?tab=examples');
 
   const checkbox = page.getByRole('checkbox', { name: /Input is gzip \/ BGZF/ });
   await expect(checkbox).toBeVisible();
@@ -43,13 +43,13 @@ test('uploads binary sample.fa.gz on moonwater.seq-stats, rejects without opt-in
 });
 
 test('hides opt-in gzip checkbox on moonwater.gzip-decompress itself', async ({ page }) => {
-  await page.goto('/tools/moonwater.gzip-decompress/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.gzip-decompress/versions/1.0.0?tab=examples');
   await expect(page.getByRole('heading', { name: 'Gzip / BGZF decompress' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /Input is gzip \/ BGZF/ })).toHaveCount(0);
 });
 
 test('uploads binary bgzf-multi.bed.gz on moonwater.bed-merge-and-stats recipe and chains opt-in decompression live in Chrome', async ({ page }) => {
-  await page.goto('/recipes/moonwater.bed-merge-and-stats/versions/0.1.0');
+  await page.goto('/recipes/moonwater.bed-merge-and-stats/versions/1.0.0');
   await expect(page.getByRole('heading', { name: 'Merge intervals and summarize' })).toBeVisible();
 
   const checkbox = page.getByRole('checkbox', { name: /Input is gzip \/ BGZF/ });

@@ -1,17 +1,17 @@
 {
   "ref": {
     "id": "moonwater.filter-revcomp-stats",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Filter, reverse-complement, and summarize",
   "summary": "Three-step streaming recipe: filter plain-text FASTA records by length and N-count with moonwater.seq-filter, reverse-complement DNA with moonwater.seq-revcomp, and compute exact summary statistics with moonwater.seq-stats.",
-  "maturity": "experimental",
+  "maturity": "released",
   "steps": [
     {
       "id": "filter",
       "tool": {
         "id": "moonwater.seq-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "format": "fasta",
@@ -25,7 +25,7 @@
       "id": "revcomp",
       "tool": {
         "id": "moonwater.seq-revcomp",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "alphabet": "dna",
@@ -38,7 +38,7 @@
       "id": "stats",
       "tool": {
         "id": "moonwater.seq-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "format": "fasta"

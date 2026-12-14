@@ -165,9 +165,9 @@ class DiscoveryAndVendorTests(unittest.TestCase):
             },
         )
 
-        manifest = moonwater.describe("moonwater.seq-filter@0.1.0")
+        manifest = moonwater.describe("moonwater.seq-filter@1.0.0")
         self.assertEqual(manifest["tool"]["ref"]["id"], "moonwater.seq-filter")
-        self.assertEqual(manifest["tool"]["ref"]["version"], "0.1.0")
+        self.assertEqual(manifest["tool"]["ref"]["version"], "1.0.0")
         self.assertIn("resolvedDefaults", manifest["tool"])
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
@@ -182,7 +182,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             single_out = Path(tmp) / "detect"
             res = moonwater.vendor("moonwater.seq-detect", single_out)
-            self.assertEqual(res["tool"], "moonwater.seq-detect@0.1.0")
+            self.assertEqual(res["tool"], "moonwater.seq-detect@1.0.0")
             self.assertEqual(res["layout"], "single-file")
             self.assertEqual(res["license"], "MIT OR Apache-2.0")
             self.assertEqual(res["externalDependencies"], 0)
@@ -197,11 +197,11 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
             # Overwrites cleanly with force=True
             forced = self.client.vendor("moonwater.seq-detect", single_out, force=True)
-            self.assertEqual(forced["tool"], "moonwater.seq-detect@0.1.0")
+            self.assertEqual(forced["tool"], "moonwater.seq-detect@1.0.0")
 
             # Path-crates tool emits shared parser crate + tool crate
             crates_out = Path(tmp) / "stats"
-            stats_res = self.client.vendor("moonwater.seq-stats@0.1.0", crates_out)
+            stats_res = self.client.vendor("moonwater.seq-stats@1.0.0", crates_out)
             self.assertEqual(stats_res["layout"], "path-crates")
             self.assertTrue((crates_out / "moonwater-seqio" / "Cargo.toml").is_file())
             self.assertTrue((crates_out / "moonwater-seq-stats" / "src" / "lib.rs").is_file())
@@ -657,7 +657,7 @@ class RecipeTests(unittest.TestCase):
                     format="fastq",
                 ).to_dict(),
             },
-            "recipe": {"id": "moonwater.fastq-qc-bundle", "version": "0.1.0"},
+            "recipe": {"id": "moonwater.fastq-qc-bundle", "version": "1.0.0"},
             "schemaVersion": "1",
         }
         self.assertEqual(json.loads(bundle_from_path.decode("utf-8")), expected_bundle)
@@ -875,7 +875,7 @@ class RecipeTests(unittest.TestCase):
         bam_vcf_parsed = json.loads(bam_vcf_out.decode("utf-8"))
         self.assertEqual(
             bam_vcf_parsed["recipe"],
-            {"id": "moonwater.clinical-panel-bam-vcf-qc", "version": "0.1.0"},
+            {"id": "moonwater.clinical-panel-bam-vcf-qc", "version": "1.0.0"},
         )
         self.assertEqual(
             set(bam_vcf_parsed["outputs"].keys()), {"panel_depth", "variant_qc"}
@@ -915,7 +915,7 @@ class RecipeTests(unittest.TestCase):
         multimodal_parsed = json.loads(multimodal_out.decode("utf-8"))
         self.assertEqual(
             multimodal_parsed["recipe"],
-            {"id": "moonwater.nanopore-multimodal-bam-prep", "version": "0.1.0"},
+            {"id": "moonwater.nanopore-multimodal-bam-prep", "version": "1.0.0"},
         )
         self.assertEqual(
             set(multimodal_parsed["outputs"].keys()),
@@ -1959,7 +1959,7 @@ class ProvenanceReceiptTests(unittest.TestCase):
             self.assertTrue(res_no_out.recomputed_match)
             self.assertIsNone(res_no_out.output_match)
             self.assertEqual(res_no_out.tool_id, "moonwater.seq-kmer")
-            self.assertEqual(res_no_out.tool_version, "0.1.0")
+            self.assertEqual(res_no_out.tool_version, "1.0.0")
             self.assertIn("sequences", res_no_out.inputs)
 
             # Verify at --threads 4 with output_path (output_match is True).
@@ -2238,7 +2238,7 @@ class FastqPairCheckTests(unittest.TestCase):
             self.assertTrue(verified_paths.input_match)
             self.assertTrue(verified_paths.recomputed_match)
             self.assertEqual(verified_paths.tool_id, "moonwater.fastq-pair-check")
-            self.assertEqual(verified_paths.tool_version, "0.1.0")
+            self.assertEqual(verified_paths.tool_version, "1.0.0")
             self.assertEqual(set(verified_paths.inputs.keys()), {"r1", "r2"})
 
             verified_bytes = self.client.verify_receipt(
@@ -2354,16 +2354,16 @@ class ErrorContractV2Tests(unittest.TestCase):
             bad_ports.write_text(
                 json.dumps(
                     {
-                        "ref": {"id": "bad.ports", "version": "0.1.0"},
+                        "ref": {"id": "bad.ports", "version": "1.0.0"},
                         "steps": [
                             {
                                 "id": "stats",
-                                "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"},
+                                "tool": {"id": "moonwater.seq-stats", "version": "1.0.0"},
                                 "config": {"format": "fasta"},
                             },
                             {
                                 "id": "filter",
-                                "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"},
+                                "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"},
                                 "config": {
                                     "format": "fasta",
                                     "lineWidth": 0,
@@ -2397,11 +2397,11 @@ class ErrorContractV2Tests(unittest.TestCase):
             cycle_recipe.write_text(
                 json.dumps(
                     {
-                        "ref": {"id": "bad.cycle", "version": "0.1.0"},
+                        "ref": {"id": "bad.cycle", "version": "1.0.0"},
                         "steps": [
                             {
                                 "id": "filter",
-                                "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"},
+                                "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"},
                                 "config": {
                                     "format": "fasta",
                                     "lineWidth": 0,
@@ -2540,7 +2540,7 @@ class RedactTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_path, input_path=vcf_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.redact")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
         # Truncated FASTQ rejected with ADR-0010 tool and location context
         with self.assertRaises(MoonwaterInputError) as trunc_ctx:
@@ -2705,7 +2705,7 @@ class SeqTrimTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.seq-trim")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertIn("reads", verified.inputs)
 
         # Invalid Phred+33 quality byte on second read rejected under phred_offset=64 (fail-closed)
@@ -2816,7 +2816,7 @@ class BedComplementTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-complement")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"intervals", "genome"})
 
         # Contig naming mismatch rejected fail-closed with ADR-0010 tool/hint
@@ -2915,7 +2915,7 @@ class BedSlopTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-slop")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"intervals", "genome"})
 
         # Invalid '.' strand under strand_aware=True rejected with port="intervals"
@@ -3031,7 +3031,7 @@ class VcfNormalizeTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.vcf-normalize")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"variants", "reference"})
 
         # REF mismatch rejected fail-closed with port="variants" and ADR-0010 fields
@@ -3173,7 +3173,7 @@ class VcfConcordanceTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.vcf-concordance")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"truth", "query"})
 
         # Contig naming mismatch rejected fail-closed with ADR-0010 tool/hint
@@ -3266,7 +3266,7 @@ class GffStatsTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_path, input_path=gff3_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.gff-stats")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
         # Malformed 0-based start coordinate rejected fail-closed with ADR-0010 tool/line/record
         with self.assertRaises(MoonwaterInputError) as bad_ctx:
@@ -3374,7 +3374,7 @@ class GffToBedTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_path, input_path=gff3_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.gff-to-bed")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
         # Malformed inverted coordinates (start > end) rejected fail-closed with ADR-0010 tool/line/record
         with self.assertRaises(MoonwaterInputError) as bad_ctx:
@@ -3421,7 +3421,7 @@ class BamStatsTests(unittest.TestCase):
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
     def test_sdk_version_is_0_7_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "0.9.0")
+        self.assertEqual(moonwater.__version__, "1.0.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -3527,7 +3527,7 @@ class BamStatsTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_file, input_path=sample_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-stats")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertTrue(verified.input_match)
             self.assertTrue(verified.recomputed_match)
 
@@ -3646,7 +3646,7 @@ class BedMapTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-map")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"targets", "values"})
 
 
@@ -3748,7 +3748,7 @@ class BedSampleTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_file, input_path=probes_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-sample")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertIn("intervals", verified.inputs)
 
 
@@ -3842,7 +3842,7 @@ class BamModPileupTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_file, input_path=sample_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-mod-pileup")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertIn("alignments", verified.inputs)
 
 
@@ -3957,7 +3957,7 @@ class BamDepthTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-depth")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"alignments", "targets"})
 
 
@@ -4090,7 +4090,7 @@ class BedWindowsTests(unittest.TestCase):
             verified = moonwater.verify_receipt(receipt_file, input_path=genome_path)
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-windows")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertIn("genome", verified.inputs)
 
 
@@ -4191,7 +4191,7 @@ class BedNucTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-nuc")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"intervals", "reference"})
 
 
@@ -4344,7 +4344,7 @@ class BamAlleleCountsTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-allele-counts")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"alignments", "sites"})
 
 
@@ -4534,7 +4534,7 @@ class ChromRenameTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.chrom-rename")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"input", "aliases"})
 
 
