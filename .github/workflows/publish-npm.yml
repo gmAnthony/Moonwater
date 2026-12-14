@@ -4,13 +4,25 @@ name: Publish @moonwater/wasm to npm
 # `packages/moonwater-wasm/`, verifies zero runtime dependencies, dual license,
 # compiled declarations, and tarball contents, and publishes to npm via OIDC
 # Trusted Publishing (`--provenance --access public`, zero static `NPM_TOKEN`)
-# when a GitHub Release is published. Supports `workflow_dispatch` dry-runs
-# without npm credentials.
+# as a top-level workflow (npm validates the entry-point workflow filename).
+#
+# Triggers automatically on `v*` tag pushes (matching `release.yml`) and human
+# GitHub Release publishes, and supports manual `workflow_dispatch` dry-runs
+# (`publish: false`, default) or one-click publishes (`publish: true`).
 
 on:
+  push:
+    tags:
+      - "v*"
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish @moonwater/wasm to npm via OIDC Trusted Publishing (leave false for dry-run)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -112,15 +124,18 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Dry-run summary (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Dry-run summary (workflow_dispatch without publish=true)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish != true
         run: |
           echo "Dry-run completed: compiled, tested, packed, and validated @moonwater/wasm tarball without publishing to npm."
 
   publish:
     name: Publish to npm (OIDC Trusted Publishing)
     needs: build
-    if: github.event_name == 'release' && github.event.action == 'published'
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'release' && github.event.action == 'published') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -148,6 +163,8 @@ jobs:
 
       - name: Verify release tag matches package.json version
         env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           python3 - <<'PY'
@@ -156,10 +173,6 @@ jobs:
           import pathlib
           import tarfile
 
-          tag = os.environ["RELEASE_TAG"]
-          assert tag.startswith("v"), f"expected release tag starting with 'v', got {tag!r}"
-          expected_version = tag[1:]
-
           tarballs = sorted(pathlib.Path("/tmp/npm-dist").glob("*.tgz"))
           assert len(tarballs) == 1, f"expected 1 tarball, found {tarballs}"
 
@@ -167,11 +180,19 @@ jobs:
               pkg = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
 
           actual_version = pkg.get("version")
-          assert actual_version == expected_version, (
-              f"release tag {tag!r} (expected version {expected_version!r}) does not match "
-              f"@moonwater/wasm package.json version {actual_version!r}"
+          tag = os.environ.get("RELEASE_TAG") or (
+              os.environ.get("REF_NAME") if os.environ.get("REF_TYPE") == "tag" else ""
           )
-          print(f"PASS tag-version check: tag {tag} matches @moonwater/wasm@{actual_version}")
+          if tag:
+              assert tag.startswith("v"), f"expected release tag starting with 'v', got {tag!r}"
+              expected_version = tag[1:]
+              assert actual_version == expected_version, (
+                  f"release tag {tag!r} (expected version {expected_version!r}) does not match "
+                  f"@moonwater/wasm package.json version {actual_version!r}"
+              )
+              print(f"PASS tag-version check: tag {tag} matches @moonwater/wasm@{actual_version}")
+          else:
+              print(f"PASS manual dispatch version check: publishing @moonwater/wasm@{actual_version}")
           PY
 
       - name: Publish @moonwater/wasm to npm via OIDC Trusted Publishing
