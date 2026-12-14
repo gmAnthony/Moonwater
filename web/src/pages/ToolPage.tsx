@@ -288,7 +288,9 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
           <AlertDescription>
             {isFixtureRecord
               ? 'Development fixture. Not a released Moonwater tool. '
-              : 'Experimental Moonwater microtool in a development snapshot. Not a released version. '}
+              : tool.maturity === 'released'
+                ? 'Released Moonwater microtool (v1.0.0 frozen contract). '
+                : 'Experimental Moonwater microtool. Not yet frozen at 1.0.0. '}
             {validation?.state === 'provided-with-scope'
               ? `Scientifically validated within this scope: ${validation.scope ?? 'not stated'}.`
               : 'Not scientifically validated.'}
@@ -1156,7 +1158,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
             setReceiptText(event.target.value);
             setCheckState({ status: 'idle' });
           }}
-          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"0.9.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"0.1.0"}}'
+          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"1.0.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"1.0.0"}}'
           className="w-full rounded-md border border-input bg-transparent p-3 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
 

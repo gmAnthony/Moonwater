@@ -113,7 +113,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "0.9.0"
+__version__ = "1.0.0"
 
 _DEFAULT_CLIENT = Moonwater()
 

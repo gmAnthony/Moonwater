@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.chrom-rename",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Chromosome / contig renamer",
     "summary": "Exact, zero-dependency chromosome/contig renamer for plain-text BED3+, VCF 4.x (including ##contig headers), GFF3/GTF (including ##sequence-region), and .chrom.sizes/.fa.fai files.",
     "domain": "io",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "io",
       "chrom-rename",
@@ -55,7 +55,7 @@
         "semanticContractRef": "semantic.genomics.plain-text-record-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.chrom-rename.0.1.0",
+    "documentationRef": "doc.moonwater.chrom-rename.1.0.0",
     "configSchemaRef": "schema.moonwater.chrom-rename.v1",
     "resolvedDefaults": {
       "format": "bed",
@@ -63,8 +63,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.chrom-rename.0.1.0",
-    "title": "Chromosome / contig renamer 0.1.0",
+    "id": "doc.moonwater.chrom-rename.1.0.0",
+    "title": "Chromosome / contig renamer 1.0.0",
     "whenToUse": "Use it to harmonize chromosome/contig naming conventions (for example RefSeq NC_060925.1 or Ensembl 1/MT to UCSC chr1/chrM) across plain-text BED3+, VCF 4.x, GFF3/GTF, or .chrom.sizes/.fa.fai files before downstream interval, variant, or annotation analysis, or copy crates/chrom-rename/src/lib.rs directly into your Rust codebase (zero dependencies).",
     "whenNotToUse": "Do not feed compressed (.gz, BGZF, .bz2, .xz, .zst) inputs directly without decompressing first (for example via --decompress gzip on `moonwater chrom-rename` or `moonwater.gzip-decompress`), do not use it on binary BAM/CRAM/BCF or FASTA/FASTQ files, and do not expect coordinate liftover across different reference builds.",
     "assumptions": [
@@ -83,7 +83,7 @@
     "references": [
       {
         "label": "specs/tools/chrom-rename-v1.md",
-        "note": "Approved scientific contract for moonwater.chrom-rename 0.1.0 (Exact numerical profile, Decision 4A format-resolved port typing)."
+        "note": "Approved scientific contract for moonwater.chrom-rename 1.0.0 (Exact numerical profile, Decision 4A format-resolved port typing)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -180,7 +180,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.chrom-rename-wasm.0.1.0",
+    "manifestId": "manifest.chrom-rename-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-chrom-rename-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

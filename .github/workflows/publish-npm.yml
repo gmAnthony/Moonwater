@@ -1,0 +1,181 @@
+name: Publish @moonwater/wasm to npm
+
+# Builds and tests the zero-dependency `@moonwater/wasm` TypeScript/ESM SDK from
+# `packages/moonwater-wasm/`, verifies zero runtime dependencies, dual license,
+# compiled declarations, and tarball contents, and publishes to npm via OIDC
+# Trusted Publishing (`--provenance --access public`, zero static `NPM_TOKEN`)
+# when a GitHub Release is published. Supports `workflow_dispatch` dry-runs
+# without npm credentials.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, Test & Validate @moonwater/wasm Tarball
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install build-time TypeScript compiler (lockfile only)
+        working-directory: web
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Compile @moonwater/wasm TypeScript package
+        run: web/node_modules/.bin/tsc -p packages/moonwater-wasm/tsconfig.json
+
+      - name: Test @moonwater/wasm SDK
+        run: node --test packages/moonwater-wasm/test/*.test.mjs
+
+      - name: Validate package metadata, pack tarball, and inspect contents
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/npm-dist
+          rm -f /tmp/npm-dist/*.tgz
+
+          node - <<'JS'
+          import { existsSync, readFileSync } from 'node:fs';
+
+          const pkg = JSON.parse(readFileSync('packages/moonwater-wasm/package.json', 'utf8'));
+          if (pkg.name !== '@moonwater/wasm') {
+            throw new Error(`unexpected package name: ${pkg.name}`);
+          }
+          const deps = Object.keys(pkg.dependencies ?? {});
+          if (deps.length !== 0) {
+            throw new Error(`@moonwater/wasm must have 0 runtime dependencies, found: ${deps.join(', ')}`);
+          }
+          if (pkg.license !== 'MIT OR Apache-2.0') {
+            throw new Error(`unexpected license: ${pkg.license}`);
+          }
+          for (const required of ['packages/moonwater-wasm/dist/index.js', 'packages/moonwater-wasm/dist/index.d.ts']) {
+            if (!existsSync(required)) {
+              throw new Error(`missing compiled artifact: ${required}`);
+            }
+          }
+          console.log(`PASS package.json check: ${pkg.name}@${pkg.version} (0 runtime deps, ${pkg.license})`);
+          JS
+
+          npm pack ./packages/moonwater-wasm --pack-destination /tmp/npm-dist
+
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import tarfile
+
+          dist = pathlib.Path("/tmp/npm-dist")
+          tarballs = sorted(dist.glob("*.tgz"))
+          assert len(tarballs) == 1, f"expected 1 tarball, found {tarballs}"
+          tarball = tarballs[0]
+
+          with tarfile.open(tarball, "r:gz") as tf:
+              members = set(tf.getnames())
+              for required in (
+                  "package/package.json",
+                  "package/README.md",
+                  "package/dist/index.js",
+                  "package/dist/index.d.ts",
+              ):
+                  assert required in members, f"tarball missing required file: {required}"
+              pkg = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
+              assert pkg.get("name") == "@moonwater/wasm", f"unexpected packed name: {pkg.get('name')}"
+              assert pkg.get("license") == "MIT OR Apache-2.0", f"unexpected packed license: {pkg.get('license')}"
+              assert not pkg.get("dependencies"), f"packed package has runtime deps: {pkg.get('dependencies')}"
+              print(f"PASS tarball check: {tarball.name} ({len(members)} entries, version {pkg.get('version')})")
+          PY
+
+      - name: Upload packed npm tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-dist
+          path: /tmp/npm-dist/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Dry-run summary (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "Dry-run completed: compiled, tested, packed, and validated @moonwater/wasm tarball without publishing to npm."
+
+  publish:
+    name: Publish to npm (OIDC Trusted Publishing)
+    needs: build
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@moonwater/wasm
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        run: |
+          npm install -g npm@^11
+          npm --version
+
+      - name: Download packed npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-dist
+          path: /tmp/npm-dist
+
+      - name: Verify release tag matches package.json version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import tarfile
+
+          tag = os.environ["RELEASE_TAG"]
+          assert tag.startswith("v"), f"expected release tag starting with 'v', got {tag!r}"
+          expected_version = tag[1:]
+
+          tarballs = sorted(pathlib.Path("/tmp/npm-dist").glob("*.tgz"))
+          assert len(tarballs) == 1, f"expected 1 tarball, found {tarballs}"
+
+          with tarfile.open(tarballs[0], "r:gz") as tf:
+              pkg = json.loads(tf.extractfile("package/package.json").read().decode("utf-8"))
+
+          actual_version = pkg.get("version")
+          assert actual_version == expected_version, (
+              f"release tag {tag!r} (expected version {expected_version!r}) does not match "
+              f"@moonwater/wasm package.json version {actual_version!r}"
+          )
+          print(f"PASS tag-version check: tag {tag} matches @moonwater/wasm@{actual_version}")
+          PY
+
+      - name: Publish @moonwater/wasm to npm via OIDC Trusted Publishing
+        run: |
+          set -euo pipefail
+          tarball=(/tmp/npm-dist/*.tgz)
+          npm publish "${tarball[0]}" --provenance --access public --registry https://registry.npmjs.org

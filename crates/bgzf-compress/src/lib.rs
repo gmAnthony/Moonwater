@@ -2,7 +2,7 @@
 //! (`moonwater.bgzf-compress`).
 //!
 //! Tool ID: `moonwater.bgzf-compress`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bgzf-compress-v1.md`
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional I/O boundary adapter (Constitution Article 10, ADR-0012 Option 1A
@@ -11,7 +11,7 @@
 //! pure-Rust DEFLATE via `miniz_oxide` + `crc32fast`, zero C dependencies, portable
 //! across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`.
 //! Provenance notice: upstream Moonwater conformance evidence applies only to the
-//! unmodified `0.1.0` source. If you copy and edit this file, update this header
+//! unmodified `1.0.0` source. If you copy and edit this file, update this header
 //! and re-validate against your own tests.
 //!
 //! ```

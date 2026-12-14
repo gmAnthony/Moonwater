@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-complement",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED interval complement",
     "summary": "Exact deterministic 2-input genomic interval complement [0, L_c) \\ union(intervals_c) for unsorted plain-text BED3+ streams against a .chrom.sizes or .fa.fai genome table.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -51,7 +51,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-complement.0.1.0",
+    "documentationRef": "doc.moonwater.bed-complement.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-complement.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -59,8 +59,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-complement.0.1.0",
-    "title": "BED interval complement 0.1.0",
+    "id": "doc.moonwater.bed-complement.1.0.0",
+    "title": "BED interval complement 1.0.0",
     "whenToUse": "Use it to deterministically compute exact uncovered genomic intervals [0, L_c) \\ union_i [s_i, e_i) from unsorted, overlapping, or duplicate plain-text BED3+ intervals against a UCSC .chrom.sizes or SAMtools .fa.fai genome table, with fail-closed reference-build guardrails.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it to subtract one BED file from another BED file rather than full chromosome lengths.",
     "assumptions": [
@@ -77,7 +77,7 @@
     "references": [
       {
         "label": "specs/tools/bed-complement-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-complement 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-complement 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -170,7 +170,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-complement-wasm.0.1.0",
+    "manifestId": "manifest.bed-complement-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-complement-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

@@ -23,7 +23,7 @@ const VCF_PHI_SENTINELS = [
 ];
 
 test('runs moonwater.redact live in Chrome WASM on FASTQ and VCF examples with zero PHI leakage', async ({ page }) => {
-  await page.goto('/tools/moonwater.redact/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.redact/versions/1.0.0?tab=examples');
   await expect(page.getByRole('heading', { name: 'PHI-safe format redactor' })).toBeVisible();
 
   // 1. Default FASTQ example: run in isolated browser WASM worker and verify exact golden match + zero PHI.

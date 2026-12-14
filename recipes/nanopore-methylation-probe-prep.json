@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.nanopore-methylation-probe-prep",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Nanopore methylation probe prep (5mC+5hmC pileup + ±25 bp slop → map → sample)",
   "summary": "Four-step multi-port DAG recipe for Nanopore methylation-to-classifier data preparation (following UMCUGenetics/tucan and Sturgeon conventions): extract combined 5mC + 5hmC per-site methylation calls from a BGZF/gzip BAM stream (moonwater.bam-mod-pileup), expand array CpG probe coordinates by +/-25 bp clamped to a .chrom.sizes/.fa.fai reference genome (moonwater.bed-slop), map bedMethyl fractions onto expanded probe windows with exact rational threshold calling >= 0.5 while preserving probe IDs and dropping uncovered probes (moonwater.bed-map), and deterministically cap to 10,000 CpG sites in genomic input order (moonwater.bed-sample).",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "alignments",
@@ -28,7 +28,7 @@
       "id": "pileup",
       "tool": {
         "id": "moonwater.bam-mod-pileup",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "base": "C",
@@ -48,7 +48,7 @@
       "id": "expand_probes",
       "tool": {
         "id": "moonwater.bed-slop",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -61,7 +61,7 @@
       "id": "map_probes",
       "tool": {
         "id": "moonwater.bed-map",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "callThreshold": "0.5",
@@ -76,7 +76,7 @@
       "id": "sample_probes",
       "tool": {
         "id": "moonwater.bed-sample",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "order": "input",

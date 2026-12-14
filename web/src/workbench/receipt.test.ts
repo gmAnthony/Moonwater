@@ -25,7 +25,7 @@ const HEX_C = 'c'.repeat(64);
 describe('ADR-0008 tool provenance receipts', () => {
   it('builds canonical ADR-0008 JSON with sorted keys, trailing newline, and zero timestamps/paths', () => {
     const json = buildToolReceipt({
-      tool: { id: 'moonwater.seq-stats', version: '0.1.0' },
+      tool: { id: 'moonwater.seq-stats', version: '1.0.0' },
       config: { format: 'fasta' },
       decompress: 'gzip',
       inputs: {
@@ -34,7 +34,7 @@ describe('ADR-0008 tool provenance receipts', () => {
       output: { bytes: 176, sha256: HEX_B },
     });
 
-    const expected = `{"config":{"format":"fasta"},"decompress":"gzip","inputs":{"sequences":{"bytes":102,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":176,"sha256":"${HEX_B}"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}","tool":{"id":"moonwater.seq-stats","version":"0.1.0"}}\n`;
+    const expected = `{"config":{"format":"fasta"},"decompress":"gzip","inputs":{"sequences":{"bytes":102,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":176,"sha256":"${HEX_B}"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}","tool":{"id":"moonwater.seq-stats","version":"1.0.0"}}\n`;
     expect(json).toBe(expected);
     expect(json.endsWith('\n')).toBe(true);
     expect(json).not.toMatch(/timestamp|hostname|filename|path/i);
@@ -52,7 +52,7 @@ describe('ADR-0008 tool provenance receipts', () => {
 
   it('sorts multi-input ports and nested config keys canonically', () => {
     const json = buildToolReceipt({
-      tool: { id: 'moonwater.vcf-bed-intersect', version: '0.1.0' },
+      tool: { id: 'moonwater.vcf-bed-intersect', version: '1.0.0' },
       config: { mode: 'keep', chromMismatchPolicy: 'reject' },
       decompress: null,
       inputs: {
@@ -62,7 +62,7 @@ describe('ADR-0008 tool provenance receipts', () => {
       output: { bytes: 584, sha256: HEX_C },
     });
 
-    const expected = `{"config":{"chromMismatchPolicy":"reject","mode":"keep"},"decompress":null,"inputs":{"regions":{"bytes":298,"sha256":"${HEX_A}"},"variants":{"bytes":819,"sha256":"${HEX_B}"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":584,"sha256":"${HEX_C}"},"schemaVersion":"1","tool":{"id":"moonwater.vcf-bed-intersect","version":"0.1.0"}}\n`;
+    const expected = `{"config":{"chromMismatchPolicy":"reject","mode":"keep"},"decompress":null,"inputs":{"regions":{"bytes":298,"sha256":"${HEX_A}"},"variants":{"bytes":819,"sha256":"${HEX_B}"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":584,"sha256":"${HEX_C}"},"schemaVersion":"1","tool":{"id":"moonwater.vcf-bed-intersect","version":"1.0.0"}}\n`;
     expect(json).toBe(expected);
   });
 
@@ -100,7 +100,7 @@ describe('ADR-0008 tool provenance receipts', () => {
 
   it('compares receipt digests and reports structured pass/mismatch diagnostics', () => {
     const raw = buildToolReceipt({
-      tool: { id: 'moonwater.bed-intersect', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-intersect', version: '1.0.0' },
       config: { mode: 'intersect' },
       decompress: null,
       inputs: {
@@ -132,7 +132,7 @@ describe('ADR-0008 tool provenance receipts', () => {
       { bytes: 59, sha256: HEX_C },
       { bytes: 59, sha256: HEX_C },
       {
-        tool: { id: 'moonwater.bed-intersect', version: '0.1.0' },
+        tool: { id: 'moonwater.bed-intersect', version: '1.0.0' },
         config: { mode: 'intersect' },
         decompress: null,
       },
@@ -151,7 +151,7 @@ describe('ADR-0008 tool provenance receipts', () => {
       { bytes: 58, sha256: HEX_A },
       { bytes: 59, sha256: HEX_B },
       {
-        tool: { id: 'moonwater.bed-merge', version: '0.1.0' },
+        tool: { id: 'moonwater.bed-merge', version: '1.0.0' },
         config: { mode: 'keep-a' },
         decompress: 'gzip',
       },
@@ -170,7 +170,7 @@ describe('ADR-0008 tool provenance receipts', () => {
 
   it('matches real CLI `moonwater run ... --receipt` output byte-for-byte (cross-compatibility)', async () => {
     // 1. Execute moonwater.bed-intersect WASM (moonwater-abi-v2) on canonical fixtures.
-    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/0.1.0/moonwater_bed_intersect_wasm.wasm'));
+    const wasm = readFileSync(join(catalogDir, 'assets/moonwater.bed-intersect/1.0.0/moonwater_bed_intersect_wasm.wasm'));
     const aPath = join(repoRoot, 'crates/bed-intersect/fixtures/a.bed');
     const bPath = join(repoRoot, 'crates/bed-intersect/fixtures/b.bed');
     const aBytes = readFileSync(aPath);
@@ -188,7 +188,7 @@ describe('ADR-0008 tool provenance receipts', () => {
     const wasmOut = new Uint8Array(wasmRes.outputBytes);
 
     const browserReceipt = buildToolReceipt({
-      tool: { id: 'moonwater.bed-intersect', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-intersect', version: '1.0.0' },
       config: { mode: 'intersect' },
       decompress: null,
       inputs: {
@@ -199,7 +199,7 @@ describe('ADR-0008 tool provenance receipts', () => {
     });
 
     // Exact canonical ADR-0008 receipt emitted by `moonwater run moonwater.bed-intersect --config '{"mode":"intersect"}' --input-port a=a.bed --input-port b=b.bed --receipt ...`
-    const goldenCliBedReceipt = '{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"0.9.0","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"0.1.0"}}\n';
+    const goldenCliBedReceipt = '{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"1.0.0","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"1.0.0"}}\n';
     expect(browserReceipt).toBe(goldenCliBedReceipt);
 
     // 2. If the compiled `moonwater` CLI binary is available locally, run it live and compare byte-for-byte!
@@ -254,7 +254,7 @@ describe('ADR-0008 tool provenance receipts', () => {
         );
         const cliGzReceipt = readFileSync(cliGzReceiptPath, 'utf8');
         const builtGzReceipt = buildToolReceipt({
-          tool: { id: 'moonwater.seq-stats', version: '0.1.0' },
+          tool: { id: 'moonwater.seq-stats', version: '1.0.0' },
           config: { format: 'fasta' },
           decompress: 'gzip',
           inputs: {
@@ -273,7 +273,7 @@ describe('ADR-0008 tool provenance receipts', () => {
     const json = buildRecipeReceipt({
       recipe: {
         id: 'moonwater.clinical-panel-vcf-qc',
-        version: '0.1.0',
+        version: '1.0.0',
         sha256: HEX_C,
       },
       decompress: null,
@@ -284,7 +284,7 @@ describe('ADR-0008 tool provenance receipts', () => {
       output: { bytes: 128, sha256: HEX_A },
     });
     expect(json).toBe(
-      `{"decompress":null,"inputs":{"panel":{"bytes":64,"sha256":"${HEX_B}"},"variants":{"bytes":256,"sha256":"${HEX_A}"}},"kind":"recipe","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":128,"sha256":"${HEX_A}"},"recipe":{"id":"moonwater.clinical-panel-vcf-qc","sha256":"${HEX_C}","version":"0.1.0"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}"}\n`,
+      `{"decompress":null,"inputs":{"panel":{"bytes":64,"sha256":"${HEX_B}"},"variants":{"bytes":256,"sha256":"${HEX_A}"}},"kind":"recipe","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":128,"sha256":"${HEX_A}"},"recipe":{"id":"moonwater.clinical-panel-vcf-qc","sha256":"${HEX_C}","version":"1.0.0"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}"}\n`,
     );
   });
 });

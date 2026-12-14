@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.seq-kmer",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Sequence k-mer counter",
     "summary": "Exact 2-bit-packed DNA/RNA canonical k-mer counter (1 <= k <= 31) for plain-text FASTA and FASTQ with explicit ambiguous-base handling and deterministic lexicographical JSON output.",
     "domain": "sequence",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fasta",
@@ -42,7 +42,7 @@
         "semanticContractRef": "semantic.sequence.exact-kmer-counts-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.seq-kmer.0.1.0",
+    "documentationRef": "doc.moonwater.seq-kmer.1.0.0",
     "configSchemaRef": "schema.moonwater.seq-kmer.v1",
     "resolvedDefaults": {
       "alphabet": "dna",
@@ -54,8 +54,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.seq-kmer.0.1.0",
-    "title": "Sequence k-mer counter 0.1.0",
+    "id": "doc.moonwater.seq-kmer.1.0.0",
+    "title": "Sequence k-mer counter 1.0.0",
     "whenToUse": "Use it to compute exact canonical or strand-specific DNA/RNA k-mer counts (1 <= k <= 31) over plain-text FASTA or FASTQ streams without approximate sketching, or copy crates/seq-kmer/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not use for k > 31, compressed (.gz/.bz2/.xz/.zst) inputs directly (inspect with moonwater.seq-detect and decompress first), or out-of-core counting of billions of distinct k-mers beyond RAM.",
     "assumptions": [
@@ -72,7 +72,7 @@
     "references": [
       {
         "label": "specs/tools/seq-kmer-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-kmer 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.seq-kmer 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/seq-kmer/verify_reference.py",
@@ -151,7 +151,7 @@
     },
     {
       "id": "semantic.sequence.exact-kmer-counts-v1",
-      "summary": "Exact canonical JSON k-mer count table from moonwater.seq-kmer v0.1.0 (lexicographically sorted uppercase k-mers, exact integer counts, totalKmers, distinctKmers, emittedKmers, skippedBases)."
+      "summary": "Exact canonical JSON k-mer count table from moonwater.seq-kmer v1.0.0 (lexicographically sorted uppercase k-mers, exact integer counts, totalKmers, distinctKmers, emittedKmers, skippedBases)."
     }
   ],
   "typeDocs": [
@@ -165,7 +165,7 @@
       "id": "moonwater.seq-kmer.counts",
       "version": "1",
       "name": "moonwater.seq-kmer.counts",
-      "summary": "Exact canonical JSON k-mer count table emitted by moonwater.seq-kmer v0.1.0."
+      "summary": "Exact canonical JSON k-mer count table emitted by moonwater.seq-kmer v1.0.0."
     }
   ],
   "commandDoc": {
@@ -195,7 +195,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.seq-kmer-wasm.0.1.0",
+    "manifestId": "manifest.seq-kmer-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-seq-kmer-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

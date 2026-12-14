@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.seq-stats",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Sequence stats",
     "summary": "Exact streaming summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) for plain-text FASTA and FASTQ.",
     "domain": "sequence",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fasta",
@@ -41,15 +41,15 @@
         "semanticContractRef": "semantic.sequence.exact-summary-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.seq-stats.0.1.0",
+    "documentationRef": "doc.moonwater.seq-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.seq-stats.v1",
     "resolvedDefaults": {
       "format": "fasta"
     }
   },
   "documentation": {
-    "id": "doc.moonwater.seq-stats.0.1.0",
-    "title": "Sequence stats 0.1.0",
+    "id": "doc.moonwater.seq-stats.1.0.0",
+    "title": "Sequence stats 1.0.0",
     "whenToUse": "Use it to compute exact, auditable summary statistics (record count, lengths, N50/L50, and case-insensitive base counts) over plain-text FASTA or FASTQ streams.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, do not expect automatic FASTA/FASTQ format guessing, and do not use it for Phred quality-score statistics.",
     "assumptions": [
@@ -66,7 +66,7 @@
     "references": [
       {
         "label": "specs/tools/seq-stats-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-stats 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.seq-stats 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/seq-stats/verify_reference.py",
@@ -108,7 +108,7 @@
     },
     {
       "id": "semantic.sequence.exact-summary-v1",
-      "summary": "Exact canonical JSON summary from moonwater.seq-stats v0.1.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries)."
+      "summary": "Exact canonical JSON summary from moonwater.seq-stats v1.0.0 (exact integer counts, integer N50/L50, and explicit null for undefined summaries)."
     }
   ],
   "typeDocs": [
@@ -122,7 +122,7 @@
       "id": "moonwater.seq-stats.summary",
       "version": "1",
       "name": "moonwater.seq-stats.summary",
-      "summary": "Exact canonical JSON summary emitted by moonwater.seq-stats v0.1.0."
+      "summary": "Exact canonical JSON summary emitted by moonwater.seq-stats v1.0.0."
     }
   ],
   "commandDoc": {
@@ -152,7 +152,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.seq-stats-wasm.0.1.0",
+    "manifestId": "manifest.seq-stats-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-seq-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.bed-map mean, threshold_call + dropEmpty, and chrom_naming_mismatch in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-map/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bed-map/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BED interval map' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
@@ -34,7 +34,7 @@ test('runs moonwater.bed-map mean, threshold_call + dropEmpty, and chrom_naming_
 });
 
 test('runs moonwater.bed-sample input order, shuffled order, and insufficient_records guardrail in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-sample/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bed-sample/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BED reservoir sampler' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
@@ -65,7 +65,7 @@ test('runs moonwater.bed-sample input order, shuffled order, and insufficient_re
 });
 
 test('runs moonwater.bam-mod-pileup 5mC, 5mC+5hmC, and bad-mm.bam fail-closed examples in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bam-mod-pileup/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-mod-pileup/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BAM base-modification pileup' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
@@ -96,7 +96,7 @@ test('runs moonwater.bam-mod-pileup 5mC, 5mC+5hmC, and bad-mm.bam fail-closed ex
 });
 
 test('runs moonwater.bam-depth default, countDeletions=true, and chrom_naming_mismatch in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bam-depth/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-depth/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BAM per-base target coverage depth' })).toBeVisible();
   const observed = page.getByLabel('Observed output');

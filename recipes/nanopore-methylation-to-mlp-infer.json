@@ -33,7 +33,7 @@
       "id": "pileup",
       "tool": {
         "id": "moonwater.bam-mod-pileup",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "base": "C",
@@ -53,7 +53,7 @@
       "id": "expand_probes",
       "tool": {
         "id": "moonwater.bed-slop",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -66,7 +66,7 @@
       "id": "map_probes",
       "tool": {
         "id": "moonwater.bed-map",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "callThreshold": "0.5",
@@ -81,7 +81,7 @@
       "id": "sample_probes",
       "tool": {
         "id": "moonwater.bed-sample",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "order": "input",

@@ -111,14 +111,14 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
     // Verify incompatible external input fan-out (BAM port + chrom.sizes port under one name)
     // is rejected fail-closed with `incompatible_recipe`.
     let bad_fanout = r#"{
-        "ref": {"id": "bad.ext-fanout", "version": "0.1.0"},
+        "ref": {"id": "bad.ext-fanout", "version": "1.0.0"},
         "inputs": [
             {"name": "shared", "toStep": "bam_qc", "toPort": "alignments"},
             {"name": "shared", "toStep": "make_bins", "toPort": "genome"}
         ],
         "steps": [
-            {"id": "bam_qc", "tool": {"id": "moonwater.bam-stats", "version": "0.1.0"}, "config": {"requireBgzfEof": false}},
-            {"id": "make_bins", "tool": {"id": "moonwater.bed-windows", "version": "0.1.0"}, "config": {"emitName": false, "minWindowSize": 1, "stepSize": 50, "windowSize": 50}}
+            {"id": "bam_qc", "tool": {"id": "moonwater.bam-stats", "version": "1.0.0"}, "config": {"requireBgzfEof": false}},
+            {"id": "make_bins", "tool": {"id": "moonwater.bed-windows", "version": "1.0.0"}, "config": {"emitName": false, "minWindowSize": 1, "stepSize": 50, "windowSize": 50}}
         ],
         "edges": []
     }"#;
@@ -152,7 +152,7 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
 
     let mut expected_bam_qc_bytes = Vec::new();
     run_tool(
-        find_tool("moonwater.bam-stats@0.1.0").unwrap(),
+        find_tool("moonwater.bam-stats@1.0.0").unwrap(),
         br#"{"requireBgzfEof":false}"#,
         Cursor::new(&bam_bytes),
         &mut expected_bam_qc_bytes,
@@ -162,7 +162,7 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
 
     let mut raw_bins = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-windows@0.1.0").unwrap(),
+        find_tool("moonwater.bed-windows@1.0.0").unwrap(),
         br#"{"emitName":true,"minWindowSize":1,"stepSize":100000,"windowSize":100000}"#,
         Cursor::new(genome_bytes),
         &mut raw_bins,
@@ -175,7 +175,7 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
     intersect_inputs.insert("a".to_string(), Box::new(Cursor::new(raw_bins)));
     intersect_inputs.insert("b".to_string(), Box::new(Cursor::new(repeats_bytes)));
     run_tool_multi(
-        find_tool("moonwater.bed-intersect@0.1.0").unwrap(),
+        find_tool("moonwater.bed-intersect@1.0.0").unwrap(),
         br#"{"mode":"exclude-a"}"#,
         &mut intersect_inputs,
         &mut unmasked_bins,
@@ -191,7 +191,7 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
     );
     depth_inputs.insert("targets".to_string(), Box::new(Cursor::new(unmasked_bins)));
     run_tool_multi(
-        find_tool("moonwater.bam-depth@0.1.0").unwrap(),
+        find_tool("moonwater.bam-depth@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","countDeletions":false,"depthThresholds":[1,10,20,30],"minMapq":0,"primaryOnly":true,"requireBgzfEof":false}"#,
         &mut depth_inputs,
         &mut expected_depth_bytes,
@@ -204,7 +204,7 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
     allele_inputs.insert("alignments".to_string(), Box::new(Cursor::new(bam_bytes)));
     allele_inputs.insert("sites".to_string(), Box::new(Cursor::new(sites_bytes)));
     run_tool_multi(
-        find_tool("moonwater.bam-allele-counts@0.1.0").unwrap(),
+        find_tool("moonwater.bam-allele-counts@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","minBaseq":0,"minMapq":0,"nonSnpPolicy":"skip","primaryOnly":true,"requireBgzfEof":false}"#,
         &mut allele_inputs,
         &mut expected_allele_bytes,
@@ -232,7 +232,7 @@ fn nanopore_multimodal_bam_prep_matches_manual_3_sink_bundle_and_verifies_receip
     );
     expected_recipe_ref.insert(
         "version".to_string(),
-        JsonValue::String("0.1.0".to_string()),
+        JsonValue::String("1.0.0".to_string()),
     );
     let mut expected_bundle = BTreeMap::new();
     expected_bundle.insert("outputs".to_string(), JsonValue::Object(expected_outputs));
@@ -622,7 +622,7 @@ fn harmonized_window_gc_profile_matches_manual_pipeline_and_verifies_receipt() {
     rename_inputs.insert("input".to_string(), Box::new(Cursor::new(genome_bytes)));
     rename_inputs.insert("aliases".to_string(), Box::new(Cursor::new(aliases_bytes)));
     run_tool_multi(
-        find_tool("moonwater.chrom-rename@0.1.0").unwrap(),
+        find_tool("moonwater.chrom-rename@1.0.0").unwrap(),
         br#"{"format":"chrom_sizes","unmappedPolicy":"reject"}"#,
         &mut rename_inputs,
         &mut renamed_genome,
@@ -632,7 +632,7 @@ fn harmonized_window_gc_profile_matches_manual_pipeline_and_verifies_receipt() {
 
     let mut windows_bed = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-windows@0.1.0").unwrap(),
+        find_tool("moonwater.bed-windows@1.0.0").unwrap(),
         br#"{"emitName":true,"minWindowSize":1,"stepSize":100000,"windowSize":100000}"#,
         Cursor::new(&renamed_genome),
         &mut windows_bed,
@@ -645,7 +645,7 @@ fn harmonized_window_gc_profile_matches_manual_pipeline_and_verifies_receipt() {
     intersect_inputs.insert("a".to_string(), Box::new(Cursor::new(windows_bed)));
     intersect_inputs.insert("b".to_string(), Box::new(Cursor::new(repeats_bytes)));
     run_tool_multi(
-        find_tool("moonwater.bed-intersect@0.1.0").unwrap(),
+        find_tool("moonwater.bed-intersect@1.0.0").unwrap(),
         br#"{"mode":"exclude-a"}"#,
         &mut intersect_inputs,
         &mut masked_windows,
@@ -661,7 +661,7 @@ fn harmonized_window_gc_profile_matches_manual_pipeline_and_verifies_receipt() {
     );
     nuc_inputs.insert("reference".to_string(), Box::new(Cursor::new(fasta_bytes)));
     run_tool_multi(
-        find_tool("moonwater.bed-nuc@0.1.0").unwrap(),
+        find_tool("moonwater.bed-nuc@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","gcDenominator":"total"}"#,
         &mut nuc_inputs,
         &mut expected_nuc,

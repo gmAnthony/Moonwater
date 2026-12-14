@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.seq-trim Mott + adapter and tail-crop examples in Chrome WASM and rejects invalid Phred+64 scores', async ({ page }) => {
-  await page.goto('/tools/moonwater.seq-trim/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.seq-trim/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'FASTQ trimmer' })).toBeVisible();
 

@@ -113,10 +113,10 @@ fn gzip_stored(data: &[u8]) -> Vec<u8> {
 /// `seq-stats`, `seq-qual`, and `seq-kmer` separately, then assembles the
 /// ADR-0009 canonical JSON bundle.
 fn run_independent_fastq_qc_oracle(fastq: &[u8], limits: &ExecLimits) -> Vec<u8> {
-    let filter = find_tool("moonwater.seq-filter@0.1.0").unwrap();
-    let stats = find_tool("moonwater.seq-stats@0.1.0").unwrap();
-    let qual = find_tool("moonwater.seq-qual@0.1.0").unwrap();
-    let kmer = find_tool("moonwater.seq-kmer@0.1.0").unwrap();
+    let filter = find_tool("moonwater.seq-filter@1.0.0").unwrap();
+    let stats = find_tool("moonwater.seq-stats@1.0.0").unwrap();
+    let qual = find_tool("moonwater.seq-qual@1.0.0").unwrap();
+    let kmer = find_tool("moonwater.seq-kmer@1.0.0").unwrap();
 
     let filter_cfg =
         br#"{"format":"fastq","lineWidth":0,"maxLength":1000000000,"maxNBases":1000000000,"minLength":1}"#;
@@ -185,7 +185,7 @@ fn run_independent_fastq_qc_oracle(fastq: &[u8], limits: &ExecLimits) -> Vec<u8>
     );
     recipe_ref.insert(
         "version".to_string(),
-        JsonValue::String("0.1.0".to_string()),
+        JsonValue::String("1.0.0".to_string()),
     );
 
     let mut root = BTreeMap::new();
@@ -442,26 +442,26 @@ fn downstream_qual_phred_error_cancels_fanout_without_deadlock() {
     // Custom fan-out recipe identical to fastq-qc-bundle except `qual` expects phred64,
     // which rejects Phred+33 quality bytes mid-stream while `stats` and `kmer` keep running.
     let phred64_recipe_json = r#"{
-        "ref": {"id": "test.fastq-qc-phred64", "version": "0.1.0"},
+        "ref": {"id": "test.fastq-qc-phred64", "version": "1.0.0"},
         "steps": [
             {
                 "id": "filter",
-                "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"},
+                "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"},
                 "config": {"format": "fastq", "lineWidth": 0, "maxLength": 1000000000, "maxNBases": 1000000000, "minLength": 1}
             },
             {
                 "id": "stats",
-                "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"},
+                "tool": {"id": "moonwater.seq-stats", "version": "1.0.0"},
                 "config": {"format": "fastq"}
             },
             {
                 "id": "qual",
-                "tool": {"id": "moonwater.seq-qual", "version": "0.1.0"},
+                "tool": {"id": "moonwater.seq-qual", "version": "1.0.0"},
                 "config": {"encoding": "phred64"}
             },
             {
                 "id": "kmer",
-                "tool": {"id": "moonwater.seq-kmer", "version": "0.1.0"},
+                "tool": {"id": "moonwater.seq-kmer", "version": "1.0.0"},
                 "config": {"alphabet": "dna", "ambiguousBasePolicy": "skip", "canonical": true, "format": "fastq", "k": 4, "minCount": 2}
             }
         ],
@@ -521,12 +521,12 @@ fn check_recipe_rejects_diamond_dag_bytes_fanout_sink_and_fasta_to_qual() {
     // 1. Two edges bound to the same single input port (`join.sequences`) must be rejected
     // (ADR-0011 allows valid diamonds targeting distinct ports, but forbids duplicate port bindings).
     let duplicate_port_binding = r#"{
-        "ref": {"id": "bad.duplicate-port", "version": "0.1.0"},
+        "ref": {"id": "bad.duplicate-port", "version": "1.0.0"},
         "steps": [
-            {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
-            {"id": "left", "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
-            {"id": "right", "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
-            {"id": "join", "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"}, "config": {"format": "fasta"}}
+            {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
+            {"id": "left", "tool": {"id": "moonwater.seq-revcomp", "version": "1.0.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
+            {"id": "right", "tool": {"id": "moonwater.seq-revcomp", "version": "1.0.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
+            {"id": "join", "tool": {"id": "moonwater.seq-stats", "version": "1.0.0"}, "config": {"format": "fasta"}}
         ],
         "edges": [
             {"fromStep": "filter", "fromPort": "filtered", "toStep": "left", "toPort": "sequences"},
@@ -547,11 +547,11 @@ fn check_recipe_rejects_diamond_dag_bytes_fanout_sink_and_fasta_to_qual() {
 
     // 2. Multi-sink fan-out where one terminal sink emits raw `bytes` (seq-revcomp).
     let bytes_sink = r#"{
-        "ref": {"id": "bad.bytes-sink", "version": "0.1.0"},
+        "ref": {"id": "bad.bytes-sink", "version": "1.0.0"},
         "steps": [
-            {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
-            {"id": "rc", "tool": {"id": "moonwater.seq-revcomp", "version": "0.1.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
-            {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"}, "config": {"format": "fasta"}}
+            {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
+            {"id": "rc", "tool": {"id": "moonwater.seq-revcomp", "version": "1.0.0"}, "config": {"alphabet": "dna", "format": "fasta", "lineWidth": 0, "unknownBytePolicy": "reject"}},
+            {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "1.0.0"}, "config": {"format": "fasta"}}
         ],
         "edges": [
             {"fromStep": "filter", "fromPort": "filtered", "toStep": "rc", "toPort": "sequences"},
@@ -564,10 +564,10 @@ fn check_recipe_rejects_diamond_dag_bytes_fanout_sink_and_fasta_to_qual() {
 
     // 3. FASTA seq-filter wired into FASTQ-only seq-qual.reads must be rejected.
     let fasta_to_qual = r#"{
-        "ref": {"id": "bad.fasta-qual", "version": "0.1.0"},
+        "ref": {"id": "bad.fasta-qual", "version": "1.0.0"},
         "steps": [
-            {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
-            {"id": "qual", "tool": {"id": "moonwater.seq-qual", "version": "0.1.0"}, "config": {"encoding": "phred33"}}
+            {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}},
+            {"id": "qual", "tool": {"id": "moonwater.seq-qual", "version": "1.0.0"}, "config": {"encoding": "phred33"}}
         ],
         "edges": [
             {"fromStep": "filter", "fromPort": "filtered", "toStep": "qual", "toPort": "reads"}

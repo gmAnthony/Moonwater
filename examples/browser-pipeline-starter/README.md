@@ -28,10 +28,10 @@ A minimal, copy-pasteable browser portal starter built on [`@moonwater/wasm`](..
 
 1. Install `@moonwater/wasm` in your app and copy [`src/pipeline.mjs`](src/pipeline.mjs) into your source tree (changing the top import to `import { ... } from '@moonwater/wasm'`).
 2. Host the 5 sealed `.wasm` files from `web/public/catalog/assets/` on your own static origin (or bundle them offline):
-   - `moonwater.bam-mod-pileup/0.1.0/moonwater_bam_mod_pileup_wasm.wasm`
-   - `moonwater.bed-slop/0.1.0/moonwater_bed_slop_wasm.wasm`
-   - `moonwater.bed-map/0.1.0/moonwater_bed_map_wasm.wasm`
-   - `moonwater.bed-sample/0.1.0/moonwater_bed_sample_wasm.wasm`
+   - `moonwater.bam-mod-pileup/1.0.0/moonwater_bam_mod_pileup_wasm.wasm`
+   - `moonwater.bed-slop/1.0.0/moonwater_bed_slop_wasm.wasm`
+   - `moonwater.bed-map/1.0.0/moonwater_bed_map_wasm.wasm`
+   - `moonwater.bed-sample/1.0.0/moonwater_bed_sample_wasm.wasm`
    - `moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm`
 3. Call `runMethylationClassifierPipeline({ alignments, probes, genome, model, onProgress })` directly with browser `File` objects from `<input type="file">` (label buttons **"Select file"**, never "Upload").
 
@@ -51,10 +51,10 @@ node --test examples/browser-pipeline-starter/test/starter.test.mjs
 
 | Step | Tool | WASM ABI | Host Imports | Memory Behavior |
 | --- | --- | --- | --- | --- |
-| 1. `pileup` | `moonwater.bam-mod-pileup@0.1.0` | `moonwater-stream-v1` | `0` | Streams BGZF/BAM chunks via `File.slice()` (`1–4 MiB` adaptive chunks) |
-| 2. `expand_probes` | `moonwater.bed-slop@0.1.0` | `moonwater-abi-v2` | `0` | Bounded buffered fallback (small probe BED + `.chrom.sizes`) |
-| 3. `map_probes` | `moonwater.bed-map@0.1.0` | `moonwater-stream-v1` | `0` | Streams upstream `Blob` handles without duplicating RAM |
-| 4. `sample_probes` | `moonwater.bed-sample@0.1.0` | `moonwater-stream-v1` | `0` | Single-pass deterministic Algorithm R reservoir stream |
+| 1. `pileup` | `moonwater.bam-mod-pileup@1.0.0` | `moonwater-stream-v1` | `0` | Streams BGZF/BAM chunks via `File.slice()` (`1–4 MiB` adaptive chunks) |
+| 2. `expand_probes` | `moonwater.bed-slop@1.0.0` | `moonwater-abi-v2` | `0` | Bounded buffered fallback (small probe BED + `.chrom.sizes`) |
+| 3. `map_probes` | `moonwater.bed-map@1.0.0` | `moonwater-stream-v1` | `0` | Streams upstream `Blob` handles without duplicating RAM |
+| 4. `sample_probes` | `moonwater.bed-sample@1.0.0` | `moonwater-stream-v1` | `0` | Single-pass deterministic Algorithm R reservoir stream |
 | 5. `infer_mlp` | `moonwater.mlp-infer@0.1.0` | `moonwater-stream-v1` | `0` | Streams `model` (`.safetensors`) + `features` (`bed_values`) ports |
 
 Chunk size (`chunkBytes`, resolved by `resolveBrowserExecutionProfile()`) is strictly an **execution setting** (Constitution Article 5): changing chunk size never alters predictions, `modelSha256`, or the ADR-0008 SHA-256 receipt.

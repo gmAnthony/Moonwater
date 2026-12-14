@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.gff-stats",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "GFF3/GTF annotation statistics",
     "summary": "Exact genome-wide, per-seqid, and per-featureType summary statistics over plain-text GFF3 or GTF annotations as canonical JSON.",
     "domain": "annotations",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "annotations",
       "gff3",
@@ -41,15 +41,15 @@
         "semanticContractRef": "semantic.annotations.exact-summary-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.gff-stats.0.1.0",
+    "documentationRef": "doc.moonwater.gff-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.gff-stats.v1",
     "resolvedDefaults": {
       "format": "gff3"
     }
   },
   "documentation": {
-    "id": "doc.moonwater.gff-stats.0.1.0",
-    "title": "GFF3/GTF annotation statistics 0.1.0",
+    "id": "doc.moonwater.gff-stats.1.0.0",
+    "title": "GFF3/GTF annotation statistics 1.0.0",
     "whenToUse": "Use it to compute exact integer summary statistics (featureType counts, per-seqid record counts and totalSpanBases, strand distribution across +/-/?/., and min/lower-median/max feature length) over plain-text GFF3 or GTF gene annotation streams, or copy crates/gff-stats/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, do not expect automatic GFF3/GTF format guessing, and do not interpret totalSpanBases as non-overlapping union coverage (project via moonwater.gff-to-bed into moonwater.bed-stats for union coverage).",
     "assumptions": [
@@ -66,7 +66,7 @@
     "references": [
       {
         "label": "specs/tools/gff-stats-v1.md",
-        "note": "Approved scientific contract for moonwater.gff-stats 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.gff-stats 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/gff-stats/verify_reference.py",
@@ -109,7 +109,7 @@
     },
     {
       "id": "semantic.annotations.exact-summary-v1",
-      "summary": "Exact canonical JSON annotation summary from moonwater.gff-stats v0.1.0 (exact integer counts, featureTypeCounts, per-seqid spans, strandCounts, discrete lower medianLength, explicit null on empty)."
+      "summary": "Exact canonical JSON annotation summary from moonwater.gff-stats v1.0.0 (exact integer counts, featureTypeCounts, per-seqid spans, strandCounts, discrete lower medianLength, explicit null on empty)."
     }
   ],
   "typeDocs": [
@@ -123,7 +123,7 @@
       "id": "moonwater.gff-stats.summary",
       "version": "1",
       "name": "moonwater.gff-stats.summary",
-      "summary": "Exact canonical JSON annotation summary emitted by moonwater.gff-stats v0.1.0."
+      "summary": "Exact canonical JSON annotation summary emitted by moonwater.gff-stats v1.0.0."
     }
   ],
   "commandDoc": {
@@ -153,7 +153,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.gff-stats-wasm.0.1.0",
+    "manifestId": "manifest.gff-stats-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-gff-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

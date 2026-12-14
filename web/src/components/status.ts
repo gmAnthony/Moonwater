@@ -2,6 +2,7 @@ import type { ToolVersion } from '../catalog/types.ts';
 import type { BadgeKind } from './design.tsx';
 
 export function maturityKind(maturity: ToolVersion['maturity']): BadgeKind {
+  if (maturity === 'released') return 'pass';
   if (maturity === 'deprecated') return 'warn';
   if (maturity === 'planned') return 'skip';
   return 'quiet';

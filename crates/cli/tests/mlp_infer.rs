@@ -196,7 +196,7 @@ fn decision_4a_format_resolved_features_port_typing() {
       "steps": [
         {
           "id": "sample",
-          "tool": {"id": "moonwater.bed-sample", "version": "0.1.0"},
+          "tool": {"id": "moonwater.bed-sample", "version": "1.0.0"},
           "config": {"order": "input", "sampleSize": 100, "seed": 1, "whenFewer": "keep_all"}
         },
         {
@@ -228,7 +228,7 @@ fn decision_4a_format_resolved_features_port_typing() {
       "steps": [
         {
           "id": "sample",
-          "tool": {"id": "moonwater.bed-sample", "version": "0.1.0"},
+          "tool": {"id": "moonwater.bed-sample", "version": "1.0.0"},
           "config": {"order": "input", "sampleSize": 100, "seed": 1, "whenFewer": "keep_all"}
         },
         {
@@ -301,7 +301,7 @@ fn nanopore_methylation_to_mlp_infer_recipe_end_to_end_and_receipt() {
     let limits = ExecLimits::default();
     let mut pileup_bed = Vec::new();
     run_tool(
-        find_tool("moonwater.bam-mod-pileup@0.1.0").unwrap(),
+        find_tool("moonwater.bam-mod-pileup@1.0.0").unwrap(),
         br#"{"base":"C","maxUnmodProbByte":127,"minMapq":0,"minModProbByte":128,"minValidCov":1,"modCodes":["m","h"],"primaryOnly":true,"requireBgzfEof":false}"#,
         Cursor::new(&bam_bytes),
         &mut pileup_bed,
@@ -314,7 +314,7 @@ fn nanopore_methylation_to_mlp_infer_recipe_end_to_end_and_receipt() {
     slop_in.insert("intervals".to_string(), Box::new(Cursor::new(probes_bytes)));
     slop_in.insert("genome".to_string(), Box::new(Cursor::new(genome_bytes)));
     run_tool_multi(
-        find_tool("moonwater.bed-slop@0.1.0").unwrap(),
+        find_tool("moonwater.bed-slop@1.0.0").unwrap(),
         br#"{"chromMismatchPolicy":"reject","left":25,"right":25,"strandAware":false}"#,
         &mut slop_in,
         &mut slopped,
@@ -327,7 +327,7 @@ fn nanopore_methylation_to_mlp_infer_recipe_end_to_end_and_receipt() {
     map_in.insert("targets".to_string(), Box::new(Cursor::new(slopped)));
     map_in.insert("values".to_string(), Box::new(Cursor::new(pileup_bed)));
     run_tool_multi(
-        find_tool("moonwater.bed-map@0.1.0").unwrap(),
+        find_tool("moonwater.bed-map@1.0.0").unwrap(),
         br#"{"callThreshold":"0.5","chromMismatchPolicy":"reject","dropEmpty":true,"emptyValue":".","operation":"threshold_call","valueColumn":4}"#,
         &mut map_in,
         &mut mapped,
@@ -337,7 +337,7 @@ fn nanopore_methylation_to_mlp_infer_recipe_end_to_end_and_receipt() {
 
     let mut sampled = Vec::new();
     run_tool(
-        find_tool("moonwater.bed-sample@0.1.0").unwrap(),
+        find_tool("moonwater.bed-sample@1.0.0").unwrap(),
         br#"{"order":"input","sampleSize":10000,"seed":20261210,"whenFewer":"keep_all"}"#,
         Cursor::new(&mapped),
         &mut sampled,

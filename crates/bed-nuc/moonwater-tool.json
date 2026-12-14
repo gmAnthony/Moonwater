@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-nuc",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED nucleotide composition",
     "summary": "Exact 2-input genomic interval nucleotide composition profiler (AT/GC fractions via u128 round-half-to-even arithmetic, A/C/G/T/N/other base counts, soft-masked lowercase repeat count, and sequence length) preserving BED3+ row order and verbatim columns.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -54,7 +54,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-nuc.0.1.0",
+    "documentationRef": "doc.moonwater.bed-nuc.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-nuc.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -62,8 +62,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-nuc.0.1.0",
-    "title": "BED nucleotide composition 0.1.0",
+    "id": "doc.moonwater.bed-nuc.1.0.0",
+    "title": "BED nucleotide composition 1.0.0",
     "whenToUse": "Use it to profile exact per-interval AT/GC fractions, A/C/G/T/N/other base counts, soft-masked lowercase repeat counts, and interval lengths for plain-text BED3+ intervals against a plain-text FASTA reference genome with zero IEEE 754 float drift and fail-closed coordinate/contig checks.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly without explicit boundary decompression, and do not use it when you need strand-specific reverse-complement profiling (-s), raw sequence extraction (-seq), or motif pattern counting (-pattern).",
     "assumptions": [
@@ -81,7 +81,7 @@
     "references": [
       {
         "label": "specs/tools/bed-nuc-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-nuc 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-nuc 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -176,7 +176,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-nuc-wasm.0.1.0",
+    "manifestId": "manifest.bed-nuc-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-nuc-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

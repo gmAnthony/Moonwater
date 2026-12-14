@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.bam-mod-pileup`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bam-mod-pileup-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional read-only format adapter (Constitution Article 10,
@@ -13,7 +13,7 @@
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its
 //! provenance identifier—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 //!
 //! # Example
 //!

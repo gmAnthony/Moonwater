@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.gff-to-bed",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "GFF3/GTF to BED converter",
     "summary": "Exact streaming projection from plain-text GFF3 or GTF gene annotations to 0-based half-open BED3 or BED6 intervals.",
     "domain": "annotations",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "annotations",
       "gff3",
@@ -43,7 +43,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.gff-to-bed.0.1.0",
+    "documentationRef": "doc.moonwater.gff-to-bed.1.0.0",
     "configSchemaRef": "schema.moonwater.gff-to-bed.v1",
     "resolvedDefaults": {
       "bedColumns": 6,
@@ -53,8 +53,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.gff-to-bed.0.1.0",
-    "title": "GFF3/GTF to BED converter 0.1.0",
+    "id": "doc.moonwater.gff-to-bed.1.0.0",
+    "title": "GFF3/GTF to BED converter 1.0.0",
     "whenToUse": "Use it to stream-project plain-text GFF3 or GTF annotations (all features or a specific column-3 featureType such as exon, CDS, or gene) into exact 0-based half-open BED3 or BED6 intervals that compose directly with moonwater.bed-merge, moonwater.bed-stats, moonwater.bed-intersect, moonwater.bed-complement, moonwater.bed-slop, and moonwater.vcf-bed-intersect.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, do not expect multi-exon BED12 block assembly, and do not expect automatic coordinate sorting or interval merging (pipe into moonwater.bed-merge when sorted/merged intervals are needed).",
     "assumptions": [
@@ -71,7 +71,7 @@
     "references": [
       {
         "label": "specs/tools/gff-to-bed-v1.md",
-        "note": "Approved scientific contract for moonwater.gff-to-bed 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.gff-to-bed 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/gff-to-bed/verify_reference.py",
@@ -171,7 +171,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.gff-to-bed-wasm.0.1.0",
+    "manifestId": "manifest.gff-to-bed-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-gff-to-bed-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

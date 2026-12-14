@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.nanopore-multimodal-bam-prep",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Nanopore multimodal BAM prep (single-pass BAM QC + repeat-masked 100 kb depth + SNP allele counts)",
   "summary": "Five-step single-pass multi-port, 3-sink canonical JSON DAG recipe inspired by jwanglab/nasvar that reads one BGZF/gzip BAM stream once and fans it across three terminal JSON sinks with one ADR-0008 provenance receipt: summarize BAM read/alignment QC (moonwater.bam-stats), tile 100 kb named genomic bins from a .chrom.sizes/.fa.fai table (moonwater.bed-windows), exclude repeat-masked intervals (moonwater.bed-intersect exclude-a), compute exact per-bin coverage depth on unmasked windows (moonwater.bam-depth), and compute exact per-site base/deletion allele counts at VCF 4.x biallelic SNP sites while skipping non-SNP records (moonwater.bam-allele-counts).",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "alignments",
@@ -43,7 +43,7 @@
       "id": "bam_qc",
       "tool": {
         "id": "moonwater.bam-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "requireBgzfEof": false
@@ -53,7 +53,7 @@
       "id": "make_bins",
       "tool": {
         "id": "moonwater.bed-windows",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "emitName": true,
@@ -66,7 +66,7 @@
       "id": "mask_repeats",
       "tool": {
         "id": "moonwater.bed-intersect",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "mode": "exclude-a"
@@ -76,7 +76,7 @@
       "id": "binned_depth",
       "tool": {
         "id": "moonwater.bam-depth",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",
@@ -96,7 +96,7 @@
       "id": "allele_counts",
       "tool": {
         "id": "moonwater.bam-allele-counts",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",

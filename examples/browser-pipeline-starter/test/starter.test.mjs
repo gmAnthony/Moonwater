@@ -41,9 +41,9 @@ describe('examples/browser-pipeline-starter (@moonwater/wasm)', () => {
   });
 
   it('runs the 5-step Nanopore methylation -> MLP pipeline on Blob inputs, streams 4 steps, and verifies ADR-0008 receipt', async () => {
-    const alignments = readAsset('moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc-5hmc.bam');
-    const probes = readAsset('moonwater.bed-slop/0.1.0/intervals-unstranded.bed');
-    const genome = readAsset('moonwater.bed-slop/0.1.0/genome-unstranded.chrom.sizes');
+    const alignments = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
+    const probes = readAsset('moonwater.bed-slop/1.0.0/intervals-unstranded.bed');
+    const genome = readAsset('moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes');
     const model = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
 
     const progressEvents = [];
@@ -143,8 +143,8 @@ describe('examples/browser-pipeline-starter (@moonwater/wasm)', () => {
   });
 
   it('maps real BAM 5mC+5hmC pileup calls onto BED4 CpG probes and formats multi-sample predictions', async () => {
-    const alignments = readAsset('moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc-5hmc.bam');
-    const genome = readAsset('moonwater.bed-slop/0.1.0/genome-unstranded.chrom.sizes');
+    const alignments = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
+    const genome = readAsset('moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes');
     const model = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
     const cpgProbesBed4 = new TextEncoder().encode(
       [

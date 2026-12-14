@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.redact",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "PHI-safe format redactor",
     "summary": "Deterministic, grammar-preserving non-cryptographic anonymizer for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (explicit format and seed).",
     "domain": "privacy",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "privacy",
       "redact",
@@ -44,7 +44,7 @@
         "semanticContractRef": "semantic.privacy.plain-text-genomics-record"
       }
     ],
-    "documentationRef": "doc.moonwater.redact.0.1.0",
+    "documentationRef": "doc.moonwater.redact.1.0.0",
     "configSchemaRef": "schema.moonwater.redact.v1",
     "resolvedDefaults": {
       "chromPolicy": "keep",
@@ -57,8 +57,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.redact.0.1.0",
-    "title": "PHI-safe format redactor 0.1.0",
+    "id": "doc.moonwater.redact.1.0.0",
+    "title": "PHI-safe format redactor 1.0.0",
     "whenToUse": "Use it locally via CLI or offline in Chrome WASM to strip identifying headers, descriptions, sample names, variant IDs, INFO values, biological bases, and clinical coordinates from plain-text FASTA, FASTQ, BED3+, or VCF 4.x files while preserving exact grammar, lengths, mate suffixes, interval widths/overlaps, variant classes, QUAL/FILTER values, and genotype ploidy/phasing so structural bug reproducers can be shared safely. You can also copy crates/redact/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do NOT treat moonwater.redact as a cryptographic encryption tool, statistical de-identification guarantee, or legal HIPAA Safe Harbor / GDPR anonymization certification. Do not feed compressed (.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it when BED columns 4-12 must be retained verbatim.",
     "assumptions": [
@@ -77,7 +77,7 @@
     "references": [
       {
         "label": "specs/tools/redact-v1.md",
-        "note": "Approved scientific contract for moonwater.redact 0.1.0 (Exact numerical profile, bit-for-bit SplitMix64 specification, and honest privacy disclaimer)."
+        "note": "Approved scientific contract for moonwater.redact 1.0.0 (Exact numerical profile, bit-for-bit SplitMix64 specification, and honest privacy disclaimer)."
       },
       {
         "label": "validation/redact/verify_reference.py",
@@ -204,7 +204,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.redact-wasm.0.1.0",
+    "manifestId": "manifest.redact-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

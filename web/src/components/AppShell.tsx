@@ -93,7 +93,11 @@ export function AppShell() {
                 <TooltipTrigger asChild>
                   <Badge variant="outline" tabIndex={0}>snapshot {catalog.snapshot.snapshotId}</Badge>
                 </TooltipTrigger>
-                <TooltipContent>Catalog snapshot this site is serving. Development snapshot: nothing in it is released.</TooltipContent>
+                <TooltipContent>
+                  {catalog.snapshot.snapshotId.startsWith('dev-')
+                    ? 'Catalog snapshot this site is serving. Development snapshot: nothing in it is released.'
+                    : `Official Moonwater release snapshot (${catalog.snapshot.snapshotId}). Individual tool and recipe maturity badges remain explicit; scientificValidation stays not-provided.`}
+                </TooltipContent>
               </Tooltip>
             ) : null}
           </div>

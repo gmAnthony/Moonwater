@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-allele-counts",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM per-site allele counts",
     "summary": "Exact streaming read-only SAMv1 \u00a74.2 BAM per-site base and deletion allele counts (A/C/G/T/N/del, depth, refCount, altCount, otherCount, exact 6-decimal altFraction and maf) at plain-text VCF 4.x biallelic SNP sites reusing ADR-0004 flate2 with zero new external crates.",
     "domain": "alignments",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -54,7 +54,7 @@
         "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-allele-counts.0.1.0",
+    "documentationRef": "doc.moonwater.bam-allele-counts.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-allele-counts.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -66,8 +66,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-allele-counts.0.1.0",
-    "title": "BAM per-site allele counts 0.1.0",
+    "id": "doc.moonwater.bam-allele-counts.1.0.0",
+    "title": "BAM per-site allele counts 1.0.0",
     "whenToUse": "Use it to compute exact per-site base and deletion allele counts (a, c, g, t, n, del, depth, refCount, altCount, otherCount, exact 6-decimal round-half-to-even altFraction and maf) at VCF 4.x biallelic SNP sites directly from a BGZF/gzip SAMv1 \u00a74.2 BAM stream without requiring a .bai index, external C libraries, or cloud upload.",
     "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, uncompressed BAM, or compressed VCF streams directly (rejected fail-closed with exit code 2). Do not use it to count indel alleles or genotype likelihoods; non-biallelic-SNP VCF sites are either rejected (default) or skipped via nonSnpPolicy=skip.",
     "assumptions": [
@@ -87,7 +87,7 @@
     "references": [
       {
         "label": "specs/tools/bam-allele-counts-v1.md",
-        "note": "Approved contract for moonwater.bam-allele-counts 0.1.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools mpileup 1.19.2 parity)."
+        "note": "Approved contract for moonwater.bam-allele-counts 1.0.0 (Exact numerical profile, SAMv1 \u00a74.2 and samtools mpileup 1.19.2 parity)."
       },
       {
         "label": "docs/decisions/0012-optional-format-adapters-evaluation.md",
@@ -174,7 +174,7 @@
     },
     {
       "id": "semantic.alignments.exact-allele-counts-v1",
-      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v0.1.0 (bgzfEofPresent, siteCount, coveredSiteCount, skippedNonSnpCount, totalEvaluatedDepth, and VCF-ordered sites with A/C/G/T/N/del counts and exact 6-decimal altFraction/maf)."
+      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v1.0.0 (bgzfEofPresent, siteCount, coveredSiteCount, skippedNonSnpCount, totalEvaluatedDepth, and VCF-ordered sites with A/C/G/T/N/del counts and exact 6-decimal altFraction/maf)."
     }
   ],
   "typeDocs": [
@@ -188,7 +188,7 @@
       "id": "moonwater.bam-allele-counts.summary",
       "version": "1",
       "name": "moonwater.bam-allele-counts.summary",
-      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v0.1.0."
+      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v1.0.0."
     }
   ],
   "commandDoc": {
@@ -218,7 +218,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-allele-counts-wasm.0.1.0",
+    "manifestId": "manifest.bam-allele-counts-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). {{rustc}}."
   },
   "examples": [

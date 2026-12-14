@@ -462,10 +462,10 @@ fn recipe_validation_and_execution_populate_step_tool_port_and_refined_kinds() {
     std::fs::write(
         &bad_ports_path,
         r#"{
-            "ref": {"id": "bad.ports", "version": "0.1.0"},
+            "ref": {"id": "bad.ports", "version": "1.0.0"},
             "steps": [
-                {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "0.1.0"}, "config": {"format": "fasta"}},
-                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
+                {"id": "stats", "tool": {"id": "moonwater.seq-stats", "version": "1.0.0"}, "config": {"format": "fasta"}},
+                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 100, "maxNBases": 0, "minLength": 0}}
             ],
             "edges": [{"fromStep": "stats", "fromPort": "stats", "toStep": "filter", "toPort": "sequences"}]
         }"#,
@@ -499,9 +499,9 @@ fn recipe_validation_and_execution_populate_step_tool_port_and_refined_kinds() {
     std::fs::write(
         &cycle_path,
         r#"{
-            "ref": {"id": "bad.cycle", "version": "0.1.0"},
+            "ref": {"id": "bad.cycle", "version": "1.0.0"},
             "steps": [
-                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "0.1.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}}
+                {"id": "filter", "tool": {"id": "moonwater.seq-filter", "version": "1.0.0"}, "config": {"format": "fasta", "lineWidth": 0, "maxLength": 1000, "maxNBases": 10, "minLength": 1}}
             ],
             "edges": [
                 {"fromStep": "filter", "fromPort": "filtered", "toStep": "filter", "toPort": "sequences"}

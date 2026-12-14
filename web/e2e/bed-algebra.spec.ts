@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.bed-complement genome, lexicographic, and fail-closed guardrail examples in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-complement/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bed-complement/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BED interval complement' })).toBeVisible();
 
@@ -29,7 +29,7 @@ test('runs moonwater.bed-complement genome, lexicographic, and fail-closed guard
 });
 
 test('runs moonwater.bed-slop unstranded, strand-aware, and fail-closed guardrail examples in Chrome WASM', async ({ page }) => {
-  await page.goto('/tools/moonwater.bed-slop/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bed-slop/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'BED interval slop' })).toBeVisible();
 

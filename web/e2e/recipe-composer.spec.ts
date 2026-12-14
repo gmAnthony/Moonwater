@@ -12,11 +12,11 @@ test('builds a 2-step FASTA pipeline on /recipes/composer, runs it live in Chrom
   await page.getByRole('button', { name: 'Add input port' }).click();
   await expect(page.getByTestId('composer-input-node-input')).toBeVisible();
 
-  await page.getByLabel('Select tool to add').selectOption('moonwater.seq-filter@0.1.0');
+  await page.getByLabel('Select tool to add').selectOption('moonwater.seq-filter@1.0.0');
   await page.getByRole('button', { name: 'Add step' }).click();
   await expect(page.getByTestId('composer-step-node-seq_filter')).toBeVisible();
 
-  await page.getByLabel('Select tool to add').selectOption('moonwater.seq-stats@0.1.0');
+  await page.getByLabel('Select tool to add').selectOption('moonwater.seq-stats@1.0.0');
   await page.getByRole('button', { name: 'Add step' }).click();
   await expect(page.getByTestId('composer-step-node-seq_stats')).toBeVisible();
 
@@ -64,7 +64,7 @@ test('builds a 2-step FASTA pipeline on /recipes/composer, runs it live in Chrom
 });
 
 test('clones multi-port DAG clinical-panel-vcf-qc into composer and flags intentional format mismatches', async ({ page }) => {
-  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/0.1.0');
+  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/1.0.0');
   await page.getByRole('link', { name: 'Clone in Composer' }).click();
 
   await expect(page).toHaveURL(/\/recipes\/composer\?from=moonwater\.clinical-panel-vcf-qc/);

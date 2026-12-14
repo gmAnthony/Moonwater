@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.seq-filter",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Sequence filter",
     "summary": "Exact streaming filter for plain-text FASTA and FASTQ by inclusive length bounds and case-insensitive N count.",
     "domain": "sequence",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fasta",
@@ -40,7 +40,7 @@
         "semanticContractRef": "semantic.sequence.plain-text-fasta-or-fastq"
       }
     ],
-    "documentationRef": "doc.moonwater.seq-filter.0.1.0",
+    "documentationRef": "doc.moonwater.seq-filter.1.0.0",
     "configSchemaRef": "schema.moonwater.seq-filter.v1",
     "resolvedDefaults": {
       "format": "fasta",
@@ -51,8 +51,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.seq-filter.0.1.0",
-    "title": "Sequence filter 0.1.0",
+    "id": "doc.moonwater.seq-filter.1.0.0",
+    "title": "Sequence filter 1.0.0",
     "whenToUse": "Use it to stream-filter plain-text FASTA or FASTQ records by exact length bounds and case-insensitive N count before computing summary statistics or downstream analyses.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) files directly, and do not use it for Phred quality-score trimming or filtering.",
     "assumptions": [
@@ -68,7 +68,7 @@
     "references": [
       {
         "label": "specs/tools/seq-filter-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-filter 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.seq-filter 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/seq-filter/verify_reference.py",
@@ -171,7 +171,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.seq-filter-wasm.0.1.0",
+    "manifestId": "manifest.seq-filter-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-seq-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

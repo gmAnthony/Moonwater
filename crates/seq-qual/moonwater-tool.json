@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.seq-qual",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Sequence quality summary",
     "summary": "Exact O(1)-record-memory streaming Phred33/Phred64 FASTQ quality summary (min/median/max Q, exact sumQ, Q20/Q30 counts, and sparse Q histogram).",
     "domain": "sequence",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "sequence",
       "fastq",
@@ -41,15 +41,15 @@
         "semanticContractRef": "semantic.sequence.exact-quality-summary-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.seq-qual.0.1.0",
+    "documentationRef": "doc.moonwater.seq-qual.1.0.0",
     "configSchemaRef": "schema.moonwater.seq-qual.v1",
     "resolvedDefaults": {
       "encoding": "phred33"
     }
   },
   "documentation": {
-    "id": "doc.moonwater.seq-qual.0.1.0",
-    "title": "Sequence quality summary 0.1.0",
+    "id": "doc.moonwater.seq-qual.1.0.0",
+    "title": "Sequence quality summary 1.0.0",
     "whenToUse": "Use it to compute exact Phred quality summary statistics (min/median/max Q, sumQ, Q20/Q30 base counts, and sparse Q histogram) over plain-text FASTQ streams with explicit Phred33 or Phred64 encoding, or copy crates/seq-qual/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it for quality trimming or read filtering.",
     "assumptions": [
@@ -66,7 +66,7 @@
     "references": [
       {
         "label": "specs/tools/seq-qual-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-qual 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.seq-qual 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "validation/seq-qual/verify_reference.py",
@@ -107,7 +107,7 @@
     },
     {
       "id": "semantic.sequence.exact-quality-summary-v1",
-      "summary": "Exact canonical JSON Phred quality summary from moonwater.seq-qual v0.1.0 (exact integer counts, sumQ, discrete lower medianQ, sparse qHistogram, explicit null on empty)."
+      "summary": "Exact canonical JSON Phred quality summary from moonwater.seq-qual v1.0.0 (exact integer counts, sumQ, discrete lower medianQ, sparse qHistogram, explicit null on empty)."
     }
   ],
   "typeDocs": [
@@ -121,7 +121,7 @@
       "id": "moonwater.seq-qual.summary",
       "version": "1",
       "name": "moonwater.seq-qual.summary",
-      "summary": "Exact canonical JSON Phred quality summary emitted by moonwater.seq-qual v0.1.0."
+      "summary": "Exact canonical JSON Phred quality summary emitted by moonwater.seq-qual v1.0.0."
     }
   ],
   "commandDoc": {
@@ -151,7 +151,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.seq-qual-wasm.0.1.0",
+    "manifestId": "manifest.seq-qual-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-seq-qual-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

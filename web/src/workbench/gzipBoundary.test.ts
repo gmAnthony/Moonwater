@@ -93,7 +93,7 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM opt-in g
 
   const gzipWasm = toUint8(readFileSync(join(publicCatalogDir, gzipArtifact.asset.path)));
   const seqStatsWasm = toUint8(
-    readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-stats/0.1.0/moonwater_seq_stats_wasm.wasm')),
+    readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-stats/1.0.0/moonwater_seq_stats_wasm.wasm')),
   );
   const sampleFaGz = toUint8(readFileSync(join(gzipFixturesDir, 'sample.fa.gz')));
   const bgzfBedGz = toUint8(readFileSync(join(gzipFixturesDir, 'bgzf-multi.bed.gz')));

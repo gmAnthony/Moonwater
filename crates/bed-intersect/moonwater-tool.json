@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-intersect",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED interval intersect",
     "summary": "Exact deterministic 2-input genomic interval intersection and overlap filter for unsorted plain-text BED3+ streams (intersect, keep-a, exclude-a).",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -50,15 +50,15 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-intersect.0.1.0",
+    "documentationRef": "doc.moonwater.bed-intersect.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-intersect.v1",
     "resolvedDefaults": {
       "mode": "intersect"
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-intersect.0.1.0",
-    "title": "BED interval intersect 0.1.0",
+    "id": "doc.moonwater.bed-intersect.1.0.0",
+    "title": "BED interval intersect 1.0.0",
     "whenToUse": "Use it to deterministically compute exact genomic interval intersections (union(A) \u2229 union(B)) or overlap-filter primary BED3+ intervals (keep-a / exclude-a) against a target/mask BED3+ stream regardless of input row order, or copy crates/bed-intersect/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly, and do not use it when you require strand-specific matching, fractional overlap thresholds, or passthrough of BED4+ annotation columns.",
     "assumptions": [
@@ -75,7 +75,7 @@
     "references": [
       {
         "label": "specs/tools/bed-intersect-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-intersect 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.bed-intersect 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -155,7 +155,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-intersect-wasm.0.1.0",
+    "manifestId": "manifest.bed-intersect-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

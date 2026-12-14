@@ -5,6 +5,49 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] — 2026-12-14
+
+Ships **ADR-0015** — Project Moonwater's `v1.0.0` contract freeze and ecosystem
+publication release, graduating **32 Tier A microtools** across 8 domains,
+**12 curated recipes**, and all platform contracts (`moonwater-abi-v1`/`v2`,
+`moonwater-stream-v1`, ADR-0008 receipts, ADR-0010 Error Contract v2, ADR-0011
+multi-port DAG recipes, unified `moonwater` CLI, `python/moonwater`, and
+`@moonwater/wasm`) to **`1.0.0` (`maturity: "released"`)** with strict
+Constitution Article 12 SemVer guarantees, while keeping Tier B
+`moonwater.mlp-infer` and `moonwater.nanopore-methylation-to-mlp-infer` at
+**`0.1.0` (`maturity: "experimental"`)** and preserving
+`scientificValidation: "not-provided"` everywhere. Zero new external Rust crates
+in `Cargo.lock`.
+
+### Added
+
+#### Wave 1 — Adversarial Robustness, Streaming Chunk Invariance & Tier 2b Conformance Harness
+- **Adversarial parser & BAM fuzzing suites** (`crates/cli/tests/adversarial_parsers.rs`, `crates/bamio/tests/adversarial_bamio.rs`): deterministic adversarial boundary tests covering truncated/corrupted FASTA, FASTQ, BED, VCF, GFF3/GTF, BGZF/gzip, BAM, and `safetensors` inputs to verify zero panics, bounded memory, and PHI-safe structured errors.
+- **18-tool streaming chunk-size invariance suite** (`packages/moonwater-wasm/test/streaming_invariance.test.mjs`): verifies bit-for-bit identical scientific outputs and ADR-0008 receipts across arbitrary `moonwater-stream-v1` chunk splits across all 18 streaming WASM microtools.
+- **Executable Tier 2b conformance harness** (`validation/tier2b/run_conformance.py`, `validation/tier2b/README.md`): single-command automated conformance verifier exercising native CLI, WASI, WASM, recipe composition, error contracts, and receipt verification end-to-end.
+
+#### Wave 2 — Copy-Pasteable Browser Starter & Documentation Polish
+- **Zero-upload `@moonwater/wasm` browser portal starter** (`examples/browser-pipeline-starter/`): self-contained, copy-pasteable Vite + `@moonwater/wasm` starter app streaming local Nanopore BAM methylation through frozen-model MLP inference with ADR-0008 receipts (`scientificValidation: "not-provided"`, zero clinical weights shipped), backed by automated TypeScript and Node 22 tests in CI.
+
+#### Wave 3 — ADR-0015 Contract Freeze, Production Release Catalog & npm Trusted Publishing
+- **Architecture Decision Record**:
+  - `docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md` (published automatically on `/about/decisions`).
+- **npm OIDC Trusted Publishing workflow** (`.github/workflows/publish-npm.yml`): mirrors `.github/workflows/publish-python.yml` using 40-char SHA-pinned actions, `workflow_dispatch` dry-runs + `release: [published]`, zero runtime dependency and `MIT OR Apache-2.0` checks, tarball inspection, tag-to-version parity check, and `npm publish --provenance --access public` (zero static `NPM_TOKEN`). Rust workspace crates remain `publish = false` (`moonwater vendor` / pinned git dependencies).
+- **Official `v1.0.0` production release catalog snapshot**:
+  - Promoted `web/public/catalog/` from `"dev-2026-12-08"` to official release snapshot **`v1.0.0`** (`publishedAt: "2026-12-14T15:00:00.000Z"`) preserving true `released` / `experimental` maturities and dynamic maturity counts in `web/public/llms.txt` (`32 released, 1 experimental`).
+  - Kept `web/e2e/fixture-public/catalog/` at `"dev-2026-12-08"` (coercing tool/recipe maturities to `"experimental"` strictly inside the E2E fixture catalog) so `validateCatalog`'s `dev-` snapshot invariant and `dev.byte-census` calibration fixtures remain enforced.
+  - Updated `moonwater.dev` snapshot tooltip, `released` status badges, and tool/recipe banners to distinguish fixtures, `released` (`v1.0.0` frozen contract) records, and `experimental` (`0.x`) records while keeping `Not scientifically validated.` prominent.
+
+### Changed
+
+- Graduated all **32 Tier A microtools** and **12 Tier A curated recipes** from `0.1.0` (`experimental`) to **`1.0.0` (`released`)** across manifests, source provenance headers, recipe pins, CLI registry, Python SDK, `@moonwater/wasm`, catalog validation, unit tests, and Playwright E2E specs.
+- Kept **`moonwater.mlp-infer`** and **`moonwater.nanopore-methylation-to-mlp-infer`** at **`0.1.0` (`experimental`)** (with upstream recipe steps pinned to their graduated `1.0.0` Tier A microtools).
+- Bumped distribution version from `0.9.0` to **`1.0.0`** across `crates/cli`, `python/pyproject.toml`, `python/moonwater`, `packages/moonwater-wasm`, ADR-0008 receipts (`moonwaterVersion: "1.0.0"`), `README.md`, `docs/roadmap.md`, and `skills/moonwater/SKILL.md`.
+
+### Fixed
+
+- Hardened PHI-safe error diagnostics in `crates/mlp-infer/src/lib.rs` so malformed feature values never echo raw user input tokens in error messages (Constitution Article 3).
+
 ## [0.9.0] — 2026-12-14
 
 Ships **ADR-0014** — completing the browser-runnable end-to-end pipeline and

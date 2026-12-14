@@ -269,7 +269,7 @@ fn phi_safe_diagnostics_never_echo_read_names_or_sequences() {
 #[test]
 fn vendor_and_describe_support_bam_stats() {
     let desc = moonwater_bin()
-        .args(["describe", "moonwater.bam-stats@0.1.0", "--json"])
+        .args(["describe", "moonwater.bam-stats@1.0.0", "--json"])
         .output()
         .unwrap();
     assert!(desc.status.success());

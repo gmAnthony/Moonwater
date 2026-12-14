@@ -1,17 +1,17 @@
 {
   "ref": {
     "id": "moonwater.bed-merge-and-stats",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Merge intervals and summarize",
   "summary": "Two-step genomic interval recipe: sort and merge overlapping or book-ended BED3+ intervals with moonwater.bed-merge, then compute exact genome-wide and per-chromosome statistics with moonwater.bed-stats.",
-  "maturity": "experimental",
+  "maturity": "released",
   "steps": [
     {
       "id": "merge",
       "tool": {
         "id": "moonwater.bed-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "distance": 0
@@ -21,7 +21,7 @@
       "id": "stats",
       "tool": {
         "id": "moonwater.bed-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {}
     }

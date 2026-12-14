@@ -343,7 +343,7 @@ fn multi_step_recipe_receipt_generates_and_verifies() {
     );
     assert_eq!(
         recipe_meta.get("version").and_then(JsonValue::as_str),
-        Some("0.1.0")
+        Some("1.0.0")
     );
 
     let verify = moonwater_bin()

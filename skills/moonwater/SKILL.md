@@ -3,11 +3,16 @@ name: moonwater
 description: Discover, validate, run, compose, and copy zero-dependency Project Moonwater bioinformatics microtools via the unified `moonwater` CLI.
 ---
 
-# Using Project Moonwater
+# Using Project Moonwater (`v1.0.0`)
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds.
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015,
+32 Tier A microtools and 12 curated recipes are graduated to `1.0.0`
+(`maturity: "released"`), while Tier B `moonwater.mlp-infer` and
+`moonwater.nanopore-methylation-to-mlp-infer` remain `0.1.0`
+(`maturity: "experimental"`). All 33 microtools and 13 recipes declare
+`scientificValidation: "not-provided"`.
 
 Always invoke Moonwater through the unified `moonwater` CLI (or copy a tool's
 source directly into the target project) rather than guessing flags or

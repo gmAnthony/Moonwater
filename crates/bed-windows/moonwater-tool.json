@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-windows",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED genome windows",
     "summary": "Exact deterministic genomic window generator producing contiguous tiling, sliding (Decision 1A terminal clamping), or gapped 0-based half-open BED3/BED4 windows from .chrom.sizes or .fa.fai genome tables.",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -43,7 +43,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-windows.0.1.0",
+    "documentationRef": "doc.moonwater.bed-windows.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-windows.v1",
     "resolvedDefaults": {
       "emitName": false,
@@ -53,8 +53,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-windows.0.1.0",
-    "title": "BED genome windows 0.1.0",
+    "id": "doc.moonwater.bed-windows.1.0.0",
+    "title": "BED genome windows 1.0.0",
     "whenToUse": "Use it to deterministically partition every chromosome in a UCSC .chrom.sizes or SAMtools .fa.fai genome table into contiguous tiling, overlapping sliding (Decision 1A: stops as soon as end == chrom_len without redundant proper-subset trailing windows), or gapped 0-based half-open BED3/BED4 windows. You can also copy crates/bed-windows/src/lib.rs directly into your Rust codebase.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first (for example via moonwater.gzip-decompress or --decompress gzip), and do not use it when partitioning arbitrary BED intervals (bedtools makewindows -b) or requesting a fixed number of windows per contig (-n).",
     "assumptions": [
@@ -71,7 +71,7 @@
     "references": [
       {
         "label": "specs/tools/bed-windows-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-windows 0.1.0 (Exact numerical profile, Approved Decision 1A sliding-window termination, and documented bedtools makewindows comparison)."
+        "note": "Approved scientific contract for moonwater.bed-windows 1.0.0 (Exact numerical profile, Approved Decision 1A sliding-window termination, and documented bedtools makewindows comparison)."
       },
       {
         "label": "validation/bed-windows/verify_reference.py",
@@ -167,7 +167,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-windows-wasm.0.1.0",
+    "manifestId": "manifest.bed-windows-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-windows-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). {{rustc}}."
   },
   "examples": [

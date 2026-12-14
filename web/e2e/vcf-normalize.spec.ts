@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.vcf-normalize (moonwater-abi-v2) live in Chrome WASM on left-alignment, skip, and fail-closed ref_mismatch', async ({ page }) => {
-  await page.goto('/tools/moonwater.vcf-normalize/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.vcf-normalize/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'VCF variant normalize' })).toBeVisible();
 

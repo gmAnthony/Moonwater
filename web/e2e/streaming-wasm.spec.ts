@@ -25,7 +25,7 @@ test('streams a >17 MiB local FASTQ through File.slice() into moonwater.seq-stat
   expect(fastqBytes.byteLength).toBeGreaterThan(16 * 1024 * 1024);
   const expectedInputSha256 = sha256Hex(fastqBytes);
 
-  await page.goto('/tools/moonwater.seq-stats/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.seq-stats/versions/1.0.0?tab=examples');
   await expect(page.getByRole('heading', { name: 'Sequence stats' })).toBeVisible();
   await page.locator('#example-select').selectOption('ex-seq-stats-fastq');
 
@@ -79,7 +79,7 @@ test('streams a >17 MiB local FASTQ through File.slice() into moonwater.seq-stat
     output: { bytes: number; sha256: string };
     tool: { id: string; version: string };
   };
-  expect(receipt.tool).toEqual({ id: 'moonwater.seq-stats', version: '0.1.0' });
+  expect(receipt.tool).toEqual({ id: 'moonwater.seq-stats', version: '1.0.0' });
   expect(receipt.inputs.sequences).toEqual({
     bytes: fastqBytes.byteLength,
     sha256: expectedInputSha256,
@@ -114,7 +114,7 @@ test('streams a >6 MiB transform through moonwater.seq-filter with incremental B
   const expectedOutputBytes = Buffer.from(expectedOutChunks.join(''), 'utf8');
   expect(inputBytes.byteLength).toBeGreaterThan(5 * 1024 * 1024);
 
-  await page.goto('/tools/moonwater.seq-filter/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.seq-filter/versions/1.0.0?tab=examples');
   await expect(page.getByRole('heading', { name: 'Sequence filter' })).toBeVisible();
   await page.locator('#example-select').selectOption('ex-seq-filter-fastq');
 
@@ -163,21 +163,21 @@ test('streams a >6 MiB transform through moonwater.seq-filter with incremental B
 
 test('streams single-port moonwater.bam-stats and 2-port moonwater.bam-depth and moonwater.bam-allele-counts in Chrome', async ({ page }) => {
   // 1. Single-port BAM: moonwater.bam-stats
-  await page.goto('/tools/moonwater.bam-stats/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-stats/versions/1.0.0?tab=examples');
   await page.getByRole('button', { name: 'Run example' }).click();
   await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
   await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
   await expect(page.getByTestId('tool-streaming-status')).toContainText('port alignments');
 
   // 2. Two-port BAM: moonwater.bam-depth (port order: targets -> alignments)
-  await page.goto('/tools/moonwater.bam-depth/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-depth/versions/1.0.0?tab=examples');
   await page.getByRole('button', { name: 'Run example' }).click();
   await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
   await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
   await expect(page.getByTestId('tool-streaming-status')).toContainText('port alignments');
 
   // 3. Two-port BAM: moonwater.bam-allele-counts (port order: sites -> alignments)
-  await page.goto('/tools/moonwater.bam-allele-counts/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.bam-allele-counts/versions/1.0.0?tab=examples');
   await page.getByRole('button', { name: 'Run example' }).click();
   await expect(page.getByRole('status')).toHaveText(/Comparison passed/);
   await expect(page.getByTestId('tool-streaming-status')).toContainText(/Streaming · .* chunks \(execution setting only\)/);
@@ -203,7 +203,7 @@ test('streams a >17 MiB local FASTQ end-to-end through the 4-step fan-out DAG re
   expect(fastqBytes.byteLength).toBe(18_105_000);
   const expectedInputSha256 = sha256Hex(fastqBytes);
 
-  await page.goto('/recipes/moonwater.fastq-qc-bundle/versions/0.1.0');
+  await page.goto('/recipes/moonwater.fastq-qc-bundle/versions/1.0.0');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
   await page.getByLabel('Select local sequence file').setInputFiles({
@@ -252,7 +252,7 @@ test('streams a >17 MiB local FASTQ end-to-end through the 4-step fan-out DAG re
     output: { bytes: number; sha256: string };
   };
   expect(receipt.kind).toBe('recipe');
-  expect(receipt.moonwaterVersion).toBe('0.9.0');
+  expect(receipt.moonwaterVersion).toBe('1.0.0');
   expect(receipt.inputs.input).toEqual({
     bytes: fastqBytes.byteLength,
     sha256: expectedInputSha256,
@@ -264,7 +264,7 @@ test('streams a >17 MiB local FASTQ end-to-end through the 4-step fan-out DAG re
 test('streams Nanopore multi-port DAG recipes (nanopore-multimodal-bam-prep 3-sink BAM fan-out and nanopore-methylation-probe-prep) in Chrome', async ({ page }) => {
   // 1. 3-sink BAM fan-out DAG: moonwater.nanopore-multimodal-bam-prep
   //    bam_qc (bam-stats), binned_depth (bam-depth), allele_counts (bam-allele-counts) all stream via moonwater-stream-v1.
-  await page.goto('/recipes/moonwater.nanopore-multimodal-bam-prep/versions/0.1.0');
+  await page.goto('/recipes/moonwater.nanopore-multimodal-bam-prep/versions/1.0.0');
   await page.getByRole('button', { name: 'Run recipe' }).click();
   await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
   const multiStatus = page.getByTestId('recipe-streaming-status');
@@ -274,7 +274,7 @@ test('streams Nanopore multi-port DAG recipes (nanopore-multimodal-bam-prep 3-si
 
   // 2. Methylation probe prep DAG: moonwater.nanopore-methylation-probe-prep
   //    pileup (bam-mod-pileup), map_probes (bed-map), sample_probes (bed-sample) all stream via moonwater-stream-v1.
-  await page.goto('/recipes/moonwater.nanopore-methylation-probe-prep/versions/0.1.0');
+  await page.goto('/recipes/moonwater.nanopore-methylation-probe-prep/versions/1.0.0');
   await page.getByRole('button', { name: 'Run recipe' }).click();
   await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
   const methStatus = page.getByTestId('recipe-streaming-status');

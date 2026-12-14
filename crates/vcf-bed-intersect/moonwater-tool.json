@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.vcf-bed-intersect",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "VCF \u00d7 BED interval intersect",
     "summary": "Exact 2-input VCF 4.x REF-span overlap filter against unsorted BED3+ panels/blacklists (keep/exclude) with silent chromosome-mismatch guardrail.",
     "domain": "variants",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "variants",
       "vcf",
@@ -52,7 +52,7 @@
         "semanticContractRef": "semantic.variants.plain-text-vcf4"
       }
     ],
-    "documentationRef": "doc.moonwater.vcf-bed-intersect.0.1.0",
+    "documentationRef": "doc.moonwater.vcf-bed-intersect.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-bed-intersect.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -60,8 +60,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.vcf-bed-intersect.0.1.0",
-    "title": "VCF \u00d7 BED interval intersect 0.1.0",
+    "id": "doc.moonwater.vcf-bed-intersect.1.0.0",
+    "title": "VCF \u00d7 BED interval intersect 1.0.0",
     "whenToUse": "Use it to restrict plain-text VCF 4.x variants to a clinical gene panel or capture BED3+ target set (mode=keep) or remove variants overlapping a blacklist BED3+ mask (mode=exclude), while automatically rejecting silent chromosome-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT/M) before they silently produce empty or unfiltered output.",
     "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bed.gz, .bz2, .xz, .zst) or binary BCF streams directly (decompress at the pipeline boundary first). Do not use it when you require INFO/END structural-variant span parsing or automatic contig renaming.",
     "assumptions": [
@@ -79,7 +79,7 @@
     "references": [
       {
         "label": "specs/tools/vcf-bed-intersect-v1.md",
-        "note": "Approved scientific contract for moonwater.vcf-bed-intersect 0.1.0 (Exact numerical profile)."
+        "note": "Approved scientific contract for moonwater.vcf-bed-intersect 1.0.0 (Exact numerical profile)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -173,7 +173,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.vcf-bed-intersect-wasm.0.1.0",
+    "manifestId": "manifest.vcf-bed-intersect-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-vcf-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

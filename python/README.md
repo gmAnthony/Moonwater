@@ -294,7 +294,7 @@ All execution entry points (`run`, `run_multi`, `run_recipe`, and all 32 typed h
 - `verify_receipt(...)` invokes `moonwater verify-receipt <receipt> ... --json` offline and returns a frozen `ReceiptVerificationResult` dataclass (`verified`, `input_match`, `recomputed_match`, `output_match`, `inputs`, `output`, and tool/recipe metadata).
 - Any tampered input, recipe, receipt, or output file raises `MoonwaterInputError` (`exit_code=2`, `kind="receipt_mismatch"` or `"invalid_receipt"`).
 
-## Curated Recipes (13 Curated Pipelines in `v0.9.0`)
+## Curated Recipes (13 Curated Pipelines in `v1.0.0`)
 
 All 12 pinned linear, single-pass fan-out (ADR-0009), and multi-port DAG (ADR-0011) recipes under `recipes/` can be validated with `check_recipe(...)` and executed in-process over bounded edge pipes (ADR-0005 / ADR-0009 / ADR-0011) with `run_recipe(...)` (passing `input_path=`/`input_bytes=` for single-input recipes or `input_ports={...}` for multi-port DAG recipes, plus optional `decompress="gzip"` on single-input recipes and `receipt_path=...` for provenance receipts)—including linear QC pipelines (`filter-and-stats`, `filter-revcomp-stats`, `filter-and-kmer`, `bed-merge-and-stats`, `vcf-filter-and-stats`), single-pass 1→3 fan-out (`fastq-qc-bundle`), and multi-port DAG workflows (`clinical-panel-vcf-qc`, `gff-exon-panel-vcf-stats`, `nanopore-methylation-probe-prep`, `clinical-panel-bam-vcf-qc`, plus the `v0.7.0` multi-modal nanopore/cytogenetics prep DAGs composing `chrom-rename`, `bed-windows`, `bed-nuc`, `bam-depth`, and `bam-allele-counts`).
 

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('runs moonwater.vcf-concordance (moonwater-abi-v2) live in Chrome WASM on exact_allele, passOnly, and fail-closed chrom_naming_mismatch', async ({ page }) => {
-  await page.goto('/tools/moonwater.vcf-concordance/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.vcf-concordance/versions/1.0.0?tab=examples');
 
   await expect(page.getByRole('heading', { name: 'VCF variant concordance' })).toBeVisible();
 

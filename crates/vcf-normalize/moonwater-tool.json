@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.vcf-normalize",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "VCF variant normalize",
     "summary": "Exact Tan, Abecasis & Kang (2015) joint VCF 4.x variant parsimony and left-alignment against an explicit FASTA reference with REF-mismatch and contig-naming guardrails.",
     "domain": "variants",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "variants",
       "vcf",
@@ -53,7 +53,7 @@
         "semanticContractRef": "semantic.variants.plain-text-vcf4"
       }
     ],
-    "documentationRef": "doc.moonwater.vcf-normalize.0.1.0",
+    "documentationRef": "doc.moonwater.vcf-normalize.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-normalize.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -61,8 +61,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.vcf-normalize.0.1.0",
-    "title": "VCF variant normalize 0.1.0",
+    "id": "doc.moonwater.vcf-normalize.1.0.0",
+    "title": "VCF variant normalize 1.0.0",
     "whenToUse": "Use it to canonically trim and left-align plain-text VCF 4.x SNPs, MNPs, indels, and multiallelic nucleotide records against an explicit plain-text FASTA reference using exact Tan, Abecasis & Kang (2015) Algorithm 1, while verifying REF bases against the reference (refMismatchPolicy=reject or skip) and rejecting silent chromosome-naming mismatches (chr1 vs 1, chrM vs MT).",
     "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .fa.gz, .bz2, .xz, .zst) or binary BCF streams directly (decompress at the pipeline boundary first). Do not use it when you need multiallelic splitting/joining (bcftools norm -m), duplicate record merging (-d), or symbolic structural-variant INFO/END recalculation.",
     "assumptions": [
@@ -84,7 +84,7 @@
       },
       {
         "label": "specs/tools/vcf-normalize-v1.md",
-        "note": "Approved scientific contract for moonwater.vcf-normalize 0.1.0 (Exact numerical profile, including documented agreement and divergences vs bcftools norm 1.19)."
+        "note": "Approved scientific contract for moonwater.vcf-normalize 1.0.0 (Exact numerical profile, including documented agreement and divergences vs bcftools norm 1.19)."
       },
       {
         "label": "specs/types/moonwater-abi-v2.md",
@@ -178,7 +178,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.vcf-normalize-wasm.0.1.0",
+    "manifestId": "manifest.vcf-normalize-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-vcf-normalize-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). {{rustc}}."
   },
   "examples": [

@@ -43,7 +43,7 @@ function wasmPathForTool(toolId, version) {
   return join(assetsDir, toolId, version, stem);
 }
 
-function readToolWasm(toolId, version = '0.1.0') {
+function readToolWasm(toolId, version = '1.0.0') {
   const buf = readFileSync(wasmPathForTool(toolId, version));
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
@@ -166,14 +166,14 @@ describe('inspectMoonwaterModule', () => {
 describe('runMoonwaterTool on real sealed WASM modules', () => {
   it('streams moonwater.seq-stats from Blob and Uint8Array with chunk-size invariance and ADR-0008 receipt verification', async () => {
     const wasm = readToolWasm('moonwater.seq-stats');
-    const reads = readAsset('moonwater.seq-stats/0.1.0/sample-reads.fq');
-    const expected = readAsset('moonwater.seq-stats/0.1.0/expected-sample-reads.json');
+    const reads = readAsset('moonwater.seq-stats/1.0.0/sample-reads.fq');
+    const expected = readAsset('moonwater.seq-stats/1.0.0/expected-sample-reads.json');
     const readsBlob = new Blob([reads], { type: 'text/plain' });
 
     const progressEvents = [];
     const run13 = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.seq-stats', version: '0.1.0' },
+      tool: { id: 'moonwater.seq-stats', version: '1.0.0' },
       input: readsBlob,
       config: { format: 'fastq' },
       chunkBytes: 13,
@@ -182,7 +182,7 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
 
     const run4096 = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.seq-stats', version: '0.1.0' },
+      tool: { id: 'moonwater.seq-stats', version: '1.0.0' },
       input: reads,
       config: { format: 'fastq' },
       chunkBytes: 4096,
@@ -217,7 +217,7 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
         run13.outputDigest,
         run13.outputDigest,
         {
-          tool: { id: 'moonwater.seq-stats', version: '0.1.0' },
+          tool: { id: 'moonwater.seq-stats', version: '1.0.0' },
           config: { format: 'fastq' },
           decompress: null,
         },
@@ -240,9 +240,9 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
 
   it('streams 2-port moonwater.bam-depth with chunk-size invariance (13 B vs 4096 B)', async () => {
     const wasm = readToolWasm('moonwater.bam-depth');
-    const targets = readAsset('moonwater.bam-depth/0.1.0/targets-default.bed');
-    const bam = readAsset('moonwater.bam-depth/0.1.0/sample-default.bam');
-    const expected = readAsset('moonwater.bam-depth/0.1.0/expected-default.json');
+    const targets = readAsset('moonwater.bam-depth/1.0.0/targets-default.bed');
+    const bam = readAsset('moonwater.bam-depth/1.0.0/sample-default.bam');
+    const expected = readAsset('moonwater.bam-depth/1.0.0/expected-default.json');
     const config = {
       chromMismatchPolicy: 'reject',
       countDeletions: false,
@@ -254,7 +254,7 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
 
     const run13 = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.bam-depth', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-depth', version: '1.0.0' },
       inputs: {
         targets: new Blob([targets]),
         alignments: new Blob([bam]),
@@ -265,7 +265,7 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
 
     const run4096 = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.bam-depth', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-depth', version: '1.0.0' },
       inputs: { targets, alignments: bam },
       config,
       chunkBytes: 4096,
@@ -287,12 +287,12 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
 
   it('falls back cleanly to moonwater-abi-v1 for non-streaming moonwater.bed-merge', async () => {
     const wasm = readToolWasm('moonwater.bed-merge');
-    const bed = readAsset('moonwater.bed-merge/0.1.0/unsorted.bed');
-    const expected = readAsset('moonwater.bed-merge/0.1.0/expected-unsorted-d0.bed');
+    const bed = readAsset('moonwater.bed-merge/1.0.0/unsorted.bed');
+    const expected = readAsset('moonwater.bed-merge/1.0.0/expected-unsorted-d0.bed');
 
     const res = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.bed-merge', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-merge', version: '1.0.0' },
       inputs: { intervals: new Blob([bed]) },
       config: { distance: 0 },
     });
@@ -304,7 +304,7 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
     assert.equal(res.inputDigests.intervals.sha256, sha256Hex(bed));
 
     const manualReceipt = buildToolReceipt({
-      tool: { id: 'moonwater.bed-merge', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-merge', version: '1.0.0' },
       config: { distance: 0 },
       decompress: null,
       inputs: { intervals: { bytes: bed.byteLength, sha256: sha256Hex(bed) } },
@@ -315,26 +315,26 @@ describe('runMoonwaterTool on real sealed WASM modules', () => {
 
   it('falls back cleanly to moonwater-abi-v2 for non-streaming moonwater.bed-intersect and matches CLI receipt byte-for-byte', async () => {
     const wasm = readToolWasm('moonwater.bed-intersect');
-    const a = readAsset('moonwater.bed-intersect/0.1.0/a-intersect.bed');
-    const b = readAsset('moonwater.bed-intersect/0.1.0/b-intersect.bed');
-    const expected = readAsset('moonwater.bed-intersect/0.1.0/expected-intersect.bed');
+    const a = readAsset('moonwater.bed-intersect/1.0.0/a-intersect.bed');
+    const b = readAsset('moonwater.bed-intersect/1.0.0/b-intersect.bed');
+    const expected = readAsset('moonwater.bed-intersect/1.0.0/expected-intersect.bed');
 
     const res = await runMoonwaterTool({
       module: wasm,
-      tool: { id: 'moonwater.bed-intersect', version: '0.1.0' },
+      tool: { id: 'moonwater.bed-intersect', version: '1.0.0' },
       inputs: { b: new Blob([b]), a },
       config: { mode: 'intersect' },
     });
 
     assert.equal(res.streamed, false);
     assert.deepEqual(res.outputBytes, expected);
-    const goldenCliReceipt = `{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"0.1.0"}}\n`;
+    const goldenCliReceipt = `{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"1.0.0"}}\n`;
     assert.equal(res.receiptJson, goldenCliReceipt);
   });
 
   it('surfaces structured MoonwaterWasmError on scientific input errors', async () => {
     const wasm = readToolWasm('moonwater.seq-stats');
-    const malformed = readAsset('moonwater.seq-stats/0.1.0/malformed-length.fq');
+    const malformed = readAsset('moonwater.seq-stats/1.0.0/malformed-length.fq');
 
     await assert.rejects(
       () => runMoonwaterTool({
@@ -359,7 +359,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
   it('executes recipes/fastq-qc-bundle.json (1-to-3 fan-out ADR-0009 bundle + ADR-0008 receipt) with chunk-size invariance', async () => {
     const recipeText = readFileSync(join(recipesDir, 'fastq-qc-bundle.json'), 'utf8');
     const recipeObj = JSON.parse(recipeText);
-    const reads = readAsset('moonwater.seq-filter/0.1.0/reads.fq');
+    const reads = readAsset('moonwater.seq-filter/1.0.0/reads.fq');
 
     const progress = [];
     const run13 = await runMoonwaterRecipe({
@@ -392,7 +392,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     assert.ok(bundleText.endsWith('\n'));
     const bundle = JSON.parse(bundleText);
     assert.equal(bundle.schemaVersion, '1');
-    assert.deepEqual(bundle.recipe, { id: 'moonwater.fastq-qc-bundle', version: '0.1.0' });
+    assert.deepEqual(bundle.recipe, { id: 'moonwater.fastq-qc-bundle', version: '1.0.0' });
     assert.deepEqual(Object.keys(bundle.outputs), ['kmer', 'qual', 'stats']);
     assert.equal(bundleText, `${canonicalJson(bundle)}\n`);
 
@@ -400,7 +400,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     const expectedRecipeSha = sha256Hex(new TextEncoder().encode(canonicalJson(recipeObj)));
     assert.equal(run13.recipe.sha256, expectedRecipeSha);
     const expectedReceipt = buildRecipeReceipt({
-      recipe: { id: 'moonwater.fastq-qc-bundle', version: '0.1.0', sha256: expectedRecipeSha },
+      recipe: { id: 'moonwater.fastq-qc-bundle', version: '1.0.0', sha256: expectedRecipeSha },
       decompress: null,
       inputs: { input: { bytes: reads.byteLength, sha256: sha256Hex(reads) } },
       output: run13.outputDigest,
@@ -412,8 +412,8 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     const recipeText = readFileSync(join(recipesDir, 'nanopore-multimodal-bam-prep.json'), 'utf8');
     const recipeObj = JSON.parse(recipeText);
 
-    const bam = readAsset('moonwater.bam-allele-counts/0.1.0/sample-default.bam');
-    const sites = readAsset('moonwater.bam-allele-counts/0.1.0/sites-default.vcf');
+    const bam = readAsset('moonwater.bam-allele-counts/1.0.0/sample-default.bam');
+    const sites = readAsset('moonwater.bam-allele-counts/1.0.0/sites-default.vcf');
     const genome = new TextEncoder().encode('chr1\t500\nchr2\t300\nchrM\t200\n');
     const repeats = new TextEncoder().encode('chr1\t0\t50\n');
 
@@ -466,7 +466,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     // Verify ADR-0009 multi-sink JSON bundle
     const bundle = JSON.parse(new TextDecoder().decode(run13.outputBytes));
     assert.equal(bundle.schemaVersion, '1');
-    assert.deepEqual(bundle.recipe, { id: 'moonwater.nanopore-multimodal-bam-prep', version: '0.1.0' });
+    assert.deepEqual(bundle.recipe, { id: 'moonwater.nanopore-multimodal-bam-prep', version: '1.0.0' });
     assert.deepEqual(Object.keys(bundle.outputs), ['allele_counts', 'bam_qc', 'binned_depth']);
     assert.ok(bundle.outputs.bam_qc.qcPass.total > 0);
     assert.ok(bundle.outputs.bam_qc.header.referenceCount > 0);
@@ -476,7 +476,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     // Verify exact ADR-0008 recipe receipt
     const expectedRecipeSha = sha256Hex(new TextEncoder().encode(canonicalJson(recipeObj)));
     const expectedReceipt = buildRecipeReceipt({
-      recipe: { id: 'moonwater.nanopore-multimodal-bam-prep', version: '0.1.0', sha256: expectedRecipeSha },
+      recipe: { id: 'moonwater.nanopore-multimodal-bam-prep', version: '1.0.0', sha256: expectedRecipeSha },
       decompress: null,
       inputs: run13.inputDigests,
       output: run13.outputDigest,
@@ -486,7 +486,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
 
   it('executes linear non-streaming recipe recipes/bed-merge-and-stats.json', async () => {
     const recipeText = readFileSync(join(recipesDir, 'bed-merge-and-stats.json'), 'utf8');
-    const bed = readAsset('moonwater.bed-merge/0.1.0/unsorted.bed');
+    const bed = readAsset('moonwater.bed-merge/1.0.0/unsorted.bed');
 
     const result = await runMoonwaterRecipe({
       recipe: recipeText,
@@ -506,11 +506,11 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
 
   it('rejects cyclic recipes before running any WASM modules', async () => {
     const cyclic = {
-      ref: { id: 'test.cyclic', version: '0.1.0' },
+      ref: { id: 'test.cyclic', version: '1.0.0' },
       composition: 'compatible',
       steps: [
-        { id: 'a', tool: { id: 'moonwater.seq-filter', version: '0.1.0' }, config: {} },
-        { id: 'b', tool: { id: 'moonwater.seq-filter', version: '0.1.0' }, config: {} },
+        { id: 'a', tool: { id: 'moonwater.seq-filter', version: '1.0.0' }, config: {} },
+        { id: 'b', tool: { id: 'moonwater.seq-filter', version: '1.0.0' }, config: {} },
       ],
       edges: [
         { fromStep: 'a', fromPort: 'filtered', toStep: 'b', toPort: 'sequences' },
@@ -564,9 +564,9 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     assert.deepEqual(JSON.parse(new TextDecoder().decode(mlpRun.outputBytes)), expected);
 
     const recipeText = readFileSync(join(recipesDir, 'nanopore-methylation-to-mlp-infer.json'), 'utf8');
-    const alignments = readAsset('moonwater.bam-mod-pileup/0.1.0/sample-mods-5mc-5hmc.bam');
-    const probes = readAsset('moonwater.bed-slop/0.1.0/intervals-unstranded.bed');
-    const genome = readAsset('moonwater.bed-slop/0.1.0/genome-unstranded.chrom.sizes');
+    const alignments = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
+    const probes = readAsset('moonwater.bed-slop/1.0.0/intervals-unstranded.bed');
+    const genome = readAsset('moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes');
 
     const recipeRun = await runMoonwaterRecipe({
       recipe: recipeText,
