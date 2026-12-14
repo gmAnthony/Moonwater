@@ -544,7 +544,66 @@
       "expectedStatus": 2
     }
   ],
-  "benchmarks": [],
+  "benchmarks": [
+    {
+      "id": "bench-mlp-infer-native-2-layer-f32-mlp-128-64-8-gelu-layernorm-tsv",
+      "workload": "mlp-infer 2-layer F32 MLP (128->64->8, GELU+LayerNorm, TSV) (preset=standard)",
+      "inputSize": "1.00 MB safetensors + TSV (1,000 samples, 128,000 feature values)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded)",
+      "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
+      "repetitions": "1 warmup + 7 timed runs",
+      "variability": "median 24.56 ms, IQR 0.17 ms (min 24.34 ms, max 24.63 ms)",
+      "result": "24.56 ms median (40.91 MB/s (10^6 B/s), 40,721 rec/s)",
+      "peakMemory": "3.4 MiB (3,604,480 B) median RSS (max 3.4 MiB (3,604,480 B))",
+      "artifactSize": "538.6 KiB (551,568 B) native binary",
+      "status": "measured",
+      "note": "Recorded at git 86111d70c23b-dirty on 2026-12-14T13:16:05Z. Synthetic 2-layer F32 MLP (128->64 LayerNorm+GELU->8 softmax) x 1,000 TSV samples (non-clinical benchmark).",
+      "metrics": {
+        "target": "native",
+        "case": "2-layer F32 MLP (128->64->8, GELU+LayerNorm, TSV)",
+        "inputBytes": 1004637,
+        "inputRecords": 1000,
+        "medianNanoseconds": 24557100,
+        "iqrNanoseconds": 167600,
+        "peakMemoryBytes": 3604480,
+        "peakMemoryKind": "rss",
+        "artifactBytes": 551568,
+        "runs": 7,
+        "throughputBytesPerSecond": 40910246
+      }
+    },
+    {
+      "id": "bench-mlp-infer-wasm-2-layer-f32-mlp-128-64-8-gelu-layernorm-tsv",
+      "workload": "mlp-infer 2-layer F32 MLP (128->64->8, GELU+LayerNorm, TSV) [WASM moonwater-abi-v2] (preset=standard)",
+      "inputSize": "0.28 MB safetensors + TSV (250 samples, 32,000 feature values)",
+      "machine": "Apple M1 (8 logical CPUs, 16.0 GiB RAM), Darwin 25.6.0 (arm64)",
+      "threads": "1 (single-threaded Node V8 WebAssembly)",
+      "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
+      "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
+      "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
+      "variability": "core median 6.56 ms (IQR 0.18 ms); total median 6.59 ms (IQR 0.22 ms)",
+      "result": "42.48 MB/s core; 42.29 MB/s end-to-end; compile 0.29 ms, copy-in 0.05 ms, copy-out 0.01 ms",
+      "peakMemory": "2.2 MiB (2,359,296 B) WASM linear memory",
+      "artifactSize": "230.8 KiB (236,366 B) .wasm (0 host imports)",
+      "status": "measured",
+      "note": "Recorded at git 86111d70c23b-dirty on 2026-12-14T13:16:05Z. Synthetic 2-layer F32 MLP (128->64 LayerNorm+GELU->8 softmax) x 250 TSV samples (moonwater-abi-v2, non-clinical benchmark).",
+      "metrics": {
+        "target": "wasm",
+        "case": "2-layer F32 MLP (128->64->8, GELU+LayerNorm, TSV)",
+        "inputBytes": 278781,
+        "inputRecords": 250,
+        "medianNanoseconds": 6592600,
+        "iqrNanoseconds": 223200,
+        "peakMemoryBytes": 2359296,
+        "peakMemoryKind": "wasm-linear-memory",
+        "artifactBytes": 236366,
+        "runs": 7,
+        "throughputBytesPerSecond": 42286958
+      }
+    }
+  ],
   "scientificValidation": {
     "state": "not-provided"
   }

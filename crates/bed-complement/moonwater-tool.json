@@ -309,24 +309,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 111.02 ms, IQR 0.60 ms (min 110.36 ms, max 111.73 ms)",
-      "result": "111.02 ms median (104.01 MB/s (10^6 B/s), 4,503,717 rec/s)",
+      "variability": "median 108.69 ms, IQR 0.12 ms (min 108.15 ms, max 108.99 ms)",
+      "result": "108.69 ms median (106.24 MB/s (10^6 B/s), 4,600,163 rec/s)",
       "peakMemory": "14.2 MiB (14,925,824 B) median RSS (max 14.2 MiB (14,925,824 B))",
       "artifactSize": "456.5 KiB (467,504 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. 24-chrom unsorted BED3 (500,000 intervals, 11.55 MB) x 24-chrom .chrom.sizes; chromOrder=genome, chromMismatchPolicy=reject.",
+      "note": "Recorded at git 86111d70c23b-dirty on 2026-12-14T13:16:05Z. 24-chrom unsorted BED3 (500,000 intervals, 11.55 MB) x 24-chrom .chrom.sizes; chromOrder=genome, chromMismatchPolicy=reject.",
       "metrics": {
         "target": "native",
         "case": "unsorted BED3 (genome order)",
         "inputBytes": 11547508,
         "inputRecords": 500000,
-        "medianNanoseconds": 111019400,
-        "iqrNanoseconds": 603500,
+        "medianNanoseconds": 108691800,
+        "iqrNanoseconds": 124500,
         "peakMemoryBytes": 14925824,
         "peakMemoryKind": "rss",
         "artifactBytes": 467504,
         "runs": 7,
-        "throughputBytesPerSecond": 104013425
+        "throughputBytesPerSecond": 106240839
       }
     },
     {
@@ -338,24 +338,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 21.55 ms (IQR 0.08 ms); total median 22.00 ms (IQR 0.18 ms)",
-      "result": "107.15 MB/s core; 104.98 MB/s end-to-end; compile 0.19 ms, copy-in 0.29 ms, copy-out 0.09 ms",
+      "variability": "core median 21.15 ms (IQR 0.12 ms); total median 21.47 ms (IQR 0.05 ms)",
+      "result": "109.17 MB/s core; 107.58 MB/s end-to-end; compile 0.20 ms, copy-in 0.24 ms, copy-out 0.07 ms",
       "peakMemory": "9.8 MiB (10,223,616 B) WASM linear memory",
-      "artifactSize": "125.8 KiB (128,824 B) .wasm (0 host imports)",
+      "artifactSize": "126.1 KiB (129,089 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. 24-chrom unsorted BED3 (100,000 intervals, 2.31 MB) x 24-chrom .chrom.sizes (moonwater-abi-v2, chromOrder=genome, chromMismatchPolicy=reject).",
+      "note": "Recorded at git 86111d70c23b-dirty on 2026-12-14T13:16:05Z. 24-chrom unsorted BED3 (100,000 intervals, 2.31 MB) x 24-chrom .chrom.sizes (moonwater-abi-v2, chromOrder=genome, chromMismatchPolicy=reject).",
       "metrics": {
         "target": "wasm",
         "case": "unsorted BED3 (genome order)",
         "inputBytes": 2309335,
         "inputRecords": 100000,
-        "medianNanoseconds": 21998200,
-        "iqrNanoseconds": 183500,
+        "medianNanoseconds": 21466300,
+        "iqrNanoseconds": 47300,
         "peakMemoryBytes": 10223616,
         "peakMemoryKind": "wasm-linear-memory",
-        "artifactBytes": 128824,
+        "artifactBytes": 129089,
         "runs": 7,
-        "throughputBytesPerSecond": 104978362
+        "throughputBytesPerSecond": 107579555
       }
     }
   ],
