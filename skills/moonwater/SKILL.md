@@ -15,7 +15,9 @@ re-implementing parsers ad hoc.
 
 ## 1. Discover available tools and schemas
 
-Run `list --json` first to inspect all built-in tools, ports, defaults, and
+Run `list --json` first (or fetch `https://moonwater.dev/llms.txt` /
+`https://moonwater.dev/catalog/snapshot.json` when working without a local
+checkout) to inspect all built-in tools, ports, streaming ABIs, defaults, and
 time/space complexity:
 
 ```bash
@@ -23,7 +25,7 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, and examples) across all 32 built-in microtools:
+`complexity`, and examples) across all 33 built-in microtools:
 
 ```bash
 moonwater describe moonwater.bam-allele-counts --json
@@ -45,6 +47,7 @@ moonwater describe moonwater.fastq-pair-check --json
 moonwater describe moonwater.gff-stats --json
 moonwater describe moonwater.gff-to-bed --json
 moonwater describe moonwater.gzip-decompress --json
+moonwater describe moonwater.mlp-infer --json
 moonwater describe moonwater.redact --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json
@@ -175,10 +178,16 @@ moonwater run moonwater.seq-kmer \
 
 ### Multi-input microtools (`--input-port`, ADR-0007 / `moonwater-abi-v2`)
 
-Twelve built-in microtools accept two named input ports via repeatable
+Thirteen built-in microtools accept two named input ports via repeatable
 `--input-port <name>=<path>` (at most one port may be `-` for stdin):
 
 ```bash
+# Run deterministic frozen-model MLP inference over HuggingFace safetensors (F32/F64, TSV or bed_values; ADR-0014 Option 3A)
+moonwater run moonwater.mlp-infer \
+  --config '{"format":"tsv","layers":[{"type":"linear","weight":"fc1.weight","bias":"fc1.bias"},{"type":"activation","fn":"relu"},{"type":"linear","weight":"fc2.weight","bias":"fc2.bias"}],"outputActivation":"softmax"}' \
+  --input-port model=weights.safetensors \
+  --input-port features=samples.tsv
+
 # Compute exact streaming SAMv1 BAM allele read counts & B-allele frequency across VCF 4.x SNP sites
 moonwater run moonwater.bam-allele-counts \
   --config '{"minMapq":20,"minBaseq":13,"primaryOnly":true,"nonSnpPolicy":"reject","chromMismatchPolicy":"reject","requireBgzfEof":false}' \
@@ -346,13 +355,22 @@ moonwater run-recipe recipes/gff-exon-panel-vcf-stats.json \
 moonwater check-recipe recipes/nanopore-methylation-probe-prep.json --json
 moonwater run-recipe recipes/nanopore-methylation-probe-prep.json \
   --input-port alignments=mod_alignments.bam \
-  --input-port probes=probes.bed
+  --input-port probes=probes.bed \
+  --input-port genome=hg38.chrom.sizes
+
+moonwater check-recipe recipes/nanopore-methylation-to-mlp-infer.json --json
+moonwater run-recipe recipes/nanopore-methylation-to-mlp-infer.json \
+  --input-port alignments=mod_alignments.bam \
+  --input-port probes=probes.bed \
+  --input-port genome=hg38.chrom.sizes \
+  --input-port model=classifier.safetensors
 
 moonwater check-recipe recipes/clinical-panel-bam-vcf-qc.json --json
 moonwater run-recipe recipes/clinical-panel-bam-vcf-qc.json \
   --input-port alignments=sample.bam \
   --input-port variants=sample.vcf \
-  --input-port panel=panel.bed
+  --input-port panel=panel.bed \
+  --input-port reference=genome.fa
 ```
 
 Note: structural/contract compatibility (`"composition":"compatible"`) does
@@ -403,11 +421,30 @@ moonwater verify-receipt panel-qc.receipt.json \
 For multi-input tools (`moonwater.bam-allele-counts`, `moonwater.bam-depth`,
 `moonwater.bed-complement`, `moonwater.bed-intersect`, `moonwater.bed-map`,
 `moonwater.bed-nuc`, `moonwater.bed-slop`, `moonwater.chrom-rename`,
-`moonwater.fastq-pair-check`, `moonwater.vcf-bed-intersect`,
+`moonwater.fastq-pair-check`, `moonwater.mlp-infer`, `moonwater.vcf-bed-intersect`,
 `moonwater.vcf-concordance`, `moonwater.vcf-normalize`) and multi-port DAG
 recipes, pass the same `--input-port <NAME>=<PATH>` bindings to `verify-receipt`.
 Any input, recipe, output, or receipt tampering exits with code `2` and
 `"kind":"receipt_mismatch"`.
+
+### Embeddable browser & Node 22+ WASM SDK (`@moonwater/wasm`, ADR-0013 & ADR-0014)
+
+When building a zero-upload browser web app or static lab portal, use
+`packages/moonwater-wasm` (`@moonwater/wasm`, zero runtime dependencies):
+
+- **18 streaming WASM microtools (`moonwater-stream-v1`, 0 host imports):**
+  `bam-stats`, `bam-depth`, `bam-allele-counts`, `bam-mod-pileup`, `seq-stats`,
+  `seq-filter`, `seq-qual`, `seq-revcomp`, `seq-trim`, `seq-kmer`, `vcf-filter`,
+  `vcf-stats`, `vcf-bed-intersect`, `chrom-rename`, `bed-map`, `bed-sample`,
+  `gzip-decompress`, and `mlp-infer`. Pass raw browser `File`/`Blob` handles to
+  `runMoonwaterTool` / `runMoonwaterRecipe` to stream multi-GB files via
+  `File.slice()` with environment-aware chunk sizing (`navigator.deviceMemory`,
+  execution setting only) and CLI-identical ADR-0008 receipts.
+- **Bring-Your-Own WASM (BYO-WASM):** Custom `.wasm` modules must declare zero
+  host imports (`WebAssembly.Module.imports(mod).length === 0`) and implement
+  `moonwater-abi-v1`, `moonwater-abi-v2`, or `moonwater-stream-v1`. Always mark
+  them unverified by the Moonwater catalog and never emit sealed catalog
+  ADR-0008 CLI receipts for unverified steps.
 
 ## 4. Vendor or copy clean source into a user's Rust project (`shadcn/ui` workflow)
 
@@ -418,12 +455,13 @@ GitHub Releases, Homebrew, and LMIC air-gapped offline bundles for
 `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
 
 ```bash
-# List all 32 vendoreable tools and exact emitted files
+# List all 33 vendoreable tools and exact emitted files
 moonwater vendor --list
 
-# Pure-std single-file tools (seq-detect, chrom-rename): emit verbatim .rs + README.md
+# Pure-std single-file tools (seq-detect, chrom-rename, mlp-infer): emit verbatim .rs + README.md
 moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 moonwater vendor moonwater.chrom-rename --out ./vendor/moonwater
+moonwater vendor moonwater.mlp-infer --out ./vendor/moonwater
 
 # bedio-backed tools (bed-complement, bed-intersect, bed-map, bed-merge, bed-nuc, bed-sample, bed-slop, bed-stats, bed-windows) emit standalone Cargo path crates
 moonwater vendor moonwater.bed-complement --out ./vendor/moonwater

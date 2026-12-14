@@ -557,5 +557,114 @@ for (const record of files.values()) {
 }
 writeFileSync(join(outDir, 'snapshot.json'), `${JSON.stringify(snapshot, null, 2)}\n`);
 writeFileSync(join(outDir, 'documents.json'), `${JSON.stringify(documents, null, 2)}\n`);
-console.log(`Sealed ${snapshotId} into ${relative(root, outDir)} with ${files.size} assets (${discoveredTools.length} discovered tool manifests). ${sealedSummary.join(' ')}${withDevFixtures ? ` calibration=${calibrationWasmBytes}B` : ''}.`);
+
+// 5. Auto-generate deterministic llms.txt (llmstxt.org format) at the public root
+//    so AI coding agents can discover all sealed microtools, ABIs, streaming ports,
+//    WASM URLs, curated recipes, and @moonwater/wasm snippets without cloning.
+const llmsLines = [];
+const realTools = snapshot.tools.filter(
+  (tool) => !tool.ref.id.startsWith('fixture.') && !tool.ref.id.startsWith('dev.'),
+);
+const realRecipes = documents.recipes.filter(
+  (recipe) => !recipe.ref.id.startsWith('fixture.') && !recipe.ref.id.startsWith('dev.'),
+);
+const artifactById = new Map(snapshot.artifacts.map((art) => [art.id, art]));
+
+function inspectWasmStreaming(wasmPath) {
+  try {
+    const bytes = readFileSync(wasmPath);
+    const mod = new WebAssembly.Module(bytes);
+    const exps = new Set(WebAssembly.Module.exports(mod).map((e) => e.name));
+    if (!exps.has('mw_stream_abi_version')) return null;
+    const inst = new WebAssembly.Instance(mod, {});
+    if (inst.exports.mw_stream_abi_version() !== 1) return null;
+    inst.exports.mw_stream_port_order();
+    const ptr = inst.exports.mw_output_ptr();
+    const len = inst.exports.mw_output_len();
+    const ports = JSON.parse(Buffer.from(inst.exports.memory.buffer, ptr, len).toString('utf8'));
+    return { ports, bytes: bytes.length };
+  } catch {
+    return null;
+  }
+}
+
+const streamingTools = [];
+const toolsByDomain = new Map();
+for (const tool of realTools) {
+  const wasmArt = (tool.artifactIds ?? [])
+    .map((id) => artifactById.get(id))
+    .find((art) => art && art.asset?.mediaType === 'application/wasm');
+  const streamInfo = wasmArt ? inspectWasmStreaming(join(outDir, wasmArt.asset.path)) : null;
+  if (streamInfo) streamingTools.push(tool.ref.id);
+  const entry = { tool, wasmArt, streamInfo };
+  const list = toolsByDomain.get(tool.domain) ?? [];
+  list.push(entry);
+  toolsByDomain.set(tool.domain, list);
+}
+
+llmsLines.push('# Project Moonwater');
+llmsLines.push('');
+llmsLines.push(
+  `> Clean, zero-dependency, \`#![forbid(unsafe_code)]\`, dual-licensed (\`MIT OR Apache-2.0\`) Rust bioinformatics microtools and streaming WebAssembly modules. ${realTools.length} sealed microtools across ${toolsByDomain.size} domains (${streamingTools.length} supporting \`moonwater-stream-v1\` chunked \`File.slice()\` streaming with 0 host imports) and ${realRecipes.length} curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: \`experimental\`, \`scientificValidation: "not-provided"\`.`,
+);
+llmsLines.push('');
+llmsLines.push('## Machine-Readable Catalog & Docs');
+llmsLines.push('');
+llmsLines.push('- [Catalog Snapshot JSON](/catalog/snapshot.json): Sealed tool versions, WASM asset paths & SHA-256 digests, examples, and conformance evidence.');
+llmsLines.push('- [Catalog Documents JSON](/catalog/documents.json): Full `configSchema`, `semanticContracts`, curated `recipes`, `benchmarks`, and documentation.');
+llmsLines.push('- [For AI Agents](/about/agents): Agent-first discovery, CLI, Python SDK, `@moonwater/wasm` browser embedding, BYO-WASM, and Error Contract v2 recovery.');
+llmsLines.push('- [Visual Recipe Composer](/recipes/composer): Offline multi-port DAG & zero-import BYO-WASM composer running locally in Chrome.');
+llmsLines.push('- [Roadmap](/about/roadmap) · [Architecture Decisions](/about/decisions) · [Constitution](/about/constitution) · [Validation](/about/validation)');
+llmsLines.push('');
+llmsLines.push('## Quick Start for Agents');
+llmsLines.push('');
+llmsLines.push('- CLI discovery: `moonwater list --json` and `moonwater describe <tool-id> --json`');
+llmsLines.push('- CLI execution: `moonwater run <tool-id> --config \'<json>\' --input <file> [--receipt run.receipt.json]` (multi-input tools use repeatable `--input-port <name>=<path>`)');
+llmsLines.push('- CLI DAG recipes: `moonwater check-recipe <recipe.json> --json` then `moonwater run-recipe <recipe.json> --input-port <port>=<file> --receipt run.receipt.json`');
+llmsLines.push('- Embeddable zero-dep JS/TS SDK (`@moonwater/wasm`, browser + Node 22+): `import { runMoonwaterTool, runMoonwaterRecipe } from "@moonwater/wasm"` — pass raw `File`/`Blob` handles for zero-upload `File.slice()` streaming and ADR-0008 receipts.');
+llmsLines.push('- Rust source vendoring (`shadcn/ui` style): `moonwater vendor <tool-id> --out ./vendor`');
+llmsLines.push('');
+llmsLines.push(`## Microtools (${realTools.length} across ${toolsByDomain.size} domains)`);
+llmsLines.push('');
+for (const domain of [...toolsByDomain.keys()].sort()) {
+  llmsLines.push(`### Domain: ${domain}`);
+  llmsLines.push('');
+  const entries = toolsByDomain.get(domain).sort((a, b) => a.tool.ref.id.localeCompare(b.tool.ref.id));
+  for (const { tool, wasmArt, streamInfo } of entries) {
+    const inPorts = tool.inputs.map((p) => `${p.name} (${p.semanticContractRef})`).join(', ');
+    const outPorts = tool.outputs.map((p) => `${p.name} (${p.type.id})`).join(', ');
+    const abiParts = [];
+    if (wasmArt) abiParts.push(wasmArt.demoAdapterId);
+    if (streamInfo) abiParts.push(`moonwater-stream-v1 [${streamInfo.ports.join(' -> ')}]`);
+    const wasmNote = wasmArt ? ` · WASM: \`/catalog/${wasmArt.asset.path}\` (${wasmArt.asset.bytes} B)` : '';
+    llmsLines.push(
+      `- [${tool.ref.id}@${tool.ref.version}](/tools/${tool.ref.id}/versions/${tool.ref.version}): ${tool.summary} | ABI: \`${abiParts.join(' + ')}\` | Inputs: ${inPorts} | Outputs: ${outPorts}${wasmNote}`,
+    );
+  }
+  llmsLines.push('');
+}
+
+llmsLines.push(`## Curated Recipes (${realRecipes.length}, \`scientificValidation: "not-provided"\`)`);
+llmsLines.push('');
+for (const recipe of [...realRecipes].sort((a, b) => a.ref.id.localeCompare(b.ref.id))) {
+  const inputPorts = Array.isArray(recipe.inputs) && recipe.inputs.length > 0
+    ? [...new Set(recipe.inputs.map((b) => b.name))].join(', ')
+    : 'input';
+  const stepChain = recipe.steps.map((s) => `${s.id}:${s.tool.id}`).join(' -> ');
+  llmsLines.push(
+    `- [${recipe.ref.id}@${recipe.ref.version}](/recipes/${recipe.ref.id}/versions/${recipe.ref.version}): ${recipe.name} | External inputs: \`${inputPorts}\` | Steps: \`${stepChain}\``,
+  );
+}
+llmsLines.push('');
+llmsLines.push('## Guardrails & Downstream Visualization');
+llmsLines.push('');
+llmsLines.push('- Never silently guess format (`fasta`/`fastq`, `gff3`/`gtf`), compression (`--decompress gzip`), Phred offset, or chromosome naming (`chr1` vs `1`).');
+llmsLines.push('- Never attach real patient data/PHI to public issues or logs; scrub reproducers locally with `moonwater.redact`.');
+llmsLines.push('- Moonwater core tools emit chart-library-agnostic canonical JSON, tidy TSV, and standard BED3+ tracks for direct consumption by any downstream plotting or genome browser library.');
+llmsLines.push('');
+
+const publicRootDir = dirname(outDir);
+writeFileSync(join(publicRootDir, 'llms.txt'), llmsLines.join('\n'));
+
+console.log(`Sealed ${snapshotId} into ${relative(root, outDir)} with ${files.size} assets (${discoveredTools.length} discovered tool manifests, llms.txt generated with ${streamingTools.length} streaming WASMs). ${sealedSummary.join(' ')}${withDevFixtures ? ` calibration=${calibrationWasmBytes}B` : ''}.`);
 }

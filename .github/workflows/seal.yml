@@ -67,14 +67,14 @@ jobs:
       - name: Commit the sealed catalog
         id: commit
         run: |
-          if [[ -z "$(git status --porcelain -- web/public/catalog web/e2e/fixture-public)" ]]; then
+          if [[ -z "$(git status --porcelain -- web/public/catalog web/public/llms.txt web/e2e/fixture-public)" ]]; then
             echo "Catalog already sealed."
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- web/public/catalog web/e2e/fixture-public
+          git add -A -- web/public/catalog web/public/llms.txt web/e2e/fixture-public
           git commit -m "Seal catalog ($(rustc --version | cut -d' ' -f2))"
           git push origin "HEAD:$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"

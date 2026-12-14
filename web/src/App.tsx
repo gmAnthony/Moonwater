@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell.tsx';
 import {
+  AgentsAboutPage,
   ConstitutionAboutPage,
   DecisionDetailPage,
   DecisionsIndexPage,
@@ -28,6 +29,7 @@ export function App() {
         <Route path="/recipes/composer" element={<RecipeComposerPage />} />
         <Route path="/recipes/:recipeId" element={<RecipePage />} />
         <Route path="/recipes/:recipeId/versions/:version" element={<RecipePage />} />
+        <Route path="/about/agents" element={<AgentsAboutPage />} />
         <Route path="/about/roadmap" element={<RoadmapAboutPage />} />
         <Route path="/about/decisions" element={<DecisionsIndexPage />} />
         <Route path="/about/decisions/:slug" element={<DecisionDetailPage />} />

@@ -178,3 +178,20 @@ test('publishes ADR-0014 on the /about/decisions page', async ({ page }) => {
   await expect(page.getByText('ADR-0014').first()).toBeVisible();
   await expect(page.getByText(/moonwater\.mlp-infer/i).first()).toBeVisible();
 });
+
+test('publishes the /about/agents guide and auto-generated /llms.txt machine-readable index', async ({ page, request }) => {
+  await page.goto('/about/agents');
+  await expect(page.getByRole('heading', { level: 1, name: 'For AI Agents' })).toBeVisible();
+  const llmsLink = page.getByRole('link', { name: '/llms.txt' });
+  await expect(llmsLink).toHaveAttribute('href', '/llms.txt');
+
+  const response = await request.get('/llms.txt');
+  expect(response.status()).toBe(200);
+  const body = await response.text();
+  expect(body).toContain('# Project Moonwater');
+  expect(body).toContain('33 sealed microtools across 9 domains');
+  expect(body).toContain('18 supporting `moonwater-stream-v1`');
+  expect(body).toContain('moonwater.mlp-infer@0.1.0');
+  expect(body).toContain('moonwater-stream-v1 [model -> features]');
+  expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@0.1.0');
+});

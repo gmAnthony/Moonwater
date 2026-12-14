@@ -52,6 +52,15 @@ export function resolveMarkdownHref(
   // Reject javascript:, data:, vbscript:, etc.
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) return null;
 
+  // Static machine-readable endpoints served directly from web/public (not SPA routes).
+  if (
+    href === '/llms.txt'
+    || href === '/catalog/snapshot.json'
+    || href === '/catalog/documents.json'
+  ) {
+    return { kind: 'external', href };
+  }
+
   const [pathPart, hashPart] = href.split('#');
   const normalized = normalizeRepoPath(pathPart, docDir);
   const hashSuffix = hashPart ? `#${hashPart}` : '';
@@ -61,6 +70,9 @@ export function resolveMarkdownHref(
   }
   if (normalized === 'docs/roadmap.md') {
     return { kind: 'route', to: `/about/roadmap${hashSuffix}` };
+  }
+  if (normalized === 'docs/for-agents.md') {
+    return { kind: 'route', to: `/about/agents${hashSuffix}` };
   }
   if (normalized === 'docs/decisions') {
     return { kind: 'route', to: `/about/decisions${hashSuffix}` };

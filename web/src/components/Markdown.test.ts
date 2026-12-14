@@ -74,6 +74,18 @@ describe('Markdown helpers', () => {
       kind: 'anchor',
       href: '#purpose',
     });
+    expect(resolveMarkdownHref('docs/for-agents.md', '')).toEqual({
+      kind: 'route',
+      to: '/about/agents',
+    });
+    expect(resolveMarkdownHref('/llms.txt', 'docs')).toEqual({
+      kind: 'external',
+      href: '/llms.txt',
+    });
+    expect(resolveMarkdownHref('/catalog/snapshot.json', 'docs')).toEqual({
+      kind: 'external',
+      href: '/catalog/snapshot.json',
+    });
     expect(resolveMarkdownHref('javascript:alert(1)', '')).toBeNull();
     expect(resolveMarkdownHref('data:text/html,hi', '')).toBeNull();
   });

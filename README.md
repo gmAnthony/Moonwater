@@ -138,7 +138,8 @@ scientific validation is not claimed):
   catalog website and WASM workbench specification
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
   validation gates, and human/agent authority boundaries
-- [AGENTS.md](AGENTS.md) — short working instructions for coding agents
+- [AGENTS.md](AGENTS.md) — short working instructions for coding agents developing Moonwater
+- [docs/for-agents.md](docs/for-agents.md) — guide for external AI agents building CLI, Python, and `@moonwater/wasm` pipelines (paired with auto-generated [`moonwater.dev/llms.txt`](web/public/llms.txt))
 - [skills/moonwater/SKILL.md](skills/moonwater/SKILL.md) — agent skill for
   using Moonwater microtools via the `moonwater` CLI
 - [docs/decisions/](docs/decisions/) — recorded maintainer architecture,
@@ -238,9 +239,8 @@ See [`web/README.md`](web/README.md) for catalog fixtures, Content Security
 Policy headers (`web/deploy-headers.txt`), tested browser matrix, and privacy
 details.
 
-## License
+## Contributing, Security & License
 
-Core Moonwater microtools and `calibration/` are dual-licensed under
-`MIT OR Apache-2.0` (see
-[ADR-0001](docs/decisions/0001-licensing-source-model-and-first-tool.md) and
-[CONSTITUTION.md](CONSTITUTION.md), Article 11).
+- See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- See [SECURITY.md](SECURITY.md) for Private Vulnerability Reporting and PHI/redaction rules.
+- Core Moonwater microtools, `packages/moonwater-wasm/`, `python/`, and `calibration/` are dual-licensed under `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE); see [ADR-0001](docs/decisions/0001-licensing-source-model-and-first-tool.md) and [CONSTITUTION.md](CONSTITUTION.md), Article 11).

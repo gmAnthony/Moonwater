@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.head_ref || github.ref_name }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -138,8 +138,8 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         run: |
           node scripts/seal-catalog.mjs
-          if [[ -n "$(git status --porcelain -- web/public/catalog web/e2e/fixture-public)" ]]; then
-            git status --short -- web/public/catalog web/e2e/fixture-public
+          if [[ -n "$(git status --porcelain -- web/public/catalog web/public/llms.txt web/e2e/fixture-public)" ]]; then
+            git status --short -- web/public/catalog web/public/llms.txt web/e2e/fixture-public
             echo "::error::The sealed catalog is out of date. Run 'RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN scripts/ci/rust.sh wasm && RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN node scripts/seal-catalog.mjs' locally, or trigger the 'Seal catalog' workflow manually on this branch."
             exit 1
           fi
