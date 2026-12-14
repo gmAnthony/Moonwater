@@ -2,13 +2,26 @@ name: Publish Python SDK
 
 # Builds the zero-dependency pure-Python `moonwater` sdist and wheel from
 # `python/`, verifies zero runtime dependencies and package metadata, and
-# publishes to PyPI via OIDC Trusted Publishing when a GitHub Release is
-# published. Supports `workflow_dispatch` dry-runs without PyPI credentials.
+# publishes to PyPI via OIDC Trusted Publishing as a top-level workflow (PyPI
+# does not support OIDC inside reusable `workflow_call` workflows).
+#
+# Triggers automatically on `v*` tag pushes (matching `release.yml`) and human
+# GitHub Release publishes, and supports manual `workflow_dispatch` dry-runs
+# (`publish: false`, default) or one-click publishes (`publish: true`).
 
 on:
+  push:
+    tags:
+      - "v*"
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to PyPI via OIDC Trusted Publishing (leave false for dry-run)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -38,11 +51,16 @@ jobs:
         run: python -m build --outdir python/dist python
 
       - name: Verify zero runtime dependencies and wheel contents
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           python3 - <<'PY'
           import email.parser
+          import os
           import pathlib
-          import sys
           import tarfile
           import zipfile
 
@@ -68,7 +86,19 @@ jobs:
                   f"moonwater Python SDK must have 0 runtime deps, found Requires-Dist: {requires_dist}"
               )
               assert meta.get("Name") == "moonwater", f"unexpected package Name: {meta.get('Name')}"
-              print(f"PASS wheel check: {wheel.name} (version {meta.get('Version')}, 0 runtime deps)")
+              version = meta.get("Version")
+              print(f"PASS wheel check: {wheel.name} (version {version}, 0 runtime deps)")
+
+          tag = os.environ.get("RELEASE_TAG") or (
+              os.environ.get("REF_NAME") if os.environ.get("REF_TYPE") == "tag" else ""
+          )
+          if tag:
+              assert tag.startswith("v"), f"expected tag starting with 'v', got {tag!r}"
+              expected = tag[1:]
+              assert version == expected, (
+                  f"tag {tag!r} (expected {expected!r}) does not match python/pyproject.toml version {version!r}"
+              )
+              print(f"PASS tag-version check: tag {tag} matches moonwater=={version}")
 
           with tarfile.open(sdists[0], "r:gz") as tf:
               members = tf.getnames()
@@ -85,15 +115,18 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Dry-run summary (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Dry-run summary (workflow_dispatch without publish=true)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish != true
         run: |
           echo "Dry-run completed: built and validated sdist + wheel without publishing to PyPI."
 
   publish:
     name: Publish to PyPI (Trusted Publishing)
     needs: build
-    if: github.event_name == 'release' && github.event.action == 'published'
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'release' && github.event.action == 'published') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
