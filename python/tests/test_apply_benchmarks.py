@@ -372,6 +372,25 @@ class ApplyBenchmarksTests(unittest.TestCase):
             self.assertEqual(rc_part, 1)
             self.assertIn("--require-all failed", err_part)
 
+    def test_every_tool_manifest_matches_catalog_tool_prefixes(self) -> None:
+        run_bench_path = REPO_ROOT / "benchmarks" / "run_benchmarks.py"
+        spec = importlib.util.spec_from_file_location("run_benchmarks_mod", run_bench_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        prefixes = mod.CATALOG_TOOL_PREFIXES
+        missing: list[str] = []
+        for manifest_path in sorted(CRATES_DIR.glob("*/moonwater-tool.json")):
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            tid = manifest["tool"]["ref"]["id"]
+            if not tid.startswith(prefixes):
+                missing.append(tid)
+        self.assertEqual(
+            missing,
+            [],
+            msg=f"Tool manifests missing from benchmarks/run_benchmarks.py CATALOG_TOOL_PREFIXES: {missing}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
