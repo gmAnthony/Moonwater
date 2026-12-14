@@ -1728,7 +1728,10 @@
         "ev-mlp-infer-bed-values",
         "ev-mlp-infer-bn-f64"
       ],
-      "benchmarkIds": [],
+      "benchmarkIds": [
+        "bench-mlp-infer-native-2-layer-f32-mlp-128-64-8-gelu-layernorm-tsv",
+        "bench-mlp-infer-wasm-2-layer-f32-mlp-128-64-8-gelu-layernorm-tsv"
+      ],
       "artifactIds": [
         "art-mlp-infer-wasm"
       ]

@@ -4300,6 +4300,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.fastq-",
     "moonwater.gff-",
     "moonwater.gzip-",
+    "moonwater.mlp-",
     "moonwater.redact",
     "moonwater.seq-",
     "moonwater.vcf-",
@@ -4716,9 +4717,20 @@ def main() -> int:
 
     if args.apply_from is not None:
         saved = json.loads(args.apply_from.read_text(encoding="utf-8"))
-        catalog_benchmarks = saved.get("catalogBenchmarks")
+        if all(k in saved for k in ("provenance", "native", "wasm", "preset")):
+            catalog_benchmarks = build_catalog_snippets(
+                saved["provenance"], saved["native"], saved["wasm"], saved["preset"]
+            )
+            saved["catalogBenchmarks"] = catalog_benchmarks
+        else:
+            catalog_benchmarks = saved.get("catalogBenchmarks")
         if not isinstance(catalog_benchmarks, dict) or not catalog_benchmarks:
             raise RuntimeError(f"no catalogBenchmarks found in {args.apply_from}")
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+            print(f"[bench] Wrote rebuilt JSON report to {args.out}")
+            return 0
         updated = apply_catalog_benchmarks(catalog_benchmarks)
         for path in updated:
             print(f"[bench] Updated {path.relative_to(REPO_ROOT)}")

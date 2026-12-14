@@ -312,24 +312,24 @@
       "buildSettings": "cargo build --release (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07)",
       "method": "CLI wall-clock via Python time.perf_counter_ns + os.wait4 ru_maxrss (warm OS page cache in RAM; includes process spawn + buffered file I/O; stdout to /dev/null)",
       "repetitions": "1 warmup + 7 timed runs",
-      "variability": "median 12.63 ms, IQR 0.30 ms (min 12.41 ms, max 13.06 ms)",
-      "result": "12.63 ms median (0.03 MB/s (10^6 B/s), 1,900 rec/s)",
+      "variability": "median 11.95 ms, IQR 0.41 ms (min 11.91 ms, max 15.08 ms)",
+      "result": "11.95 ms median (0.03 MB/s (10^6 B/s), 2,008 rec/s)",
       "peakMemory": "1.5 MiB (1,523,712 B) median RSS (max 1.5 MiB (1,523,712 B))",
       "artifactSize": "403.6 KiB (413,280 B) native binary",
       "status": "measured",
-      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. 24-chrom .chrom.sizes (1,440,000,000 bp genome, windowSize=10000, emitName=true); emitted 144,000 BED4 windows (4.83 MB output).",
+      "note": "Recorded at git 86111d70c23b-dirty on 2026-12-14T13:16:05Z. 24-chrom .chrom.sizes (1,440,000,000 bp genome, windowSize=10000, emitName=true); emitted 144,000 BED4 windows (4.83 MB output).",
       "metrics": {
         "target": "native",
         "case": "24-chrom genome (10kb BED4)",
         "inputBytes": 349,
         "inputRecords": 24,
-        "medianNanoseconds": 12634200,
-        "iqrNanoseconds": 296000,
+        "medianNanoseconds": 11951100,
+        "iqrNanoseconds": 411700,
         "peakMemoryBytes": 1523712,
         "peakMemoryKind": "rss",
         "artifactBytes": 413280,
         "runs": 7,
-        "throughputBytesPerSecond": 27623
+        "throughputBytesPerSecond": 29202
       }
     },
     {
@@ -341,24 +341,24 @@
       "buildSettings": "cargo build --release --target wasm32-unknown-unknown (opt-level=z, lto=true, codegen-units=1, strip=debuginfo); rustc 1.97.0 (2d8144b78 2026-07-07); Node v23.5.0",
       "method": "Node process.hrtime.bigint separating cold WebAssembly.compile, mw_alloc+copy-in, in-memory mw_execute, and output copy-out",
       "repetitions": "3 warmup (V8 tier-up) + 7 timed runs (innerIters=1)",
-      "variability": "core median 2.36 ms (IQR 0.00 ms); total median 2.42 ms (IQR 0.01 ms)",
-      "result": "0.15 MB/s core; 0.14 MB/s end-to-end; compile 0.22 ms, copy-in 0.00 ms, copy-out 0.06 ms",
+      "variability": "core median 2.29 ms (IQR 0.01 ms); total median 2.36 ms (IQR 0.01 ms)",
+      "result": "0.15 MB/s core; 0.15 MB/s end-to-end; compile 0.13 ms, copy-in 0.00 ms, copy-out 0.06 ms",
       "peakMemory": "5.4 MiB (5,701,632 B) WASM linear memory",
-      "artifactSize": "88.8 KiB (90,881 B) .wasm (0 host imports)",
+      "artifactSize": "89.0 KiB (91,146 B) .wasm (0 host imports)",
       "status": "measured",
-      "note": "Recorded at git 6af64358c750-dirty on 2026-12-11T19:44:27Z. 24-chrom .chrom.sizes (240,000,000 bp genome, windowSize=10000, emitName=true, moonwater-abi-v1); emits 24,000 BED4 windows.",
+      "note": "Recorded at git 86111d70c23b-dirty on 2026-12-14T13:16:05Z. 24-chrom .chrom.sizes (240,000,000 bp genome, windowSize=10000, emitName=true, moonwater-abi-v1); emits 24,000 BED4 windows.",
       "metrics": {
         "target": "wasm",
         "case": "24-chrom genome (10kb BED4)",
         "inputBytes": 349,
         "inputRecords": 24,
-        "medianNanoseconds": 2424700,
-        "iqrNanoseconds": 10500,
+        "medianNanoseconds": 2356200,
+        "iqrNanoseconds": 11400,
         "peakMemoryBytes": 5701632,
         "peakMemoryKind": "wasm-linear-memory",
-        "artifactBytes": 90881,
+        "artifactBytes": 91146,
         "runs": 7,
-        "throughputBytesPerSecond": 143935
+        "throughputBytesPerSecond": 148120
       }
     }
   ],

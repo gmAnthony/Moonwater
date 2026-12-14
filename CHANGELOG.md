@@ -5,7 +5,7 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.0] — Unreleased
+## [0.9.0] — 2026-12-14
 
 Ships **ADR-0014** — completing the browser-runnable end-to-end pipeline and
 embeddable SDK milestone across **33 microtools** (**9 domains**, **18 streaming
@@ -30,9 +30,13 @@ external crates** in `Cargo.lock`:
   - **Zero clinical weights shipped by Moonwater** (`scientificValidation: "not-provided"`).
 - **13th Curated Recipe (`recipes/nanopore-methylation-to-mlp-infer.json`)**:
   - 5-step end-to-end multi-port DAG composing `bam-mod-pileup` + `bed-slop` → `bed-map` → `bed-sample` → `mlp-infer` (`format: "bed_values"`, `missingFeaturePolicy: "zero"`) running offline in both native CLI and Chrome WASM (4/5 steps streaming via `moonwater-stream-v1`) under one ADR-0008 provenance receipt.
+- **Public Repository Hygiene & Agent-First Discovery**:
+  - Added root `LICENSE-MIT`, `LICENSE-APACHE`, `SECURITY.md`, and `CONTRIBUTING.md`.
+  - Added `docs/for-agents.md` published at `/about/agents`, refreshed `skills/moonwater/SKILL.md` to `v0.9.0`, and auto-generated deterministic `/llms.txt` inside `scripts/seal-catalog.mjs` (drift-checked in CI).
 
 ### Changed
 
+- Refreshed unified Apple M1 `standard`-preset benchmarks across all 33 microtools (including `moonwater.mlp-infer`) and re-sealed the catalog under pinned `rustc 1.97.0`.
 - Updated distribution version from `0.8.0` to `0.9.0` across `crates/cli/Cargo.toml`, `Cargo.lock`, `python/pyproject.toml`, `python/moonwater`, `packages/moonwater-wasm`, `README.md`, `python/README.md`, `docs/roadmap.md`, and test suites.
 - Added `@moonwater/wasm` build & Node 22 test verification step to `.github/workflows/ci.yml`.
 
