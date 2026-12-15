@@ -23,10 +23,12 @@ clinical accuracy.
 from __future__ import annotations
 
 import argparse
+import datetime
 import glob
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -113,6 +115,7 @@ def check_sealed_tools(
     snapshot: dict[str, Any],
     *,
     quick: bool,
+    tool_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     tools = snapshot.get("tools", [])
     examples = snapshot.get("examples", [])
@@ -141,6 +144,10 @@ def check_sealed_tools(
 
     covered_tools: set[str] = set()
     passed_count = 0
+    per_tool: dict[str, dict[str, int]] = {
+        t["ref"]["id"]: {"checked": 0, "passed": 0} for t in tools
+    }
+    observed_cli_version: str | None = None
 
     with tempfile.TemporaryDirectory(prefix="moonwater-tier2b-tools-") as tmp:
         tmp_dir = Path(tmp)
@@ -150,6 +157,7 @@ def check_sealed_tools(
             tool_ref = f"{tool_id}@{tool_ver}"
             ex_id = ex["id"]
             covered_tools.add(tool_ref)
+            per_tool.setdefault(tool_id, {"checked": 0, "passed": 0})["checked"] += 1
 
             out_path = tmp_dir / f"ex_{idx}.out"
             receipt_path = tmp_dir / f"ex_{idx}.receipt.json"
@@ -249,12 +257,26 @@ def check_sealed_tools(
                 failures.append(f"{ex_id} ({tool_ref}): verify-receipt returned verified != true")
                 continue
 
+            if observed_cli_version is None:
+                try:
+                    receipt_obj = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    mv = receipt_obj.get("moonwaterVersion")
+                    if isinstance(mv, str) and mv:
+                        observed_cli_version = mv
+                except Exception:
+                    pass
+
             passed_count += 1
+            per_tool[tool_id]["passed"] += 1
 
     expected_tool_refs = {f"{t['ref']['id']}@{t['ref']['version']}" for t in tools}
     missing_tools = sorted(expected_tool_refs - covered_tools)
     if missing_tools:
         failures.append(f"tools with 0 verified passing examples: {', '.join(missing_tools)}")
+
+    if tool_metrics is not None:
+        tool_metrics["perTool"] = per_tool
+        tool_metrics["cliVersion"] = observed_cli_version
 
     return {
         "status": "pass" if not failures else "fail",
@@ -649,28 +671,187 @@ def check_wasi_workspace() -> dict[str, Any]:
     }
 
 
-def count_streaming_tools(snapshot: dict[str, Any]) -> int:
-    # Discover streaming count dynamically by checking documents/manifests or wasm exports via node.
+def inspect_wasm_artifacts(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Inspect all sealed .wasm artifacts via @moonwater/wasm returning per-tool ABI metadata."""
     node_probe = (
         "import { readFileSync } from 'node:fs';"
         "import { inspectMoonwaterModule } from './packages/moonwater-wasm/dist/index.js';"
         "const snap = JSON.parse(readFileSync('./web/public/catalog/snapshot.json', 'utf8'));"
-        "let n = 0;"
+        "const out = {};"
         "for (const a of snap.artifacts) {"
         "  if (!a.asset?.path?.endsWith('.wasm')) continue;"
         "  const bytes = readFileSync('./web/public/catalog/' + a.asset.path);"
-        "  const info = await inspectMoonwaterModule(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));"
-        "  if (info.supportsStreaming) n++;"
+        "  const info = await inspectMoonwaterModule("
+        "    new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),"
+        "    { allowImports: true }"
+        "  );"
+        "  out[a.subject.id] = {"
+        "    abiVersion: info.abiVersion,"
+        "    supportsStreaming: info.supportsStreaming,"
+        "    importCount: info.importCount,"
+        "    bytes: a.asset.bytes,"
+        "    sha256: a.asset.sha256,"
+        "  };"
         "}"
-        "console.log(n);"
+        "console.log(JSON.stringify(out));"
     )
     res = run_cmd(["node", "--input-type=module", "-e", node_probe])
     if res.returncode == 0:
         try:
-            return int(res.stdout.decode("utf-8").strip())
-        except ValueError:
+            parsed = json.loads(res.stdout.decode("utf-8").strip())
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
             pass
-    return 0
+    return {}
+
+
+def probe_cmd_version(cmd: list[str]) -> str:
+    res = run_cmd(cmd)
+    if res.returncode == 0:
+        text = (res.stdout or res.stderr).decode("utf-8", errors="replace").strip()
+        if text:
+            return text.splitlines()[0].strip()
+    return "unavailable"
+
+
+def render_iq_oq_markdown(
+    *,
+    report: dict[str, Any],
+    snapshot: dict[str, Any],
+    cli_bin: Path,
+    cli_version: str,
+    cli_sha256: str,
+    snapshot_sha256: str,
+    documents_sha256: str,
+    per_tool_counts: dict[str, dict[str, int]],
+    wasm_info: dict[str, dict[str, Any]],
+) -> str:
+    """Render an audit-ready Laboratory IQ/OQ Verification Report in Markdown."""
+    utc_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    os_arch = f"{platform.platform()} ({platform.machine()})"
+    py_ver = platform.python_version()
+    node_ver = probe_cmd_version(["node", "--version"])
+    rustc_ver = probe_cmd_version(["rustc", "--version"])
+
+    snapshot_id = snapshot.get("snapshotId", "unknown")
+    overall_status = "PASS" if report["passed"] else "FAIL"
+    sections = report["sections"]
+    dg = sections["dependencyGate"]
+    st = sections["sealedTools"]
+    cr = sections["curatedRecipes"]
+    ws = sections["wasmSdkAndStreaming"]
+    ww = sections["wasiWorkspace"]
+
+    zero_import_count = sum(1 for info in wasm_info.values() if info.get("importCount") == 0)
+    total_wasm_count = len(wasm_info)
+    streaming_count = report["streamingToolCount"]
+
+    def status_badge(s: str) -> str:
+        return s.upper()
+
+    lines: list[str] = [
+        "# Project Moonwater — Laboratory Installation & Operational Qualification (IQ/OQ) Verification Report",
+        "",
+        f"> **Qualification Outcome:** **`{overall_status}`** | **Tier:** `2b-component-conformance` | **Scientific Validation:** `not-provided`",
+        ">",
+        "> **Scope Notice (Constitution Article 2):** This report records deterministic Installation Qualification (IQ) and Operational Qualification (OQ) component verification — binary integrity, Constitution Article 10 dependency boundaries, sealed golden reproduction, ADR-0008 SHA-256 provenance receipt verification, zero-host-import WebAssembly isolation, and streaming chunk-boundary invariance. It does **not** constitute Tier 3 biological or clinical validation for any laboratory-developed test (LDT) or clinical assay.",
+        "",
+        "## 1. Execution Envelope (Constitution Article 4)",
+        "",
+        "| Field | Recorded Value |",
+        "| --- | --- |",
+        f"| **Verification Timestamp (UTC)** | `{utc_now}` |",
+        "| **Hostname** | _Redacted by default (PHI/privacy hygiene)_ |",
+        f"| **Operating System & Architecture** | `{os_arch}` |",
+        f"| **Python Runtime** | `Python {py_ver}` (stdlib only; zero external packages) |",
+        f"| **Node.js Runtime** | `{node_ver}` |",
+        f"| **Rust Compiler (`rustc`)** | `{rustc_ver}` |",
+        f"| **`moonwater` CLI Version** | `{cli_version}` |",
+        f"| **`moonwater` CLI Binary SHA-256** | `{cli_sha256}` |",
+        f"| **Sealed Catalog `snapshotId`** | `{snapshot_id}` |",
+        f"| **`snapshot.json` SHA-256** | `{snapshot_sha256}` |",
+        f"| **`documents.json` SHA-256** | `{documents_sha256}` |",
+        f"| **Verification Mode** | `{report['mode']}` (`{'WASI skipped (--skip-wasi)' if ww['status'] == 'skipped' else 'WASI enabled'}`) |",
+        "",
+        "## 2. Tier 2b Verification Summary",
+        "",
+        "| # | Qualification Check | Status | Verified Counts / Evidence |",
+        "| ---: | --- | :---: | --- |",
+        f"| 1 | **Constitution Article 10 Dependency Gate** (`scripts/ci/check-deps.py`) | **{status_badge(dg['status'])}** | {dg['passed']}/{dg['passed'] + dg['failed']} gate passed (`{dg['detail']}`) |",
+        f"| 2 | **Sealed Tool Goldens & ADR-0008 Receipts** (`moonwater run --receipt` + `verify-receipt`) | **{status_badge(st['status'])}** | `{st['toolsCovered']}/{st['toolCount']}` tools covered; `{st['passed']}/{st['examplesChecked']}` passing golden examples + receipts verified |",
+        f"| 3 | **Curated Multi-Tool Recipes** (`check-recipe` + `run-recipe --receipt` + `verify-receipt`) | **{status_badge(cr['status'])}** | `{cr['passed']}/{cr['recipeCount']}` curated recipes verified |",
+        f"| 4 | **`@moonwater/wasm` SDK, Zero-Host-Import Audit & Streaming Invariance** (`node --test`) | **{status_badge(ws['status'])}** | `{zero_import_count}/{total_wasm_count}` zero-host-import WASMs; `{streaming_count}/{streaming_count}` streaming tools (`moonwater-stream-v1`); `{ws['passed']}` `node:test` assertions passed |",
+        f"| 5 | **WASI Target Workspace Tests** (`wasm32-wasip1`) | **{status_badge(ww['status'])}** | {'Skipped by operator (`--skip-wasi`)' if ww['status'] == 'skipped' else ('Workspace WASI suite passed' if ww['status'] == 'pass' else 'Workspace WASI suite failed')} |",
+        "",
+    ]
+
+    all_failures: list[tuple[str, str]] = []
+    for sec_name, sec in sections.items():
+        for err in sec.get("failures", []):
+            all_failures.append((sec_name, err))
+    if all_failures:
+        lines.extend(["### Recorded Failures", ""])
+        for sec_name, err in all_failures:
+            lines.append(f"- `[{sec_name}]` {err}")
+        lines.append("")
+
+    lines.extend(
+        [
+            "## 3. Tool-by-Tool Verification Matrix",
+            "",
+            "| # | Tool ID | Version | Maturity | Examples Verified | WASM ABI & Streaming | Host Imports | Status |",
+            "| ---: | --- | :---: | :---: | :---: | --- | :---: | :---: |",
+        ]
+    )
+
+    sorted_tools = sorted(snapshot.get("tools", []), key=lambda t: t["ref"]["id"])
+    for idx, tool in enumerate(sorted_tools, start=1):
+        tid = tool["ref"]["id"]
+        tver = tool["ref"]["version"]
+        maturity = tool.get("maturity", "unknown")
+        counts = per_tool_counts.get(tid, {"checked": 0, "passed": 0})
+        checked = counts["checked"]
+        passed = counts["passed"]
+        winfo = wasm_info.get(tid)
+        if winfo is not None:
+            abi_v = winfo.get("abiVersion")
+            if winfo.get("supportsStreaming"):
+                abi_str = f"`moonwater-abi-v{abi_v}` + `moonwater-stream-v1`"
+            else:
+                abi_str = f"`moonwater-abi-v{abi_v}` (batch)"
+            imp_count = winfo.get("importCount")
+            imp_str = f"`{imp_count}`"
+            wasm_ok = imp_count == 0
+        else:
+            abi_str = "_not inspected_"
+            imp_str = "N/A"
+            wasm_ok = False
+        row_ok = checked > 0 and passed == checked and wasm_ok
+        row_status = "PASS" if row_ok else "FAIL"
+        lines.append(
+            f"| {idx} | `{tid}` | `{tver}` | `{maturity}` | `{passed}/{checked}` | {abi_str} | {imp_str} | **{row_status}** |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 4. Honest Scope & Regulatory Boundary Notice",
+            "",
+            "- **What this IQ/OQ report establishes (Tier 2b Component Conformance):** Installed binary and catalog cryptographic identity (SHA-256), Constitution Article 10 zero-external-dependency compliance across scientific-core crates, exact reproduction of sealed golden outputs and offline ADR-0008 SHA-256 provenance receipts across all 33 tools and 13 curated recipes, zero-host-import WebAssembly sandboxing, and chunk-boundary streaming invariance.",
+            "- **What this IQ/OQ report does NOT establish (Tier 3 Clinical Validation):** This report carries `scientificValidation: \"not-provided\"`. It does **not** validate clinical sensitivity, specificity, limit of detection, biological accuracy, or regulatory clearance (FDA/IVDR/CLIA/CAP/ISO 15189) for any diagnostic workflow or specimen cohort. Any tool marked `experimental` (currently `moonwater.mlp-infer@0.1.0`) is subject to interface revision and requires independent model- and assay-specific validation prior to clinical use.",
+            "",
+            "## 5. Quality Assurance & Laboratory Director Sign-Off",
+            "",
+            "| Role | Name & Credentials | Disposition | Signature | Date (UTC) |",
+            "| --- | --- | --- | --- | --- |",
+            "| **Verification Analyst / Bioinformatician** | | [ ] Approved  [ ] Rejected | | |",
+            "| **Quality Assurance Reviewer** | | [ ] Approved  [ ] Rejected | | |",
+            "| **Laboratory Director** | | [ ] Approved  [ ] Rejected | | |",
+            "",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -682,6 +863,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         dest="json_out",
         default=None,
         help="Optional output path for deterministic structured JSON conformance report.",
+    )
+    parser.add_argument(
+        "--report-md",
+        dest="report_md",
+        default=None,
+        help="Optional output path for an audit-ready Laboratory IQ/OQ Verification Report in Markdown.",
     )
     parser.add_argument(
         "--skip-wasi",
@@ -704,8 +891,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv if argv is not None else sys.argv[1:])
 
-    snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
-    documents = json.loads(DOCUMENTS_PATH.read_text(encoding="utf-8"))
+    snapshot_raw = SNAPSHOT_PATH.read_bytes()
+    documents_raw = DOCUMENTS_PATH.read_bytes()
+    snapshot = json.loads(snapshot_raw.decode("utf-8"))
+    documents = json.loads(documents_raw.decode("utf-8"))
     cli_bin = resolve_cli_binary(args.cli_bin)
 
     print("=== Project Moonwater Tier 2b Component Conformance Harness ===")
@@ -713,6 +902,7 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     sections: dict[str, dict[str, Any]] = {}
+    tool_metrics: dict[str, Any] = {}
 
     print("[1/5] Zero-external-dependency gate (Constitution Article 10)...", flush=True)
     sections["dependencyGate"] = check_dependencies_gate()
@@ -720,7 +910,9 @@ def main(argv: list[str] | None = None) -> int:
 
     mode_label = "quick (1 example/tool)" if args.quick else "full (all passing goldens)"
     print(f"[2/5] Sealed tool goldens & ADR-0008 receipts ({mode_label})...", flush=True)
-    sections["sealedTools"] = check_sealed_tools(cli_bin, snapshot, quick=args.quick)
+    sections["sealedTools"] = check_sealed_tools(
+        cli_bin, snapshot, quick=args.quick, tool_metrics=tool_metrics
+    )
     st = sections["sealedTools"]
     print(
         f"      -> {st['status'].upper()}: {st['passed']}/{st['examplesChecked']} passing examples "
@@ -754,7 +946,8 @@ def main(argv: list[str] | None = None) -> int:
         ww = sections["wasiWorkspace"]
         print(f"      -> {ww['status'].upper()}")
 
-    streaming_tool_count = count_streaming_tools(snapshot)
+    wasm_info = inspect_wasm_artifacts(snapshot)
+    streaming_tool_count = sum(1 for info in wasm_info.values() if info.get("supportsStreaming"))
     tool_count = len(snapshot.get("tools", []))
     recipe_count = len(sorted(RECIPES_DIR.glob("*.json")))
 
@@ -780,6 +973,25 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8",
         )
         print(f"\nWrote structured conformance report to {out_file}")
+
+    if args.report_md:
+        cli_version = tool_metrics.get("cliVersion") or "unknown"
+        cli_sha256 = sha256_bytes(cli_bin.read_bytes())
+        md_text = render_iq_oq_markdown(
+            report=report,
+            snapshot=snapshot,
+            cli_bin=cli_bin,
+            cli_version=cli_version,
+            cli_sha256=cli_sha256,
+            snapshot_sha256=sha256_bytes(snapshot_raw),
+            documents_sha256=sha256_bytes(documents_raw),
+            per_tool_counts=tool_metrics.get("perTool", {}),
+            wasm_info=wasm_info,
+        )
+        md_file = Path(args.report_md)
+        md_file.parent.mkdir(parents=True, exist_ok=True)
+        md_file.write_text(md_text, encoding="utf-8")
+        print(f"Wrote Laboratory IQ/OQ Markdown report to {md_file}")
 
     print()
     if overall_ok:

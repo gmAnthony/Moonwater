@@ -37,9 +37,21 @@ python3 validation/tier2b/run_conformance.py --skip-wasi --quick
 # Emit deterministic structured JSON conformance report
 python3 validation/tier2b/run_conformance.py --skip-wasi --json /tmp/tier2b-report.json
 
+# Emit an audit-ready Laboratory IQ/OQ Verification Report in Markdown
+python3 validation/tier2b/run_conformance.py --skip-wasi --report-md /tmp/moonwater-iq-oq.md
+
 # Point to an explicit prebuilt moonwater CLI binary
-python3 validation/tier2b/run_conformance.py --skip-wasi --cli-bin target/release/moonwater
+python3 validation/tier2b/run_conformance.py --skip-wasi --cli-bin target/release/moonwater --report-md /tmp/moonwater-iq-oq.md
 ```
+
+## Laboratory IQ/OQ Markdown Report (`--report-md`)
+
+Passing `--report-md <path>` generates an audit-ready **Laboratory Installation & Operational Qualification (IQ/OQ) Verification Report** in Markdown containing:
+
+1. **Execution Envelope (Constitution Article 4):** UTC verification timestamp, hostname redacted by default for PHI/privacy hygiene, OS/architecture, Python/Node.js/`rustc` versions, live `moonwater` CLI version and SHA-256 digest of the tested binary, sealed catalog `snapshotId`, and SHA-256 digests of `web/public/catalog/snapshot.json` and `web/public/catalog/documents.json`.
+2. **Tier 2b Verification Summary:** Pass/fail/skipped status and exact counts for the Constitution Article 10 dependency gate, all `33/33` sealed tools & `101/101` passing goldens + ADR-0008 receipts, all `13/13` curated recipes, all `33/33` zero-host-import WASMs & `18/18` streaming invariance checks, and optional WASI workspace tests.
+3. **Tool-by-Tool Verification Matrix:** Every catalog tool with version (`1.0.0` / `0.1.0`), maturity (`released` / `experimental`), verified golden count, WASM ABI + `moonwater-stream-v1` status, host import count (`0`), and pass/fail disposition.
+4. **Honest Scope & Sign-Off Block:** Explicit Tier 2b IQ/OQ vs. Tier 3 Clinical Validation boundary notice (`scientificValidation: "not-provided"`) and a QA / Laboratory Director review sign-off table.
 
 ## JSON Report Schema (`--json`)
 
@@ -57,7 +69,7 @@ The optional JSON output uses deterministic sorted keys and intentionally omits 
     "dependencyGate": { "detail": "...", "failed": 0, "failures": [], "passed": 1, "status": "pass" },
     "sealedTools": { "examplesChecked": 101, "failed": 0, "failures": [], "passed": 101, "status": "pass", "toolCount": 33, "toolsCovered": 33 },
     "wasiWorkspace": { "failed": 0, "failures": [], "passed": 0, "status": "skipped" },
-    "wasmSdkAndStreaming": { "failed": 0, "failures": [], "passed": 18, "status": "pass", "testFiles": ["sdk.test.mjs", "streaming_invariance.test.mjs"] }
+    "wasmSdkAndStreaming": { "failed": 0, "failures": [], "passed": 21, "status": "pass", "testFiles": ["sdk.test.mjs", "streaming_invariance.test.mjs"] }
   },
   "streamingToolCount": 18,
   "tier": "2b-component-conformance",
