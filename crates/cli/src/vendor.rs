@@ -244,7 +244,7 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
 ];
 
 /// All registered Moonwater microtools supported by `moonwater vendor`.
-pub const VENDOR_TOOLS: &[VendorTool] = &[
+pub static VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
         id: "moonwater.bam-allele-counts",
         version: "1.0.0",

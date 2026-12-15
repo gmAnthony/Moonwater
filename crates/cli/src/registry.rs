@@ -854,7 +854,7 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bam-stats/tests/stats.rs"),
 }];
 
-pub const TOOLS: &[ToolEntry] = &[
+pub static TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.bam-allele-counts",
         version: "1.0.0",
