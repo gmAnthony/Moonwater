@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 37,
+  totalTools: 38,
   releasedTools: 32,
-  experimentalTools: 5,
-  streamingTools: 24,
+  experimentalTools: 6,
+  streamingTools: 25,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -101,6 +101,12 @@ export const STANDARDS_TRACEABILITY: readonly StandardTraceabilityRow[] = [
 ];
 
 const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
+  'moonwater.allele-concordance': {
+    standards: ['Moonwater exact-allele-counts-v1', 'Exact u128 rational LOH-aware concordance'],
+    oracle: 'Independent pure-Python Fraction oracle + LOH/swap/insufficient/chrom-mismatch goldens + native/WASM byte parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
   'moonwater.bam-allele-counts': {
     standards: ['GA4GH SAMv1 §4.2 (BAM)', 'GA4GH VCF 4.x'],
     differential: {

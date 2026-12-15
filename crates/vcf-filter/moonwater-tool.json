@@ -47,21 +47,27 @@
     "resolvedDefaults": {
       "biallelicOnly": false,
       "chrom": "",
+      "maxVaf": "",
+      "minAltReads": 0,
       "minQual": 0,
+      "minVaf": "",
+      "missingFormatPolicy": "drop",
       "missingQualPolicy": "keep",
       "passOnly": false,
+      "sampleIndex": 0,
       "variantType": "all"
     }
   },
   "documentation": {
     "id": "doc.moonwater.vcf-filter.1.0.0",
     "title": "VCF variant filter 1.0.0",
-    "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, and exact chromosome name before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
-    "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, sample-level genotype/INFO expression filtering, or variant normalization/left-alignment.",
+    "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, exact chromosome name, and optional somatic FORMAT/AF & FORMAT/AD thresholds (minVaf, maxVaf, minAltReads on QUAL=. Mutect2/Strelka2/ClairS/VarDict somatic VCFs) before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
+    "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, arbitrary INFO expression filtering, or variant normalization/left-alignment.",
     "assumptions": [
       "Input is plain-text VCF 4.x conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, positive 1-based POS, printable ASCII CHROM/REF/ALT/QUAL/FILTER; compressed and 0-byte inputs rejected).",
       "QUAL on every data record must be `.` or a valid non-negative finite ASCII decimal number; negative values, leading `+`, NaN, Inf, or garbage tokens are rejected deterministically with InvalidQual (exit code 2).",
       "QUAL >= minQual uses exact arbitrary-precision base-10 decimal comparison with zero floating-point drift (for example 29.9999999999999999 < 30 is false and 3e1 >= 30 is true), and missingQualPolicy is completely orthogonal to minQual.",
+      "Optional somatic FORMAT filters (minVaf, maxVaf, minAltReads, sampleIndex, missingFormatPolicy) default to disabled (preserving 1.0.0 sites-only and multi-sample behavior byte-for-byte). When enabled, VAF uses exact zero-float FORMAT/AF decimal comparison with exact u128 FORMAT/AD rational fallback (`max(alt_ad) / (ref_ad + sum(alt_ad))`) when FORMAT/AF is absent or `.`.",
       "variantType uses strict/pure site semantics matching moonwater.vcf-stats allele classification: every comma-separated ALT allele must classify into the requested type; mixed sites such as REF=A, ALT=G,AT are dropped for both snp and indel.",
       "All original ## meta-information lines and the #CHROM column header are preserved verbatim (normalized to LF), followed by matching data rows verbatim in original input order (normalized to LF)."
     ],
@@ -105,7 +111,7 @@
       "computeWeight": "light",
       "hostGuidance": "Streams VCF headers and records incrementally in O(1) record RAM; when selective filtering feeds multi-step VCF pipelines, 32 KiB x 32 pipes keep latency low."
     },
-    "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` comparison**: compares arbitrary-precision base-10 decimals and scientific notation without floating-point drift.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
+    "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` & somatic `FORMAT/AF` / `FORMAT/AD` comparison**: compares arbitrary-precision base-10 decimals and exact rational AD ratios without floating-point drift, supporting `QUAL=.` somatic VCFs (Mutect2, Strelka2, ClairS, LoFreq, VarDict).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
   },
   "configSchema": {
     "id": "schema.moonwater.vcf-filter.v1",
@@ -155,6 +161,43 @@
         "minLength": 0,
         "maxLength": 256,
         "default": ""
+      },
+      {
+        "name": "sampleIndex",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000,
+        "default": 0
+      },
+      {
+        "name": "minVaf",
+        "kind": "string",
+        "minLength": 0,
+        "maxLength": 32,
+        "default": ""
+      },
+      {
+        "name": "maxVaf",
+        "kind": "string",
+        "minLength": 0,
+        "maxLength": 32,
+        "default": ""
+      },
+      {
+        "name": "minAltReads",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 0
+      },
+      {
+        "name": "missingFormatPolicy",
+        "kind": "enum",
+        "values": [
+          "drop",
+          "keep"
+        ],
+        "default": "drop"
       }
     ]
   },

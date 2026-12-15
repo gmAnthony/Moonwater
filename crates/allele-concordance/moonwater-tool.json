@@ -1,0 +1,383 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.allele-concordance",
+      "version": "0.1.0"
+    },
+    "name": "Tumor-Normal allele concordance",
+    "summary": "Zero-dependency LOH-aware sample identity concordance reducer comparing two moonwater.bam-allele-counts JSON summaries across a biallelic fingerprinting SNP panel to detect Tumor-Normal swaps at the browser edge.",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "oncology",
+      "somatic",
+      "tumor-normal",
+      "identity",
+      "concordance",
+      "loh",
+      "qc",
+      "multi-input",
+      "streaming",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "sampleA",
+        "type": {
+          "id": "moonwater.bam-allele-counts.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
+      },
+      {
+        "name": "sampleB",
+        "type": {
+          "id": "moonwater.bam-allele-counts.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "concordance",
+        "type": {
+          "id": "moonwater.allele-concordance.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.sample-concordance-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.allele-concordance.0.1.0",
+    "configSchemaRef": "schema.moonwater.allele-concordance.v1",
+    "resolvedDefaults": {
+      "hetMaxAf": "0.75",
+      "hetMinAf": "0.25",
+      "homAltMinAf": "0.90",
+      "homRefMaxAf": "0.10",
+      "maxOppositeHomSites": 0,
+      "minConcordance": "0.90",
+      "minDepth": 20,
+      "minInformativeSites": 10
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.allele-concordance.0.1.0",
+    "title": "Tumor-Normal allele concordance 0.1.0",
+    "whenToUse": "Use it to verify paired Tumor-Normal (or longitudinal biopsy) sample identity in-browser or on CLI by comparing two moonwater.bam-allele-counts JSON reports across a fingerprinting SNP panel before launching somatic variant calling, tolerating somatic Loss of Heterozygosity (LOH) while flagging opposite-homozygote sample swaps.",
+    "whenNotToUse": "Do not feed raw BAM files or VCF files directly (run moonwater.bam-allele-counts on each BAM first, or run the moonwater.somatic-panel-tumor-normal-qc recipe). Do not treat structural genotype concordance as clinical CAP/CLIA sample-identity validation (scientificValidation: not-provided).",
+    "assumptions": [
+      "Both `sampleA` and `sampleB` are valid UTF-8 `moonwater.bam-allele-counts.summary` v1 JSON objects containing a `sites` array; additional site fields such as `includeStrandCounts: true` strand metrics are ignored cleanly.",
+      "Every site is validated fail-closed (`pos >= 1`, single A/C/G/T `ref != alt`, `refCount + altCount <= depth`, no duplicate `(chrom, pos, ref, alt)` within a sample).",
+      "Genotype calls (`HomRef`, `Het`, `HomAlt`, `Ambiguous`) use exact zero-float `u128` rational comparisons against `homRefMaxAf < hetMinAf <= hetMaxAf < homAltMinAf`.",
+      "LOH-aware concordance counts opposite homozygotes (`0/0` vs `1/1`) as discordant while treating somatic LOH transitions (`0/1` <-> `0/0` or `1/1`) as LOH-compatible, and reports both `exactConcordance` and `lohAwareConcordance`.",
+      "Zero shared sites caused by UCSC (`chr1`) vs Ensembl (`1`) contig prefix mismatch fail closed with `chrom_mismatch` (exit code 2)."
+    ],
+    "limitations": [
+      "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.allele-concordance --out <DIR>`.",
+      "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 3); `scientificValidation` is `not-provided`."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/allele-concordance-v1.md",
+        "note": "Approved contract for moonwater.allele-concordance 0.1.0 (ADR-0018 Phase 3)."
+      },
+      {
+        "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
+        "note": "ADR-0018 recording LOH-aware somatic Tumor-Normal identity concordance and panel QC."
+      },
+      {
+        "label": "validation/allele-concordance/verify_reference.py",
+        "note": "Independent pure-Python exact Fraction verifier confirming matched LOH, swapped opposite-homozygote detection, insufficient-sites gating, fail-closed errors, and native/WASM byte parity."
+      }
+    ],
+    "complexity": {
+      "summary": "Indexes `sampleA` sites in a deterministic BTreeMap, probes `sampleB` sites, and emits exact concordance summary at finish",
+      "time": "O((S_A + S_B) log S_A)",
+      "space": "O(S_A + S_B)",
+      "variables": [
+        "S_A = distinct SNP sites in sampleA",
+        "S_B = distinct SNP sites in sampleB"
+      ],
+      "note": "Class 2 bounded-state streaming (moonwater-stream-v1, ports [\"sampleA\", \"sampleB\"]): streams both JSON reports within max_input_bytes/max_sites limits and emits canonical JSON at finish."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "sampleA",
+          "role": "materialize-index"
+        },
+        {
+          "port": "sampleB",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Consumes two upstream moonwater.bam-allele-counts JSON reports (typically a few KiB for a 20-50 SNP fingerprinting panel) and emits a compact LOH-aware identity verdict."
+    },
+    "markdown": "Zero-dependency LOH-aware Tumor–Normal sample identity concordance reducer (`moonwater-allele-concordance`, ADR-0018 Phase 3).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.allele-concordance --out <DIR>`.\n- **Somatic LOH-aware verdict**: distinguishes true sample swaps (`0/0` vs `1/1` opposite homozygotes -> `swapped_or_unrelated`) from somatic Loss of Heterozygosity (`0/1` -> `0/0` or `1/1` -> `matched`), while emitting exact 6-decimal `exactConcordance`, `lohAwareConcordance`, `oppositeHomRate`, and `meanAbsAfDiff`.\n- **Multi-input streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"sampleA\",\"sampleB\"]`, composing directly with `moonwater.bam-allele-counts`."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.allele-concordance.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minDepth",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 20
+      },
+      {
+        "name": "homRefMaxAf",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.10"
+      },
+      {
+        "name": "hetMinAf",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.25"
+      },
+      {
+        "name": "hetMaxAf",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.75"
+      },
+      {
+        "name": "homAltMinAf",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.90"
+      },
+      {
+        "name": "minInformativeSites",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 10
+      },
+      {
+        "name": "minConcordance",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.90"
+      },
+      {
+        "name": "maxOppositeHomSites",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 0
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.exact-allele-counts-v1",
+      "summary": "Canonical JSON report emitted by moonwater.bam-allele-counts containing per-site exact base/deletion counts at VCF biallelic SNP sites."
+    },
+    {
+      "id": "semantic.alignments.sample-concordance-v1",
+      "summary": "Canonical JSON summary reporting exact and LOH-aware biallelic SNP genotype concordance, opposite-homozygote count/rate, mean absolute AF difference, and Tumor-Normal identity verdict (`matched`, `swapped_or_unrelated`, `insufficient_sites`)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "moonwater.bam-allele-counts.summary",
+      "version": "1",
+      "name": "BAM allele-counts summary JSON",
+      "summary": "Canonical JSON object emitted by moonwater.bam-allele-counts containing a `sites` array of per-site allele counts."
+    },
+    {
+      "id": "moonwater.allele-concordance.summary",
+      "version": "1",
+      "name": "Allele concordance summary JSON",
+      "summary": "Canonical JSON object reporting LOH-aware sample identity concordance metrics and verdict."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.allele-concordance-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-allele-concordance -- tumor-counts.json normal-counts.json` or `moonwater run moonwater.allele-concordance --input-port sampleA=tumor-counts.json --input-port sampleB=normal-counts.json`, or verify via `python3 validation/allele-concordance/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.allele-concordance-v1",
+    "version": "1",
+    "name": "allele-concordance v1 LOH-aware identity suite",
+    "note": "Verified against independent pure-Python exact Fraction oracle across matched Tumor-Normal LOH, swapped opposite-homozygote detection, insufficient-sites gating, fail-closed validation, and native/WASM byte parity in validation/allele-concordance/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/allele-concordance/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-allele-concordance-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_allele_concordance_wasm.wasm",
+    "assetName": "moonwater_allele_concordance_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.allele-concordance-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-allele-concordance-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-allele-concordance-matched-loh",
+      "label": "Matched Tumor-Normal pair with somatic LOH site and strand counts (verdict: matched)",
+      "inputPaths": {
+        "sampleA": "fixtures/tumor-matched.json",
+        "sampleB": "fixtures/normal-matched.json"
+      },
+      "assetNames": {
+        "sampleA": "tumor-matched.json",
+        "sampleB": "normal-matched.json"
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "expectedPath": "fixtures/expected-matched.json",
+      "expectedAssetName": "expected-matched.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-allele-concordance-matched-loh",
+        "detailsAssetName": "evidence-matched-loh.json",
+        "referenceName": "moonwater-allele-concordance-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact LOH-aware concordance (11/12 exact match, 12/12 LOH-compatible, 0 opposite homozygotes -> matched) against validation/allele-concordance/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-allele-concordance-swapped",
+      "label": "Swapped/unrelated sample pair with 3 opposite homozygotes (verdict: swapped_or_unrelated)",
+      "inputPaths": {
+        "sampleA": "fixtures/tumor-matched.json",
+        "sampleB": "fixtures/sample-swapped.json"
+      },
+      "assetNames": {
+        "sampleA": "tumor-matched-swapped.json",
+        "sampleB": "sample-swapped.json"
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "expectedPath": "fixtures/expected-swapped.json",
+      "expectedAssetName": "expected-swapped.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-allele-concordance-swapped",
+        "detailsAssetName": "evidence-swapped.json",
+        "referenceName": "moonwater-allele-concordance-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact opposite-homozygote detection (3/12 opposite homozygotes, LOH-aware concordance 0.750000 -> swapped_or_unrelated) against validation/allele-concordance/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-allele-concordance-insufficient",
+      "label": "Low-coverage sample failing minInformativeSites gate (verdict: insufficient_sites)",
+      "inputPaths": {
+        "sampleA": "fixtures/tumor-matched.json",
+        "sampleB": "fixtures/low-depth.json"
+      },
+      "assetNames": {
+        "sampleA": "tumor-matched-lowdepth.json",
+        "sampleB": "low-depth.json"
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "expectedPath": "fixtures/expected-insufficient.json",
+      "expectedAssetName": "expected-insufficient.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-allele-concordance-insufficient",
+        "detailsAssetName": "evidence-insufficient.json",
+        "referenceName": "moonwater-allele-concordance-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified insufficient_sites abstention (only 1 depth-passing informative site < 10) against validation/allele-concordance/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-allele-concordance-invalid-inconsistent",
+      "label": "Inconsistent refCount + altCount > depth rejected fail-closed (rejected)",
+      "inputPaths": {
+        "sampleA": "fixtures/invalid-inconsistent.json",
+        "sampleB": "fixtures/normal-matched.json"
+      },
+      "assetNames": {
+        "sampleA": "invalid-inconsistent.json",
+        "sampleB": "normal-matched-invalid.json"
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

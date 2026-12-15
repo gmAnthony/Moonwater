@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 37)
+            self.assertEqual(len(client.list_tools()), 38)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -129,6 +129,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
         self.assertEqual(
             ids,
             {
+                "moonwater.allele-concordance",
                 "moonwater.bam-allele-counts",
                 "moonwater.bam-chimeric",
                 "moonwater.bam-depth",
@@ -176,7 +177,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 37)
+        self.assertEqual(len(entries), 38)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -534,7 +535,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 15)
+        self.assertEqual(len(recipe_files), 16)
 
         cases = [
             (
@@ -4916,6 +4917,101 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
         )
         self.assertEqual(recipe_out, (fx / "expected-default.json").read_bytes())
 
+    def test_adr0018_phase3_somatic_panel_qc_and_allele_concordance(self) -> None:
+        # 1. bam-allele-counts additive include_strand_counts=True
+        ac_fx = CRATES_DIR / "bam-allele-counts" / "fixtures"
+        ac_res = moonwater.bam_allele_counts(
+            ac_fx / "sample.bam",
+            ac_fx / "sites.vcf",
+            include_strand_counts=True,
+        )
+        self.assertGreater(len(ac_res.sites), 0)
+        for site in ac_res.sites:
+            self.assertIsNotNone(site.a_forward)
+            self.assertIsNotNone(site.a_reverse)
+            self.assertEqual((site.ref_forward or 0) + (site.ref_reverse or 0), site.ref_count)
+            self.assertEqual((site.alt_forward or 0) + (site.alt_reverse or 0), site.alt_count)
+
+        # 2. bam-depth additive include_panel_qc=True + dropout_depth
+        bd_fx = CRATES_DIR / "bam-depth" / "fixtures"
+        bd_res = moonwater.bam_depth(
+            bd_fx / "sample.bam",
+            bd_fx / "targets.bed",
+            include_panel_qc=True,
+            dropout_depth=10,
+        )
+        self.assertIsNotNone(bd_res.eligible_mapped_reads)
+        self.assertIsNotNone(bd_res.on_target_reads)
+        self.assertEqual(bd_res.dropout_depth, 10)
+        self.assertIsNotNone(bd_res.dropout_targets)
+
+        # 3. vcf-filter additive somatic FORMAT/AF & FORMAT/AD on QUAL=. VCF
+        somatic_vcf = (
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\tTUMOR\n"
+            "chr7\t55259515\tegfr\tT\tG\t.\tPASS\t.\tGT:AD:AF\t0/0:200,0:0.0\t0/1:190,10:0.05\n"
+            "chr12\t25398284\tkras_ad\tC\tA\t.\tPASS\t.\tGT:AD\t0/0:180,0\t0/1:170,30\n"
+            "chr17\t7577120\tlow_vaf\tC\tT\t.\tPASS\t.\tGT:AD:AF\t0/0:200,0:0.0\t0/1:195,5:0.025\n"
+        ).encode("utf-8")
+        filtered = moonwater.vcf_filter(
+            somatic_vcf,
+            pass_only=True,
+            sample_index=1,
+            min_vaf="0.05",
+            max_vaf="0.50",
+            min_alt_reads=5,
+        ).decode("utf-8")
+        kept_ids = [
+            line.split("\t")[2]
+            for line in filtered.splitlines()
+            if not line.startswith("#")
+        ]
+        self.assertEqual(kept_ids, ["egfr", "kras_ad"])
+
+        # 4. allele-concordance matched LOH and swapped fixtures
+        conc_fx = CRATES_DIR / "allele-concordance" / "fixtures"
+        matched = moonwater.allele_concordance(
+            conc_fx / "tumor-matched.json",
+            conc_fx / "normal-matched.json",
+        )
+        self.assertEqual(matched.verdict, "matched")
+        self.assertEqual(matched.exact_match_sites, 11)
+        self.assertEqual(matched.loh_compatible_sites, 12)
+        self.assertEqual(matched.opposite_hom_sites, 0)
+        self.assertEqual(matched.loh_aware_concordance, "1.000000")
+
+        swapped = moonwater.allele_concordance(
+            conc_fx / "tumor-matched.json",
+            conc_fx / "sample-swapped.json",
+        )
+        self.assertEqual(swapped.verdict, "swapped_or_unrelated")
+        self.assertEqual(swapped.opposite_hom_sites, 3)
+
+        # 5. Recipe #16 check & dual-sink execution
+        recipe_path = REPO_ROOT / "recipes" / "somatic-panel-tumor-normal-qc.json"
+        check = moonwater.check_recipe(recipe_path)
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["composition"], "compatible")
+        self.assertEqual(check["recipe"]["id"], "moonwater.somatic-panel-tumor-normal-qc")
+        self.assertEqual(len(check["steps"]), 4)
+
+        bundle_bytes = moonwater.run_recipe(
+            recipe_path,
+            input_ports={
+                "tumor_alignments": ac_fx / "sample.bam",
+                "normal_alignments": ac_fx / "sample.bam",
+                "panel_targets": bd_fx / "targets.bed",
+                "fingerprint_sites": ac_fx / "sites.vcf",
+            },
+        )
+        bundle = json.loads(bundle_bytes.decode("utf-8"))
+        self.assertIn("outputs", bundle)
+        self.assertIn("panel_depth", bundle["outputs"])
+        self.assertIn("identity_check", bundle["outputs"])
+        self.assertEqual(bundle["outputs"]["panel_depth"]["dropoutDepth"], 100)
+        self.assertIn("verdict", bundle["outputs"]["identity_check"])
+
 
 if __name__ == "__main__":
     unittest.main()
+

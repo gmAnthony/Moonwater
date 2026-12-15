@@ -194,3 +194,10 @@ Error messages MUST NEVER echo raw BAM read names (`QNAME`), biological sequence
 
 - Crate `moonwater-bam-allele-counts` enforces `#![forbid(unsafe_code)]`.
 - Depends only on internal `moonwater-bamio` (reusing ADR-0004 `flate2 1.1.11` / `miniz_oxide 0.9.1` + `crc32fast 1.5.6` under ADR-0012 Option 2A) and zero-dependency internal `moonwater-vcfio`: **0 new external crates** in `Cargo.lock`, zero C dependencies, zero WASM host imports.
+
+## Additive Oncology Extension (ADR-0018 Phase 3)
+
+- Optional boolean config key `includeStrandCounts` (default `false`; CLI `--include-strand-counts`).
+- When `false` (default), canonical JSON output is byte-for-byte identical to frozen `1.0.0`.
+- When `true`, each site object additionally emits strictly ASCII-sorted forward/reverse strand counts (`aForward`, `aReverse`, `altForward`, `altForwardFraction`, `altReverse`, `cForward`, `cReverse`, `gForward`, `gReverse`, `refForward`, `refReverse`, `tForward`, `tReverse`), where strand is determined by BAM `FLAG & 0x10 == 0` (forward) vs `!= 0` (reverse) and `altForwardFraction` is exact 6-decimal round-half-to-even `altForward / altCount` (`null` when `altCount == 0`).
+

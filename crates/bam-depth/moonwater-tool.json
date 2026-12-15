@@ -65,6 +65,8 @@
         20,
         30
       ],
+      "dropoutDepth": 0,
+      "includePanelQc": false,
       "minMapq": 0,
       "primaryOnly": true,
       "requireBgzfEof": false
@@ -183,6 +185,18 @@
         "name": "requireBgzfEof",
         "kind": "boolean",
         "default": false
+      },
+      {
+        "name": "includePanelQc",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "dropoutDepth",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 0
       }
     ]
   },

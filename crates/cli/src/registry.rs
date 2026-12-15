@@ -854,7 +854,27 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bam-stats/tests/stats.rs"),
 }];
 
+const ALLELE_CONCORDANCE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "allele_concordance.rs",
+    contents: include_str!("../../allele-concordance/src/lib.rs"),
+}];
+
+const ALLELE_CONCORDANCE_TESTS: &[EmbeddedFile] = &[];
+
 pub static TOOLS: &[ToolEntry] = &[
+    ToolEntry {
+        id: "moonwater.allele-concordance",
+        version: "0.1.0",
+        crate_name: "moonwater-allele-concordance",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../allele-concordance/moonwater-tool.json"),
+        source_files: ALLELE_CONCORDANCE_SOURCES,
+        test_files: ALLELE_CONCORDANCE_TESTS,
+    },
     ToolEntry {
         id: "moonwater.bam-allele-counts",
         version: "1.0.0",
@@ -1508,6 +1528,11 @@ pub fn tool_input_ports(tool: &ToolEntry) -> Result<Vec<(String, bool)>, CliErro
 /// Validate scientific configuration JSON for a specific built-in tool.
 pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), CliError> {
     let res = match (tool.id, tool.version) {
+        ("moonwater.allele-concordance", "0.1.0") => {
+            moonwater_allele_concordance::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.bam-allele-counts", "1.0.0") => {
             moonwater_bam_allele_counts::parse_config(config_json)
                 .map(|_| ())
@@ -1666,6 +1691,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         return Err(CliError::config("threads must be >= 1"));
     }
     match (tool.id, tool.version) {
+        ("moonwater.allele-concordance", "0.1.0") => Err(CliError::usage(
+            "moonwater.allele-concordance requires multiple named input ports (`sampleA`, `sampleB`); pass `--input-port sampleA=<JSON> --input-port sampleB=<JSON>`",
+        )),
         ("moonwater.bam-allele-counts", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-allele-counts requires multiple named input ports (`alignments`, `sites`); pass `--input-port alignments=<BAM> --input-port sites=<VCF>`",
         )),
@@ -1999,6 +2027,31 @@ fn run_tool_multi_inner<W: Write>(
     }
 
     match (tool.id, tool.version) {
+        ("moonwater.allele-concordance", "0.1.0") => {
+            let config = moonwater_allele_concordance::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let conc_limits = moonwater_allele_concordance::Limits::new(
+                usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX),
+                limits.max_records,
+            );
+            let sample_a = inputs.remove("sampleA").ok_or_else(|| {
+                CliError::usage("missing required input port `sampleA`").with_port("sampleA")
+            })?;
+            let sample_b = inputs.remove("sampleB").ok_or_else(|| {
+                CliError::usage("missing required input port `sampleB`").with_port("sampleB")
+            })?;
+            let summary = moonwater_allele_concordance::compare_allele_counts(
+                sample_a,
+                sample_b,
+                &config,
+                &conc_limits,
+            )
+            .map_err(map_allele_concordance_err)?;
+            writer
+                .write_all(summary.to_canonical_json().as_bytes())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
         ("moonwater.bam-allele-counts", "1.0.0") => {
             let config = moonwater_bam_allele_counts::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
@@ -2541,6 +2594,15 @@ fn map_vcf_filter_err(err: moonwater_vcf_filter::Error) -> CliError {
             Some(line),
             Some(record),
         ),
+        moonwater_vcf_filter::Error::MissingSample { .. } => {
+            CliError::input("missing_sample", err.to_string(), None, None)
+        }
+        moonwater_vcf_filter::Error::InvalidFormatValue { line, record, .. } => CliError::input(
+            "invalid_format_value",
+            err.to_string(),
+            Some(line),
+            Some(record),
+        ),
         moonwater_vcf_filter::Error::Io(io_err) => CliError::io(io_err.to_string()),
         moonwater_vcf_filter::Error::VcfIo(vcf_err) => map_vcfio_err(vcf_err),
     }
@@ -2834,6 +2896,22 @@ fn map_mlp_infer_err(err: moonwater_mlp_infer::Error) -> CliError {
     } else {
         CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
     }
+}
+
+fn map_allele_concordance_err(err: moonwater_allele_concordance::Error) -> CliError {
+    let mut cli_err = if matches!(err, moonwater_allele_concordance::Error::Io(_)) {
+        CliError::io(err.to_string())
+    } else if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        CliError::limit(err.kind_name(), err.to_string())
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), None, None)
+    };
+    if let Some(port) = err.port() {
+        cli_err = cli_err.with_port(port);
+    }
+    cli_err
 }
 
 fn map_mod_pileup_merge_err(err: moonwater_mod_pileup_merge::Error) -> CliError {
@@ -6371,8 +6449,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_37_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 37);
+    fn all_38_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 38);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

@@ -44,6 +44,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-allele-concordance"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-allele-concordance-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-allele-concordance",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-allele-counts"
 version = "1.0.0"
 dependencies = [
@@ -340,6 +352,7 @@ dependencies = [
 name = "moonwater-cli"
 version = "1.1.0"
 dependencies = [
+ "moonwater-allele-concordance",
  "moonwater-bam-allele-counts",
  "moonwater-bam-chimeric",
  "moonwater-bam-depth",

@@ -120,6 +120,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                     ChromMismatchPolicy::parse(&val).map_err(|e| e.to_string())?;
             }
             "--require-bgzf-eof" => config.require_bgzf_eof = true,
+            "--include-strand-counts" => config.include_strand_counts = true,
             "--max-decompressed-bytes" => {
                 let val = args
                     .next()

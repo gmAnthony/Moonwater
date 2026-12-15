@@ -28,6 +28,7 @@
 //!     min_qual: 30,
 //!     missing_qual_policy: MissingQualPolicy::Drop,
 //!     chrom: String::new(),
+//!     ..Config::default()
 //! };
 //! let mut out = Vec::new();
 //! let report = filter_vcf(vcf, &mut out, &config, &Limits::default())?;
@@ -92,6 +93,89 @@ impl MissingQualPolicy {
     }
 }
 
+/// Explicit policy when required somatic `FORMAT` fields (`AF`, `AD`) are absent or `.`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingFormatPolicy {
+    Drop,
+    Keep,
+}
+
+impl MissingFormatPolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            MissingFormatPolicy::Drop => "drop",
+            MissingFormatPolicy::Keep => "keep",
+        }
+    }
+}
+
+/// Fixed-point scale for exact `[0, 1]` VAF thresholds (`10^12`).
+const VAF_SCALE: u128 = 1_000_000_000_000;
+
+/// Parse an optional exact `[0, 1]` decimal VAF config threshold into `0..=10^12`.
+///
+/// Accepts `""` (disabled) or a non-negative ASCII decimal matching
+/// `^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$` with at most 12 fractional digits and value `<= 1`.
+fn parse_vaf_threshold(raw: &str, field: &str) -> Result<Option<u128>, Error> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let bytes = raw.as_bytes();
+    let (int_part, frac_part) = match bytes.iter().position(|&b| b == b'.') {
+        Some(pos) => {
+            let frac = &bytes[pos + 1..];
+            if frac.is_empty() {
+                return Err(Error::InvalidConfig(format!(
+                    "{field} must be a decimal number in [0, 1] without a trailing dot"
+                )));
+            }
+            (&bytes[..pos], frac)
+        }
+        None => (bytes, &[][..]),
+    };
+    if (int_part.is_empty() && frac_part.is_empty())
+        || !int_part.iter().all(u8::is_ascii_digit)
+        || !frac_part.iter().all(u8::is_ascii_digit)
+    {
+        return Err(Error::InvalidConfig(format!(
+            "{field} must be a non-negative decimal string in [0, 1]"
+        )));
+    }
+    if frac_part.len() > Config::MAX_VAF_FRAC_DIGITS {
+        return Err(Error::InvalidConfig(format!(
+            "{field} may have at most {} fractional digits",
+            Config::MAX_VAF_FRAC_DIGITS
+        )));
+    }
+    let int_trimmed = int_part
+        .iter()
+        .position(|&b| b != b'0')
+        .map_or(&[][..], |idx| &int_part[idx..]);
+    let int_val: u128 = if int_trimmed.is_empty() {
+        0
+    } else if int_trimmed == b"1" {
+        1
+    } else {
+        return Err(Error::InvalidConfig(format!(
+            "{field} must be in the inclusive range [0, 1]"
+        )));
+    };
+    let mut frac_scaled: u128 = 0;
+    for &b in frac_part {
+        frac_scaled = frac_scaled * 10 + u128::from(b - b'0');
+    }
+    for _ in frac_part.len()..Config::MAX_VAF_FRAC_DIGITS {
+        frac_scaled *= 10;
+    }
+    let scaled = int_val * VAF_SCALE + frac_scaled;
+    if scaled > VAF_SCALE {
+        return Err(Error::InvalidConfig(format!(
+            "{field} must be in the inclusive range [0, 1]"
+        )));
+    }
+    Ok(Some(scaled))
+}
+
 /// Scientific configuration for `moonwater.vcf-filter`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -107,6 +191,16 @@ pub struct Config {
     pub missing_qual_policy: MissingQualPolicy,
     /// Optional exact case-sensitive chromosome filter (`""` keeps all chromosomes).
     pub chrom: String,
+    /// 0-based sample column index (after `FORMAT`) used when somatic `FORMAT` filters are active.
+    pub sample_index: usize,
+    /// Optional exact inclusive minimum somatic VAF (`[0, 1]` decimal string; `""` disables).
+    pub min_vaf: String,
+    /// Optional exact inclusive maximum somatic VAF (`[0, 1]` decimal string; `""` disables).
+    pub max_vaf: String,
+    /// Exact inclusive minimum alternate-allele read count from `FORMAT/AD` (`0` disables).
+    pub min_alt_reads: u64,
+    /// Explicit policy when required somatic `FORMAT/AF` or `FORMAT/AD` values are missing (default `Drop`).
+    pub missing_format_policy: MissingFormatPolicy,
 }
 
 impl Config {
@@ -114,6 +208,17 @@ impl Config {
     pub const MAX_MIN_QUAL: u64 = 1_000_000_000;
     /// Maximum allowed byte length for `chrom`.
     pub const MAX_CHROM_LEN: usize = 256;
+    /// Maximum declared bound for `sampleIndex`.
+    pub const MAX_SAMPLE_INDEX: usize = 1_000_000;
+    /// Maximum declared bound for `minAltReads`.
+    pub const MAX_MIN_ALT_READS: u64 = 1_000_000_000;
+    /// Maximum allowed fractional decimal digits for `minVaf` / `maxVaf`.
+    pub const MAX_VAF_FRAC_DIGITS: usize = 12;
+
+    /// Returns `true` when any somatic `FORMAT/AF` or `FORMAT/AD` filter is enabled.
+    pub fn has_somatic_format_filters(&self) -> bool {
+        !self.min_vaf.is_empty() || !self.max_vaf.is_empty() || self.min_alt_reads > 0
+    }
 
     /// Validate scientific configuration invariants.
     pub fn validate(&self) -> Result<(), Error> {
@@ -141,6 +246,27 @@ impl Config {
                     .to_string(),
             ));
         }
+        if self.sample_index > Self::MAX_SAMPLE_INDEX {
+            return Err(Error::InvalidConfig(format!(
+                "sampleIndex must be from 0 through {}",
+                Self::MAX_SAMPLE_INDEX
+            )));
+        }
+        if self.min_alt_reads > Self::MAX_MIN_ALT_READS {
+            return Err(Error::InvalidConfig(format!(
+                "minAltReads must be from 0 through {}",
+                Self::MAX_MIN_ALT_READS
+            )));
+        }
+        let min_vaf = parse_vaf_threshold(&self.min_vaf, "minVaf")?;
+        let max_vaf = parse_vaf_threshold(&self.max_vaf, "maxVaf")?;
+        if let (Some(lo), Some(hi)) = (min_vaf, max_vaf) {
+            if lo > hi {
+                return Err(Error::InvalidConfig(
+                    "minVaf must be less than or equal to maxVaf".to_string(),
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -154,6 +280,11 @@ impl Default for Config {
             min_qual: 0,
             missing_qual_policy: MissingQualPolicy::Keep,
             chrom: String::new(),
+            sample_index: 0,
+            min_vaf: String::new(),
+            max_vaf: String::new(),
+            min_alt_reads: 0,
+            missing_format_policy: MissingFormatPolicy::Drop,
         }
     }
 }
@@ -216,6 +347,17 @@ pub enum Error {
         record: u64,
         value: String,
     },
+    /// Requested `sampleIndex` is not present in the VCF `#CHROM` header.
+    MissingSample {
+        sample_index: usize,
+        sample_count: usize,
+    },
+    /// Malformed somatic `FORMAT/AF` or `FORMAT/AD` value on a VCF data record (PHI-safe).
+    InvalidFormatValue {
+        line: u64,
+        record: u64,
+        field: &'static str,
+    },
     /// Invalid scientific configuration.
     InvalidConfig(String),
     /// Underlying output writer I/O error.
@@ -227,7 +369,11 @@ impl Error {
     pub fn is_limit(&self) -> bool {
         match self {
             Error::VcfIo(err) => err.is_limit(),
-            Error::InvalidQual { .. } | Error::InvalidConfig(_) | Error::Io(_) => false,
+            Error::InvalidQual { .. }
+            | Error::MissingSample { .. }
+            | Error::InvalidFormatValue { .. }
+            | Error::InvalidConfig(_)
+            | Error::Io(_) => false,
         }
     }
 }
@@ -244,6 +390,21 @@ impl fmt::Display for Error {
                 f,
                 "invalid VCF QUAL value `{value}`; expected `.` or a non-negative finite decimal number (line {line}) (record {record})"
             ),
+            Error::MissingSample {
+                sample_index,
+                sample_count,
+            } => write!(
+                f,
+                "somatic FORMAT filtering requires sampleIndex {sample_index}, but VCF header declares {sample_count} sample column(s)"
+            ),
+            Error::InvalidFormatValue {
+                line,
+                record,
+                field,
+            } => write!(
+                f,
+                "invalid VCF FORMAT/{field} value (line {line}) (record {record})"
+            ),
             Error::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
             Error::Io(err) => write!(f, "I/O error: {err}"),
         }
@@ -255,7 +416,10 @@ impl std::error::Error for Error {
         match self {
             Error::VcfIo(err) => Some(err),
             Error::Io(err) => Some(err),
-            Error::InvalidQual { .. } | Error::InvalidConfig(_) => None,
+            Error::InvalidQual { .. }
+            | Error::MissingSample { .. }
+            | Error::InvalidFormatValue { .. }
+            | Error::InvalidConfig(_) => None,
         }
     }
 }
@@ -529,6 +693,402 @@ pub fn keep_record(record: &VcfRecord, config: &Config) -> Result<bool, InvalidQ
     )
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CompiledSomaticFilter {
+    sample_index: usize,
+    min_vaf: Option<u128>,
+    max_vaf: Option<u128>,
+    min_alt_reads: u64,
+    missing_policy: MissingFormatPolicy,
+}
+
+impl CompiledSomaticFilter {
+    fn from_config(config: &Config) -> Result<Option<Self>, Error> {
+        if !config.has_somatic_format_filters() {
+            return Ok(None);
+        }
+        let min_vaf = parse_vaf_threshold(&config.min_vaf, "minVaf")?;
+        let max_vaf = parse_vaf_threshold(&config.max_vaf, "maxVaf")?;
+        Ok(Some(Self {
+            sample_index: config.sample_index,
+            min_vaf,
+            max_vaf,
+            min_alt_reads: config.min_alt_reads,
+            missing_policy: config.missing_format_policy,
+        }))
+    }
+}
+
+fn validate_header_samples(
+    header: &moonwater_vcfio::VcfHeader,
+    somatic: Option<CompiledSomaticFilter>,
+) -> Result<(), Error> {
+    if let Some(sf) = somatic {
+        if sf.sample_index >= header.samples.len() {
+            return Err(Error::MissingSample {
+                sample_index: sf.sample_index,
+                sample_count: header.samples.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Compare an arbitrary non-negative finite ASCII decimal VCF token against
+/// `threshold_scaled / 10^12` with zero floating-point arithmetic.
+fn exact_decimal_cmp_scaled(
+    token: &[u8],
+    threshold_scaled: u128,
+) -> Result<std::cmp::Ordering, ()> {
+    if token.is_empty() {
+        return Err(());
+    }
+    let (mantissa, exp_part) = match token.iter().position(|&b| b == b'e' || b == b'E') {
+        Some(pos) => (&token[..pos], Some(&token[pos + 1..])),
+        None => (token, None),
+    };
+    let (int_part, frac_part) = match mantissa.iter().position(|&b| b == b'.') {
+        Some(pos) => (&mantissa[..pos], &mantissa[pos + 1..]),
+        None => (mantissa, &[][..]),
+    };
+    if (int_part.is_empty() && frac_part.is_empty())
+        || !int_part.iter().all(u8::is_ascii_digit)
+        || !frac_part.iter().all(u8::is_ascii_digit)
+    {
+        return Err(());
+    }
+
+    const EXP_CAP: i128 = 1_000_000_000_000_000_000_000_000_000_000;
+    let exp: i128 = match exp_part {
+        None => 0,
+        Some(raw_exp) => {
+            if raw_exp.is_empty() {
+                return Err(());
+            }
+            let (neg, digits) = match raw_exp[0] {
+                b'-' => (true, &raw_exp[1..]),
+                b'+' => (false, &raw_exp[1..]),
+                _ => (false, raw_exp),
+            };
+            if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+                return Err(());
+            }
+            let mut acc: i128 = 0;
+            for &d in digits {
+                acc = acc
+                    .saturating_mul(10)
+                    .saturating_add(i128::from(d - b'0'))
+                    .min(EXP_CAP);
+            }
+            if neg {
+                -acc
+            } else {
+                acc
+            }
+        }
+    };
+
+    let mut first_nz: Option<usize> = None;
+    let mut last_nz: usize = 0;
+    for (idx, &d) in int_part.iter().chain(frac_part.iter()).enumerate() {
+        if d != b'0' {
+            if first_nz.is_none() {
+                first_nz = Some(idx);
+            }
+            last_nz = idx;
+        }
+    }
+
+    let Some(first_nz) = first_nz else {
+        return Ok(if threshold_scaled == 0 {
+            std::cmp::Ordering::Equal
+        } else {
+            std::cmp::Ordering::Less
+        });
+    };
+
+    if threshold_scaled == 0 {
+        return Ok(std::cmp::Ordering::Greater);
+    }
+
+    // Format threshold_scaled (> 0) into stack buffer. Value is threshold_scaled * 10^-12.
+    let mut t_buf = [0u8; 39];
+    let mut t_start = t_buf.len();
+    let mut rem = threshold_scaled;
+    while rem > 0 {
+        t_start -= 1;
+        t_buf[t_start] = b'0' + (rem % 10) as u8;
+        rem /= 10;
+    }
+    let t_raw = &t_buf[t_start..];
+    let t_mag: i128 = (t_raw.len() as i128) - 1 - (Config::MAX_VAF_FRAC_DIGITS as i128);
+    // Strip trailing zeros from t_raw for canonical significant digits.
+    let mut t_end = t_raw.len();
+    while t_end > 1 && t_raw[t_end - 1] == b'0' {
+        t_end -= 1;
+    }
+    let t_digits = &t_raw[..t_end];
+
+    let base_mag: i128 = (int_part.len() as i128) - 1 - (first_nz as i128);
+    let mag: i128 = base_mag + exp;
+    if mag != t_mag {
+        return Ok(mag.cmp(&t_mag));
+    }
+
+    let sig_len = last_nz - first_nz + 1;
+    let cmp_len = sig_len.max(t_digits.len());
+    let int_len = int_part.len();
+    for k in 0..cmp_len {
+        let d_val = if k < sig_len {
+            let pos = first_nz + k;
+            if pos < int_len {
+                int_part[pos]
+            } else {
+                frac_part[pos - int_len]
+            }
+        } else {
+            b'0'
+        };
+        let d_t = t_digits.get(k).copied().unwrap_or(b'0');
+        if d_val != d_t {
+            return Ok(d_val.cmp(&d_t));
+        }
+    }
+
+    Ok(std::cmp::Ordering::Equal)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ParsedAd {
+    ref_ad: Option<u64>,
+    max_alt_ad: Option<u64>,
+    sum_alt_ad: u128,
+}
+
+fn parse_ascii_u64(token: &[u8]) -> Result<u64, ()> {
+    if token.is_empty() || !token.iter().all(u8::is_ascii_digit) {
+        return Err(());
+    }
+    let mut acc: u64 = 0;
+    for &b in token {
+        acc = acc
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u64::from(b - b'0')))
+            .ok_or(())?;
+    }
+    Ok(acc)
+}
+
+fn parse_format_ad(token: &[u8]) -> Result<Option<ParsedAd>, ()> {
+    if token.is_empty() || token == b"." {
+        return Ok(None);
+    }
+    let mut ref_ad: Option<u64> = None;
+    let mut max_alt_ad: Option<u64> = None;
+    let mut sum_alt_ad: u128 = 0;
+    let mut part_count = 0usize;
+
+    for (idx, part) in token.split(|&b| b == b',').enumerate() {
+        part_count += 1;
+        if part == b"." {
+            continue;
+        }
+        let val = parse_ascii_u64(part)?;
+        if idx == 0 {
+            ref_ad = Some(val);
+        } else {
+            max_alt_ad = Some(max_alt_ad.map_or(val, |cur| cur.max(val)));
+            sum_alt_ad = sum_alt_ad.checked_add(u128::from(val)).ok_or(())?;
+        }
+    }
+
+    if part_count < 2 || max_alt_ad.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(ParsedAd {
+        ref_ad,
+        max_alt_ad,
+        sum_alt_ad,
+    }))
+}
+
+fn eval_format_af(
+    token: &[u8],
+    min_vaf: Option<u128>,
+    max_vaf: Option<u128>,
+) -> Result<Option<bool>, ()> {
+    if token.is_empty() || token == b"." {
+        return Ok(None);
+    }
+    let mut has_value = false;
+    let mut any_ge_min = false;
+    let mut all_le_max = true;
+
+    for part in token.split(|&b| b == b',') {
+        if part == b"." {
+            continue;
+        }
+        has_value = true;
+        if let Some(lo) = min_vaf {
+            let ord = exact_decimal_cmp_scaled(part, lo)?;
+            if ord != std::cmp::Ordering::Less {
+                any_ge_min = true;
+            }
+        } else {
+            // Still validate syntax unconditionally when only maxVaf is configured.
+            let _ = exact_decimal_cmp_scaled(part, 0)?;
+        }
+        if let Some(hi) = max_vaf {
+            let ord = exact_decimal_cmp_scaled(part, hi)?;
+            if ord == std::cmp::Ordering::Greater {
+                all_le_max = false;
+            }
+        }
+    }
+
+    if !has_value {
+        return Ok(None);
+    }
+    let pass_min = min_vaf.is_none() || any_ge_min;
+    let pass_max = max_vaf.is_none() || all_le_max;
+    Ok(Some(pass_min && pass_max))
+}
+
+fn extract_format_and_sample<'a>(raw_line: &'a [u8], sample_index: usize) -> (&'a [u8], &'a [u8]) {
+    let mut format_col: &'a [u8] = &[];
+    let mut sample_col: &'a [u8] = &[];
+    let target_col = 9 + sample_index;
+    for (col_idx, col) in raw_line.split(|&b| b == b'\t').enumerate() {
+        if col_idx == 8 {
+            format_col = col;
+        } else if col_idx == target_col {
+            sample_col = col;
+            break;
+        }
+    }
+    (format_col, sample_col)
+}
+
+/// Evaluate exact somatic `FORMAT/AF` & `FORMAT/AD` predicates on one validated VCF line.
+///
+/// Validates active `FORMAT/AF` / `FORMAT/AD` tokens unconditionally so malformed numeric
+/// encodings are rejected deterministically with PHI-safe `Error::InvalidFormatValue`.
+fn keep_somatic_format_fields(
+    raw_line: &[u8],
+    line_no: u64,
+    rec_idx: u64,
+    sf: CompiledSomaticFilter,
+) -> Result<bool, Error> {
+    let (format_col, sample_col) = extract_format_and_sample(raw_line, sf.sample_index);
+
+    let mut af_idx: Option<usize> = None;
+    let mut ad_idx: Option<usize> = None;
+    for (idx, key) in format_col.split(|&b| b == b':').enumerate() {
+        if key == b"AF" && af_idx.is_none() {
+            af_idx = Some(idx);
+        } else if key == b"AD" && ad_idx.is_none() {
+            ad_idx = Some(idx);
+        }
+    }
+
+    let mut af_val: Option<&[u8]> = None;
+    let mut ad_val: Option<&[u8]> = None;
+    if af_idx.is_some() || ad_idx.is_some() {
+        for (idx, val) in sample_col.split(|&b| b == b':').enumerate() {
+            if af_idx == Some(idx) {
+                af_val = Some(val);
+            }
+            if ad_idx == Some(idx) {
+                ad_val = Some(val);
+            }
+        }
+    }
+
+    let need_vaf = sf.min_vaf.is_some() || sf.max_vaf.is_some();
+    let need_alt_reads = sf.min_alt_reads > 0;
+
+    // Validate AF if present and VAF filtering is active.
+    let af_result = if need_vaf {
+        match af_val {
+            Some(tok) => eval_format_af(tok, sf.min_vaf, sf.max_vaf).map_err(|_| {
+                Error::InvalidFormatValue {
+                    line: line_no,
+                    record: rec_idx,
+                    field: "AF",
+                }
+            })?,
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    // Parse/validate AD when needed for minAltReads OR as VAF fallback when AF is absent/missing.
+    let parsed_ad = if need_alt_reads || (need_vaf && af_result.is_none()) {
+        match ad_val {
+            Some(tok) => parse_format_ad(tok).map_err(|_| Error::InvalidFormatValue {
+                line: line_no,
+                record: rec_idx,
+                field: "AD",
+            })?,
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    // 1. Evaluate minAltReads predicate against FORMAT/AD.
+    if need_alt_reads {
+        let alt_pass = match parsed_ad.and_then(|ad| ad.max_alt_ad) {
+            Some(max_alt) => max_alt >= sf.min_alt_reads,
+            None => sf.missing_policy == MissingFormatPolicy::Keep,
+        };
+        if !alt_pass {
+            return Ok(false);
+        }
+    }
+
+    // 2. Evaluate minVaf / maxVaf predicate (FORMAT/AF first, exact u128 FORMAT/AD fallback).
+    if need_vaf {
+        let vaf_pass = match af_result {
+            Some(pass) => pass,
+            None => {
+                let ad_vaf_pass = parsed_ad.and_then(|ad| {
+                    let ref_ad = ad.ref_ad?;
+                    let max_alt = ad.max_alt_ad?;
+                    let total = u128::from(ref_ad).checked_add(ad.sum_alt_ad)?;
+                    if total == 0 {
+                        return None;
+                    }
+                    let lhs = u128::from(max_alt).checked_mul(VAF_SCALE)?;
+                    if let Some(lo) = sf.min_vaf {
+                        let rhs = lo.checked_mul(total)?;
+                        if lhs < rhs {
+                            return Some(false);
+                        }
+                    }
+                    if let Some(hi) = sf.max_vaf {
+                        let rhs = hi.checked_mul(total)?;
+                        if lhs > rhs {
+                            return Some(false);
+                        }
+                    }
+                    Some(true)
+                });
+                match ad_vaf_pass {
+                    Some(pass) => pass,
+                    None => sf.missing_policy == MissingFormatPolicy::Keep,
+                }
+            }
+        };
+        if !vaf_pass {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
+}
+
 /// Target raw VCF payload bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
@@ -663,6 +1223,7 @@ fn read_vcf_batch<R: BufRead>(
 fn process_vcf_filter_batch(
     batch: &VcfFilterWorkBatch,
     config: &Config,
+    somatic: Option<CompiledSomaticFilter>,
     out_buf: &mut Vec<u8>,
 ) -> Result<(u64, u64, u64), Error> {
     out_buf.clear();
@@ -701,14 +1262,19 @@ fn process_vcf_filter_batch(
         f_start = f_end;
         l_start = l_end;
 
-        let keep = keep_fields(chrom, ref_allele, alt_raw, qual, filter, config).map_err(|_| {
-            Error::InvalidQual {
-                line: line_no,
-                record: rec_idx,
-                value: qual.to_owned(),
-            }
-        })?;
-        if keep {
+        let site_keep =
+            keep_fields(chrom, ref_allele, alt_raw, qual, filter, config).map_err(|_| {
+                Error::InvalidQual {
+                    line: line_no,
+                    record: rec_idx,
+                    value: qual.to_owned(),
+                }
+            })?;
+        let somatic_keep = match somatic {
+            Some(sf) => keep_somatic_format_fields(raw_line, line_no, rec_idx, sf)?,
+            None => true,
+        };
+        if site_keep && somatic_keep {
             out_buf.extend_from_slice(raw_line);
             out_buf.push(b'\n');
             kept += 1;
@@ -732,6 +1298,7 @@ fn filter_vcf_parallel<R: BufRead, W: Write>(
     reader: R,
     mut writer: W,
     config: &Config,
+    somatic: Option<CompiledSomaticFilter>,
     limits: &Limits,
 ) -> Result<FilterReport, Error> {
     use std::collections::BTreeMap;
@@ -740,6 +1307,7 @@ fn filter_vcf_parallel<R: BufRead, W: Write>(
 
     let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
+    validate_header_samples(vcf_reader.header(), somatic)?;
 
     // Emit validated header verbatim with LF line endings.
     for line in &vcf_reader.header().header_lines {
@@ -796,7 +1364,8 @@ fn filter_vcf_parallel<R: BufRead, W: Write>(
                     continue;
                 }
 
-                let outcome = match process_vcf_filter_batch(&batch, config, &mut out_buf) {
+                let outcome = match process_vcf_filter_batch(&batch, config, somatic, &mut out_buf)
+                {
                     Ok((records_read, records_kept, records_dropped)) => Ok(FormattedBatch {
                         bytes: out_buf,
                         records_read,
@@ -953,20 +1522,24 @@ fn filter_vcf_parallel<R: BufRead, W: Write>(
 #[inline]
 fn filter_vcf_record<W: Write>(
     record: &VcfRecord,
-    line_no: u64,
-    rec_idx: u64,
+    (line_no, rec_idx): (u64, u64),
     raw_line: &[u8],
     config: &Config,
+    somatic: Option<CompiledSomaticFilter>,
     writer: &mut W,
     report: &mut FilterReport,
 ) -> Result<(), Error> {
-    let keep = keep_record(record, config).map_err(|_| Error::InvalidQual {
+    let site_keep = keep_record(record, config).map_err(|_| Error::InvalidQual {
         line: line_no,
         record: rec_idx,
         value: record.qual.clone(),
     })?;
+    let somatic_keep = match somatic {
+        Some(sf) => keep_somatic_format_fields(raw_line, line_no, rec_idx, sf)?,
+        None => true,
+    };
     report.records_read += 1;
-    if keep {
+    if site_keep && somatic_keep {
         writer.write_all(raw_line)?;
         writer.write_all(b"\n")?;
         report.records_kept += 1;
@@ -991,14 +1564,16 @@ pub fn filter_vcf<R: BufRead, W: Write>(
     if limits.threads == 0 {
         return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
     }
+    let somatic = CompiledSomaticFilter::from_config(config)?;
 
     #[cfg(not(target_arch = "wasm32"))]
     if limits.threads > 1 {
-        return filter_vcf_parallel(reader, writer, config, limits);
+        return filter_vcf_parallel(reader, writer, config, somatic, limits);
     }
 
     let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
+    validate_header_samples(vcf_reader.header(), somatic)?;
 
     // Emit validated header verbatim with LF line endings.
     for line in &vcf_reader.header().header_lines {
@@ -1014,10 +1589,10 @@ pub fn filter_vcf<R: BufRead, W: Write>(
         let rec_idx = vcf_reader.records_read() - 1;
         filter_vcf_record(
             &record,
-            line_no,
-            rec_idx,
+            (line_no, rec_idx),
             vcf_reader.last_line(),
             config,
+            somatic,
             &mut writer,
             &mut report,
         )?;
@@ -1117,6 +1692,7 @@ enum VcfFilterPhase {
 /// `O(L_max)` memory.
 pub struct VcfFilterStream {
     config: Config,
+    somatic: Option<CompiledSomaticFilter>,
     vcf_limits: VcfIoLimits,
     phase: VcfFilterPhase,
     report: FilterReport,
@@ -1126,8 +1702,10 @@ impl VcfFilterStream {
     /// Validate `config` and construct a push-streaming VCF filter session.
     pub fn new(config: Config, limits: &Limits) -> Result<Self, Error> {
         config.validate()?;
+        let somatic = CompiledSomaticFilter::from_config(&config)?;
         Ok(Self {
             config,
+            somatic,
             vcf_limits: VcfIoLimits::new(limits.max_line_bytes, limits.max_records),
             phase: VcfFilterPhase::Header {
                 prefix: [0u8; VCF_MAGIC_LEN],
@@ -1145,6 +1723,7 @@ impl VcfFilterStream {
         reader: &mut VcfReader<SharedLineFeed>,
         record: &mut VcfRecord,
         config: &Config,
+        somatic: Option<CompiledSomaticFilter>,
         out: &mut Vec<u8>,
         report: &mut FilterReport,
     ) -> Result<(), Error> {
@@ -1153,10 +1732,10 @@ impl VcfFilterStream {
             let rec_idx = reader.records_read() - 1;
             filter_vcf_record(
                 record,
-                line_no,
-                rec_idx,
+                (line_no, rec_idx),
                 reader.last_line(),
                 config,
+                somatic,
                 out,
                 report,
             )?;
@@ -1315,6 +1894,7 @@ impl VcfFilterStream {
                                             Arc::new(Mutex::new(std::mem::take(header_buf)));
                                         let feed = SharedLineFeed::new(Arc::clone(&inbox));
                                         let reader = VcfReader::with_limits(feed, self.vcf_limits)?;
+                                        validate_header_samples(reader.header(), self.somatic)?;
                                         for line in &reader.header().header_lines {
                                             out.extend_from_slice(line);
                                             out.push(b'\n');
@@ -1385,6 +1965,7 @@ impl VcfFilterStream {
                             &mut body.reader,
                             &mut body.record,
                             &self.config,
+                            self.somatic,
                             out,
                             &mut self.report,
                         )?;
@@ -1414,6 +1995,7 @@ impl VcfFilterStream {
                                 &mut body.reader,
                                 &mut body.record,
                                 &self.config,
+                                self.somatic,
                                 out,
                                 &mut self.report,
                             )?;
@@ -1456,6 +2038,7 @@ impl VcfFilterStream {
                     &header_buf[..]
                 };
                 let reader = VcfReader::with_limits(raw, self.vcf_limits)?;
+                validate_header_samples(reader.header(), self.somatic)?;
                 for line in &reader.header().header_lines {
                     out.extend_from_slice(line);
                     out.push(b'\n');
@@ -1472,6 +2055,7 @@ impl VcfFilterStream {
                         &mut body.reader,
                         &mut body.record,
                         &self.config,
+                        self.somatic,
                         out,
                         &mut self.report,
                     )?;
@@ -1483,10 +2067,12 @@ impl VcfFilterStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.vcf-filter` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.vcf-filter`.
 ///
 /// Requires `passOnly`, `biallelicOnly`, `variantType`, `minQual`,
-/// `missingQualPolicy`, and `chrom`. Rejects missing fields, unknown keys,
+/// `missingQualPolicy`, and `chrom`. Optionally accepts additive somatic
+/// `FORMAT` filter keys (`sampleIndex`, `minVaf`, `maxVaf`, `minAltReads`,
+/// `missingFormatPolicy`). Rejects missing required fields, unknown keys,
 /// duplicate keys, nested objects/arrays, invalid UTF-8, and trailing bytes.
 pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let text = std::str::from_utf8(bytes)
@@ -1508,6 +2094,11 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let mut min_qual: Option<u64> = None;
     let mut missing_qual_policy: Option<MissingQualPolicy> = None;
     let mut chrom: Option<String> = None;
+    let mut sample_index: Option<usize> = None;
+    let mut min_vaf: Option<String> = None;
+    let mut max_vaf: Option<String> = None;
+    let mut min_alt_reads: Option<u64> = None;
+    let mut missing_format_policy: Option<MissingFormatPolicy> = None;
 
     loop {
         p.skip_ws();
@@ -1583,6 +2174,54 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                 }
                 chrom = Some(p.parse_string()?);
             }
+            "sampleIndex" => {
+                if sample_index.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `sampleIndex`".to_string(),
+                    ));
+                }
+                let raw = p.parse_u64()?;
+                let idx = usize::try_from(raw)
+                    .map_err(|_| Error::InvalidConfig("sampleIndex exceeds usize".to_string()))?;
+                sample_index = Some(idx);
+            }
+            "minVaf" => {
+                if min_vaf.is_some() {
+                    return Err(Error::InvalidConfig("duplicate field `minVaf`".to_string()));
+                }
+                min_vaf = Some(p.parse_string()?);
+            }
+            "maxVaf" => {
+                if max_vaf.is_some() {
+                    return Err(Error::InvalidConfig("duplicate field `maxVaf`".to_string()));
+                }
+                max_vaf = Some(p.parse_string()?);
+            }
+            "minAltReads" => {
+                if min_alt_reads.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `minAltReads`".to_string(),
+                    ));
+                }
+                min_alt_reads = Some(p.parse_u64()?);
+            }
+            "missingFormatPolicy" => {
+                if missing_format_policy.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `missingFormatPolicy`".to_string(),
+                    ));
+                }
+                let val = p.parse_string()?;
+                missing_format_policy = Some(match val.as_str() {
+                    "drop" => MissingFormatPolicy::Drop,
+                    "keep" => MissingFormatPolicy::Keep,
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unsupported missingFormatPolicy `{other}`; expected `drop` or `keep`"
+                        )));
+                    }
+                });
+            }
             other => {
                 return Err(Error::InvalidConfig(format!(
                     "unknown config field `{other}`"
@@ -1627,6 +2266,11 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
         })?,
         chrom: chrom
             .ok_or_else(|| Error::InvalidConfig("missing required field `chrom`".to_string()))?,
+        sample_index: sample_index.unwrap_or(0),
+        min_vaf: min_vaf.unwrap_or_default(),
+        max_vaf: max_vaf.unwrap_or_default(),
+        min_alt_reads: min_alt_reads.unwrap_or(0),
+        missing_format_policy: missing_format_policy.unwrap_or(MissingFormatPolicy::Drop),
     };
     config.validate()?;
     Ok(config)

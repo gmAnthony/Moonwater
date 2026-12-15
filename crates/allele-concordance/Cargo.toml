@@ -1,0 +1,9 @@
+[package]
+name = "moonwater-allele-concordance"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-dependency LOH-aware Tumor-Normal sample identity concordance reducer comparing two moonwater.bam-allele-counts JSON summaries."
+
+[dependencies]
