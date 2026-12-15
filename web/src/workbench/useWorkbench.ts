@@ -3,7 +3,7 @@ import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import type { Artifact, Asset, ComparisonPolicy, Ref } from '../catalog/types.ts';
 import type { ExpectationChoice } from '../catalog/model.ts';
-import type { StreamInputSource } from './adapter.ts';
+import type { StreamDecompressionMetrics, StreamInputSource } from './adapter.ts';
 import { compareOutput, previewOutput, type Comparison } from './compare.ts';
 import {
   type BrowserExecutionProfileOptions,
@@ -89,6 +89,8 @@ export type RunInput = {
   policy?: ComparisonPolicy;
   timeoutMs?: number;
   gzipDecompressArtifact?: Artifact;
+  /** Multi-input port names explicitly selected for opt-in gzip/BGZF decompression. */
+  decompressPorts?: string[];
   executionProfileOptions?: BrowserExecutionProfileOptions;
 };
 
@@ -117,6 +119,7 @@ type WorkerResponse =
       outputDigest: StreamDigest;
       portOrder: string[];
       chunkBytes: number;
+      decompression?: StreamDecompressionMetrics;
     }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
 
@@ -179,13 +182,13 @@ export function useWorkbench() {
     setView({ ...idleView, phase: 'preparing', summary: 'Preparing example. Fetching catalog assets.' });
     try {
       const isMultiInput = Boolean(input.inputs);
-      if (isMultiInput && input.gzipDecompressArtifact) {
-        throw new WorkbenchError(
-          'config',
-          'Opt-in gzip decompression is not supported for multi-input tools.',
-        );
-      }
-      if (input.gzipDecompressArtifact && input.tool.id === GZIP_DECOMPRESS_TOOL_ID) {
+      const requestedDecompressPorts = isMultiInput
+        ? [...new Set((input.decompressPorts ?? []).filter((p) => p.length > 0))].sort()
+        : [];
+      const useOptInGzip = Boolean(
+        input.gzipDecompressArtifact && (!isMultiInput || requestedDecompressPorts.length > 0),
+      );
+      if (useOptInGzip && input.tool.id === GZIP_DECOMPRESS_TOOL_ID) {
         throw new WorkbenchError(
           'config',
           'Cannot combine opt-in gzip decompression with moonwater.gzip-decompress.',
@@ -195,7 +198,7 @@ export function useWorkbench() {
       const configBytes = new TextEncoder().encode(canonicalJson(input.config));
       const expectedDeclared = input.expectation.kind === 'compare' ? input.expectation.asset.bytes : 0;
       const adapterId = input.artifact.demoAdapterId;
-      const declaredModuleBytes = input.moduleAsset.bytes + (input.gzipDecompressArtifact?.asset.bytes ?? 0);
+      const declaredModuleBytes = input.moduleAsset.bytes + (useOptInGzip ? (input.gzipDecompressArtifact?.asset.bytes ?? 0) : 0);
 
       let declaredInputBytes = 0;
       if (isMultiInput && input.inputs) {
@@ -212,18 +215,20 @@ export function useWorkbench() {
       // Always verify module + expected asset budget up front.
       // Defer the 5 MiB contiguous input cap until we know whether the loaded WASM module supports moonwater-stream-v1.
       assertAssetBudget({
-        inputBytes: input.gzipDecompressArtifact ? declaredInputBytes : 0,
+        inputBytes: 0,
         moduleBytes: declaredModuleBytes,
         expectedBytes: expectedDeclared,
-        configBytes: input.gzipDecompressArtifact ? 2 : configBytes.byteLength,
-        adapterId: input.gzipDecompressArtifact ? GZIP_DECOMPRESS_ABI : adapterId,
-        streaming: !input.gzipDecompressArtifact,
+        configBytes: configBytes.byteLength,
+        adapterId,
+        streaming: true,
       });
 
       const [moduleBytes, expectedBytes, gzipModuleBytes] = await Promise.all([
         fetchCatalogAsset(input.moduleAsset, abort.signal),
         input.expectation.kind === 'compare' ? fetchCatalogAsset(input.expectation.asset, abort.signal) : Promise.resolve(undefined),
-        input.gzipDecompressArtifact ? fetchCatalogAsset(input.gzipDecompressArtifact.asset, abort.signal) : Promise.resolve(undefined),
+        useOptInGzip && input.gzipDecompressArtifact
+          ? fetchCatalogAsset(input.gzipDecompressArtifact.asset, abort.signal)
+          : Promise.resolve(undefined),
       ]);
       if (runSeq.current !== runId) return;
 
@@ -245,78 +250,7 @@ export function useWorkbench() {
         }, timeoutBudget);
       };
 
-      // Opt-in gzip pre-pass stays on the existing non-streaming buffer boundary.
-      let decompression: GzipDecompressionSummary | undefined;
-      let singleFixture: Uint8Array | undefined;
-      let toolInputBytes: Uint8Array | undefined;
-
-      if (input.gzipDecompressArtifact && gzipModuleBytes && input.input) {
-        assertAssetBudget({
-          inputBytes: declaredInputBytes,
-          moduleBytes: actualModuleBytes,
-          expectedBytes: expectedBytes?.byteLength ?? 0,
-          configBytes: 2,
-          adapterId: GZIP_DECOMPRESS_ABI,
-        });
-        singleFixture = input.localInput
-          ? await materializeLocalInput(input.localInput)
-          : await fetchCatalogAsset(input.input, abort.signal);
-        if (runSeq.current !== runId) return;
-        assertAssetBudget({
-          inputBytes: singleFixture.byteLength,
-          moduleBytes: actualModuleBytes,
-          expectedBytes: expectedBytes?.byteLength ?? 0,
-          configBytes: 2,
-          adapterId: GZIP_DECOMPRESS_ABI,
-        });
-
-        const gzCopy = gzipModuleBytes.slice();
-        worker.postMessage(
-          { type: 'prepare', runId, adapterId: GZIP_DECOMPRESS_ABI, moduleBytes: gzCopy.buffer },
-          [gzCopy.buffer],
-        );
-        const gzPrepared = await nextMessage(worker, runId, abort.signal);
-        if (runSeq.current !== runId) return;
-        if (gzPrepared.type === 'error') throw new WorkbenchError(gzPrepared.failure, gzPrepared.message);
-
-        setView({ ...idleView, phase: 'running', summary: 'Decompressing gzip / BGZF input in a worker.' });
-        armTimer();
-        const decompressStart = performance.now();
-        const compressedCopy = singleFixture.slice();
-        worker.postMessage(
-          { type: 'execute', runId, inputBytes: compressedCopy.buffer, config: {} },
-          [compressedCopy.buffer],
-        );
-        const gzResult = await nextMessage(worker, runId, abort.signal);
-        const decompressElapsedMs = Math.max(0, performance.now() - decompressStart);
-        if (runSeq.current !== runId) return;
-        if (gzResult.type === 'error') throw new WorkbenchError(gzResult.failure, gzResult.message);
-        if (gzResult.type !== 'result') {
-          throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
-        }
-
-        const decompressed = new Uint8Array(gzResult.outputBytes);
-        assertAssetBudget({
-          inputBytes: decompressed.byteLength,
-          moduleBytes: actualModuleBytes,
-          expectedBytes: expectedBytes?.byteLength ?? 0,
-          configBytes: configBytes.byteLength,
-          adapterId,
-        });
-        const decompressedSha256 = await sha256Hex(decompressed);
-        if (runSeq.current !== runId) return;
-        decompression = {
-          artifactId: input.gzipDecompressArtifact.id,
-          artifactSha256: input.gzipDecompressArtifact.asset.sha256,
-          inputBytes: singleFixture.byteLength,
-          outputBytes: decompressed.byteLength,
-          elapsedMs: decompressElapsedMs,
-          decompressedSha256,
-        };
-        toolInputBytes = decompressed;
-      }
-
-      // Prepare target WASM module in the worker and inspect moonwater-stream-v1 capability.
+      // Prepare target WASM module first to inspect moonwater-stream-v1 capability.
       const moduleCopy = moduleBytes.slice();
       worker.postMessage({ type: 'prepare', runId, adapterId, moduleBytes: moduleCopy.buffer }, [moduleCopy.buffer]);
       const prepared = await nextMessage(worker, runId, abort.signal);
@@ -326,9 +260,7 @@ export function useWorkbench() {
         throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
       }
 
-      const useStreaming = Boolean(prepared.supportsStreaming && !decompression);
-
-      if (useStreaming) {
+      if (prepared.supportsStreaming) {
         const profile = resolveBrowserExecutionProfile(input.executionProfileOptions);
         assertAssetBudget({
           inputBytes: 0,
@@ -387,6 +319,17 @@ export function useWorkbench() {
           }
         }
 
+        const effectiveDecompressPorts =
+          useOptInGzip && gzipModuleBytes
+            ? (isMultiInput ? requestedDecompressPorts : [portOrder[0]])
+            : [];
+        let gzTransferBuf: ArrayBuffer | undefined;
+        if (effectiveDecompressPorts.length > 0 && gzipModuleBytes) {
+          const gzCopy = gzipModuleBytes.slice();
+          gzTransferBuf = gzCopy.buffer;
+          transferables.push(gzTransferBuf);
+        }
+
         const firstPort = portOrder[0];
         const firstSource = streamInputs[firstPort];
         const firstTotal = firstSource
@@ -406,10 +349,13 @@ export function useWorkbench() {
           note: profile.note,
           active: true,
         };
+        const runningSummary = effectiveDecompressPorts.length > 0
+          ? 'Streaming gzip / BGZF decompression and execution in a worker.'
+          : 'Streaming in a worker.';
         setView({
           ...idleView,
           phase: 'running',
-          summary: 'Streaming in a worker.',
+          summary: runningSummary,
           streaming: lastProgress,
         });
         armTimer(true);
@@ -422,6 +368,9 @@ export function useWorkbench() {
             config: input.config,
             meta: { maxDecompressedBytes: profile.maxDecompressedBytes },
             chunkBytes: profile.chunkBytes,
+            ...(gzTransferBuf
+              ? { gzipModuleBytes: gzTransferBuf, decompressPorts: effectiveDecompressPorts }
+              : {}),
           },
           transferables,
         );
@@ -442,7 +391,7 @@ export function useWorkbench() {
           setView((prev) => ({
             ...prev,
             phase: 'running',
-            summary: 'Streaming in a worker.',
+            summary: runningSummary,
             streaming: lastProgress,
           }));
         });
@@ -456,11 +405,25 @@ export function useWorkbench() {
           throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
         }
 
+        const streamDecompression: GzipDecompressionSummary | undefined =
+          result.decompression && input.gzipDecompressArtifact
+            ? {
+                artifactId: input.gzipDecompressArtifact.id,
+                artifactSha256: input.gzipDecompressArtifact.asset.sha256,
+                inputBytes: result.decompression.inputBytes,
+                outputBytes: result.decompression.outputBytes,
+                elapsedMs: result.decompression.elapsedMs,
+                decompressedSha256: result.decompression.decompressedSha256,
+                ...(isMultiInput ? { ports: result.decompression.ports } : {}),
+              }
+            : undefined;
+
         const completedStreaming: StreamingProgress = { ...lastProgress, active: false };
         setView({
           ...idleView,
           phase: 'comparing',
           summary: 'Comparing with the published expected output.',
+          decompression: streamDecompression,
           streaming: completedStreaming,
           warnings: result.warnings,
         });
@@ -474,7 +437,7 @@ export function useWorkbench() {
           ? { text: `${new TextDecoder().decode(previewBytes)}\n… Preview truncated.`, truncated: true }
           : previewOutput(previewBytes, sitePolicy.previewBudgetBytes);
 
-        // Build ADR-0008 input digests using the incrementally hashed values from the worker.
+        // Build ADR-0008 input digests using the incrementally hashed raw pre-decompression values.
         let receiptInputDigests: Record<string, StreamDigest>;
         let fixtureSha256: string;
         if (isMultiInput) {
@@ -495,10 +458,18 @@ export function useWorkbench() {
         const configSha256 = await sha256Hex(configBytes);
         if (runSeq.current !== runId) return;
 
+        const receiptDecompress: ReceiptDecompressCodec =
+          effectiveDecompressPorts.length === 0
+            ? null
+            : isMultiInput
+              ? Object.fromEntries(effectiveDecompressPorts.map((port) => [port, 'gzip' as const]))
+              : 'gzip';
+
         setView({
           phase: 'completed',
           summary: `Completed. ${comparison.summary}`,
           comparison,
+          decompression: streamDecompression,
           streaming: completedStreaming,
           outputBlob: result.outputBlob,
           preview: preview.text,
@@ -511,56 +482,168 @@ export function useWorkbench() {
           outputSha256: result.outputDigest.sha256,
           receiptTool: input.tool,
           receiptConfig: { ...input.config },
-          receiptDecompress: null,
+          receiptDecompress,
           receiptInputDigests,
           receiptOutputDigest: result.outputDigest,
         });
         return;
       }
 
-      // Non-streaming path (calibration-abi-v1, moonwater-abi-v1, moonwater-abi-v2 without stream exports, or gzip pre-pass).
+      // Non-streaming path (calibration-abi-v1, moonwater-abi-v1/v2 without moonwater-stream-v1).
+      // Enforce 5 MiB browser policy BEFORE materializing any local File into RAM.
+      assertAssetBudget({
+        inputBytes: declaredInputBytes,
+        moduleBytes: actualModuleBytes,
+        expectedBytes: expectedBytes?.byteLength ?? 0,
+        configBytes: configBytes.byteLength,
+        adapterId,
+      });
+
       let multiFixtures: Record<string, Uint8Array> | undefined;
+      let singleFixture: Uint8Array | undefined;
+      let toolInputBytes: Uint8Array | undefined;
+      let toolMultiInputs: Record<string, Uint8Array> | undefined;
+      let decompression: GzipDecompressionSummary | undefined;
 
-      if (!decompression) {
-        // Enforce 5 MiB browser policy BEFORE materializing any local File into RAM.
-        assertAssetBudget({
-          inputBytes: declaredInputBytes,
-          moduleBytes: actualModuleBytes,
-          expectedBytes: expectedBytes?.byteLength ?? 0,
-          configBytes: configBytes.byteLength,
-          adapterId,
-        });
+      let actualInputBytes = 0;
+      if (isMultiInput && input.inputs) {
+        const entries = Object.entries(input.inputs);
+        const loaded = await Promise.all(
+          entries.map(async ([portName, asset]) => {
+            const override = input.localInputs?.[portName];
+            const bytes = override
+              ? await materializeLocalInput(override)
+              : await fetchCatalogAsset(asset, abort.signal);
+            return [portName, bytes] as const;
+          }),
+        );
+        multiFixtures = Object.fromEntries(loaded);
+        toolMultiInputs = { ...multiFixtures };
+        actualInputBytes = loaded.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0);
+      } else if (input.input) {
+        singleFixture = input.localInput
+          ? await materializeLocalInput(input.localInput)
+          : await fetchCatalogAsset(input.input, abort.signal);
+        actualInputBytes = singleFixture.byteLength;
+        toolInputBytes = singleFixture;
+      }
+      if (runSeq.current !== runId) return;
 
-        let actualInputBytes = 0;
-        if (isMultiInput && input.inputs) {
-          const entries = Object.entries(input.inputs);
-          const loaded = await Promise.all(
-            entries.map(async ([portName, asset]) => {
-              const override = input.localInputs?.[portName];
-              const bytes = override
-                ? await materializeLocalInput(override)
-                : await fetchCatalogAsset(asset, abort.signal);
-              return [portName, bytes] as const;
-            }),
-          );
-          multiFixtures = Object.fromEntries(loaded);
-          actualInputBytes = loaded.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0);
-        } else if (input.input) {
-          singleFixture = input.localInput
-            ? await materializeLocalInput(input.localInput)
-            : await fetchCatalogAsset(input.input, abort.signal);
-          actualInputBytes = singleFixture.byteLength;
-          toolInputBytes = singleFixture;
-        }
+      assertAssetBudget({
+        inputBytes: actualInputBytes,
+        moduleBytes: actualModuleBytes,
+        expectedBytes: expectedBytes?.byteLength ?? 0,
+        configBytes: configBytes.byteLength,
+        adapterId,
+      });
+
+      if (useOptInGzip && input.gzipDecompressArtifact && gzipModuleBytes) {
+        const gzCopy = gzipModuleBytes.slice();
+        worker.postMessage(
+          { type: 'prepare', runId, adapterId: GZIP_DECOMPRESS_ABI, moduleBytes: gzCopy.buffer },
+          [gzCopy.buffer],
+        );
+        const gzPrepared = await nextMessage(worker, runId, abort.signal);
         if (runSeq.current !== runId) return;
+        if (gzPrepared.type === 'error') throw new WorkbenchError(gzPrepared.failure, gzPrepared.message);
 
-        assertAssetBudget({
-          inputBytes: actualInputBytes,
-          moduleBytes: actualModuleBytes,
-          expectedBytes: expectedBytes?.byteLength ?? 0,
-          configBytes: configBytes.byteLength,
-          adapterId,
-        });
+        setView({ ...idleView, phase: 'running', summary: 'Decompressing gzip / BGZF input in a worker.' });
+        armTimer();
+
+        if (isMultiInput && toolMultiInputs && multiFixtures) {
+          let totalComp = 0;
+          let totalDecomp = 0;
+          let totalElapsed = 0;
+          let lastSha = '';
+          for (const portName of requestedDecompressPorts) {
+            const raw = multiFixtures[portName];
+            if (!raw) {
+              throw new WorkbenchError('config', `Unknown input port "${portName}" for opt-in gzip decompression.`);
+            }
+            const start = performance.now();
+            const compCopy = raw.slice();
+            worker.postMessage(
+              { type: 'execute', runId, inputBytes: compCopy.buffer, config: {} },
+              [compCopy.buffer],
+            );
+            const gzResult = await nextMessage(worker, runId, abort.signal);
+            totalElapsed += Math.max(0, performance.now() - start);
+            if (runSeq.current !== runId) return;
+            if (gzResult.type === 'error') throw new WorkbenchError(gzResult.failure, gzResult.message);
+            if (gzResult.type !== 'result') {
+              throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+            }
+            const decompressed = new Uint8Array(gzResult.outputBytes);
+            toolMultiInputs[portName] = decompressed;
+            totalComp += raw.byteLength;
+            totalDecomp += decompressed.byteLength;
+            lastSha = await sha256Hex(decompressed);
+            if (runSeq.current !== runId) return;
+          }
+          const totalEffectiveBytes = Object.values(toolMultiInputs).reduce(
+            (sum, bytes) => sum + bytes.byteLength,
+            0,
+          );
+          assertAssetBudget({
+            inputBytes: totalEffectiveBytes,
+            moduleBytes: actualModuleBytes,
+            expectedBytes: expectedBytes?.byteLength ?? 0,
+            configBytes: configBytes.byteLength,
+            adapterId,
+          });
+          decompression = {
+            artifactId: input.gzipDecompressArtifact.id,
+            artifactSha256: input.gzipDecompressArtifact.asset.sha256,
+            inputBytes: totalComp,
+            outputBytes: totalDecomp,
+            elapsedMs: totalElapsed,
+            decompressedSha256: lastSha,
+            ports: requestedDecompressPorts,
+          };
+        } else if (singleFixture) {
+          const decompressStart = performance.now();
+          const compressedCopy = singleFixture.slice();
+          worker.postMessage(
+            { type: 'execute', runId, inputBytes: compressedCopy.buffer, config: {} },
+            [compressedCopy.buffer],
+          );
+          const gzResult = await nextMessage(worker, runId, abort.signal);
+          const decompressElapsedMs = Math.max(0, performance.now() - decompressStart);
+          if (runSeq.current !== runId) return;
+          if (gzResult.type === 'error') throw new WorkbenchError(gzResult.failure, gzResult.message);
+          if (gzResult.type !== 'result') {
+            throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+          }
+          const decompressed = new Uint8Array(gzResult.outputBytes);
+          assertAssetBudget({
+            inputBytes: decompressed.byteLength,
+            moduleBytes: actualModuleBytes,
+            expectedBytes: expectedBytes?.byteLength ?? 0,
+            configBytes: configBytes.byteLength,
+            adapterId,
+          });
+          const decompressedSha256 = await sha256Hex(decompressed);
+          if (runSeq.current !== runId) return;
+          decompression = {
+            artifactId: input.gzipDecompressArtifact.id,
+            artifactSha256: input.gzipDecompressArtifact.asset.sha256,
+            inputBytes: singleFixture.byteLength,
+            outputBytes: decompressed.byteLength,
+            elapsedMs: decompressElapsedMs,
+            decompressedSha256,
+          };
+          toolInputBytes = decompressed;
+        }
+
+        // Re-prepare target WASM module after gzip pre-pass in the same worker.
+        const targetCopy = moduleBytes.slice();
+        worker.postMessage({ type: 'prepare', runId, adapterId, moduleBytes: targetCopy.buffer }, [targetCopy.buffer]);
+        const targetPrepared = await nextMessage(worker, runId, abort.signal);
+        if (runSeq.current !== runId) return;
+        if (targetPrepared.type === 'error') throw new WorkbenchError(targetPrepared.failure, targetPrepared.message);
+        if (targetPrepared.type !== 'ready') {
+          throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+        }
       }
 
       if (!decompression) {
@@ -570,10 +653,10 @@ export function useWorkbench() {
       }
       setView({ ...idleView, phase: 'running', summary: 'Running in a worker.', decompression });
       armTimer();
-      if (isMultiInput && multiFixtures) {
+      if (isMultiInput && toolMultiInputs) {
         const portBuffers: Record<string, ArrayBuffer> = {};
         const transferables: Transferable[] = [];
-        for (const [portName, bytes] of Object.entries(multiFixtures)) {
+        for (const [portName, bytes] of Object.entries(toolMultiInputs)) {
           const copy = bytes.slice();
           portBuffers[portName] = copy.buffer;
           transferables.push(copy.buffer);
@@ -643,6 +726,13 @@ export function useWorkbench() {
         inputDigestsPromise,
       ]);
       if (runSeq.current !== runId) return;
+
+      const receiptDecompress: ReceiptDecompressCodec = !decompression
+        ? null
+        : isMultiInput
+          ? Object.fromEntries(requestedDecompressPorts.map((port) => [port, 'gzip' as const]))
+          : 'gzip';
+
       setView({
         phase: 'completed',
         summary: `Completed. ${comparison.summary}`,
@@ -658,7 +748,7 @@ export function useWorkbench() {
         outputSha256,
         receiptTool: input.tool,
         receiptConfig: { ...input.config },
-        receiptDecompress: decompression ? 'gzip' : null,
+        receiptDecompress,
         receiptInputDigests,
         receiptOutputDigest: { bytes: output.byteLength, sha256: outputSha256 },
       });

@@ -37,7 +37,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_bedio::{
     write_bed3, BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind,
@@ -45,10 +46,12 @@ use moonwater_bedio::{
 };
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord, FastaWriter,
-    FastqReader, FastqRecord, FastqWriter, LineWidth, ReaderLimits,
+    FastqReader, FastqRecord, FastqWriter, Format as PushFormat, LineWidth, PushSeqDecoder,
+    PushSeqError, ReaderLimits, Record as PushRecord,
 };
 use moonwater_vcfio::{
-    Error as VcfIoError, ErrorKind as VcfIoErrorKind, Limits as VcfIoLimits, VcfReader, VcfRecord,
+    Error as VcfIoError, ErrorKind as VcfIoErrorKind, Limits as VcfIoLimits, VcfHeader, VcfReader,
+    VcfRecord,
 };
 
 /// Explicit input and output genomics format (never auto-detected).
@@ -627,6 +630,42 @@ fn redact_fastq<R: BufRead, W: Write>(
     })
 }
 
+fn redact_bed_record<W: Write>(
+    rec: &BedRecord,
+    line_no: Option<u64>,
+    config: &Config,
+    chroms: &mut ChromMapper,
+    count: &mut u64,
+    writer: &mut W,
+) -> Result<(), Error> {
+    let rec_idx = Some(*count);
+    let (out_start, out_end) = match config.coordinate_shift {
+        CoordinateShift::None => (rec.start, rec.end),
+        CoordinateShift::RandomOffset => {
+            let delta = contig_offset(config.seed, &rec.chrom);
+            let s = rec
+                .start
+                .checked_add(delta)
+                .ok_or(Error::CoordinateOverflow {
+                    line: line_no,
+                    record: rec_idx,
+                })?;
+            let e = rec
+                .end
+                .checked_add(delta)
+                .ok_or(Error::CoordinateOverflow {
+                    line: line_no,
+                    record: rec_idx,
+                })?;
+            (s, e)
+        }
+    };
+    let out_chrom = chroms.map_chrom(&rec.chrom);
+    write_bed3(writer, out_chrom, out_start, out_end)?;
+    *count += 1;
+    Ok(())
+}
+
 fn redact_bed<R: BufRead, W: Write>(
     reader: R,
     mut writer: W,
@@ -641,31 +680,7 @@ fn redact_bed<R: BufRead, W: Write>(
 
     while bed_reader.read_record(&mut rec)? {
         let line_no = Some(bed_reader.lines_read());
-        let rec_idx = Some(count);
-        let (out_start, out_end) = match config.coordinate_shift {
-            CoordinateShift::None => (rec.start, rec.end),
-            CoordinateShift::RandomOffset => {
-                let delta = contig_offset(config.seed, &rec.chrom);
-                let s = rec
-                    .start
-                    .checked_add(delta)
-                    .ok_or(Error::CoordinateOverflow {
-                        line: line_no,
-                        record: rec_idx,
-                    })?;
-                let e = rec
-                    .end
-                    .checked_add(delta)
-                    .ok_or(Error::CoordinateOverflow {
-                        line: line_no,
-                        record: rec_idx,
-                    })?;
-                (s, e)
-            }
-        };
-        let out_chrom = chroms.map_chrom(&rec.chrom);
-        write_bed3(&mut writer, out_chrom, out_start, out_end)?;
-        count += 1;
+        redact_bed_record(&rec, line_no, config, &mut chroms, &mut count, &mut writer)?;
     }
 
     writer.flush()?;
@@ -1038,28 +1053,45 @@ fn emit_gt_allele(token: &[u8], num_alleles: u64, rng: &mut SplitMix64, out: &mu
     }
 }
 
-fn redact_vcf<R: BufRead, W: Write>(
-    reader: R,
-    mut writer: W,
-    config: &Config,
-    limits: &Limits,
-) -> Result<RedactReport, Error> {
-    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
-    let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
-    let mut chroms = ChromMapper::new(config.chrom_policy);
-    let mut rng = SplitMix64::new(config.seed);
+struct VcfRedactScratch {
+    ref_buf: Vec<u8>,
+    alt_scratch: Vec<u8>,
+    alt_out: String,
+    info_out: String,
+    gt_out: String,
+    col_ranges: Vec<(usize, usize)>,
+}
 
+impl VcfRedactScratch {
+    fn with_columns(column_count: usize) -> Self {
+        Self {
+            ref_buf: Vec::with_capacity(64),
+            alt_scratch: Vec::with_capacity(64),
+            alt_out: String::with_capacity(64),
+            info_out: String::with_capacity(64),
+            gt_out: String::with_capacity(16),
+            col_ranges: Vec::with_capacity(column_count),
+        }
+    }
+}
+
+fn emit_sanitized_vcf_header<W: Write>(
+    header: &VcfHeader,
+    config: &Config,
+    chroms: &mut ChromMapper,
+    info_types: &mut HashMap<String, InfoType>,
+    writer: &mut W,
+) -> Result<(), Error> {
     let mut seen_filters: HashSet<String> = HashSet::new();
     let mut seen_infos: HashSet<String> = HashSet::new();
-    let mut info_types: HashMap<String, InfoType> = HashMap::new();
 
     // 1. Emit sanitized VCFv4.2 meta-information headers.
     writer.write_all(b"##fileformat=VCFv4.2\n")?;
 
-    let column_count = vcf_reader.header().column_count;
-    let sample_count = vcf_reader.header().sample_count;
+    let column_count = header.column_count;
+    let sample_count = header.sample_count;
 
-    for (line_idx, raw_line) in vcf_reader.header().header_lines.iter().enumerate() {
+    for (line_idx, raw_line) in header.header_lines.iter().enumerate() {
         let Ok(line_str) = std::str::from_utf8(raw_line) else {
             continue;
         };
@@ -1155,106 +1187,959 @@ fn redact_vcf<R: BufRead, W: Write>(
         }
     }
     writer.write_all(b"\n")?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn redact_vcf_record<W: Write>(
+    rec: &VcfRecord,
+    line: &[u8],
+    line_no: Option<u64>,
+    column_count: usize,
+    config: &Config,
+    chroms: &mut ChromMapper,
+    info_types: &HashMap<String, InfoType>,
+    rng: &mut SplitMix64,
+    count: &mut u64,
+    scratch: &mut VcfRedactScratch,
+    writer: &mut W,
+) -> Result<(), Error> {
+    let rec_idx_0 = *count;
+    *count += 1;
+
+    scratch.col_ranges.clear();
+    let mut col_start = 0usize;
+    for (idx, &b) in line.iter().enumerate() {
+        if b == b'\t' {
+            scratch.col_ranges.push((col_start, idx));
+            col_start = idx + 1;
+        }
+    }
+    scratch.col_ranges.push((col_start, line.len()));
+
+    let out_pos = match config.coordinate_shift {
+        CoordinateShift::None => rec.pos,
+        CoordinateShift::RandomOffset => {
+            let delta = contig_offset(config.seed, &rec.chrom);
+            rec.pos
+                .checked_add(delta)
+                .ok_or(Error::CoordinateOverflow {
+                    line: line_no,
+                    record: Some(rec_idx_0),
+                })?
+        }
+    };
+
+    // Scramble REF and ALT before borrowing `chroms` for writing.
+    scramble_sequence_into(rec.ref_allele.as_bytes(), &mut scratch.ref_buf, rng);
+    redact_alt_field(
+        &rec.alt_raw,
+        &scratch.ref_buf,
+        &mut scratch.alt_out,
+        &mut scratch.alt_scratch,
+        chroms,
+        config,
+        rng,
+        line_no,
+        Some(rec_idx_0),
+    )?;
+
+    let out_chrom = chroms.map_chrom(&rec.chrom);
+
+    write!(writer, "{out_chrom}\t{out_pos}\t")?;
+    let id_col = &line[scratch.col_ranges[2].0..scratch.col_ranges[2].1];
+    if id_col == b"." {
+        writer.write_all(b".")?;
+    } else {
+        write!(writer, "var_{:06}", *count)?;
+    }
+    writer.write_all(b"\t")?;
+    writer.write_all(&scratch.ref_buf)?;
+    writer.write_all(b"\t")?;
+    writer.write_all(scratch.alt_out.as_bytes())?;
+    write!(writer, "\t{}\t{}\t", rec.qual, rec.filter)?;
+
+    let info_col = &line[scratch.col_ranges[7].0..scratch.col_ranges[7].1];
+    redact_info_field(
+        info_col,
+        config.info_policy,
+        info_types,
+        &mut scratch.info_out,
+    );
+    writer.write_all(scratch.info_out.as_bytes())?;
+
+    if column_count >= 9 {
+        writer.write_all(b"\tGT")?;
+        let fmt_col = &line[scratch.col_ranges[8].0..scratch.col_ranges[8].1];
+        let gt_idx = fmt_col.split(|&b| b == b':').position(|k| k == b"GT");
+        let alt_count = if rec.alt_raw == "." {
+            0u64
+        } else {
+            rec.alt_raw.split(',').count() as u64
+        };
+        let num_alleles = 1 + alt_count;
+        for &(s, e) in &scratch.col_ranges[9..] {
+            let sample_raw = &line[s..e];
+            let gt_slice = gt_idx
+                .and_then(|idx| sample_raw.split(|&b| b == b':').nth(idx))
+                .unwrap_or(b".");
+            redact_gt(gt_slice, num_alleles, rng, &mut scratch.gt_out);
+            writer.write_all(b"\t")?;
+            writer.write_all(scratch.gt_out.as_bytes())?;
+        }
+    }
+    writer.write_all(b"\n")?;
+    Ok(())
+}
+
+fn redact_vcf<R: BufRead, W: Write>(
+    reader: R,
+    mut writer: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<RedactReport, Error> {
+    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
+    let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
+    let mut chroms = ChromMapper::new(config.chrom_policy);
+    let mut rng = SplitMix64::new(config.seed);
+    let mut info_types: HashMap<String, InfoType> = HashMap::new();
+
+    let column_count = vcf_reader.header().column_count;
+    emit_sanitized_vcf_header(
+        vcf_reader.header(),
+        config,
+        &mut chroms,
+        &mut info_types,
+        &mut writer,
+    )?;
 
     // 3. Stream-redact data records.
     let mut rec = VcfRecord::default();
     let mut count: u64 = 0;
-    let mut ref_buf: Vec<u8> = Vec::with_capacity(64);
-    let mut alt_scratch: Vec<u8> = Vec::with_capacity(64);
-    let mut alt_out = String::with_capacity(64);
-    let mut info_out = String::with_capacity(64);
-    let mut gt_out = String::with_capacity(16);
-    let mut col_ranges: Vec<(usize, usize)> = Vec::with_capacity(column_count);
+    let mut scratch = VcfRedactScratch::with_columns(column_count);
 
     while vcf_reader.read_record(&mut rec)? {
         let line_no = Some(vcf_reader.lines_read());
-        let rec_idx_0 = count;
-        count += 1;
-
-        let line = vcf_reader.last_line();
-        col_ranges.clear();
-        let mut col_start = 0usize;
-        for (idx, &b) in line.iter().enumerate() {
-            if b == b'\t' {
-                col_ranges.push((col_start, idx));
-                col_start = idx + 1;
-            }
-        }
-        col_ranges.push((col_start, line.len()));
-
-        let out_pos = match config.coordinate_shift {
-            CoordinateShift::None => rec.pos,
-            CoordinateShift::RandomOffset => {
-                let delta = contig_offset(config.seed, &rec.chrom);
-                rec.pos
-                    .checked_add(delta)
-                    .ok_or(Error::CoordinateOverflow {
-                        line: line_no,
-                        record: Some(rec_idx_0),
-                    })?
-            }
-        };
-
-        // Scramble REF and ALT before borrowing `chroms` for writing.
-        scramble_sequence_into(rec.ref_allele.as_bytes(), &mut ref_buf, &mut rng);
-        redact_alt_field(
-            &rec.alt_raw,
-            &ref_buf,
-            &mut alt_out,
-            &mut alt_scratch,
-            &mut chroms,
-            config,
-            &mut rng,
+        redact_vcf_record(
+            &rec,
+            vcf_reader.last_line(),
             line_no,
-            Some(rec_idx_0),
+            column_count,
+            config,
+            &mut chroms,
+            &info_types,
+            &mut rng,
+            &mut count,
+            &mut scratch,
+            &mut writer,
         )?;
-
-        let out_chrom = chroms.map_chrom(&rec.chrom);
-
-        write!(writer, "{out_chrom}\t{out_pos}\t")?;
-        let id_col = &line[col_ranges[2].0..col_ranges[2].1];
-        if id_col == b"." {
-            writer.write_all(b".")?;
-        } else {
-            write!(writer, "var_{count:06}")?;
-        }
-        writer.write_all(b"\t")?;
-        writer.write_all(&ref_buf)?;
-        writer.write_all(b"\t")?;
-        writer.write_all(alt_out.as_bytes())?;
-        write!(writer, "\t{}\t{}\t", rec.qual, rec.filter)?;
-
-        let info_col = &line[col_ranges[7].0..col_ranges[7].1];
-        redact_info_field(info_col, config.info_policy, &info_types, &mut info_out);
-        writer.write_all(info_out.as_bytes())?;
-
-        if column_count >= 9 {
-            writer.write_all(b"\tGT")?;
-            let fmt_col = &line[col_ranges[8].0..col_ranges[8].1];
-            let gt_idx = fmt_col.split(|&b| b == b':').position(|k| k == b"GT");
-            let alt_count = if rec.alt_raw == "." {
-                0u64
-            } else {
-                rec.alt_raw.split(',').count() as u64
-            };
-            let num_alleles = 1 + alt_count;
-            for &(s, e) in &col_ranges[9..] {
-                let sample_raw = &line[s..e];
-                let gt_slice = gt_idx
-                    .and_then(|idx| sample_raw.split(|&b| b == b':').nth(idx))
-                    .unwrap_or(b".");
-                redact_gt(gt_slice, num_alleles, &mut rng, &mut gt_out);
-                writer.write_all(b"\t")?;
-                writer.write_all(gt_out.as_bytes())?;
-            }
-        }
-        writer.write_all(b"\n")?;
     }
 
     writer.flush()?;
     Ok(RedactReport {
         records_processed: count,
     })
+}
+
+const STREAM_MAGIC_LEN: usize = 6;
+
+fn looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+fn is_valid_vcf_fileformat_line(trimmed: &[u8]) -> bool {
+    trimmed.strip_prefix(b"##fileformat=").is_some_and(|fmt| {
+        fmt.starts_with(b"VCFv")
+            && fmt.len() > b"VCFv".len()
+            && fmt.iter().all(|&b| (0x21..=0x7E).contains(&b))
+    })
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self.inbox.lock().expect("redact line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+fn map_push_seq_error(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(seq_err) => Error::SeqIo(seq_err),
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+struct SeqRedactStream {
+    config: Config,
+    max_records: usize,
+    decoder: PushSeqDecoder,
+    rng: SplitMix64,
+    count: u64,
+    header_buf: String,
+    seq_buf: Vec<u8>,
+    qual_buf: Vec<u8>,
+}
+
+impl SeqRedactStream {
+    fn new(config: Config, limits: &Limits, format: PushFormat) -> Self {
+        let seq_limits = ReaderLimits::new(limits.max_record_bytes);
+        Self {
+            config,
+            max_records: limits.max_records,
+            decoder: PushSeqDecoder::with_limits(format, seq_limits),
+            rng: SplitMix64::new(config.seed),
+            count: 0,
+            header_buf: String::with_capacity(32),
+            seq_buf: Vec::new(),
+            qual_buf: Vec::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_record(
+        rec: &PushRecord,
+        config: &Config,
+        max_records: usize,
+        rng: &mut SplitMix64,
+        count: &mut u64,
+        header_buf: &mut String,
+        seq_buf: &mut Vec<u8>,
+        qual_buf: &mut Vec<u8>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        if *count >= max_records as u64 {
+            return Err(Error::TooManyRecords { limit: max_records });
+        }
+        *count += 1;
+        match rec {
+            PushRecord::Fasta(r) => {
+                format_seq_header(
+                    header_buf,
+                    "seq",
+                    *count,
+                    &r.header,
+                    config.preserve_mate_suffix,
+                );
+                scramble_sequence_into(&r.seq, seq_buf, rng);
+                let mut w = FastaWriter::new(out, LineWidth::Unwrapped);
+                w.write_record(header_buf.as_bytes(), seq_buf)?;
+            }
+            PushRecord::Fastq(r) => {
+                format_seq_header(
+                    header_buf,
+                    "read",
+                    *count,
+                    &r.header,
+                    config.preserve_mate_suffix,
+                );
+                scramble_sequence_into(&r.seq, seq_buf, rng);
+                let qual_slice: &[u8] = if config.qualities == QualitiesPolicy::Scramble {
+                    qual_buf.clear();
+                    qual_buf.reserve(r.qual.len());
+                    for _ in 0..r.qual.len() {
+                        qual_buf.push(33 + (rng.next_u64() % 41) as u8);
+                    }
+                    qual_buf.as_slice()
+                } else {
+                    r.qual.as_slice()
+                };
+                let mut w = FastqWriter::new(out);
+                w.write_record(header_buf.as_bytes(), seq_buf, qual_slice)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let config = &self.config;
+        let max_records = self.max_records;
+        let rng = &mut self.rng;
+        let count = &mut self.count;
+        let header_buf = &mut self.header_buf;
+        let seq_buf = &mut self.seq_buf;
+        let qual_buf = &mut self.qual_buf;
+        self.decoder
+            .push(chunk, &mut |rec| {
+                Self::emit_record(
+                    rec,
+                    config,
+                    max_records,
+                    rng,
+                    count,
+                    header_buf,
+                    seq_buf,
+                    qual_buf,
+                    out,
+                )
+            })
+            .map_err(map_push_seq_error)
+    }
+
+    fn finish(mut self, out: &mut Vec<u8>) -> Result<RedactReport, Error> {
+        let config = &self.config;
+        let max_records = self.max_records;
+        let rng = &mut self.rng;
+        let count = &mut self.count;
+        let header_buf = &mut self.header_buf;
+        let seq_buf = &mut self.seq_buf;
+        let qual_buf = &mut self.qual_buf;
+        self.decoder
+            .finish(&mut |rec| {
+                Self::emit_record(
+                    rec,
+                    config,
+                    max_records,
+                    rng,
+                    count,
+                    header_buf,
+                    seq_buf,
+                    qual_buf,
+                    out,
+                )
+            })
+            .map_err(map_push_seq_error)?;
+        Ok(RedactReport {
+            records_processed: self.count,
+        })
+    }
+}
+
+struct BedRedactStream {
+    config: Config,
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: BedReader<SharedLineFeed>,
+    record: BedRecord,
+    max_line_bytes: usize,
+    prefix: [u8; STREAM_MAGIC_LEN],
+    prefix_len: usize,
+    magic_checked: bool,
+    pending_line: Vec<u8>,
+    chroms: ChromMapper,
+    count: u64,
+}
+
+impl BedRedactStream {
+    fn new(config: Config, limits: &Limits) -> Self {
+        let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+        let inbox = Arc::new(Mutex::new(Vec::new()));
+        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+        Self {
+            config,
+            inbox,
+            reader: BedReader::with_limits(feed, bed_limits),
+            record: BedRecord::default(),
+            max_line_bytes: limits.max_line_bytes,
+            prefix: [0u8; STREAM_MAGIC_LEN],
+            prefix_len: 0,
+            magic_checked: false,
+            pending_line: Vec::new(),
+            chroms: ChromMapper::new(config.chrom_policy),
+            count: 0,
+        }
+    }
+
+    fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        while self.reader.read_record(&mut self.record)? {
+            let line_no = Some(self.reader.lines_read());
+            redact_bed_record(
+                &self.record,
+                line_no,
+                &self.config,
+                &mut self.chroms,
+                &mut self.count,
+                out,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn feed_bytes(&mut self, bytes: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let max_line = self.max_line_bytes;
+        let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+            {
+                let mut buf = self.inbox.lock().expect("redact line feed poisoned");
+                buf.extend_from_slice(&self.pending_line);
+                buf.extend_from_slice(&bytes[..=last_nl]);
+            }
+            self.pending_line.clear();
+            self.drain(out)?;
+            &bytes[last_nl + 1..]
+        } else {
+            bytes
+        };
+
+        if !tail.is_empty() {
+            if self
+                .pending_line
+                .len()
+                .checked_add(tail.len())
+                .is_none_or(|n| n > max_line)
+            {
+                let take = max_line
+                    .saturating_sub(self.pending_line.len())
+                    .saturating_add(1)
+                    .min(tail.len());
+                {
+                    let mut buf = self.inbox.lock().expect("redact line feed poisoned");
+                    buf.extend_from_slice(&self.pending_line);
+                    buf.extend_from_slice(&tail[..take]);
+                }
+                self.pending_line.clear();
+                self.drain(out)?;
+            } else {
+                self.pending_line.extend_from_slice(tail);
+            }
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, mut chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        if !self.magic_checked {
+            let need = STREAM_MAGIC_LEN - self.prefix_len;
+            let take = chunk.len().min(need);
+            self.prefix[self.prefix_len..self.prefix_len + take].copy_from_slice(&chunk[..take]);
+            self.prefix_len += take;
+            chunk = &chunk[take..];
+            if self.prefix_len < STREAM_MAGIC_LEN {
+                return Ok(());
+            }
+            self.magic_checked = true;
+            let pref = self.prefix;
+            if looks_compressed(&pref) {
+                {
+                    let mut buf = self.inbox.lock().expect("redact line feed poisoned");
+                    buf.extend_from_slice(&pref);
+                }
+                self.drain(out)?;
+                return Ok(());
+            }
+            self.feed_bytes(&pref, out)?;
+        }
+        if !chunk.is_empty() {
+            self.feed_bytes(chunk, out)?;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, out: &mut Vec<u8>) -> Result<RedactReport, Error> {
+        if !self.magic_checked {
+            self.magic_checked = true;
+            if self.prefix_len > 0 {
+                let len = self.prefix_len;
+                let pref = self.prefix;
+                {
+                    let mut buf = self.inbox.lock().expect("redact line feed poisoned");
+                    buf.extend_from_slice(&pref[..len]);
+                }
+                self.drain(out)?;
+            }
+        } else if !self.pending_line.is_empty() {
+            {
+                let mut buf = self.inbox.lock().expect("redact line feed poisoned");
+                buf.extend_from_slice(&self.pending_line);
+            }
+            self.pending_line.clear();
+            self.drain(out)?;
+        }
+        Ok(RedactReport {
+            records_processed: self.count,
+        })
+    }
+}
+
+struct VcfRedactBody {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: VcfReader<SharedLineFeed>,
+    record: VcfRecord,
+    pending_line: Vec<u8>,
+    column_count: usize,
+    chroms: ChromMapper,
+    info_types: HashMap<String, InfoType>,
+    rng: SplitMix64,
+    scratch: VcfRedactScratch,
+}
+
+enum VcfRedactPhase {
+    Header {
+        prefix: [u8; STREAM_MAGIC_LEN],
+        prefix_len: usize,
+        magic_checked: bool,
+        seen_fileformat: bool,
+        header_buf: Vec<u8>,
+        pending_line: Vec<u8>,
+    },
+    Body(Box<VcfRedactBody>),
+    Done,
+}
+
+struct VcfRedactStream {
+    config: Config,
+    vcf_limits: VcfIoLimits,
+    phase: VcfRedactPhase,
+    count: u64,
+}
+
+impl VcfRedactStream {
+    fn new(config: Config, limits: &Limits) -> Self {
+        Self {
+            config,
+            vcf_limits: VcfIoLimits::new(limits.max_line_bytes, limits.max_records),
+            phase: VcfRedactPhase::Header {
+                prefix: [0u8; STREAM_MAGIC_LEN],
+                prefix_len: 0,
+                magic_checked: false,
+                seen_fileformat: false,
+                header_buf: Vec::new(),
+                pending_line: Vec::new(),
+            },
+            count: 0,
+        }
+    }
+
+    fn drain_body_lines(
+        body: &mut VcfRedactBody,
+        config: &Config,
+        count: &mut u64,
+        out: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        while body.reader.read_record(&mut body.record)? {
+            let line_no = Some(body.reader.lines_read());
+            redact_vcf_record(
+                &body.record,
+                body.reader.last_line(),
+                line_no,
+                body.column_count,
+                config,
+                &mut body.chroms,
+                &body.info_types,
+                &mut body.rng,
+                count,
+                &mut body.scratch,
+                out,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, mut chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfRedactPhase::Done);
+        match self.push_phase(phase, &mut chunk, out) {
+            Ok(next_phase) => {
+                self.phase = next_phase;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn push_phase(
+        &mut self,
+        mut phase: VcfRedactPhase,
+        chunk: &mut &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<VcfRedactPhase, Error> {
+        let max_line = self.vcf_limits.max_line_bytes;
+
+        while !chunk.is_empty() {
+            match &mut phase {
+                VcfRedactPhase::Header {
+                    prefix,
+                    prefix_len,
+                    magic_checked,
+                    seen_fileformat,
+                    header_buf,
+                    pending_line,
+                } => {
+                    let mut feed_prefix: Option<[u8; STREAM_MAGIC_LEN]> = None;
+                    if !*magic_checked {
+                        let need = STREAM_MAGIC_LEN - *prefix_len;
+                        let take = chunk.len().min(need);
+                        prefix[*prefix_len..*prefix_len + take].copy_from_slice(&chunk[..take]);
+                        *prefix_len += take;
+                        *chunk = &chunk[take..];
+                        if *prefix_len < STREAM_MAGIC_LEN {
+                            return Ok(phase);
+                        }
+                        if looks_compressed(prefix) {
+                            let err = VcfReader::with_limits(&prefix[..], self.vcf_limits)
+                                .err()
+                                .expect("compressed magic must fail VcfReader");
+                            return Err(Error::VcfIo(err));
+                        }
+                        *magic_checked = true;
+                        feed_prefix = Some(*prefix);
+                    }
+
+                    let process_slice = |mut slice: &[u8],
+                                         header_buf: &mut Vec<u8>,
+                                         pending_line: &mut Vec<u8>,
+                                         seen_fileformat: &mut bool,
+                                         out: &mut Vec<u8>|
+                     -> Result<(usize, Option<Box<VcfRedactBody>>), Error> {
+                        let orig_len = slice.len();
+                        while !slice.is_empty() {
+                            match slice.iter().position(|&b| b == b'\n') {
+                                None => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(slice.len())
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(slice.len());
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err = VcfReader::with_limits(
+                                            &header_buf[..],
+                                            self.vcf_limits,
+                                        )
+                                        .err()
+                                        .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(slice);
+                                    return Ok((orig_len, None));
+                                }
+                                Some(nl) => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(nl)
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(nl);
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err = VcfReader::with_limits(
+                                            &header_buf[..],
+                                            self.vcf_limits,
+                                        )
+                                        .err()
+                                        .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(&slice[..nl]);
+                                    slice = &slice[nl + 1..];
+
+                                    header_buf.extend_from_slice(pending_line);
+                                    header_buf.push(b'\n');
+
+                                    let trimmed = pending_line
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(pending_line.as_slice());
+
+                                    if !*seen_fileformat {
+                                        if trimmed.is_empty() {
+                                            pending_line.clear();
+                                            continue;
+                                        }
+                                        if !is_valid_vcf_fileformat_line(trimmed) {
+                                            let err = VcfReader::with_limits(
+                                                &header_buf[..],
+                                                self.vcf_limits,
+                                            )
+                                            .err()
+                                            .expect("invalid fileformat must fail VcfReader");
+                                            return Err(Error::VcfIo(err));
+                                        }
+                                        *seen_fileformat = true;
+                                        pending_line.clear();
+                                        continue;
+                                    }
+
+                                    if trimmed.is_empty() {
+                                        let err = VcfReader::with_limits(
+                                            &header_buf[..],
+                                            self.vcf_limits,
+                                        )
+                                        .err()
+                                        .expect("empty line in header must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    if trimmed.starts_with(b"##") {
+                                        pending_line.clear();
+                                        continue;
+                                    }
+                                    if trimmed.starts_with(b"#") {
+                                        pending_line.clear();
+                                        let inbox =
+                                            Arc::new(Mutex::new(std::mem::take(header_buf)));
+                                        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+                                        let reader = VcfReader::with_limits(feed, self.vcf_limits)?;
+                                        let column_count = reader.header().column_count;
+                                        let mut chroms = ChromMapper::new(self.config.chrom_policy);
+                                        let mut info_types = HashMap::new();
+                                        emit_sanitized_vcf_header(
+                                            reader.header(),
+                                            &self.config,
+                                            &mut chroms,
+                                            &mut info_types,
+                                            out,
+                                        )?;
+                                        return Ok((
+                                            orig_len - slice.len(),
+                                            Some(Box::new(VcfRedactBody {
+                                                inbox,
+                                                reader,
+                                                record: VcfRecord::default(),
+                                                pending_line: Vec::new(),
+                                                column_count,
+                                                chroms,
+                                                info_types,
+                                                rng: SplitMix64::new(self.config.seed),
+                                                scratch: VcfRedactScratch::with_columns(
+                                                    column_count,
+                                                ),
+                                            })),
+                                        ));
+                                    }
+
+                                    let err =
+                                        VcfReader::with_limits(&header_buf[..], self.vcf_limits)
+                                            .err()
+                                            .expect("missing #CHROM header must fail VcfReader");
+                                    return Err(Error::VcfIo(err));
+                                }
+                            }
+                        }
+                        Ok((orig_len, None))
+                    };
+
+                    if let Some(pref) = feed_prefix {
+                        let (consumed, transition) = process_slice(
+                            &pref[..],
+                            header_buf,
+                            pending_line,
+                            seen_fileformat,
+                            out,
+                        )?;
+                        if let Some(body) = transition {
+                            phase = VcfRedactPhase::Body(body);
+                            let leftover = &pref[consumed..];
+                            if !leftover.is_empty() {
+                                let mut leftover_slice = leftover;
+                                phase = self.push_phase(phase, &mut leftover_slice, out)?;
+                            }
+                            continue;
+                        }
+                    }
+
+                    if !chunk.is_empty() {
+                        let (consumed, transition) =
+                            process_slice(chunk, header_buf, pending_line, seen_fileformat, out)?;
+                        *chunk = &chunk[consumed..];
+                        if let Some(body) = transition {
+                            phase = VcfRedactPhase::Body(body);
+                        }
+                    }
+                }
+
+                VcfRedactPhase::Body(body) => {
+                    let bytes = *chunk;
+                    *chunk = &[];
+
+                    let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+                        {
+                            let mut buf = body.inbox.lock().expect("redact line feed poisoned");
+                            buf.extend_from_slice(&body.pending_line);
+                            buf.extend_from_slice(&bytes[..=last_nl]);
+                        }
+                        body.pending_line.clear();
+                        Self::drain_body_lines(body, &self.config, &mut self.count, out)?;
+                        &bytes[last_nl + 1..]
+                    } else {
+                        bytes
+                    };
+
+                    if !tail.is_empty() {
+                        if body
+                            .pending_line
+                            .len()
+                            .checked_add(tail.len())
+                            .is_none_or(|n| n > max_line)
+                        {
+                            let take = max_line
+                                .saturating_sub(body.pending_line.len())
+                                .saturating_add(1)
+                                .min(tail.len());
+                            {
+                                let mut buf = body.inbox.lock().expect("redact line feed poisoned");
+                                buf.extend_from_slice(&body.pending_line);
+                                buf.extend_from_slice(&tail[..take]);
+                            }
+                            body.pending_line.clear();
+                            Self::drain_body_lines(body, &self.config, &mut self.count, out)?;
+                        } else {
+                            body.pending_line.extend_from_slice(tail);
+                        }
+                    }
+                }
+
+                VcfRedactPhase::Done => {
+                    return Err(Error::VcfIo(
+                        VcfReader::with_limits(&b""[..], self.vcf_limits)
+                            .err()
+                            .expect("empty buffer fails VcfReader"),
+                    ));
+                }
+            }
+        }
+
+        Ok(phase)
+    }
+
+    fn finish(mut self, out: &mut Vec<u8>) -> Result<RedactReport, Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfRedactPhase::Done);
+        match phase {
+            VcfRedactPhase::Header {
+                prefix,
+                prefix_len,
+                magic_checked,
+                mut header_buf,
+                pending_line,
+                ..
+            } => {
+                let raw = if !magic_checked {
+                    &prefix[..prefix_len]
+                } else {
+                    header_buf.extend_from_slice(&pending_line);
+                    &header_buf[..]
+                };
+                let reader = VcfReader::with_limits(raw, self.vcf_limits)?;
+                let mut chroms = ChromMapper::new(self.config.chrom_policy);
+                let mut info_types = HashMap::new();
+                emit_sanitized_vcf_header(
+                    reader.header(),
+                    &self.config,
+                    &mut chroms,
+                    &mut info_types,
+                    out,
+                )?;
+                Ok(RedactReport {
+                    records_processed: self.count,
+                })
+            }
+            VcfRedactPhase::Body(mut body) => {
+                if !body.pending_line.is_empty() {
+                    {
+                        let mut buf = body.inbox.lock().expect("redact line feed poisoned");
+                        buf.extend_from_slice(&body.pending_line);
+                    }
+                    Self::drain_body_lines(&mut body, &self.config, &mut self.count, out)?;
+                }
+                Ok(RedactReport {
+                    records_processed: self.count,
+                })
+            }
+            VcfRedactPhase::Done => Ok(RedactReport {
+                records_processed: self.count,
+            }),
+        }
+    }
+}
+
+enum RedactStreamInner {
+    Seq(Box<SeqRedactStream>),
+    Bed(Box<BedRedactStream>),
+    Vcf(Box<VcfRedactStream>),
+}
+
+/// Push-based incremental `moonwater.redact` session (`moonwater-stream-v1`).
+///
+/// Streams plain-text FASTA, FASTQ, BED3+, or VCF 4.x records incrementally on
+/// each [`Self::push`] call in `O(L_max + C)` RAM (where `C` is the number of
+/// distinct contigs under `chromPolicy = "pseudonymize"`), producing bytes
+/// bit-for-bit identical to [`redact`] across arbitrary chunk splits.
+pub struct RedactStream {
+    inner: RedactStreamInner,
+}
+
+impl RedactStream {
+    /// Construct a new push-streaming redaction session for `config.format`.
+    pub fn new(config: Config, limits: &Limits) -> Self {
+        let inner = match config.format {
+            Format::Fasta => RedactStreamInner::Seq(Box::new(SeqRedactStream::new(
+                config,
+                limits,
+                PushFormat::Fasta,
+            ))),
+            Format::Fastq => RedactStreamInner::Seq(Box::new(SeqRedactStream::new(
+                config,
+                limits,
+                PushFormat::Fastq,
+            ))),
+            Format::Bed => RedactStreamInner::Bed(Box::new(BedRedactStream::new(config, limits))),
+            Format::Vcf => RedactStreamInner::Vcf(Box::new(VcfRedactStream::new(config, limits))),
+        };
+        Self { inner }
+    }
+
+    /// Push the next chunk of plain-text input bytes, appending newly redacted
+    /// output bytes directly to `out`.
+    pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        match &mut self.inner {
+            RedactStreamInner::Seq(stream) => stream.push(chunk, out),
+            RedactStreamInner::Bed(stream) => stream.push(chunk, out),
+            RedactStreamInner::Vcf(stream) => stream.push(chunk, out),
+        }
+    }
+
+    /// Signal EOF, flush any trailing pending record into `out`, and return [`RedactReport`].
+    pub fn finish(self, out: &mut Vec<u8>) -> Result<RedactReport, Error> {
+        match self.inner {
+            RedactStreamInner::Seq(stream) => stream.finish(out),
+            RedactStreamInner::Bed(stream) => stream.finish(out),
+            RedactStreamInner::Vcf(stream) => stream.finish(out),
+        }
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.redact` v0.1.0.
@@ -1594,5 +2479,130 @@ mod tests {
                 String::from_utf8_lossy(bad)
             );
         }
+    }
+
+    fn run_stream_chunked(
+        input: &[u8],
+        config: Config,
+        limits: &Limits,
+        chunk_size: usize,
+    ) -> Result<(Vec<u8>, RedactReport), Error> {
+        let mut stream = RedactStream::new(config, limits);
+        let mut out = Vec::new();
+        for chunk in input.chunks(chunk_size) {
+            stream.push(chunk, &mut out)?;
+        }
+        let report = stream.finish(&mut out)?;
+        Ok((out, report))
+    }
+
+    #[test]
+    fn redact_stream_matches_whole_buffer_across_all_formats_and_chunk_sizes() {
+        let limits = Limits::default();
+        let cases: &[(&str, Config, &[u8])] = &[
+            (
+                "fasta_basic",
+                Config::new(Format::Fasta, 42),
+                b">PATIENT_01/1 secret\nACGTacgtNnRY\nUugg\n>PATIENT_02 2:N:0:ATCG\nTTTT\n",
+            ),
+            (
+                "fastq_scramble_quals",
+                Config {
+                    qualities: QualitiesPolicy::Scramble,
+                    preserve_mate_suffix: true,
+                    ..Config::new(Format::Fastq, 1337)
+                },
+                b"@MRN12345/1 lane=1\r\nACGTN\r\n+\r\nIIIII\r\n@MRN12345/2 lane=1\nTGCA\n+\nHHHH",
+            ),
+            (
+                "bed_pseudonymize_and_shift",
+                Config {
+                    chrom_policy: ChromPolicy::Pseudonymize,
+                    coordinate_shift: CoordinateShift::RandomOffset,
+                    ..Config::new(Format::Bed, 7)
+                },
+                b"track name=\"clinic\"\nchr1\t100\t250\tBRCA1\t500\t+\r\nchrX\t0\t50\nchr1\t300\t400",
+            ),
+            (
+                "vcf_preserve_shape_pseudonymize_samples",
+                Config {
+                    chrom_policy: ChromPolicy::Pseudonymize,
+                    coordinate_shift: CoordinateShift::RandomOffset,
+                    info_policy: InfoPolicy::PreserveShape,
+                    ..Config::new(Format::Vcf, 99)
+                },
+                concat!(
+                    "##fileformat=VCFv4.2\r\n",
+                    "##patient=DO_NOT_LEAK\r\n",
+                    "##contig=<ID=chr1,length=248956422>\r\n",
+                    "##FILTER=<ID=LowQual,Description=\"Secret\">\r\n",
+                    "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\r\n",
+                    "##INFO=<ID=AF,Number=A,Type=Float,Description=\"AF\">\r\n",
+                    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"GT\">\r\n",
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tJOHN_DOE\tJANE_DOE\r\n",
+                    "chr1\t1000\trs123\tA\tG,T\t99.5\tPASS\tDP=42;AF=0.25,0.5\tGT:DP\t0/1:20\t1|2:22\r\n",
+                    "chr1\t2000\t.\tC\tC[chr2:5000[\t.\tLowQual\t.\tGT\t./.\t0/0"
+                )
+                .as_bytes(),
+            ),
+            (
+                "vcf_header_only_no_trailing_newline",
+                Config::new(Format::Vcf, 5),
+                b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+            ),
+        ];
+
+        for &(label, config, input) in cases {
+            let mut expected = Vec::new();
+            let expected_report = redact(input, &mut expected, &config, &limits)
+                .unwrap_or_else(|e| panic!("{label}: whole-buffer redact failed: {e}"));
+
+            for chunk_size in [1usize, 2, 7, 13, 64, 4096] {
+                let (actual, actual_report) =
+                    run_stream_chunked(input, config, &limits, chunk_size)
+                        .unwrap_or_else(|e| panic!("{label} chunk={chunk_size}: failed: {e}"));
+                assert_eq!(
+                    actual, expected,
+                    "{label} output diverged at chunk_size={chunk_size}"
+                );
+                assert_eq!(
+                    actual_report, expected_report,
+                    "{label} report diverged at chunk_size={chunk_size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn redact_stream_rejects_compressed_empty_and_overflow_cleanly() {
+        let limits = Limits::default();
+        for format in [Format::Fasta, Format::Fastq, Format::Bed, Format::Vcf] {
+            let gz = b"\x1f\x8b\x08\x00\x00\x00\x00\x00";
+            for chunk_size in [1usize, 3, 8] {
+                let err = run_stream_chunked(gz, Config::new(format, 42), &limits, chunk_size)
+                    .unwrap_err();
+                assert!(
+                    !err.is_limit(),
+                    "compressed input should be input error for {format:?}"
+                );
+            }
+        }
+
+        // Empty VCF fails closed; empty BED/FASTA/FASTQ succeed with 0 records.
+        assert!(run_stream_chunked(b"", Config::new(Format::Vcf, 42), &limits, 1).is_err());
+        let (out, rep) = run_stream_chunked(b"", Config::new(Format::Bed, 42), &limits, 1).unwrap();
+        assert!(out.is_empty());
+        assert_eq!(rep.records_processed, 0);
+
+        // Coordinate overflow on BED fails closed with limit error.
+        let overflow_bed = format!("chr1\t{}\t{}\n", u64::MAX - 5, u64::MAX);
+        let err = run_stream_chunked(
+            overflow_bed.as_bytes(),
+            Config::new(Format::Bed, 42),
+            &limits,
+            7,
+        )
+        .unwrap_err();
+        assert!(err.is_limit());
     }
 }

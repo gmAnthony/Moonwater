@@ -12,7 +12,7 @@ import { canonicalJson, isDigest } from './canonical.js';
 export const RECEIPT_SCHEMA_VERSION = '1' as const;
 export const MOONWATER_VERSION = '1.1.0';
 
-export type ReceiptDecompressCodec = 'gzip' | null;
+export type ReceiptDecompressCodec = 'gzip' | Record<string, 'gzip'> | null;
 
 export type StreamDigest = {
   bytes: number;
@@ -116,6 +116,49 @@ function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+function validateReceiptDecompress(
+  value: unknown,
+  allowedPorts?: Set<string>,
+): { ok: true; value: ReceiptDecompressCodec } | { ok: false; error: string } {
+  if (value === null || value === 'gzip') {
+    return { ok: true, value };
+  }
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value).sort();
+    if (keys.length === 0) {
+      return {
+        ok: false,
+        error: 'Receipt `decompress` port map must be non-empty (use `null` when no ports are decompressed).',
+      };
+    }
+    const normalized: Record<string, 'gzip'> = {};
+    for (const port of keys) {
+      if (port.length === 0) {
+        return { ok: false, error: 'Receipt `decompress` port name must be non-empty.' };
+      }
+      if (allowedPorts && !allowedPorts.has(port)) {
+        return {
+          ok: false,
+          error: `Receipt \`decompress\` references unknown input port \`${port}\`.`,
+        };
+      }
+      const codec = value[port];
+      if (codec !== 'gzip') {
+        return {
+          ok: false,
+          error: `Unsupported receipt decompress codec \`${String(codec)}\` for port \`${port}\` (expected \`"gzip"\`).`,
+        };
+      }
+      normalized[port] = 'gzip';
+    }
+    return { ok: true, value: normalized };
+  }
+  return {
+    ok: false,
+    error: 'Receipt `decompress` must be `"gzip"`, a non-empty port-to-`"gzip"` object, or `null`.',
+  };
+}
+
 function validateStreamDigest(
   value: unknown,
   context: string,
@@ -154,13 +197,14 @@ export function buildToolReceipt(params: BuildToolReceiptParams): string {
   if (!isPlainObject(params.config)) {
     throw new Error('Receipt `config` must be a JSON object.');
   }
-  if (params.decompress !== null && params.decompress !== 'gzip') {
-    throw new Error(`Unsupported receipt decompress codec: ${String(params.decompress)}`);
-  }
 
   const portNames = Object.keys(params.inputs).sort();
   if (portNames.length === 0) {
     throw new Error('Receipt `inputs` must contain at least one port digest.');
+  }
+  const checkedDecompress = validateReceiptDecompress(params.decompress, new Set(portNames));
+  if (!checkedDecompress.ok) {
+    throw new Error(checkedDecompress.error);
   }
   const normalizedInputs: Record<string, StreamDigest> = {};
   for (const portName of portNames) {
@@ -177,7 +221,7 @@ export function buildToolReceipt(params: BuildToolReceiptParams): string {
 
   const receipt: ToolReceipt = {
     config: params.config,
-    decompress: params.decompress,
+    decompress: checkedDecompress.value,
     inputs: normalizedInputs,
     kind: 'tool',
     moonwaterVersion,
@@ -210,13 +254,13 @@ export function buildRecipeReceipt(params: BuildRecipeReceiptParams): string {
   if (!moonwaterVersion) {
     throw new Error('Receipt `moonwaterVersion` must be non-empty.');
   }
-  if (params.decompress !== null && params.decompress !== 'gzip') {
-    throw new Error(`Unsupported receipt decompress codec: ${String(params.decompress)}`);
-  }
-
   const portNames = Object.keys(params.inputs).sort();
   if (portNames.length === 0) {
     throw new Error('Receipt `inputs` must contain at least one port digest.');
+  }
+  const checkedDecompress = validateReceiptDecompress(params.decompress, new Set(portNames));
+  if (!checkedDecompress.ok) {
+    throw new Error(checkedDecompress.error);
   }
   const normalizedInputs: Record<string, StreamDigest> = {};
   for (const portName of portNames) {
@@ -232,7 +276,7 @@ export function buildRecipeReceipt(params: BuildRecipeReceiptParams): string {
   if (!checkedOutput.ok) throw new Error(checkedOutput.error);
 
   const receipt: RecipeReceipt = {
-    decompress: params.decompress,
+    decompress: checkedDecompress.value,
     inputs: normalizedInputs,
     kind: 'recipe',
     moonwaterVersion,
@@ -302,9 +346,6 @@ export function parseReceiptJson(text: string): ParseReceiptResult {
   if (!('decompress' in raw)) {
     return { ok: false, error: 'Receipt missing `decompress`.' };
   }
-  if (raw.decompress !== null && raw.decompress !== 'gzip') {
-    return { ok: false, error: 'Receipt `decompress` must be `"gzip"` or `null`.' };
-  }
 
   if (!isPlainObject(raw.tool)) {
     return { ok: false, error: 'Tool receipt missing `tool` object.' };
@@ -342,6 +383,11 @@ export function parseReceiptJson(text: string): ParseReceiptResult {
     inputs[portName] = checked.digest;
   }
 
+  const checkedDecompress = validateReceiptDecompress(raw.decompress, new Set(inputPortNames));
+  if (!checkedDecompress.ok) {
+    return checkedDecompress;
+  }
+
   if (!('output' in raw)) {
     return { ok: false, error: 'Receipt missing `output`.' };
   }
@@ -352,7 +398,7 @@ export function parseReceiptJson(text: string): ParseReceiptResult {
     ok: true,
     receipt: {
       config: raw.config,
-      decompress: raw.decompress,
+      decompress: checkedDecompress.value,
       inputs,
       kind: 'tool',
       moonwaterVersion: raw.moonwaterVersion,
@@ -409,10 +455,14 @@ export function compareReceiptVerification(
     }
   }
 
-  if (actualContext?.decompress !== undefined && receipt.decompress !== actualContext.decompress) {
-    mismatches.push(
-      `decompress mismatch: receipt expects ${receipt.decompress ?? 'null'}, observed ${actualContext.decompress ?? 'null'}`,
-    );
+  if (actualContext?.decompress !== undefined) {
+    const expectedDec = canonicalJson(receipt.decompress);
+    const observedDec = canonicalJson(actualContext.decompress);
+    if (expectedDec !== observedDec) {
+      mismatches.push(
+        `decompress mismatch: receipt expects ${expectedDec}, observed ${observedDec}`,
+      );
+    }
   }
 
   let inputMatch = true;

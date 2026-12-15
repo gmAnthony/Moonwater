@@ -1,15 +1,27 @@
-//! WebAssembly `moonwater-abi-v2` entry point for `moonwater.fastq-pair-check`.
+//! WebAssembly `moonwater-abi-v2` and `moonwater-stream-v1` entry points for
+//! `moonwater.fastq-pair-check`.
 //!
 //! All scientific logic lives in `moonwater-fastq-pair-check` (`#![forbid(unsafe_code)]`),
 //! and all linear-memory FFI and envelope decoding live in `moonwater-wasm-abi`.
 
-use moonwater_fastq_pair_check::{check_fastq_pairs, parse_config, Error, Limits};
+use moonwater_fastq_pair_check::{
+    check_fastq_pairs, parse_config, Error, FastqPairCheckStream, Limits,
+};
 use moonwater_seqio::ErrorKind as SeqIoErrorKind;
-use moonwater_wasm_abi::{export_moonwater_abi_v2, AbiError};
+use moonwater_wasm_abi::{
+    export_moonwater_abi_v2, export_moonwater_stream_v1, AbiError, StreamMeta, StreamSession,
+};
 
-/// Defensive execution limits for browser WASM runs (never alter valid results).
+/// Defensive execution limits for single-shot browser WASM runs (never alter valid results).
 const WASM_MAX_RECORD_BYTES: usize = 5 * 1024 * 1024;
 const WASM_MAX_RECORDS: usize = 500_000;
+
+/// Declared streaming input port order (`moonwater-stream-v1`).
+pub const STREAM_PORT_ORDER: &[&str] = &["r1", "r2"];
+
+fn saturate_usize(value: u64) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
 
 pub fn execute_fastq_pair_check(
     inputs: &[(&str, &[u8])],
@@ -49,6 +61,52 @@ pub fn execute_fastq_pair_check(
     let limits = Limits::new(WASM_MAX_RECORD_BYTES, WASM_MAX_RECORDS);
     let report = check_fastq_pairs(r1_bytes, r2_bytes, &config, &limits).map_err(map_error)?;
     Ok(report.to_canonical_json())
+}
+
+struct FastqPairCheckStreamSession {
+    stream: FastqPairCheckStream,
+}
+
+impl StreamSession for FastqPairCheckStreamSession {
+    fn push(&mut self, port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
+        match port {
+            "r1" => self.stream.push_r1(chunk).map_err(map_error),
+            "r2" => self.stream.push_r2(chunk).map_err(map_error),
+            other => Err(AbiError::config(format!(
+                "unknown streaming port `{other}` for moonwater.fastq-pair-check"
+            ))),
+        }
+    }
+
+    fn end_port(&mut self, port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
+        match port {
+            "r1" => self.stream.end_r1().map_err(map_error),
+            "r2" => self.stream.end_r2().map_err(map_error),
+            other => Err(AbiError::config(format!(
+                "unknown streaming port `{other}` for moonwater.fastq-pair-check"
+            ))),
+        }
+    }
+
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
+        let report = self.stream.finish().map_err(map_error)?;
+        out.extend_from_slice(&report.to_canonical_json());
+        Ok(())
+    }
+}
+
+pub fn begin_fastq_pair_check_stream(
+    config_bytes: &[u8],
+    meta: StreamMeta,
+) -> Result<Box<dyn StreamSession>, AbiError> {
+    let config = parse_config(config_bytes).map_err(|e| AbiError::config(e.to_string()))?;
+    let limits = Limits::new(
+        saturate_usize(meta.effective_max_record_bytes()),
+        saturate_usize(meta.effective_max_records()),
+    );
+    Ok(Box::new(FastqPairCheckStreamSession {
+        stream: FastqPairCheckStream::new(config, &limits),
+    }))
 }
 
 fn map_error(err: Error) -> AbiError {
@@ -99,12 +157,15 @@ fn seqio_kind_name(kind: SeqIoErrorKind) -> &'static str {
 }
 
 export_moonwater_abi_v2!(execute_fastq_pair_check);
+export_moonwater_stream_v1!(STREAM_PORT_ORDER, begin_fastq_pair_check_stream);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use moonwater_wasm_abi::{
-        decode_multi_inputs, encode_multi_inputs, STATUS_CONFIG, STATUS_INPUT,
+        decode_multi_inputs, encode_multi_inputs, output_bytes, stream_begin_slice,
+        stream_end_port_slice, stream_finish_abi, stream_port_order_abi, stream_push_slice,
+        STATUS_CONFIG, STATUS_INPUT, STATUS_OK,
     };
 
     #[test]
@@ -178,5 +239,51 @@ mod tests {
         assert_eq!(err.kind, "length_mismatch");
         assert_eq!(err.line, Some(4));
         assert_eq!(err.record, Some(0));
+    }
+
+    #[test]
+    fn streaming_abi_matches_single_shot_across_chunk_sizes() {
+        assert_eq!(stream_port_order_abi(STREAM_PORT_ORDER), STATUS_OK);
+        assert_eq!(output_bytes(), br#"["r1","r2"]"#);
+
+        let r1 = b"@read_1/1\nACGT\n+\nIIII\n@read_2 1:N:0:ATCG\nTTAA\n+\nHHHH\n";
+        let r2 = b"@read_1/2\nTGCA\n+\nIIII\n@read_2 2:N:0:ATCG\nGGCC\n+\nHHHH\n";
+        let cfg = br#"{"idMatching":"illumina","mismatchPolicy":"report"}"#;
+        let expected =
+            execute_fastq_pair_check(&[("r1", r1.as_slice()), ("r2", r2.as_slice())], cfg).unwrap();
+
+        for chunk_size in [1usize, 7, 29] {
+            assert_eq!(
+                stream_begin_slice(STREAM_PORT_ORDER, cfg, b"{}", begin_fastq_pair_check_stream),
+                STATUS_OK
+            );
+            for chunk in r1.chunks(chunk_size) {
+                assert_eq!(stream_push_slice(b"r1", chunk), STATUS_OK);
+                assert!(output_bytes().is_empty());
+            }
+            assert_eq!(stream_end_port_slice(b"r1"), STATUS_OK);
+            for chunk in r2.chunks(chunk_size) {
+                assert_eq!(stream_push_slice(b"r2", chunk), STATUS_OK);
+                assert!(output_bytes().is_empty());
+            }
+            assert_eq!(stream_end_port_slice(b"r2"), STATUS_OK);
+            assert_eq!(stream_finish_abi(), STATUS_OK);
+            assert_eq!(output_bytes(), expected);
+        }
+
+        // Reject policy returns STATUS_INPUT on mismatch during streaming.
+        let bad_r2 = b"@read_1/2\nTGCA\n+\nIIII\n@read_9 2:N:0:ATCG\nGGCC\n+\nHHHH\n";
+        assert_eq!(
+            stream_begin_slice(
+                STREAM_PORT_ORDER,
+                br#"{"idMatching":"illumina","mismatchPolicy":"reject"}"#,
+                b"{}",
+                begin_fastq_pair_check_stream,
+            ),
+            STATUS_OK
+        );
+        assert_eq!(stream_push_slice(b"r1", r1), STATUS_OK);
+        assert_eq!(stream_end_port_slice(b"r1"), STATUS_OK);
+        assert_eq!(stream_push_slice(b"r2", bad_r2), STATUS_INPUT);
     }
 }

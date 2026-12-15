@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 
 const sampleFaGz = fileURLToPath(new URL('../../crates/gzip-decompress/fixtures/sample.fa.gz', import.meta.url));
 const bgzfBedGz = fileURLToPath(new URL('../../crates/gzip-decompress/fixtures/bgzf-multi.bed.gz', import.meta.url));
+const pairR1Path = fileURLToPath(new URL('../../crates/fastq-pair-check/fixtures/sync-r1.fq', import.meta.url));
+const pairR2Path = fileURLToPath(new URL('../../crates/fastq-pair-check/fixtures/sync-r2.fq', import.meta.url));
 
 test('uploads binary sample.fa.gz on moonwater.seq-stats, rejects without opt-in, and succeeds with explicit gzip opt-in', async ({ page }) => {
   await page.goto('/tools/moonwater.seq-stats/versions/1.0.0?tab=examples');
@@ -86,4 +90,51 @@ test('uploads binary bgzf-multi.bed.gz on moonwater.bed-merge-and-stats recipe a
   await page.getByRole('button', { name: 'Run recipe' }).click();
   await expect(page.getByRole('status')).toHaveText(/Gzip decompression failed\..*invalid_gzip/);
   await expect(page.getByLabel('Recipe final output')).toHaveCount(0);
+});
+
+test('streams per-port .fastq.gz mate pairs on moonwater.fastq-pair-check with explicit per-port opt-in', async ({ page }) => {
+  await page.goto('/tools/moonwater.fastq-pair-check/versions/1.0.0?tab=examples');
+
+  const r1Gz = gzipSync(readFileSync(pairR1Path));
+  const r2Gz = gzipSync(readFileSync(pairR2Path));
+
+  const r1Checkbox = page.locator('#port-decompress-gzip-r1');
+  const r2Checkbox = page.locator('#port-decompress-gzip-r2');
+  await expect(r1Checkbox).toBeVisible();
+  await expect(r2Checkbox).toBeVisible();
+  await expect(r1Checkbox).not.toBeChecked();
+  await expect(r2Checkbox).not.toBeChecked();
+
+  await page.getByLabel('Select local file for port r1').setInputFiles({
+    name: 'sample_R1.fastq.gz',
+    mimeType: 'application/gzip',
+    buffer: r1Gz,
+  });
+  await page.getByLabel('Select local file for port r2').setInputFiles({
+    name: 'sample_R2.fastq.gz',
+    mimeType: 'application/gzip',
+    buffer: r2Gz,
+  });
+
+  // Never auto-decompressed silently; hints appear on both ports.
+  await expect(page.getByTestId('port-gzip-hint-r1')).toContainText('never auto-decompresses silently');
+  await expect(page.getByTestId('port-gzip-hint-r2')).toContainText('never auto-decompresses silently');
+
+  // Running without opt-in fails closed with compressed_input.
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/compressed_input/);
+
+  // Opt in per port and execute via lockstep streaming WASM.
+  await r1Checkbox.check();
+  await r2Checkbox.check();
+  await page.getByRole('button', { name: 'Run example' }).click();
+
+  await expect(page.getByRole('status')).toHaveText(/Completed\./);
+  await expect(page.getByTestId('tool-streaming-status')).toBeVisible();
+  await expect(page.getByTestId('tool-gzip-decompression-notice')).toContainText(
+    /Decompressed ports r1, r2 via moonwater\.gzip-decompress/,
+  );
+  const observed = page.getByLabel('Observed output');
+  await expect(observed).toContainText('"synchronized":true');
+  await expect(observed).toContainText('"mismatchCount":0');
 });

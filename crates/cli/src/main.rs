@@ -27,7 +27,8 @@ use std::process::ExitCode;
 use moonwater_cli::json::{parse_json, JsonValue};
 use moonwater_cli::receipt::{
     canonical_recipe_sha256, digest_mismatch_error, parse_receipt, recipe_hash_mismatch_error,
-    recipe_identity_mismatch_error, Receipt, ReceiptKind, StreamDigest, VerificationReport,
+    recipe_identity_mismatch_error, Receipt, ReceiptDecompress, ReceiptKind, StreamDigest,
+    VerificationReport,
 };
 use moonwater_cli::sha256::{
     hash_reader, BufferedHashingWriter, HashingBufReader, SharedHashingBufReader,
@@ -65,6 +66,7 @@ Commands:
         --output <FILE>                Output file path (default: stdout, or `-`)
         --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
+        --decompress-port <NAME>=gzip  Explicit opt-in per-port gzip/BGZF decompression (repeatable; supported on multi-input and single-input tools)
         --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp, seq-stats, seq-filter, seq-qual, seq-trim, vcf-filter, vcf-stats)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF/GFF line (default: 1048576)
@@ -125,7 +127,7 @@ Commands:
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear, single-root fan-out, or multi-port acyclic DAG recipe in-process (ADR-0005, ADR-0009, ADR-0011).
-      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
+      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --decompress-port <NAME>=gzip (repeatable), --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
       Offline-verify a SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe (ADR-0008).
@@ -183,6 +185,7 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "-o"
             | "--receipt"
             | "--decompress"
+            | "--decompress-port"
             | "--max-record-bytes"
             | "--max-line-bytes"
             | "--max-records"
@@ -415,6 +418,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let mut output_path: Option<String> = None;
     let mut receipt_path: Option<String> = None;
     let mut decompress: Option<DecompressCodec> = None;
+    let mut decompress_ports: BTreeMap<String, DecompressCodec> = BTreeMap::new();
     let mut limits = ExecLimits::default();
 
     let mut i = 0;
@@ -493,6 +497,13 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     .get(i)
                     .ok_or_else(|| CliError::config("--decompress requires a codec (gzip)"))?;
                 decompress = Some(parse_decompress_codec(raw)?);
+            }
+            "--decompress-port" => {
+                i += 1;
+                let spec = args.get(i).ok_or_else(|| {
+                    CliError::usage("--decompress-port requires `<port>=<CODEC>` (e.g. `r1=gzip`)")
+                })?;
+                parse_decompress_port_arg(spec, &mut decompress_ports)?;
             }
             "--max-record-bytes" => {
                 i += 1;
@@ -596,6 +607,13 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let spec = tool_spec.ok_or_else(|| CliError::usage("`run` requires `<tool-id[@version]>`"))?;
     let tool = find_tool(&spec)?;
 
+    if decompress.is_some() && !decompress_ports.is_empty() {
+        return Err(
+            CliError::usage("cannot combine `--decompress` and `--decompress-port`")
+                .with_tool(tool.id),
+        );
+    }
+
     let config_bytes: Vec<u8> = match (config_inline, config_file) {
         (Some(raw), None) => raw.into_bytes(),
         (None, Some(path)) => std::fs::read(&path).map_err(|e| {
@@ -626,7 +644,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         }
         if decompress.is_some() {
             return Err(CliError::config(format!(
-                "--decompress is not supported for multi-input tool {}",
+                "--decompress is not supported for multi-input tool {} (use repeatable `--decompress-port <port>=gzip`)",
                 tool.id
             ))
             .with_tool(tool.id));
@@ -639,6 +657,24 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 ))
                 .with_tool(tool.id)
                 .with_port(provided));
+            }
+        }
+        for port_name in decompress_ports.keys() {
+            if !declared_ports.iter().any(|(name, _)| name == port_name) {
+                return Err(CliError::usage(format!(
+                    "unknown `--decompress-port` port `{port_name}` for {}@{}",
+                    tool.id, tool.version
+                ))
+                .with_tool(tool.id)
+                .with_port(port_name));
+            }
+            if port_forbids_gzip_decompress(tool.id, port_name) {
+                return Err(CliError::config(format!(
+                    "cannot combine --decompress-port {port_name}=gzip with {} (port `{port_name}` is natively binary/BGZF)",
+                    tool.id
+                ))
+                .with_tool(tool.id)
+                .with_port(port_name));
             }
         }
         for (name, required) in &declared_ports {
@@ -664,25 +700,19 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         if let Some(rpath) = receipt_path.as_deref() {
             let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
             let mut handles = BTreeMap::new();
+            let mut pre_digests = BTreeMap::new();
             for (port_name, path) in &input_ports {
-                let raw_reader: Box<dyn io::BufRead + Send> = if path == "-" {
-                    Box::new(BufReader::with_capacity(
-                        DEFAULT_IO_BUFFER_BYTES,
-                        io::stdin(),
-                    ))
-                } else {
-                    let file = File::open(path).map_err(|e| {
-                        CliError::io(format!(
-                            "failed to open input port `{port_name}` (`{path}`): {e}"
-                        ))
-                        .with_tool(tool.id)
-                        .with_port(port_name)
-                    })?;
-                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
-                };
-                let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
-                readers.insert(port_name.clone(), Box::new(hashing_reader));
-                handles.insert(port_name.clone(), handle);
+                let port_codec = decompress_ports.get(port_name).copied();
+                let opened = open_port_reader_strict_gzip(
+                    tool.id, port_name, path, port_codec, &limits, true,
+                )?;
+                readers.insert(port_name.clone(), opened.reader);
+                if let Some(h) = opened.handle {
+                    handles.insert(port_name.clone(), h);
+                }
+                if let Some(d) = opened.pre_digest {
+                    pre_digests.insert(port_name.clone(), d);
+                }
             }
 
             let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
@@ -707,8 +737,9 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             hashing_writer.flush().map_err(|e| {
                 CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
             })?;
+            drop(readers);
 
-            let mut input_digests = BTreeMap::new();
+            let mut input_digests = pre_digests;
             for (port_name, handle) in handles {
                 let (sha256, bytes) = handle.snapshot();
                 input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
@@ -718,11 +749,21 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             })?;
             let config_val =
                 parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
-            let receipt = Receipt::for_tool(
+            let receipt_decompress = if decompress_ports.is_empty() {
+                ReceiptDecompress::None
+            } else {
+                ReceiptDecompress::Ports(
+                    decompress_ports
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().to_string()))
+                        .collect(),
+                )
+            };
+            let receipt = Receipt::for_tool_with_decompress(
                 tool.id,
                 tool.version,
                 config_val,
-                None,
+                receipt_decompress,
                 input_digests,
                 StreamDigest::new(out_sha256, out_bytes),
             );
@@ -732,22 +773,10 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
 
         let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
         for (port_name, path) in &input_ports {
-            let reader: Box<dyn io::BufRead + Send> = if path == "-" {
-                Box::new(BufReader::with_capacity(
-                    DEFAULT_IO_BUFFER_BYTES,
-                    io::stdin(),
-                ))
-            } else {
-                let file = File::open(path).map_err(|e| {
-                    CliError::io(format!(
-                        "failed to open input port `{port_name}` (`{path}`): {e}"
-                    ))
-                    .with_tool(tool.id)
-                    .with_port(port_name)
-                })?;
-                Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
-            };
-            readers.insert(port_name.clone(), reader);
+            let port_codec = decompress_ports.get(port_name).copied();
+            let opened =
+                open_port_reader_strict_gzip(tool.id, port_name, path, port_codec, &limits, false)?;
+            readers.insert(port_name.clone(), opened.reader);
         }
 
         let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
@@ -789,6 +818,21 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 .with_port(&port_name));
             }
             input_path = Some(port_path);
+        }
+    }
+
+    if !decompress_ports.is_empty() {
+        let expected_port = declared_ports.first().map(|(name, _)| name.as_str());
+        for (port_name, codec) in decompress_ports {
+            if Some(port_name.as_str()) != expected_port {
+                return Err(CliError::usage(format!(
+                    "unknown `--decompress-port` port `{port_name}` for {}@{}",
+                    tool.id, tool.version
+                ))
+                .with_tool(tool.id)
+                .with_port(&port_name));
+            }
+            decompress = Some(codec);
         }
     }
 
@@ -1286,6 +1330,152 @@ fn open_port_reader_with_optional_gzip(
                         pre_digest: None,
                     })
                 }
+            }
+        }
+    }
+}
+
+fn parse_decompress_port_arg(
+    spec: &str,
+    decompress_ports: &mut BTreeMap<String, DecompressCodec>,
+) -> Result<(), CliError> {
+    let (port_name, raw_codec) = spec.split_once('=').ok_or_else(|| {
+        CliError::usage(format!(
+            "invalid --decompress-port `{spec}` (expected `<port>=<CODEC>`, e.g. `r1=gzip`)"
+        ))
+    })?;
+    if port_name.is_empty() || raw_codec.is_empty() {
+        return Err(CliError::usage(format!(
+            "invalid --decompress-port `{spec}` (port name and codec must be non-empty)"
+        )));
+    }
+    let codec = parse_decompress_codec(raw_codec).map_err(|e| e.with_port(port_name))?;
+    if decompress_ports
+        .insert(port_name.to_string(), codec)
+        .is_some()
+    {
+        return Err(
+            CliError::usage(format!("duplicate --decompress-port `{port_name}`"))
+                .with_port(port_name),
+        );
+    }
+    Ok(())
+}
+
+fn port_forbids_gzip_decompress(tool_id: &str, port_name: &str) -> bool {
+    matches!(
+        (tool_id, port_name),
+        ("moonwater.bam-depth", "alignments")
+            | ("moonwater.bam-allele-counts", "alignments")
+            | ("moonwater.mlp-infer", "model")
+            | ("moonwater.gzip-decompress", _)
+            | ("moonwater.bam-stats", _)
+            | ("moonwater.bam-mod-pileup", _)
+    )
+}
+
+fn open_port_reader_strict_gzip(
+    tool_id: &str,
+    port_name: &str,
+    path: &str,
+    decompress: Option<DecompressCodec>,
+    limits: &ExecLimits,
+    hash_input: bool,
+) -> Result<OpenedPort, CliError> {
+    let raw_reader: Box<dyn io::BufRead + Send> = if path == "-" {
+        Box::new(BufReader::with_capacity(
+            DEFAULT_IO_BUFFER_BYTES,
+            io::stdin(),
+        ))
+    } else {
+        let file = File::open(path).map_err(|e| {
+            let err = CliError::io(format!(
+                "failed to open input port `{port_name}` (`{path}`): {e}"
+            ))
+            .with_port(port_name);
+            if tool_id.is_empty() {
+                err
+            } else {
+                err.with_tool(tool_id)
+            }
+        })?;
+        Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+    };
+
+    match decompress {
+        None => {
+            if hash_input {
+                let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
+                Ok(OpenedPort {
+                    reader: Box::new(hashing_reader),
+                    handle: Some(handle),
+                    pre_digest: None,
+                })
+            } else {
+                Ok(OpenedPort {
+                    reader: raw_reader,
+                    handle: None,
+                    pre_digest: None,
+                })
+            }
+        }
+        Some(DecompressCodec::Gzip) => {
+            let gz_config = moonwater_gzip_decompress::Config {};
+            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
+            let mut decompressed = Vec::new();
+            if hash_input {
+                let mut hashing_raw = HashingBufReader::new(raw_reader);
+                moonwater_gzip_decompress::decompress(
+                    &mut hashing_raw,
+                    &mut decompressed,
+                    &gz_config,
+                    &gz_limits,
+                )
+                .map_err(|e| {
+                    let err = map_gzip_boundary_err(e).with_port(port_name);
+                    if tool_id.is_empty() {
+                        err
+                    } else {
+                        err.with_tool(tool_id)
+                    }
+                })?;
+                hashing_raw.drain_to_eof().map_err(|e| {
+                    let err = CliError::io(format!(
+                        "failed to finish hashing compressed port `{port_name}`: {e}"
+                    ))
+                    .with_port(port_name);
+                    if tool_id.is_empty() {
+                        err
+                    } else {
+                        err.with_tool(tool_id)
+                    }
+                })?;
+                let (sha256, bytes) = hashing_raw.finish();
+                Ok(OpenedPort {
+                    reader: Box::new(Cursor::new(decompressed)),
+                    handle: None,
+                    pre_digest: Some(StreamDigest::new(sha256, bytes)),
+                })
+            } else {
+                moonwater_gzip_decompress::decompress(
+                    raw_reader,
+                    &mut decompressed,
+                    &gz_config,
+                    &gz_limits,
+                )
+                .map_err(|e| {
+                    let err = map_gzip_boundary_err(e).with_port(port_name);
+                    if tool_id.is_empty() {
+                        err
+                    } else {
+                        err.with_tool(tool_id)
+                    }
+                })?;
+                Ok(OpenedPort {
+                    reader: Box::new(Cursor::new(decompressed)),
+                    handle: None,
+                    pre_digest: None,
+                })
             }
         }
     }
@@ -2360,6 +2550,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut output_path: Option<String> = None;
     let mut receipt_path: Option<String> = None;
     let mut decompress: Option<DecompressCodec> = None;
+    let mut decompress_ports: BTreeMap<String, DecompressCodec> = BTreeMap::new();
     let mut limits = ExecLimits::default();
 
     let mut i = 0;
@@ -2422,6 +2613,13 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                     .get(i)
                     .ok_or_else(|| CliError::config("--decompress requires a codec (gzip)"))?;
                 decompress = Some(parse_decompress_codec(raw)?);
+            }
+            "--decompress-port" => {
+                i += 1;
+                let spec = args.get(i).ok_or_else(|| {
+                    CliError::usage("--decompress-port requires `<port>=<CODEC>` (e.g. `r1=gzip`)")
+                })?;
+                parse_decompress_port_arg(spec, &mut decompress_ports)?;
             }
             "--max-record-bytes" => {
                 i += 1;
@@ -2515,6 +2713,12 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         i += 1;
     }
 
+    if decompress.is_some() && !decompress_ports.is_empty() {
+        return Err(CliError::usage(
+            "cannot combine `--decompress` and `--decompress-port`",
+        ));
+    }
+
     let path = path.ok_or_else(|| CliError::usage("`run-recipe` requires `<recipe.json>`"))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|e| CliError::io(format!("failed to read recipe `{path}`: {e}")))?;
@@ -2529,7 +2733,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         }
         if decompress.is_some() {
             return Err(CliError::config(format!(
-                "--decompress is not supported for multi-input recipe {}@{}",
+                "--decompress is not supported for multi-input recipe {}@{} (use repeatable `--decompress-port <port>=gzip`)",
                 validated.id, validated.version
             )));
         }
@@ -2540,6 +2744,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                     validated.id, validated.version
                 ))
                 .with_port(provided));
+            }
+        }
+        for port_name in decompress_ports.keys() {
+            if !validated.inputs.iter().any(|b| b.name == *port_name) {
+                return Err(CliError::usage(format!(
+                    "unknown `--decompress-port` port `{port_name}` for recipe {}@{}",
+                    validated.id, validated.version
+                ))
+                .with_port(port_name));
             }
         }
         for binding in &validated.inputs {
@@ -2562,24 +2775,19 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             let recipe_sha256 = canonical_recipe_sha256(&text)?;
             let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
             let mut handles = BTreeMap::new();
+            let mut pre_digests = BTreeMap::new();
             for (port_name, port_path) in &input_ports {
-                let raw_reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
-                    Box::new(BufReader::with_capacity(
-                        DEFAULT_IO_BUFFER_BYTES,
-                        io::stdin(),
-                    ))
-                } else {
-                    let file = File::open(port_path).map_err(|e| {
-                        CliError::io(format!(
-                            "failed to open input port `{port_name}` (`{port_path}`): {e}"
-                        ))
-                        .with_port(port_name)
-                    })?;
-                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
-                };
-                let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
-                readers.insert(port_name.clone(), Box::new(hashing_reader));
-                handles.insert(port_name.clone(), handle);
+                let port_codec = decompress_ports.get(port_name).copied();
+                let opened = open_port_reader_strict_gzip(
+                    "", port_name, port_path, port_codec, &limits, true,
+                )?;
+                readers.insert(port_name.clone(), opened.reader);
+                if let Some(h) = opened.handle {
+                    handles.insert(port_name.clone(), h);
+                }
+                if let Some(d) = opened.pre_digest {
+                    pre_digests.insert(port_name.clone(), d);
+                }
             }
 
             let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
@@ -2597,8 +2805,9 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             hashing_writer
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+            drop(readers);
 
-            let mut input_digests = BTreeMap::new();
+            let mut input_digests = pre_digests;
             for (port_name, handle) in handles {
                 let (sha256, bytes) = handle.snapshot();
                 input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
@@ -2606,11 +2815,21 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             let (out_sha256, out_bytes) = hashing_writer
                 .finish()
                 .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
-            let receipt = Receipt::for_recipe_multi(
+            let receipt_decompress = if decompress_ports.is_empty() {
+                ReceiptDecompress::None
+            } else {
+                ReceiptDecompress::Ports(
+                    decompress_ports
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().to_string()))
+                        .collect(),
+                )
+            };
+            let receipt = Receipt::for_recipe_multi_with_decompress(
                 validated.id,
                 validated.version,
                 recipe_sha256,
-                None,
+                receipt_decompress,
                 input_digests,
                 StreamDigest::new(out_sha256, out_bytes),
             );
@@ -2620,21 +2839,10 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
 
         let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
         for (port_name, port_path) in &input_ports {
-            let reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
-                Box::new(BufReader::with_capacity(
-                    DEFAULT_IO_BUFFER_BYTES,
-                    io::stdin(),
-                ))
-            } else {
-                let file = File::open(port_path).map_err(|e| {
-                    CliError::io(format!(
-                        "failed to open input port `{port_name}` (`{port_path}`): {e}"
-                    ))
-                    .with_port(port_name)
-                })?;
-                Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
-            };
-            readers.insert(port_name.clone(), reader);
+            let port_codec = decompress_ports.get(port_name).copied();
+            let opened =
+                open_port_reader_strict_gzip("", port_name, port_path, port_codec, &limits, false)?;
+            readers.insert(port_name.clone(), opened.reader);
         }
 
         let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
@@ -2654,6 +2862,19 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             .flush()
             .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
         return Ok(ExitCode::from(EXIT_OK));
+    }
+
+    if !decompress_ports.is_empty() {
+        for (port_name, codec) in decompress_ports {
+            if port_name != "input" {
+                return Err(CliError::usage(format!(
+                    "unknown `--decompress-port` port `{port_name}` for single-input recipe {}@{} (expected `input`)",
+                    validated.id, validated.version
+                ))
+                .with_port(&port_name));
+            }
+            decompress = Some(codec);
+        }
     }
 
     if !input_ports.is_empty() {
@@ -2877,9 +3098,19 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
         .map_err(|e| CliError::io(format!("failed to read receipt `{rpath}`: {e}")))?;
     let receipt = parse_receipt(&receipt_text)?;
 
-    let decompress = match receipt.decompress.as_deref() {
-        None => None,
-        Some(codec) => Some(parse_decompress_codec(codec)?),
+    let (global_decompress, port_decompress): (
+        Option<DecompressCodec>,
+        BTreeMap<String, DecompressCodec>,
+    ) = match &receipt.decompress {
+        ReceiptDecompress::None => (None, BTreeMap::new()),
+        ReceiptDecompress::Global(codec) => (Some(parse_decompress_codec(codec)?), BTreeMap::new()),
+        ReceiptDecompress::Ports(map) => {
+            let mut parsed = BTreeMap::new();
+            for (port, codec) in map {
+                parsed.insert(port.clone(), parse_decompress_codec(codec)?);
+            }
+            (None, parsed)
+        }
     };
 
     let recomputed_output = match &receipt.kind {
@@ -2907,19 +3138,47 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     ))
                     .with_tool(tool.id));
                 }
-                if decompress.is_some()
+                if global_decompress.is_some()
                     && !matches!(tool.id, "moonwater.bed-nuc" | "moonwater.chrom-rename")
                 {
                     return Err(CliError::input(
                         "invalid_receipt",
                         format!(
-                            "multi-input tool {} does not support decompress in receipt",
+                            "multi-input tool {} does not support global decompress in receipt",
                             tool.id
                         ),
                         None,
                         None,
                     )
                     .with_tool(tool.id));
+                }
+                for port_name in port_decompress.keys() {
+                    if !declared_ports.iter().any(|(name, _)| name == port_name) {
+                        return Err(CliError::input(
+                            "invalid_receipt",
+                            format!(
+                                "receipt `decompress` references unknown input port `{port_name}` for {}@{}",
+                                tool.id, tool.version
+                            ),
+                            None,
+                            None,
+                        )
+                        .with_tool(tool.id)
+                        .with_port(port_name));
+                    }
+                    if port_forbids_gzip_decompress(tool.id, port_name) {
+                        return Err(CliError::input(
+                            "invalid_receipt",
+                            format!(
+                                "receipt cannot combine decompress=gzip on binary/BGZF port `{port_name}` for {}",
+                                tool.id
+                            ),
+                            None,
+                            None,
+                        )
+                        .with_tool(tool.id)
+                        .with_port(port_name));
+                    }
                 }
                 for provided in input_ports.keys() {
                     if !declared_ports.iter().any(|(name, _)| name == provided) {
@@ -2969,9 +3228,21 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 let mut handles = BTreeMap::new();
                 let mut precomputed_digests: BTreeMap<String, StreamDigest> = BTreeMap::new();
                 for (port_name, path) in &input_ports {
-                    let opened = open_port_reader_with_optional_gzip(
-                        tool.id, port_name, path, decompress, &limits, true,
-                    )?;
+                    let opened = if !port_decompress.is_empty() {
+                        let port_codec = port_decompress.get(port_name).copied();
+                        open_port_reader_strict_gzip(
+                            tool.id, port_name, path, port_codec, &limits, true,
+                        )?
+                    } else {
+                        open_port_reader_with_optional_gzip(
+                            tool.id,
+                            port_name,
+                            path,
+                            global_decompress,
+                            &limits,
+                            true,
+                        )?
+                    };
                     readers.insert(port_name.clone(), opened.reader);
                     if let Some(h) = opened.handle {
                         handles.insert(port_name.clone(), h);
@@ -3053,6 +3324,30 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     .first()
                     .map(|(name, _)| name.as_str())
                     .unwrap_or("input");
+                let single_decompress = if let Some(codec) = global_decompress {
+                    Some(codec)
+                } else if !port_decompress.is_empty() {
+                    let mut chosen = None;
+                    for (p, codec) in &port_decompress {
+                        if p != port_name {
+                            return Err(CliError::input(
+                                "invalid_receipt",
+                                format!(
+                                    "receipt `decompress` references unknown input port `{p}` for {}@{}",
+                                    tool.id, tool.version
+                                ),
+                                None,
+                                None,
+                            )
+                            .with_tool(tool.id)
+                            .with_port(p));
+                        }
+                        chosen = Some(*codec);
+                    }
+                    chosen
+                } else {
+                    None
+                };
                 if !input_ports.is_empty() {
                     if input_path.is_some() {
                         return Err(
@@ -3072,7 +3367,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         input_path = Some(port_path);
                     }
                 }
-                if decompress == Some(DecompressCodec::Gzip)
+                if single_decompress == Some(DecompressCodec::Gzip)
                     && tool.id == "moonwater.gzip-decompress"
                 {
                     return Err(CliError::input(
@@ -3113,7 +3408,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
 
                 verify_single_io(
                     input_path.as_deref(),
-                    decompress,
+                    single_decompress,
                     expected_input,
                     &format!("input port `{port_name}`"),
                     &limits,
@@ -3158,11 +3453,11 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                         validated.id, validated.version
                     )));
                 }
-                if decompress.is_some() {
+                if global_decompress.is_some() {
                     return Err(CliError::input(
                         "invalid_receipt",
                         format!(
-                            "multi-input recipe {}@{} does not support decompress in receipt",
+                            "multi-input recipe {}@{} does not support global decompress in receipt",
                             validated.id, validated.version
                         ),
                         None,
@@ -3212,24 +3507,19 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
 
                 let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
                 let mut handles = BTreeMap::new();
+                let mut precomputed_digests: BTreeMap<String, StreamDigest> = BTreeMap::new();
                 for (port_name, port_path) in &input_ports {
-                    let raw_reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
-                        Box::new(BufReader::with_capacity(
-                            DEFAULT_IO_BUFFER_BYTES,
-                            io::stdin(),
-                        ))
-                    } else {
-                        let file = File::open(port_path).map_err(|e| {
-                            CliError::io(format!(
-                                "failed to open input port `{port_name}` (`{port_path}`): {e}"
-                            ))
-                            .with_port(port_name)
-                        })?;
-                        Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
-                    };
-                    let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
-                    readers.insert(port_name.clone(), Box::new(hashing_reader));
-                    handles.insert(port_name.clone(), handle);
+                    let port_codec = port_decompress.get(port_name).copied();
+                    let opened = open_port_reader_strict_gzip(
+                        "", port_name, port_path, port_codec, &limits, true,
+                    )?;
+                    readers.insert(port_name.clone(), opened.reader);
+                    if let Some(h) = opened.handle {
+                        handles.insert(port_name.clone(), h);
+                    }
+                    if let Some(d) = opened.pre_digest {
+                        precomputed_digests.insert(port_name.clone(), d);
+                    }
                 }
 
                 let mut hashing_sink = BufferedHashingWriter::new(io::sink());
@@ -3240,7 +3530,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 if let Err(err) = run_res {
                     for (port_name, port_path) in &input_ports {
                         let expected = &receipt.inputs[port_name];
-                        let observed = if port_path == "-" {
+                        let observed = if let Some(d) = precomputed_digests.get(port_name) {
+                            d.clone()
+                        } else if port_path == "-" {
                             let (sha256, bytes) = handles[port_name].snapshot();
                             StreamDigest::new(sha256, bytes)
                         } else {
@@ -3258,6 +3550,17 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     return Err(err);
                 }
 
+                for (port_name, observed) in precomputed_digests {
+                    let expected = &receipt.inputs[&port_name];
+                    if observed != *expected {
+                        return Err(digest_mismatch_error(
+                            &format!("input port `{port_name}`"),
+                            expected,
+                            &observed,
+                        )
+                        .with_port(&port_name));
+                    }
+                }
                 for (port_name, handle) in handles {
                     let expected = &receipt.inputs[&port_name];
                     let (sha256, bytes) = handle.snapshot();
@@ -3277,12 +3580,17 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     .map_err(|e| CliError::io(format!("failed to flush verification sink: {e}")))?;
                 StreamDigest::new(out_sha256, out_bytes)
             } else {
+                let single_decompress = if let Some(codec) = global_decompress {
+                    Some(codec)
+                } else {
+                    port_decompress.get("input").copied()
+                };
                 if !input_ports.is_empty() {
                     return Err(CliError::usage(
                         "`--input-port` is not supported when verifying a single-input `recipe` receipt; use `--input`",
                     ));
                 }
-                if decompress == Some(DecompressCodec::Gzip)
+                if single_decompress == Some(DecompressCodec::Gzip)
                     && validated
                         .ordered_steps
                         .first()
@@ -3307,7 +3615,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
 
                 verify_single_io(
                     input_path.as_deref(),
-                    decompress,
+                    single_decompress,
                     expected_input,
                     "input port `input`",
                     &limits,
