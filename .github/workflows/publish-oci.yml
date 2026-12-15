@@ -1,0 +1,261 @@
+name: Publish OCI Images to GHCR
+
+# Builds and smoke-tests multi-architecture (`linux/amd64` + `linux/arm64`) OCI
+# container images for Project Moonwater:
+#   - `ghcr.io/gmanthony/moonwater:<version>` (`FROM scratch`, zero shell)
+#   - `ghcr.io/gmanthony/moonwater:<version>-workflow` (`alpine` + `bash` for
+#     Nextflow, Snakemake, WDL, and Apptainer/Singularity)
+#
+# Publishes to GitHub Container Registry (GHCR) using GITHUB_TOKEN (zero static
+# registry secrets) and signs multi-arch image manifests with SLSA build
+# provenance via `actions/attest-build-provenance`.
+#
+# Triggers automatically on `v*` tag pushes and GitHub Release publication, and
+# supports `workflow_dispatch` dry-runs (`publish: false`, default) or explicit
+# publishes (`publish: true`).
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push signed multi-arch OCI images to GHCR (leave false for dry-run)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-oci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/gmanthony/moonwater
+  RUST_TOOLCHAIN: "1.97.0"
+
+jobs:
+  build-and-smoke:
+    name: Build & Smoke Test OCI (${{ matrix.variant }} / ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+            variant: scratch
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            variant: scratch
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+            variant: workflow
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            variant: workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Determine whether to push to GHCR
+        id: mode
+        run: |
+          if [[ "${{ github.event_name }}" == "release" ]] \
+            || [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" == "tag" ]] \
+            || [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish }}" == "true" ]]; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        if: steps.mode.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build local image for native smoke tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ${{ matrix.variant }}
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            RUST_VERSION=${{ env.RUST_TOOLCHAIN }}
+          load: true
+          tags: moonwater-smoke:${{ matrix.variant }}
+          cache-from: type=gha,scope=oci-${{ matrix.arch }}-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=oci-${{ matrix.arch }}-${{ matrix.variant }}
+
+      - name: Smoke test OCI image (${{ matrix.variant }})
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          docker image inspect "moonwater-smoke:${VARIANT}" --format 'Image={{.RepoTags}} Size={{.Size}} bytes'
+
+          if [[ "$VARIANT" == "scratch" ]]; then
+            docker run --rm "moonwater-smoke:${VARIANT}" list > /dev/null
+            docker run --rm "moonwater-smoke:${VARIANT}" vendor --list > /dev/null
+            out="$(printf '>s1\nACGTACGT\n' | docker run --rm -i "moonwater-smoke:${VARIANT}" run moonwater.seq-stats --config '{"format":"fasta"}')"
+            echo "$out" | grep -q '"totalBases":8'
+            # Confirm zero shell exists inside FROM scratch image.
+            if docker run --rm --entrypoint /bin/sh "moonwater-smoke:${VARIANT}" -c 'echo nope' 2>/dev/null; then
+              echo "ERROR: FROM scratch image unexpectedly contains /bin/sh" >&2
+              exit 1
+            fi
+          else
+            docker run --rm "moonwater-smoke:${VARIANT}" /bin/bash -euo pipefail -c '
+              moonwater list > /dev/null
+              out="$(printf ">s1\nACGTACGT\n" | moonwater run moonwater.seq-stats --threads 2 --config "{\"format\":\"fasta\"}")"
+              echo "$out" | grep -q "\"totalBases\":8"
+            '
+          fi
+
+      - name: Push per-arch image by digest
+        if: steps.mode.outputs.push == 'true'
+        id: build_push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ${{ matrix.variant }}
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            RUST_VERSION=${{ env.RUST_TOOLCHAIN }}
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=oci-${{ matrix.arch }}-${{ matrix.variant }}
+
+      - name: Record per-arch digest artifact
+        if: steps.mode.outputs.push == 'true'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build_push.outputs.digest }}"
+          echo "$digest" > "/tmp/digests/${{ matrix.variant }}-${{ matrix.arch }}.digest"
+
+      - name: Upload digest artifact
+        if: steps.mode.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-digest-${{ matrix.variant }}-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.variant }}-${{ matrix.arch }}.digest
+          retention-days: 1
+          if-no-files-found: error
+
+  merge-and-attest:
+    name: Create Multi-Arch Manifests & Attest Provenance
+    needs: [build-and-smoke]
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve OCI release version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" == v* ]]; then
+            version="${REF_NAME#v}"
+          else
+            version="$(awk -F'"' '/^version = "/ { print $2; exit }' crates/cli/Cargo.toml)"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Resolved OCI version: ${version}"
+
+      - name: Download per-arch digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oci-digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble multi-arch manifests (scratch + workflow)
+        id: manifests
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          scratch_amd64="$(cat /tmp/digests/scratch-amd64.digest)"
+          scratch_arm64="$(cat /tmp/digests/scratch-arm64.digest)"
+          workflow_amd64="$(cat /tmp/digests/workflow-amd64.digest)"
+          workflow_arm64="$(cat /tmp/digests/workflow-arm64.digest)"
+
+          docker buildx imagetools create \
+            -t "${IMAGE_NAME}:${VERSION}" \
+            -t "${IMAGE_NAME}:${VERSION}-scratch" \
+            -t "${IMAGE_NAME}:latest" \
+            "${IMAGE_NAME}@${scratch_amd64}" \
+            "${IMAGE_NAME}@${scratch_arm64}"
+
+          docker buildx imagetools create \
+            -t "${IMAGE_NAME}:${VERSION}-workflow" \
+            -t "${IMAGE_NAME}:workflow" \
+            "${IMAGE_NAME}@${workflow_amd64}" \
+            "${IMAGE_NAME}@${workflow_arm64}"
+
+          scratch_digest="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          workflow_digest="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}-workflow" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+
+          echo "scratch_digest=${scratch_digest}" >> "$GITHUB_OUTPUT"
+          echo "workflow_digest=${workflow_digest}" >> "$GITHUB_OUTPUT"
+          echo "Published ${IMAGE_NAME}:${VERSION} (${scratch_digest})"
+          echo "Published ${IMAGE_NAME}:${VERSION}-workflow (${workflow_digest})"
+
+      - name: Attest build provenance (scratch manifest)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.manifests.outputs.scratch_digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance (workflow manifest)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.manifests.outputs.workflow_digest }}
+          push-to-registry: true

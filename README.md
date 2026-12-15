@@ -11,7 +11,7 @@ microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
 into your own codebase, or adopted independently as crates, CLI tools, Python
 bindings, or WASM modules.
 
-**Links:** [Catalog (`moonwater.dev`)](https://moonwater.dev) · [GitHub Releases & `SHA256SUMS.txt`](https://github.com/gmAnthony/Moonwater/releases) · [`@moonwater/wasm` on npm](https://www.npmjs.com/package/@moonwater/wasm) · [`moonwater` on PyPI](https://pypi.org/project/moonwater/) · [CI & Lean 4 Runs](https://github.com/gmAnthony/Moonwater/actions)
+**Links:** [Catalog (`moonwater.dev`)](https://moonwater.dev) · [GitHub Releases & `SHA256SUMS.txt`](https://github.com/gmAnthony/Moonwater/releases) · [OCI Containers (GHCR)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) · [Nextflow / Snakemake / WDL](examples/workflows/README.md) · [`@moonwater/wasm` on npm](https://www.npmjs.com/package/@moonwater/wasm) · [`moonwater` on PyPI](https://pypi.org/project/moonwater/) · [CI & Lean 4 Runs](https://github.com/gmAnthony/Moonwater/actions)
 
 ## Project status (`v1.1.0` release)
 

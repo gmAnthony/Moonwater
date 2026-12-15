@@ -180,9 +180,40 @@ cargo build --release --locked -p moonwater-cli --bin moonwater
 npm ci --ignore-scripts --no-audit --no-fund --prefix web
 npm run build
 node scripts/build-offline-bundle.mjs \
-  --version 0.2.0 \
+  --version 1.1.0 \
   --target x86_64-unknown-linux-gnu \
   --binary target/release/moonwater \
   --web-dist web/dist \
-  --out dist/moonwater-offline-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+  --out dist/moonwater-offline-1.1.0-x86_64-unknown-linux-gnu.tar.gz
 ```
+
+## 5. Signed OCI Containers (GHCR) & Workflow Engine Modules
+
+GitHub Actions (`.github/workflows/publish-oci.yml`) builds and attests
+multi-architecture (`linux/amd64` + `linux/arm64`) OCI images from the root
+`Dockerfile` and publishes them to GitHub Container Registry
+([`ghcr.io/gmanthony/moonwater`](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater))
+with zero static registry keys:
+
+- **`ghcr.io/gmanthony/moonwater:<VERSION>` (`FROM scratch`, default):**
+  Statically linked musl binary (`0` dynamic C libraries, non-root UID `65532`,
+  zero shell) for direct `docker run`, Kubernetes, and sandboxed AI-agent runs.
+- **`ghcr.io/gmanthony/moonwater:<VERSION>-workflow` (`alpine:3.21` + `bash`):**
+  Minimal workflow-engine image exposing `moonwater` on `$PATH` with `/bin/bash`
+  and no `ENTRYPOINT` override so Nextflow, Snakemake, WDL (Cromwell / MiniWDL /
+  Terra), and Apptainer/Singularity task wrappers execute cleanly.
+
+Verify SLSA build-provenance attestations before running:
+
+```bash
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.1.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.1.0-workflow --owner gmAnthony
+```
+
+Drop-in starter modules emitting verified ADR-0008 provenance receipts live in
+[`examples/workflows/`](../examples/workflows/README.md):
+
+- **Nextflow (nf-core DSL2):** `examples/workflows/nextflow/`
+- **Snakemake 8+:** `examples/workflows/snakemake/`
+- **WDL 1.1:** `examples/workflows/wdl/`
+

@@ -1,0 +1,10 @@
+{
+  "MoonwaterPanelQc.sample_id": "sample01",
+  "MoonwaterPanelQc.bam": "data/sample01.bam",
+  "MoonwaterPanelQc.variants_vcf": "data/sample01.vcf",
+  "MoonwaterPanelQc.panel_bed": "panel.bed",
+  "MoonwaterPanelQc.recipe_json": "recipes/clinical-panel-vcf-qc.json",
+  "MoonwaterPanelQc.require_bgzf_eof": false,
+  "MoonwaterPanelQc.threads": 2,
+  "MoonwaterPanelQc.moonwater_docker": "ghcr.io/gmanthony/moonwater:1.1.0-workflow"
+}

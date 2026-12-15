@@ -85,11 +85,13 @@ test('tool page balances component-verified summary with clinical boundary and s
   await expect(sourceWorkspace.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/crates/bedio"]')).toBeVisible();
   await expect(sourceWorkspace).toContainText('moonwater vendor moonwater.bam-depth --out ./vendor');
 
-  // Downloads tab exposes GitHub Releases, npm, PyPI, and GitHub workspace links
+  // Downloads tab exposes GitHub Releases, npm, PyPI, GHCR OCI, and workflow module links
   await page.getByRole('tab', { name: 'Downloads' }).click();
   const distChannels = page.getByTestId('tool-distribution-channels');
   await expect(distChannels).toBeVisible();
   await expect(distChannels.locator('a[href="https://github.com/gmAnthony/Moonwater/releases/latest"]')).toBeVisible();
   await expect(distChannels.locator('a[href="https://www.npmjs.com/package/@moonwater/wasm"]')).toBeVisible();
   await expect(distChannels.locator('a[href="https://pypi.org/project/moonwater/"]')).toBeVisible();
+  await expect(distChannels.locator('a[href="https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater"]')).toBeVisible();
+  await expect(distChannels.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows"]')).toBeVisible();
 });

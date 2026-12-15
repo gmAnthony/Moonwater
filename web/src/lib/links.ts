@@ -4,6 +4,8 @@ export const GITHUB_LATEST_RELEASE_URL = `${GITHUB_REPO_URL}/releases/latest`;
 export const GITHUB_ACTIONS_URL = `${GITHUB_REPO_URL}/actions`;
 export const GITHUB_CI_WORKFLOW_URL = `${GITHUB_REPO_URL}/actions/workflows/ci.yml`;
 export const GITHUB_FORMAL_WORKFLOW_URL = `${GITHUB_REPO_URL}/actions/workflows/formal.yml`;
+export const GHCR_CONTAINER_URL = `${GITHUB_REPO_URL}/pkgs/container/moonwater`;
+export const WORKFLOW_MODULES_URL = `${GITHUB_REPO_URL}/tree/main/examples/workflows`;
 export const NPM_WASM_URL = 'https://www.npmjs.com/package/@moonwater/wasm';
 export const PYPI_MOONWATER_URL = 'https://pypi.org/project/moonwater/';
 

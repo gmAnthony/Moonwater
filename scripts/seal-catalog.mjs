@@ -643,6 +643,8 @@ llmsLines.push('- GitHub Actions CI (`ci.yml`): https://github.com/gmAnthony/Moo
 llmsLines.push('- Lean 4 Formal Proof CI (`formal.yml`): https://github.com/gmAnthony/Moonwater/actions/workflows/formal.yml');
 llmsLines.push('- JS/TS WebAssembly SDK (`@moonwater/wasm`, 0 runtime deps): https://www.npmjs.com/package/@moonwater/wasm');
 llmsLines.push('- Typed Python SDK (`moonwater`, 0 runtime deps): https://pypi.org/project/moonwater/');
+llmsLines.push('- Minimal `FROM scratch` & workflow OCI images (GHCR, SLSA build-provenance attested): https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater (`ghcr.io/gmanthony/moonwater:1.1.0` and `:1.1.0-workflow`)');
+llmsLines.push('- Drop-in workflow modules (Nextflow DSL2, Snakemake, WDL 1.1): https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows');
 llmsLines.push('- Shared internal format crates: https://github.com/gmAnthony/Moonwater/tree/main/crates/seqio · https://github.com/gmAnthony/Moonwater/tree/main/crates/bedio · https://github.com/gmAnthony/Moonwater/tree/main/crates/vcfio · https://github.com/gmAnthony/Moonwater/tree/main/crates/gffio · https://github.com/gmAnthony/Moonwater/tree/main/crates/bamio');
 llmsLines.push('- Lean 4 `.lean` proof sources (downloadable offline on `/about/validation/formal`): https://github.com/gmAnthony/Moonwater/tree/main/formal/lean/Moonwater');
 llmsLines.push('- Executable verification & Lab IQ/OQ harnesses: https://github.com/gmAnthony/Moonwater/blob/main/validation/tier2b/run_conformance.py · https://github.com/gmAnthony/Moonwater/blob/main/validation/differential/fuzz_differential.py · https://github.com/gmAnthony/Moonwater/blob/main/examples/proof-point-end-to-end/run_proof_point.py');
