@@ -246,6 +246,17 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub static VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
+        id: "moonwater.allele-concordance",
+        version: "0.1.0",
+        crate_name: "moonwater-allele-concordance",
+        lib_name: "moonwater_allele_concordance",
+        layout: VendorLayout::SingleFile,
+        external_dependencies: 0,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../allele-concordance/Cargo.toml"),
+        lib_rs: include_str!("../../allele-concordance/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-allele-counts",
         version: "1.0.0",
         crate_name: "moonwater-bam-allele-counts",

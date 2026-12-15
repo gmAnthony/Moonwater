@@ -125,6 +125,13 @@ pub struct Config {
     pub chrom_mismatch_policy: ChromMismatchPolicy,
     /// When `true`, fail closed with `missing_bgzf_eof` if the trailing 28-byte BGZF EOF marker is absent.
     pub require_bgzf_eof: bool,
+    /// When `true` (default `false`), emit panel QC summary fields (`eligibleMappedReads`,
+    /// `onTargetReads`, `onTargetReadFraction`, `dropoutDepth`, `dropoutTargetCount`,
+    /// `dropoutTargets`) on the canonical JSON summary (ADR-0018 Phase 3).
+    pub include_panel_qc: bool,
+    /// Clinical exon drop-out floor (`0..=1_000_000_000`, default `0`) used when `include_panel_qc == true`;
+    /// targets with `minDepth < dropout_depth` are listed in `dropoutTargets`.
+    pub dropout_depth: u64,
 }
 
 impl Default for Config {
@@ -136,6 +143,8 @@ impl Default for Config {
             depth_thresholds: DEFAULT_DEPTH_THRESHOLDS.to_vec(),
             chrom_mismatch_policy: ChromMismatchPolicy::Reject,
             require_bgzf_eof: false,
+            include_panel_qc: false,
+            dropout_depth: 0,
         }
     }
 }
@@ -254,6 +263,29 @@ pub struct TargetDepth {
     pub bases_at_least: Vec<(u64, u64)>,
 }
 
+/// One BED target interval flagged below `dropoutDepth` (`minDepth < dropoutDepth`, ADR-0018 Phase 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropoutTarget {
+    pub index: u64,
+    pub chrom: String,
+    pub start: u64,
+    pub end: u64,
+    pub name: Option<String>,
+    pub min_depth: u64,
+    pub mean_depth: String,
+}
+
+/// Optional somatic/clinical panel QC summary (`includePanelQc = true`, ADR-0018 Phase 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelQcSummary {
+    pub eligible_mapped_reads: u64,
+    pub on_target_reads: u64,
+    pub on_target_read_fraction: Option<String>,
+    pub dropout_depth: u64,
+    pub dropout_target_count: u64,
+    pub dropout_targets: Vec<DropoutTarget>,
+}
+
 /// Complete exact summary produced by `moonwater.bam-depth` v0.1.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepthSummary {
@@ -264,6 +296,7 @@ pub struct DepthSummary {
     pub mean_depth: Option<String>,
     pub thresholds: Vec<ThresholdSummary>,
     pub targets: Vec<TargetDepth>,
+    pub panel_qc: Option<PanelQcSummary>,
 }
 
 impl DepthSummary {
@@ -273,14 +306,51 @@ impl DepthSummary {
     pub fn to_canonical_json(&self) -> Vec<u8> {
         let mut out =
             String::with_capacity(256 + self.thresholds.len() * 64 + self.targets.len() * 192);
-        let _ = write!(
-            out,
-            "{{\"bgzfEofPresent\":{},\"meanDepth\":",
-            self.bgzf_eof_present
-        );
+        let _ = write!(out, "{{\"bgzfEofPresent\":{}", self.bgzf_eof_present);
+        if let Some(qc) = &self.panel_qc {
+            let _ = write!(
+                out,
+                ",\"dropoutDepth\":{},\"dropoutTargetCount\":{},\"dropoutTargets\":[",
+                qc.dropout_depth, qc.dropout_target_count
+            );
+            for (d_idx, dt) in qc.dropout_targets.iter().enumerate() {
+                if d_idx > 0 {
+                    out.push(',');
+                }
+                out.push_str("{\"chrom\":");
+                push_json_string(&mut out, &dt.chrom);
+                let _ = write!(
+                    out,
+                    ",\"end\":{},\"index\":{},\"meanDepth\":",
+                    dt.end, dt.index
+                );
+                push_json_string(&mut out, &dt.mean_depth);
+                let _ = write!(out, ",\"minDepth\":{},\"name\":", dt.min_depth);
+                match &dt.name {
+                    Some(n) => push_json_string(&mut out, n),
+                    None => out.push_str("null"),
+                }
+                let _ = write!(out, ",\"start\":{}}}", dt.start);
+            }
+            let _ = write!(
+                out,
+                "],\"eligibleMappedReads\":{},\"meanDepth\":",
+                qc.eligible_mapped_reads
+            );
+        } else {
+            out.push_str(",\"meanDepth\":");
+        }
         match &self.mean_depth {
             Some(s) => push_json_string(&mut out, s),
             None => out.push_str("null"),
+        }
+        if let Some(qc) = &self.panel_qc {
+            out.push_str(",\"onTargetReadFraction\":");
+            match &qc.on_target_read_fraction {
+                Some(s) => push_json_string(&mut out, s),
+                None => out.push_str("null"),
+            }
+            let _ = write!(out, ",\"onTargetReads\":{}", qc.on_target_reads);
         }
         let _ = write!(out, ",\"targetCount\":{},\"targets\":[", self.target_count);
 
@@ -581,20 +651,22 @@ fn build_interval_tree(entries: &mut [TargetEntry]) -> u64 {
 
 /// Apply `+1` per-base coverage across `[seg_start, seg_end)` to every overlapping target
 /// in `entries` via its difference-array slice inside `diff`.
+/// Returns `true` if at least one target overlapped `[seg_start, seg_end)`.
 fn accumulate_segment(
     entries: &[TargetEntry],
     diff: &mut [i64],
     seg_start: u64,
     seg_end: u64,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     if entries.is_empty() || seg_start >= seg_end {
-        return Ok(());
+        return Ok(false);
     }
     // Depth of balanced midpoint binary tree over <= usize::MAX elements is <= 64.
     let mut stack: [(usize, usize); 65] = [(0, 0); 65];
     let mut sp = 0usize;
     stack[sp] = (0, entries.len());
     sp += 1;
+    let mut hit = false;
 
     while sp > 0 {
         sp -= 1;
@@ -612,6 +684,7 @@ fn accumulate_segment(
             sp += 1;
         }
         if node.start < seg_end && seg_start < node.end {
+            hit = true;
             let clip_start = (seg_start.max(node.start) - node.start) as usize;
             let clip_end = (seg_end.min(node.end) - node.start) as usize;
             let a = node.diff_offset + clip_start;
@@ -624,7 +697,7 @@ fn accumulate_segment(
             sp += 1;
         }
     }
-    Ok(())
+    Ok(hit)
 }
 
 fn update_min_mismatch(
@@ -713,6 +786,8 @@ struct DepthAccumulator {
     config: Config,
     targets: Vec<TargetSpec>,
     total_target_bases: u64,
+    eligible_mapped_reads: u64,
+    on_target_reads: u64,
     indexed: Option<IndexedDepthState>,
 }
 
@@ -722,6 +797,8 @@ impl DepthAccumulator {
             config,
             targets,
             total_target_bases,
+            eligible_mapped_reads: 0,
+            on_target_reads: 0,
             indexed: None,
         }
     }
@@ -834,6 +911,10 @@ impl DepthAccumulator {
 
         // Validate effective CIGAR (including SAMv1 §4.2.2 `CG:B,I` long CIGARs) consistently.
         let cigar_ops = rec.effective_cigar_ops().map_err(Error::BamIo)?;
+        self.eligible_mapped_reads = self
+            .eligible_mapped_reads
+            .checked_add(1)
+            .ok_or(Error::Overflow)?;
         let indexed = self
             .indexed
             .as_mut()
@@ -845,6 +926,7 @@ impl DepthAccumulator {
 
         let mut ref_pos = rec.pos() as u64;
         let mut pending: Option<(u64, u64)> = None;
+        let mut hit_target = false;
 
         for (op, len) in cigar_ops {
             if len == 0 {
@@ -868,13 +950,13 @@ impl DepthAccumulator {
                             None => (ref_pos, seg_end),
                         });
                     } else if let Some((s, e)) = pending.take() {
-                        accumulate_segment(tree, &mut indexed.diff, s, e)?;
+                        hit_target |= accumulate_segment(tree, &mut indexed.diff, s, e)?;
                     }
                     ref_pos = seg_end;
                 }
                 CigarOp::RefSkip => {
                     if let Some((s, e)) = pending.take() {
-                        accumulate_segment(tree, &mut indexed.diff, s, e)?;
+                        hit_target |= accumulate_segment(tree, &mut indexed.diff, s, e)?;
                     }
                     ref_pos = ref_pos.checked_add(len_u64).ok_or(Error::Overflow)?;
                 }
@@ -882,7 +964,10 @@ impl DepthAccumulator {
             }
         }
         if let Some((s, e)) = pending {
-            accumulate_segment(tree, &mut indexed.diff, s, e)?;
+            hit_target |= accumulate_segment(tree, &mut indexed.diff, s, e)?;
+        }
+        if hit_target {
+            self.on_target_reads = self.on_target_reads.checked_add(1).ok_or(Error::Overflow)?;
         }
         Ok(())
     }
@@ -980,6 +1065,37 @@ impl DepthAccumulator {
             })
             .collect();
 
+        let panel_qc = if self.config.include_panel_qc {
+            let mut dropout_targets = Vec::new();
+            for (idx, t) in target_results.iter().enumerate() {
+                if t.min_depth < self.config.dropout_depth {
+                    dropout_targets.push(DropoutTarget {
+                        index: idx as u64,
+                        chrom: t.chrom.clone(),
+                        start: t.start,
+                        end: t.end,
+                        name: t.name.clone(),
+                        min_depth: t.min_depth,
+                        mean_depth: t.mean_depth.clone(),
+                    });
+                }
+            }
+            let dropout_target_count = dropout_targets.len() as u64;
+            Some(PanelQcSummary {
+                eligible_mapped_reads: self.eligible_mapped_reads,
+                on_target_reads: self.on_target_reads,
+                on_target_read_fraction: format_fixed6_ratio(
+                    self.on_target_reads,
+                    self.eligible_mapped_reads,
+                ),
+                dropout_depth: self.config.dropout_depth,
+                dropout_target_count,
+                dropout_targets,
+            })
+        } else {
+            None
+        };
+
         Ok(DepthSummary {
             bgzf_eof_present,
             target_count,
@@ -988,6 +1104,7 @@ impl DepthAccumulator {
             mean_depth: global_mean_depth,
             thresholds: threshold_summaries,
             targets: target_results,
+            panel_qc,
         })
     }
 }
@@ -1211,6 +1328,8 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let mut seen_depth_thresholds = false;
     let mut seen_chrom_mismatch = false;
     let mut seen_require_eof = false;
+    let mut seen_include_panel_qc = false;
+    let mut seen_dropout_depth = false;
 
     if parser.peek() == Some(b'}') {
         parser.pos += 1;
@@ -1281,6 +1400,24 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                     }
                     seen_require_eof = true;
                     config.require_bgzf_eof = parser.parse_bool("requireBgzfEof")?;
+                }
+                "includePanelQc" => {
+                    if seen_include_panel_qc {
+                        return Err(Error::InvalidConfig(
+                            "duplicate key `includePanelQc`".to_string(),
+                        ));
+                    }
+                    seen_include_panel_qc = true;
+                    config.include_panel_qc = parser.parse_bool("includePanelQc")?;
+                }
+                "dropoutDepth" => {
+                    if seen_dropout_depth {
+                        return Err(Error::InvalidConfig(
+                            "duplicate key `dropoutDepth`".to_string(),
+                        ));
+                    }
+                    seen_dropout_depth = true;
+                    config.dropout_depth = parser.parse_u64("dropoutDepth")?;
                 }
                 other => {
                     return Err(Error::InvalidConfig(format!(
@@ -1637,6 +1774,7 @@ mod tests {
                 mean_depth: "5.000000".to_string(),
                 bases_at_least: vec![(1, 10), (5, 8), (10, 2)],
             }],
+            panel_qc: None,
         };
         let json = String::from_utf8(summary.to_canonical_json()).unwrap();
         // ASCII key order in object: "1", "10", "5"
@@ -1651,5 +1789,35 @@ mod tests {
             ),
             "json was: {json}"
         );
+    }
+
+    #[test]
+    fn panel_qc_reports_on_target_reads_and_dropout_targets() {
+        let bam = include_bytes!("../fixtures/sample.bam");
+        let targets = include_bytes!("../fixtures/targets.bed");
+        let plain = compute_depth(
+            bam.as_slice(),
+            targets.as_slice(),
+            &Config::default(),
+            &Limits::default(),
+        )
+        .unwrap();
+        let plain_json = String::from_utf8(plain.to_canonical_json()).unwrap();
+        assert!(!plain_json.contains("onTargetReads"));
+        assert!(!plain_json.contains("dropoutTargets"));
+
+        let cfg = parse_config(br#"{"includePanelQc":true,"dropoutDepth":2}"#).unwrap();
+        let res =
+            compute_depth(bam.as_slice(), targets.as_slice(), &cfg, &Limits::default()).unwrap();
+        let qc = res.panel_qc.as_ref().expect("panel_qc populated");
+        assert!(qc.eligible_mapped_reads >= qc.on_target_reads);
+        assert!(qc.on_target_reads > 0);
+        assert!(qc.on_target_read_fraction.is_some());
+        assert_eq!(qc.dropout_depth, 2);
+        let expected_dropouts = res.targets.iter().filter(|t| t.min_depth < 2).count() as u64;
+        assert_eq!(qc.dropout_target_count, expected_dropouts);
+        let json = String::from_utf8(res.to_canonical_json()).unwrap();
+        assert!(json.contains("\"dropoutDepth\":2"));
+        assert!(json.contains("\"onTargetReadFraction\":"));
     }
 }

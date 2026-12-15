@@ -31,6 +31,7 @@ from .errors import (
     error_from_process,
 )
 from .types import (
+    AlleleConcordanceResult,
     Alphabet,
     AmbiguousBasePolicy,
     BamAlleleCountsNonSnpPolicy,
@@ -59,6 +60,7 @@ from .types import (
     GffBedColumns,
     GffFormat,
     GffStatsResult,
+    MissingFormatPolicy,
     MissingQualPolicy,
     MlpDuplicateFeaturePolicy,
     MlpFeatureFormat,
@@ -775,21 +777,33 @@ class Moonwater:
         min_qual: int = 0,
         missing_qual_policy: MissingQualPolicy = "keep",
         chrom: str = "",
+        sample_index: int = 0,
+        min_vaf: str = "",
+        max_vaf: str = "",
+        min_alt_reads: int = 0,
+        missing_format_policy: MissingFormatPolicy = "drop",
         decompress: DecompressCodec | None = None,
         receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
-        """Stream-filter plain-text VCF 4.x variant records by FILTER, biallelic status, variant type, QUAL, and CHROM."""
+        """Stream-filter plain-text VCF 4.x variant records by FILTER, biallelic status, variant type, QUAL, CHROM, and optional somatic FORMAT/AF or AD."""
+        cfg: dict[str, Any] = {
+            "passOnly": pass_only,
+            "biallelicOnly": biallelic_only,
+            "variantType": variant_type,
+            "minQual": min_qual,
+            "missingQualPolicy": missing_qual_policy,
+            "chrom": chrom,
+        }
+        if sample_index != 0 or min_vaf or max_vaf or min_alt_reads > 0 or missing_format_policy != "drop":
+            cfg["sampleIndex"] = sample_index
+            cfg["minVaf"] = min_vaf
+            cfg["maxVaf"] = max_vaf
+            cfg["minAltReads"] = min_alt_reads
+            cfg["missingFormatPolicy"] = missing_format_policy
         return self._run_data(
             "moonwater.vcf-filter",
-            {
-                "passOnly": pass_only,
-                "biallelicOnly": biallelic_only,
-                "variantType": variant_type,
-                "minQual": min_qual,
-                "missingQualPolicy": missing_qual_policy,
-                "chrom": chrom,
-            },
+            cfg,
             data,
             decompress=decompress,
             receipt_path=receipt_path,
@@ -1419,6 +1433,8 @@ class Moonwater:
         depth_thresholds: Sequence[int] = (1, 10, 20, 30),
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
         require_bgzf_eof: bool = False,
+        include_panel_qc: bool = False,
+        dropout_depth: int = 0,
         max_decompressed_bytes: int | None = None,
         receipt: str | Path | None = None,
         receipt_path: str | Path | None = None,
@@ -1436,16 +1452,20 @@ class Moonwater:
         effective_limits = self._resolve_decompressed_limit(
             max_decompressed_bytes, limits
         )
+        cfg: dict[str, Any] = {
+            "minMapq": min_mapq,
+            "primaryOnly": primary_only,
+            "countDeletions": count_deletions,
+            "depthThresholds": list(depth_thresholds),
+            "chromMismatchPolicy": chrom_mismatch_policy,
+            "requireBgzfEof": require_bgzf_eof,
+        }
+        if include_panel_qc or dropout_depth > 0:
+            cfg["includePanelQc"] = include_panel_qc
+            cfg["dropoutDepth"] = dropout_depth
         raw = self.run_multi(
             "moonwater.bam-depth",
-            {
-                "minMapq": min_mapq,
-                "primaryOnly": primary_only,
-                "countDeletions": count_deletions,
-                "depthThresholds": list(depth_thresholds),
-                "chromMismatchPolicy": chrom_mismatch_policy,
-                "requireBgzfEof": require_bgzf_eof,
-            },
+            cfg,
             input_ports={"alignments": alignments, "targets": targets},
             receipt_path=effective_receipt,
             limits=effective_limits,
@@ -1609,6 +1629,7 @@ class Moonwater:
         non_snp_policy: BamAlleleCountsNonSnpPolicy = "reject",
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
         require_bgzf_eof: bool = False,
+        include_strand_counts: bool = False,
         max_decompressed_bytes: int | None = None,
         output_path: str | Path | None = None,
         receipt: str | Path | None = None,
@@ -1622,16 +1643,19 @@ class Moonwater:
         effective_limits = self._resolve_decompressed_limit(
             max_decompressed_bytes, limits
         )
+        cfg: dict[str, Any] = {
+            "minMapq": min_mapq,
+            "minBaseq": min_baseq,
+            "primaryOnly": primary_only,
+            "nonSnpPolicy": non_snp_policy,
+            "chromMismatchPolicy": chrom_mismatch_policy,
+            "requireBgzfEof": require_bgzf_eof,
+        }
+        if include_strand_counts:
+            cfg["includeStrandCounts"] = True
         raw = self.run_multi(
             "moonwater.bam-allele-counts",
-            {
-                "minMapq": min_mapq,
-                "minBaseq": min_baseq,
-                "primaryOnly": primary_only,
-                "nonSnpPolicy": non_snp_policy,
-                "chromMismatchPolicy": chrom_mismatch_policy,
-                "requireBgzfEof": require_bgzf_eof,
-            },
+            cfg,
             input_ports={"alignments": alignments, "sites": sites},
             output_path=output_path,
             receipt_path=effective_receipt,
@@ -1640,6 +1664,49 @@ class Moonwater:
         json_bytes = Path(output_path).read_bytes() if output_path is not None else raw
         payload = _decode_json_output(json_bytes, "moonwater.bam-allele-counts")
         return BamAlleleCountsResult.from_dict(payload)
+
+    def allele_concordance(
+        self,
+        sample_a: DataInput,
+        sample_b: DataInput,
+        *,
+        min_depth: int = 20,
+        hom_ref_max_af: str = "0.10",
+        het_min_af: str = "0.25",
+        het_max_af: str = "0.75",
+        hom_alt_min_af: str = "0.90",
+        min_informative_sites: int = 10,
+        min_concordance: str = "0.90",
+        max_opposite_hom_sites: int = 0,
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> AlleleConcordanceResult:
+        """Compare two ``moonwater.bam-allele-counts`` JSON summaries for LOH-aware Tumor-Normal identity concordance."""
+        _split_data_input(sample_a)
+        _split_data_input(sample_b)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        raw = self.run_multi(
+            "moonwater.allele-concordance",
+            {
+                "minDepth": min_depth,
+                "homRefMaxAf": hom_ref_max_af,
+                "hetMinAf": het_min_af,
+                "hetMaxAf": het_max_af,
+                "homAltMinAf": hom_alt_min_af,
+                "minInformativeSites": min_informative_sites,
+                "minConcordance": min_concordance,
+                "maxOppositeHomSites": max_opposite_hom_sites,
+            },
+            input_ports={"sampleA": sample_a, "sampleB": sample_b},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=limits,
+        )
+        json_bytes = Path(output_path).read_bytes() if output_path is not None else raw
+        payload = _decode_json_output(json_bytes, "moonwater.allele-concordance")
+        return AlleleConcordanceResult.from_dict(payload)
 
     def chrom_rename(
         self,

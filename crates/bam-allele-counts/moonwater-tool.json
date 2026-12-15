@@ -58,6 +58,7 @@
     "configSchemaRef": "schema.moonwater.bam-allele-counts.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
+      "includeStrandCounts": false,
       "minBaseq": 0,
       "minMapq": 0,
       "nonSnpPolicy": "reject",
@@ -176,6 +177,11 @@
       },
       {
         "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "includeStrandCounts",
         "kind": "boolean",
         "default": false
       }

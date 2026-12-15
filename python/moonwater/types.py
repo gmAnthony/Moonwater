@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, cast
 
 SeqFormat = Literal["fasta", "fastq"]
 Alphabet = Literal["dna", "rna"]
@@ -30,6 +30,8 @@ FastqMismatchKind = Literal[
 ]
 VcfVariantType = Literal["all", "snp", "indel", "mnp", "other"]
 MissingQualPolicy = Literal["keep", "drop"]
+MissingFormatPolicy = Literal["drop", "keep"]
+AlleleConcordanceVerdict = Literal["matched", "swapped_or_unrelated", "insufficient_sites"]
 BedIntersectMode = Literal["intersect", "keep-a", "exclude-a"]
 BedMapOperation = Literal[
     "count", "sum", "mean", "median", "min", "max", "threshold_call"
@@ -1361,8 +1363,44 @@ class BamDepthTarget:
 
 
 @dataclass(frozen=True)
+class BamDepthDropoutTarget:
+    """One exon/target interval falling below ``dropoutDepth`` in :class:`BamDepthResult`."""
+
+    index: int
+    chrom: str
+    start: int
+    end: int
+    name: str | None
+    min_depth: int
+    mean_depth: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamDepthDropoutTarget:
+        return cls(
+            index=_require_int(data, "index"),
+            chrom=_require_str(data, "chrom"),
+            start=_require_int(data, "start"),
+            end=_require_int(data, "end"),
+            name=_optional_str(data, "name"),
+            min_depth=_require_int(data, "minDepth"),
+            mean_depth=_require_str(data, "meanDepth"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chrom": self.chrom,
+            "end": self.end,
+            "index": self.index,
+            "meanDepth": self.mean_depth,
+            "minDepth": self.min_depth,
+            "name": self.name,
+            "start": self.start,
+        }
+
+
+@dataclass(frozen=True)
 class BamDepthResult:
-    """Exact result of ``moonwater.bam-depth`` v0.1.0."""
+    """Exact result of ``moonwater.bam-depth``."""
 
     bgzf_eof_present: bool
     target_count: int
@@ -1371,6 +1409,12 @@ class BamDepthResult:
     mean_depth: str | None
     thresholds: tuple[BamDepthThreshold, ...]
     targets: tuple[BamDepthTarget, ...]
+    eligible_mapped_reads: int | None = None
+    on_target_reads: int | None = None
+    on_target_read_fraction: str | None = None
+    dropout_depth: int | None = None
+    dropout_target_count: int | None = None
+    dropout_targets: tuple[BamDepthDropoutTarget, ...] | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BamDepthResult:
@@ -1384,6 +1428,16 @@ class BamDepthResult:
             raise TypeError(
                 f"expected list for 'targets', got {type(raw_targets).__name__}"
             )
+        dropout_targets: tuple[BamDepthDropoutTarget, ...] | None = None
+        if "dropoutTargets" in data:
+            raw_drop = data["dropoutTargets"]
+            if not isinstance(raw_drop, list):
+                raise TypeError(
+                    f"expected list for 'dropoutTargets', got {type(raw_drop).__name__}"
+                )
+            dropout_targets = tuple(
+                BamDepthDropoutTarget.from_dict(item) for item in raw_drop
+            )
         return cls(
             bgzf_eof_present=_require_bool(data, "bgzfEofPresent"),
             target_count=_require_int(data, "targetCount"),
@@ -1394,10 +1448,26 @@ class BamDepthResult:
                 BamDepthThreshold.from_dict(item) for item in raw_thresholds
             ),
             targets=tuple(BamDepthTarget.from_dict(item) for item in raw_targets),
+            eligible_mapped_reads=_require_int(data, "eligibleMappedReads")
+            if "eligibleMappedReads" in data
+            else None,
+            on_target_reads=_require_int(data, "onTargetReads")
+            if "onTargetReads" in data
+            else None,
+            on_target_read_fraction=_optional_str(data, "onTargetReadFraction")
+            if "onTargetReadFraction" in data
+            else None,
+            dropout_depth=_require_int(data, "dropoutDepth")
+            if "dropoutDepth" in data
+            else None,
+            dropout_target_count=_require_int(data, "dropoutTargetCount")
+            if "dropoutTargetCount" in data
+            else None,
+            dropout_targets=dropout_targets,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "bgzfEofPresent": self.bgzf_eof_present,
             "meanDepth": self.mean_depth,
             "targetCount": self.target_count,
@@ -1406,6 +1476,19 @@ class BamDepthResult:
             "totalBaseDepth": self.total_base_depth,
             "totalTargetBases": self.total_target_bases,
         }
+        if self.eligible_mapped_reads is not None:
+            out["dropoutDepth"] = self.dropout_depth
+            out["dropoutTargetCount"] = self.dropout_target_count
+            out["dropoutTargets"] = (
+                [entry.to_dict() for entry in self.dropout_targets]
+                if self.dropout_targets is not None
+                else []
+            )
+            out["eligibleMappedReads"] = self.eligible_mapped_reads
+            out["onTargetReadFraction"] = self.on_target_read_fraction
+            out["onTargetReads"] = self.on_target_reads
+            return dict(sorted(out.items()))
+        return out
 
 
 @dataclass(frozen=True)
@@ -1552,9 +1635,23 @@ class BamAlleleCountsSite:
     other_count: int
     alt_fraction: str | None
     maf: str | None
+    a_forward: int | None = None
+    a_reverse: int | None = None
+    c_forward: int | None = None
+    c_reverse: int | None = None
+    g_forward: int | None = None
+    g_reverse: int | None = None
+    t_forward: int | None = None
+    t_reverse: int | None = None
+    ref_forward: int | None = None
+    ref_reverse: int | None = None
+    alt_forward: int | None = None
+    alt_reverse: int | None = None
+    alt_forward_fraction: str | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BamAlleleCountsSite:
+        has_strand = "aForward" in data
         return cls(
             chrom=_require_str(data, "chrom"),
             pos=_require_int(data, "pos"),
@@ -1572,10 +1669,25 @@ class BamAlleleCountsSite:
             other_count=_require_int(data, "otherCount"),
             alt_fraction=_optional_str(data, "altFraction"),
             maf=_optional_str(data, "maf"),
+            a_forward=_require_int(data, "aForward") if has_strand else None,
+            a_reverse=_require_int(data, "aReverse") if has_strand else None,
+            c_forward=_require_int(data, "cForward") if has_strand else None,
+            c_reverse=_require_int(data, "cReverse") if has_strand else None,
+            g_forward=_require_int(data, "gForward") if has_strand else None,
+            g_reverse=_require_int(data, "gReverse") if has_strand else None,
+            t_forward=_require_int(data, "tForward") if has_strand else None,
+            t_reverse=_require_int(data, "tReverse") if has_strand else None,
+            ref_forward=_require_int(data, "refForward") if has_strand else None,
+            ref_reverse=_require_int(data, "refReverse") if has_strand else None,
+            alt_forward=_require_int(data, "altForward") if has_strand else None,
+            alt_reverse=_require_int(data, "altReverse") if has_strand else None,
+            alt_forward_fraction=_optional_str(data, "altForwardFraction")
+            if has_strand
+            else None,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "a": self.a,
             "alt": self.alt,
             "altCount": self.alt_count,
@@ -1593,11 +1705,27 @@ class BamAlleleCountsSite:
             "refCount": self.ref_count,
             "t": self.t,
         }
+        if self.a_forward is not None:
+            out["aForward"] = self.a_forward
+            out["aReverse"] = self.a_reverse
+            out["altForward"] = self.alt_forward
+            out["altForwardFraction"] = self.alt_forward_fraction
+            out["altReverse"] = self.alt_reverse
+            out["cForward"] = self.c_forward
+            out["cReverse"] = self.c_reverse
+            out["gForward"] = self.g_forward
+            out["gReverse"] = self.g_reverse
+            out["refForward"] = self.ref_forward
+            out["refReverse"] = self.ref_reverse
+            out["tForward"] = self.t_forward
+            out["tReverse"] = self.t_reverse
+            return dict(sorted(out.items()))
+        return out
 
 
 @dataclass(frozen=True)
 class BamAlleleCountsResult:
-    """Exact result of ``moonwater.bam-allele-counts`` v0.1.0."""
+    """Exact result of ``moonwater.bam-allele-counts``."""
 
     bgzf_eof_present: bool
     site_count: int
@@ -1630,6 +1758,69 @@ class BamAlleleCountsResult:
             "sites": [entry.to_dict() for entry in self.sites],
             "skippedNonSnpCount": self.skipped_non_snp_count,
             "totalEvaluatedDepth": self.total_evaluated_depth,
+        }
+
+
+@dataclass(frozen=True)
+class AlleleConcordanceResult:
+    """Exact result of ``moonwater.allele-concordance`` 0.1.0."""
+
+    sample_a_site_count: int
+    sample_b_site_count: int
+    shared_sites: int
+    low_depth_sites: int
+    depth_passing_sites: int
+    ambiguous_af_sites: int
+    informative_sites: int
+    exact_match_sites: int
+    loh_compatible_sites: int
+    opposite_hom_sites: int
+    exact_concordance: str | None
+    loh_aware_concordance: str | None
+    opposite_hom_rate: str | None
+    mean_abs_af_diff: str | None
+    verdict: AlleleConcordanceVerdict
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> AlleleConcordanceResult:
+        verdict = _require_str(data, "verdict")
+        if verdict not in ("matched", "swapped_or_unrelated", "insufficient_sites"):
+            raise ValueError(f"unexpected allele-concordance verdict: {verdict!r}")
+        return cls(
+            sample_a_site_count=_require_int(data, "sampleASiteCount"),
+            sample_b_site_count=_require_int(data, "sampleBSiteCount"),
+            shared_sites=_require_int(data, "sharedSites"),
+            low_depth_sites=_require_int(data, "lowDepthSites"),
+            depth_passing_sites=_require_int(data, "depthPassingSites"),
+            ambiguous_af_sites=_require_int(data, "ambiguousAfSites"),
+            informative_sites=_require_int(data, "informativeSites"),
+            exact_match_sites=_require_int(data, "exactMatchSites"),
+            loh_compatible_sites=_require_int(data, "lohCompatibleSites"),
+            opposite_hom_sites=_require_int(data, "oppositeHomSites"),
+            exact_concordance=_optional_str(data, "exactConcordance"),
+            loh_aware_concordance=_optional_str(data, "lohAwareConcordance"),
+            opposite_hom_rate=_optional_str(data, "oppositeHomRate"),
+            mean_abs_af_diff=_optional_str(data, "meanAbsAfDiff"),
+            verdict=cast(AlleleConcordanceVerdict, verdict),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ambiguousAfSites": self.ambiguous_af_sites,
+            "depthPassingSites": self.depth_passing_sites,
+            "exactConcordance": self.exact_concordance,
+            "exactMatchSites": self.exact_match_sites,
+            "informativeSites": self.informative_sites,
+            "lohAwareConcordance": self.loh_aware_concordance,
+            "lohCompatibleSites": self.loh_compatible_sites,
+            "lowDepthSites": self.low_depth_sites,
+            "meanAbsAfDiff": self.mean_abs_af_diff,
+            "oppositeHomRate": self.opposite_hom_rate,
+            "oppositeHomSites": self.opposite_hom_sites,
+            "sampleASiteCount": self.sample_a_site_count,
+            "sampleBSiteCount": self.sample_b_site_count,
+            "sharedSites": self.shared_sites,
+            "verdict": self.verdict,
         }
 
 
@@ -1934,12 +2125,15 @@ class VendorResult(TypedDict):
 
 
 __all__ = [
+    "AlleleConcordanceResult",
+    "AlleleConcordanceVerdict",
     "Alphabet",
     "AmbiguousBasePolicy",
     "BamAlleleCountsNonSnpPolicy",
     "BamAlleleCountsResult",
     "BamAlleleCountsSite",
     "BamCigarOps",
+    "BamDepthDropoutTarget",
     "BamDepthResult",
     "BamDepthTarget",
     "BamDepthThreshold",
@@ -1981,6 +2175,7 @@ __all__ = [
     "GffStatsResult",
     "GffStrandCounts",
     "KmerCount",
+    "MissingFormatPolicy",
     "MissingQualPolicy",
     "MlpDuplicateFeaturePolicy",
     "MlpFeatureFormat",

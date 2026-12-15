@@ -185,3 +185,10 @@ Error messages MUST NEVER echo raw BAM read names (`QNAME`), biological sequence
 
 - Crate `moonwater-bam-depth` enforces `#![forbid(unsafe_code)]`.
 - Depends only on internal `moonwater-bamio` (reusing ADR-0004 `flate2 1.1.11` / `miniz_oxide 0.9.1` + `crc32fast 1.5.6` under ADR-0012 Option 2A) and zero-dependency internal `moonwater-bedio`: **0 new external crates** in `Cargo.lock`, zero C dependencies, zero WASM host imports.
+
+## Additive Oncology Extension (ADR-0018 Phase 3)
+
+- Optional config keys `includePanelQc` (boolean, default `false`; CLI `--include-panel-qc`) and `dropoutDepth` (integer `0..=1_000_000_000`, default `0`; CLI `--dropout-depth <N>`).
+- When `includePanelQc == false` (default), canonical JSON output is byte-for-byte identical to frozen `1.0.0`.
+- When `includePanelQc == true`, the top-level JSON report additionally emits strictly ASCII-sorted `dropoutDepth`, `dropoutTargetCount`, `dropoutTargets` (every target with `minDepth < dropoutDepth`, reporting `chrom`, `end`, `index`, `meanDepth`, `minDepth`, `name`, `start`), `eligibleMappedReads`, `onTargetReadFraction` (exact 6-decimal round-half-to-even `onTargetReads / eligibleMappedReads` or `null`), and `onTargetReads`.
+

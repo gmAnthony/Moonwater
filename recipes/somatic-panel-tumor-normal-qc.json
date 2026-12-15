@@ -1,0 +1,132 @@
+{
+  "ref": {
+    "id": "moonwater.somatic-panel-tumor-normal-qc",
+    "version": "0.1.0"
+  },
+  "name": "Somatic panel & Tumor-Normal pre-flight QC (exon drop-out + FFPE strand counts + LOH-aware identity)",
+  "summary": "Four-step multi-port, dual-sink DAG recipe for browser/clinic-edge oncology panel pre-flight QC (ADR-0018 Phase 3): streams the Tumor BAM against the ordered panel BED to report on-target read fraction, clinical depth floors (100x/250x/500x), and explicit exon drop-out intervals (moonwater.bam-depth with includePanelQc=true), while jointly counting strand-split alleles (FFPE C>T/8-oxoG strand bias via moonwater.bam-allele-counts with includeStrandCounts=true) across a biallelic fingerprinting SNP panel on both Tumor and Normal BAMs and verifying LOH-aware Tumor-Normal sample identity (moonwater.allele-concordance). Structural contract composition only; scientificValidation is not-provided.",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "tumor_alignments",
+      "toStep": "panel_depth",
+      "toPort": "alignments"
+    },
+    {
+      "name": "tumor_alignments",
+      "toStep": "tumor_alleles",
+      "toPort": "alignments"
+    },
+    {
+      "name": "normal_alignments",
+      "toStep": "normal_alleles",
+      "toPort": "alignments"
+    },
+    {
+      "name": "panel_targets",
+      "toStep": "panel_depth",
+      "toPort": "targets"
+    },
+    {
+      "name": "fingerprint_sites",
+      "toStep": "tumor_alleles",
+      "toPort": "sites"
+    },
+    {
+      "name": "fingerprint_sites",
+      "toStep": "normal_alleles",
+      "toPort": "sites"
+    }
+  ],
+  "steps": [
+    {
+      "id": "panel_depth",
+      "tool": {
+        "id": "moonwater.bam-depth",
+        "version": "1.0.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "countDeletions": false,
+        "depthThresholds": [
+          1,
+          20,
+          100,
+          250,
+          500
+        ],
+        "dropoutDepth": 100,
+        "includePanelQc": true,
+        "minMapq": 20,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "tumor_alleles",
+      "tool": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "1.0.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "includeStrandCounts": true,
+        "minBaseq": 20,
+        "minMapq": 20,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "normal_alleles",
+      "tool": {
+        "id": "moonwater.bam-allele-counts",
+        "version": "1.0.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "includeStrandCounts": true,
+        "minBaseq": 20,
+        "minMapq": 20,
+        "nonSnpPolicy": "reject",
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "identity_check",
+      "tool": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "tumor_alleles",
+      "fromPort": "counts",
+      "toStep": "identity_check",
+      "toPort": "sampleA"
+    },
+    {
+      "fromStep": "normal_alleles",
+      "fromPort": "counts",
+      "toStep": "identity_check",
+      "toPort": "sampleB"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs fan out tumor_alignments -> panel_depth.alignments and tumor_alleles.alignments (semantic.alignments.bam-v1), normal_alignments -> normal_alleles.alignments (semantic.alignments.bam-v1), panel_targets -> panel_depth.targets (semantic.intervals.plain-text-bed3), and fingerprint_sites -> tumor_alleles.sites and normal_alleles.sites (semantic.variants.plain-text-vcf4). tumor_alleles.counts and normal_alleles.counts emit moonwater.bam-allele-counts.summary v1 (semantic.alignments.exact-allele-counts-v1), matching identity_check.sampleA and identity_check.sampleB verbatim. Both terminal sinks (panel_depth and identity_check) emit exact canonical JSON for the ADR-0009 multi-sink bundle. Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+  "scientificValidation": "not-provided"
+}

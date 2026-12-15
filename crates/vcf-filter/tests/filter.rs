@@ -2,7 +2,7 @@ use std::io::BufReader;
 
 use moonwater_vcf_filter::{
     exact_qual_ge, filter_vcf, keep_record, parse_config, Config, Error, InvalidQualError, Limits,
-    MissingQualPolicy, VariantType,
+    MissingFormatPolicy, MissingQualPolicy, VariantType, VcfFilterStream,
 };
 use moonwater_vcfio::{ErrorKind as VcfIoErrorKind, VcfReader, VcfRecord};
 
@@ -23,6 +23,7 @@ fn hand_derived_fixtures_and_one_byte_bufreader_chunk_invariance() {
         min_qual: 0,
         missing_qual_policy: MissingQualPolicy::Keep,
         chrom: String::new(),
+        ..Config::default()
     };
     let mut out1 = Vec::new();
     let r1 = filter_vcf(SAMPLE_VCF, &mut out1, &pass_snps_cfg, &Limits::default()).unwrap();
@@ -50,6 +51,7 @@ fn hand_derived_fixtures_and_one_byte_bufreader_chunk_invariance() {
         min_qual: 30,
         missing_qual_policy: MissingQualPolicy::Drop,
         chrom: String::new(),
+        ..Config::default()
     };
     let mut out2 = Vec::new();
     let r2 = filter_vcf(
@@ -367,6 +369,7 @@ fn config_parser_strictly_validates_all_fields() {
             min_qual: 30,
             missing_qual_policy: MissingQualPolicy::Drop,
             chrom: "chr1".to_string(),
+            ..Config::default()
         }
     );
 
@@ -495,6 +498,7 @@ fn randomized_property_invariants_and_idempotence() {
             } else {
                 String::new()
             },
+            ..Config::default()
         };
 
         let mut filtered = Vec::new();
@@ -633,6 +637,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
             min_qual: 30,
             missing_qual_policy: MissingQualPolicy::Drop,
             chrom: String::new(),
+            ..Config::default()
         },
         Config {
             pass_only: false,
@@ -641,6 +646,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
             min_qual: 10,
             missing_qual_policy: MissingQualPolicy::Keep,
             chrom: "chr10".to_string(),
+            ..Config::default()
         },
         Config {
             pass_only: true,
@@ -649,6 +655,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
             min_qual: 30,
             missing_qual_policy: MissingQualPolicy::Keep,
             chrom: String::new(),
+            ..Config::default()
         },
         Config {
             pass_only: false,
@@ -657,6 +664,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
             min_qual: 0,
             missing_qual_policy: MissingQualPolicy::Drop,
             chrom: String::new(),
+            ..Config::default()
         },
         // 0-match filter (header preserved verbatim)
         Config {
@@ -666,6 +674,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
             min_qual: 0,
             missing_qual_policy: MissingQualPolicy::Keep,
             chrom: "chrNoSuchChrom".to_string(),
+            ..Config::default()
         },
     ];
 
@@ -709,6 +718,7 @@ fn parallel_threads_match_single_thread_bit_for_bit() {
         min_qual: 30,
         missing_qual_policy: MissingQualPolicy::Drop,
         chrom: String::new(),
+        ..Config::default()
     };
     let mut exp_sample = Vec::new();
     let exp_rep = filter_vcf(
@@ -836,5 +846,156 @@ fn parallel_error_precedence_matches_single_thread_across_batches() {
         )
         .unwrap_err();
         assert_eq!(act.to_string(), exp_iq.to_string());
+    }
+}
+
+#[test]
+fn somatic_format_vaf_and_alt_reads_filtering_exact_and_stream_parallel_parity() {
+    // Mutect2 / Strelka2 / ClairS style somatic VCF with QUAL=. and paired NORMAL/TUMOR columns.
+    // Sample 0 = NORMAL, Sample 1 = TUMOR.
+    let somatic_vcf = b"##fileformat=VCFv4.2\n\
+##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allelic depths\">\n\
+##FORMAT=<ID=AF,Number=A,Type=Float,Description=\"Allele fractions\">\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNORMAL\tTUMOR\n\
+chr7\t55259515\tegfr_l858r\tT\tG\t.\tPASS\t.\tGT:AD:AF\t0/0:200,0:0.0\t0/1:190,10:5e-2\n\
+chr7\t55259520\tjust_below\tT\tG\t.\tPASS\t.\tGT:AD:AF\t0/0:200,0:0.0\t0/1:191,9:0.049999999999999999\n\
+chr12\t25398284\tkras_ad_only\tC\tA\t.\tPASS\t.\tGT:AD\t0/0:180,0\t0/1:170,30\n\
+chr17\t7577120\ttp53_low_alt\tC\tT\t.\tPASS\t.\tGT:AD:AF\t0/0:100,0:0.0\t0/1:36,4:0.10\n\
+chr17\t7577121\tgermline_high\tG\tA\t.\tPASS\t.\tGT:AD:AF\t0/1:100,100:0.50\t0/1:40,160:0.80\n\
+chr17\t7577122\tmissing_fmt\tA\tG\t.\tPASS\t.\tGT\t0/0\t0/1\n\
+chr17\t7577123\tmultiallelic\tA\tC,G\t.\tPASS\t.\tGT:AD:AF\t0/0:200,0,0:0.0,0.0\t0/1:160,4,36:0.02,0.18\n";
+
+    let cfg = parse_config(
+        br#"{
+            "passOnly": true,
+            "biallelicOnly": false,
+            "variantType": "snp",
+            "minQual": 0,
+            "missingQualPolicy": "keep",
+            "chrom": "",
+            "sampleIndex": 1,
+            "minVaf": "0.05",
+            "maxVaf": "0.50",
+            "minAltReads": 5,
+            "missingFormatPolicy": "drop"
+        }"#,
+    )
+    .unwrap();
+
+    let mut out_1t = Vec::new();
+    let rep_1t = filter_vcf(&somatic_vcf[..], &mut out_1t, &cfg, &Limits::default()).unwrap();
+    assert_eq!(rep_1t.records_read, 7);
+    assert_eq!(rep_1t.records_kept, 3);
+    assert_eq!(rep_1t.records_dropped, 4);
+
+    let kept_ids: Vec<&str> = std::str::from_utf8(&out_1t)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').nth(2).unwrap())
+        .collect();
+    // Keeps:
+    // - egfr_l858r (AF=5e-2 == 0.05 exact, AD alt=10 >= 5)
+    // - kras_ad_only (no AF -> AD fallback 30/200 = 0.15 in [0.05, 0.50], AD alt=30 >= 5)
+    // - multiallelic (max AF=0.18 in [0.05, 0.50], max AD alt=36 >= 5)
+    // Drops:
+    // - just_below (0.049999999999999999 < 0.05 exact)
+    // - tp53_low_alt (AD alt=4 < 5)
+    // - germline_high (AF=0.80 > 0.50)
+    // - missing_fmt (missingFormatPolicy == drop)
+    assert_eq!(kept_ids, vec!["egfr_l858r", "kras_ad_only", "multiallelic"]);
+
+    // Verify 1T == 4T parallel parity and VcfFilterStream 13-byte chunk parity.
+    let mut out_4t = Vec::new();
+    let rep_4t = filter_vcf(
+        &somatic_vcf[..],
+        &mut out_4t,
+        &cfg,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(rep_4t, rep_1t);
+    assert_eq!(out_4t, out_1t);
+
+    let mut stream = VcfFilterStream::new(cfg.clone(), &Limits::default()).unwrap();
+    let mut out_stream = Vec::new();
+    for chunk in somatic_vcf.chunks(13) {
+        stream.push(chunk, &mut out_stream).unwrap();
+    }
+    let rep_stream = stream.finish(&mut out_stream).unwrap();
+    assert_eq!(rep_stream, rep_1t);
+    assert_eq!(out_stream, out_1t);
+
+    // missingFormatPolicy = keep preserves missing_fmt record.
+    let keep_missing_cfg = Config {
+        missing_format_policy: MissingFormatPolicy::Keep,
+        ..cfg.clone()
+    };
+    let mut out_keep = Vec::new();
+    let rep_keep = filter_vcf(
+        &somatic_vcf[..],
+        &mut out_keep,
+        &keep_missing_cfg,
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(rep_keep.records_kept, 4);
+
+    // Fail-closed MissingSample on sites-only VCF (emits 0 header bytes).
+    let sites_only_vcf = b"##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr1\t10\t.\tA\tG\t50\tPASS\t.\n";
+    let mut sites_out = Vec::new();
+    let err_missing = filter_vcf(
+        &sites_only_vcf[..],
+        &mut sites_out,
+        &cfg,
+        &Limits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err_missing,
+        Error::MissingSample {
+            sample_index: 1,
+            sample_count: 0
+        }
+    ));
+    assert!(sites_out.is_empty());
+
+    // Stream MissingSample also emits 0 bytes on sites-only VCF.
+    let mut s_stream = VcfFilterStream::new(cfg.clone(), &Limits::default()).unwrap();
+    let mut s_out = Vec::new();
+    let s_err = s_stream.push(sites_only_vcf, &mut s_out).unwrap_err();
+    assert!(matches!(s_err, Error::MissingSample { .. }));
+    assert!(s_out.is_empty());
+
+    // Fail-closed PHI-safe InvalidFormatValue on malformed AF.
+    let bad_af = b"##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTUMOR\n\
+chr1\t10\t.\tA\tG\t.\tPASS\t.\tGT:AF\t0/1:-0.25\n";
+    let bad_cfg = Config {
+        min_vaf: "0.05".to_string(),
+        ..Config::default()
+    };
+    let err_af =
+        filter_vcf(&bad_af[..], &mut Vec::new(), &bad_cfg, &Limits::default()).unwrap_err();
+    assert!(matches!(
+        err_af,
+        Error::InvalidFormatValue {
+            line: 3,
+            record: 0,
+            field: "AF"
+        }
+    ));
+    assert!(!err_af.to_string().contains("-0.25"));
+
+    // Invalid config validation (minVaf > maxVaf, > 1, negative).
+    for bad in [
+        br#"{"passOnly":false,"biallelicOnly":false,"variantType":"all","minQual":0,"missingQualPolicy":"keep","chrom":"","minVaf":"0.60","maxVaf":"0.40"}"#.as_slice(),
+        br#"{"passOnly":false,"biallelicOnly":false,"variantType":"all","minQual":0,"missingQualPolicy":"keep","chrom":"","minVaf":"1.01"}"#.as_slice(),
+        br#"{"passOnly":false,"biallelicOnly":false,"variantType":"all","minQual":0,"missingQualPolicy":"keep","chrom":"","minVaf":"-0.1"}"#.as_slice(),
+    ] {
+        assert!(matches!(parse_config(bad), Err(Error::InvalidConfig(_))));
     }
 }

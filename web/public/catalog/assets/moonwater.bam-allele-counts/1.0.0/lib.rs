@@ -166,6 +166,10 @@ pub struct Config {
     pub chrom_mismatch_policy: ChromMismatchPolicy,
     /// When `true`, fail closed with `missing_bgzf_eof` if the trailing 28-byte BGZF EOF marker is absent.
     pub require_bgzf_eof: bool,
+    /// When `true` (default `false`), emit per-strand forward/reverse counts (`aForward`/`aReverse`,
+    /// `cForward`/`cReverse`, `gForward`/`gReverse`, `tForward`/`tReverse`, `refForward`/`refReverse`,
+    /// `altForward`/`altReverse`, `altForwardFraction`) on every site (ADR-0018 Phase 3).
+    pub include_strand_counts: bool,
 }
 
 impl Default for Config {
@@ -177,6 +181,7 @@ impl Default for Config {
             non_snp_policy: NonSnpPolicy::Reject,
             chrom_mismatch_policy: ChromMismatchPolicy::Reject,
             require_bgzf_eof: false,
+            include_strand_counts: false,
         }
     }
 }
@@ -291,6 +296,24 @@ impl AcgtBase {
     }
 }
 
+/// Optional per-strand forward/reverse allele breakdown (`includeStrandCounts = true`, ADR-0018 Phase 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteStrandCounts {
+    pub a_forward: u64,
+    pub a_reverse: u64,
+    pub c_forward: u64,
+    pub c_reverse: u64,
+    pub g_forward: u64,
+    pub g_reverse: u64,
+    pub t_forward: u64,
+    pub t_reverse: u64,
+    pub ref_forward: u64,
+    pub ref_reverse: u64,
+    pub alt_forward: u64,
+    pub alt_reverse: u64,
+    pub alt_forward_fraction: Option<String>,
+}
+
 /// Exact allele counts and derived exact ratios for one VCF biallelic SNP site
 /// (preserved in exact VCF input order).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +334,7 @@ pub struct SiteAlleleCounts {
     pub other_count: u64,
     pub alt_fraction: Option<String>,
     pub maf: Option<String>,
+    pub strand_counts: Option<SiteStrandCounts>,
 }
 
 /// Complete exact summary produced by `moonwater.bam-allele-counts` v0.1.0.
@@ -329,7 +353,7 @@ impl AlleleCountsSummary {
     /// object level, exact integers/booleans/strings/nulls only, no insignificant
     /// whitespace, no trailing newline).
     pub fn to_canonical_json(&self) -> Vec<u8> {
-        let mut out = String::with_capacity(256 + self.sites.len() * 224);
+        let mut out = String::with_capacity(256 + self.sites.len() * 256);
         let _ = write!(
             out,
             "{{\"bgzfEofPresent\":{},\"coveredSiteCount\":{},\"siteCount\":{},\"sites\":[",
@@ -340,31 +364,80 @@ impl AlleleCountsSummary {
             if idx > 0 {
                 out.push(',');
             }
-            let _ = write!(out, "{{\"a\":{},\"alt\":", site.a);
-            push_json_string(&mut out, &site.alt_base);
-            let _ = write!(out, ",\"altCount\":{},\"altFraction\":", site.alt_count);
-            match &site.alt_fraction {
-                Some(s) => push_json_string(&mut out, s),
-                None => out.push_str("null"),
+            if let Some(sc) = &site.strand_counts {
+                let _ = write!(
+                    out,
+                    "{{\"a\":{},\"aForward\":{},\"aReverse\":{},\"alt\":",
+                    site.a, sc.a_forward, sc.a_reverse
+                );
+                push_json_string(&mut out, &site.alt_base);
+                let _ = write!(
+                    out,
+                    ",\"altCount\":{},\"altForward\":{},\"altForwardFraction\":",
+                    site.alt_count, sc.alt_forward
+                );
+                match &sc.alt_forward_fraction {
+                    Some(s) => push_json_string(&mut out, s),
+                    None => out.push_str("null"),
+                }
+                out.push_str(",\"altFraction\":");
+                match &site.alt_fraction {
+                    Some(s) => push_json_string(&mut out, s),
+                    None => out.push_str("null"),
+                }
+                let _ = write!(
+                    out,
+                    ",\"altReverse\":{},\"c\":{},\"cForward\":{},\"cReverse\":{},\"chrom\":",
+                    sc.alt_reverse, site.c, sc.c_forward, sc.c_reverse
+                );
+                push_json_string(&mut out, &site.chrom);
+                let _ = write!(
+                    out,
+                    ",\"del\":{},\"depth\":{},\"g\":{},\"gForward\":{},\"gReverse\":{},\"maf\":",
+                    site.del, site.depth, site.g, sc.g_forward, sc.g_reverse
+                );
+                match &site.maf {
+                    Some(s) => push_json_string(&mut out, s),
+                    None => out.push_str("null"),
+                }
+                let _ = write!(
+                    out,
+                    ",\"n\":{},\"otherCount\":{},\"pos\":{},\"ref\":",
+                    site.n, site.other_count, site.pos
+                );
+                push_json_string(&mut out, &site.ref_base);
+                let _ = write!(
+                    out,
+                    ",\"refCount\":{},\"refForward\":{},\"refReverse\":{},\"t\":{},\"tForward\":{},\"tReverse\":{}}}",
+                    site.ref_count, sc.ref_forward, sc.ref_reverse, site.t, sc.t_forward, sc.t_reverse
+                );
+            } else {
+                let _ = write!(out, "{{\"a\":{},\"alt\":", site.a);
+                push_json_string(&mut out, &site.alt_base);
+                let _ = write!(out, ",\"altCount\":{},\"altFraction\":", site.alt_count);
+                match &site.alt_fraction {
+                    Some(s) => push_json_string(&mut out, s),
+                    None => out.push_str("null"),
+                }
+                let _ = write!(out, ",\"c\":{},\"chrom\":", site.c);
+                push_json_string(&mut out, &site.chrom);
+                let _ = write!(
+                    out,
+                    ",\"del\":{},\"depth\":{},\"g\":{},\"maf\":",
+                    site.del, site.depth, site.g
+                );
+                match &site.maf {
+                    Some(s) => push_json_string(&mut out, s),
+                    None => out.push_str("null"),
+                }
+                let _ = write!(
+                    out,
+                    ",\"n\":{},\"otherCount\":{},\"pos\":{},\"ref\":",
+                    site.n, site.other_count, site.pos
+                );
+                push_json_string(&mut out, &site.ref_base);
+                let _ = write!(out, ",\"refCount\":{},\"t\":{}}}", site.ref_count, site.t);
             }
-            let _ = write!(out, ",\"c\":{},\"chrom\":", site.c);
-            push_json_string(&mut out, &site.chrom);
-            let _ = write!(
-                out,
-                ",\"del\":{},\"depth\":{},\"g\":{},\"maf\":",
-                site.del, site.depth, site.g
-            );
-            match &site.maf {
-                Some(s) => push_json_string(&mut out, s),
-                None => out.push_str("null"),
-            }
-            let _ = write!(
-                out,
-                ",\"n\":{},\"otherCount\":{},\"pos\":{},\"ref\":",
-                site.n, site.other_count, site.pos
-            );
-            push_json_string(&mut out, &site.ref_base);
-            let _ = write!(out, ",\"refCount\":{},\"t\":{}}}", site.ref_count, site.t);
         }
 
         let _ = write!(
@@ -582,20 +655,27 @@ struct SiteCounters {
     c: u64,
     g: u64,
     t: u64,
+    a_fwd: u64,
+    c_fwd: u64,
+    g_fwd: u64,
+    t_fwd: u64,
     n: u64,
     del: u64,
 }
 
 impl SiteCounters {
     #[inline]
-    fn inc_base(&mut self, base: AcgtBase) -> Result<(), Error> {
-        let slot = match base {
-            AcgtBase::A => &mut self.a,
-            AcgtBase::C => &mut self.c,
-            AcgtBase::G => &mut self.g,
-            AcgtBase::T => &mut self.t,
+    fn inc_base(&mut self, base: AcgtBase, is_forward: bool) -> Result<(), Error> {
+        let (slot, fwd_slot) = match base {
+            AcgtBase::A => (&mut self.a, &mut self.a_fwd),
+            AcgtBase::C => (&mut self.c, &mut self.c_fwd),
+            AcgtBase::G => (&mut self.g, &mut self.g_fwd),
+            AcgtBase::T => (&mut self.t, &mut self.t_fwd),
         };
         *slot = slot.checked_add(1).ok_or(Error::Overflow)?;
+        if is_forward {
+            *fwd_slot = fwd_slot.checked_add(1).ok_or(Error::Overflow)?;
+        }
         Ok(())
     }
 
@@ -606,6 +686,16 @@ impl SiteCounters {
             AcgtBase::C => self.c,
             AcgtBase::G => self.g,
             AcgtBase::T => self.t,
+        }
+    }
+
+    #[inline]
+    const fn get_base_forward(&self, base: AcgtBase) -> u64 {
+        match base {
+            AcgtBase::A => self.a_fwd,
+            AcgtBase::C => self.c_fwd,
+            AcgtBase::G => self.g_fwd,
+            AcgtBase::T => self.t_fwd,
         }
     }
 }
@@ -819,6 +909,7 @@ impl AlleleCountsAccumulator {
         let seq_packed = rec.seq_packed();
         let qual_bytes = rec.qual_bytes();
         let min_baseq = self.config.min_baseq;
+        let is_forward = !rec.is_reverse();
 
         for (op, len) in cigar_ops {
             if len == 0 {
@@ -844,11 +935,11 @@ impl AlleleCountsAccumulator {
                                 };
                                 let c = &mut indexed.counters[site.site_idx];
                                 match nibble {
-                                    1 => c.a = c.a.checked_add(1).ok_or(Error::Overflow)?,
-                                    2 => c.c = c.c.checked_add(1).ok_or(Error::Overflow)?,
-                                    4 => c.g = c.g.checked_add(1).ok_or(Error::Overflow)?,
-                                    8 => c.t = c.t.checked_add(1).ok_or(Error::Overflow)?,
-                                    0 => c.inc_base(site.ref_base)?,
+                                    1 => c.inc_base(AcgtBase::A, is_forward)?,
+                                    2 => c.inc_base(AcgtBase::C, is_forward)?,
+                                    4 => c.inc_base(AcgtBase::G, is_forward)?,
+                                    8 => c.inc_base(AcgtBase::T, is_forward)?,
+                                    0 => c.inc_base(site.ref_base, is_forward)?,
                                     _ => c.n = c.n.checked_add(1).ok_or(Error::Overflow)?,
                                 }
                             }
@@ -920,6 +1011,27 @@ impl AlleleCountsAccumulator {
             let other_count = depth - biallelic;
             let alt_fraction = format_fixed6_ratio(alt_count, biallelic);
             let maf = format_fixed6_ratio(ref_count.min(alt_count), biallelic);
+            let strand_counts = if self.config.include_strand_counts {
+                let ref_forward = c.get_base_forward(site.ref_base);
+                let alt_forward = c.get_base_forward(site.alt_base);
+                Some(SiteStrandCounts {
+                    a_forward: c.a_fwd,
+                    a_reverse: c.a - c.a_fwd,
+                    c_forward: c.c_fwd,
+                    c_reverse: c.c - c.c_fwd,
+                    g_forward: c.g_fwd,
+                    g_reverse: c.g - c.g_fwd,
+                    t_forward: c.t_fwd,
+                    t_reverse: c.t - c.t_fwd,
+                    ref_forward,
+                    ref_reverse: ref_count - ref_forward,
+                    alt_forward,
+                    alt_reverse: alt_count - alt_forward,
+                    alt_forward_fraction: format_fixed6_ratio(alt_forward, alt_count),
+                })
+            } else {
+                None
+            };
 
             site_results.push(SiteAlleleCounts {
                 chrom: site.chrom,
@@ -938,6 +1050,7 @@ impl AlleleCountsAccumulator {
                 other_count,
                 alt_fraction,
                 maf,
+                strand_counts,
             });
         }
 
@@ -1173,6 +1286,7 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let mut seen_non_snp_policy = false;
     let mut seen_chrom_mismatch = false;
     let mut seen_require_eof = false;
+    let mut seen_include_strand_counts = false;
 
     if parser.peek() == Some(b'}') {
         parser.pos += 1;
@@ -1248,6 +1362,15 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                     }
                     seen_require_eof = true;
                     config.require_bgzf_eof = parser.parse_bool("requireBgzfEof")?;
+                }
+                "includeStrandCounts" => {
+                    if seen_include_strand_counts {
+                        return Err(Error::InvalidConfig(
+                            "duplicate key `includeStrandCounts`".to_string(),
+                        ));
+                    }
+                    seen_include_strand_counts = true;
+                    config.include_strand_counts = parser.parse_bool("includeStrandCounts")?;
                 }
                 other => {
                     return Err(Error::InvalidConfig(format!(
@@ -1577,11 +1700,55 @@ mod tests {
                 other_count: 1,
                 alt_fraction: Some("0.250000".to_string()),
                 maf: Some("0.250000".to_string()),
+                strand_counts: None,
             }],
         };
         assert_eq!(
             String::from_utf8(summary.to_canonical_json()).unwrap(),
             r#"{"bgzfEofPresent":true,"coveredSiteCount":1,"siteCount":1,"sites":[{"a":3,"alt":"G","altCount":1,"altFraction":"0.250000","c":0,"chrom":"chr1","del":1,"depth":5,"g":1,"maf":"0.250000","n":0,"otherCount":1,"pos":105,"ref":"A","refCount":3,"t":0}],"skippedNonSnpCount":2,"totalEvaluatedDepth":5}"#
         );
+    }
+
+    #[test]
+    fn strand_split_emits_alphabetical_strand_fields_and_exact_ffpe_bias_ratio() {
+        let bam = include_bytes!("../fixtures/sample.bam");
+        let sites = include_bytes!("../fixtures/sites.vcf");
+
+        let default_res = compute_allele_counts(
+            bam.as_slice(),
+            sites.as_slice(),
+            &Config::default(),
+            &Limits::default(),
+        )
+        .unwrap();
+        let default_json = String::from_utf8(default_res.to_canonical_json()).unwrap();
+        assert!(!default_json.contains("aForward"));
+        assert!(!default_json.contains("altForwardFraction"));
+
+        let cfg = parse_config(br#"{"includeStrandCounts":true}"#).unwrap();
+        let strand_res =
+            compute_allele_counts(bam.as_slice(), sites.as_slice(), &cfg, &Limits::default())
+                .unwrap();
+        for (plain, stranded) in default_res.sites.iter().zip(strand_res.sites.iter()) {
+            let sc = stranded
+                .strand_counts
+                .as_ref()
+                .expect("strand_counts populated");
+            assert_eq!(sc.a_forward + sc.a_reverse, plain.a);
+            assert_eq!(sc.c_forward + sc.c_reverse, plain.c);
+            assert_eq!(sc.g_forward + sc.g_reverse, plain.g);
+            assert_eq!(sc.t_forward + sc.t_reverse, plain.t);
+            assert_eq!(sc.ref_forward + sc.ref_reverse, plain.ref_count);
+            assert_eq!(sc.alt_forward + sc.alt_reverse, plain.alt_count);
+            if plain.alt_count == 0 {
+                assert_eq!(sc.alt_forward_fraction, None);
+            } else {
+                assert!(sc.alt_forward_fraction.is_some());
+            }
+        }
+        let stranded_json = String::from_utf8(strand_res.to_canonical_json()).unwrap();
+        assert!(stranded_json.contains("\"aForward\":"));
+        assert!(stranded_json.contains("\"altForwardFraction\":"));
+        assert!(stranded_json.contains("\"tReverse\":"));
     }
 }

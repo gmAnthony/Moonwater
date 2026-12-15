@@ -53,7 +53,7 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.1.0 release snapshot with 32 released Tier A tools, 5 experimental tools, 12 released recipes, and 3 experimental recipes', async () => {
+  it('publishes official v1.1.0 release snapshot with 32 released Tier A tools, 6 experimental tools, 12 released recipes, and 4 experimental recipes', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
     expect(snapshot.snapshotId).toBe('v1.1.0');
 
@@ -62,6 +62,7 @@ describe('shipped catalog', () => {
     expect(releasedTools).toHaveLength(32);
     expect(releasedTools.every((tool: { ref: { version: string } }) => tool.ref.version === '1.0.0')).toBe(true);
     expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
+      'moonwater.allele-concordance@0.1.0',
       'moonwater.bam-chimeric@0.1.0',
       'moonwater.bam-filter@0.1.0',
       'moonwater.bam-redact@0.1.0',
@@ -77,6 +78,7 @@ describe('shipped catalog', () => {
       'moonwater.nanopore-intraoperative-methylation-step@0.1.0',
       'moonwater.nanopore-methylation-to-mlp-infer@0.1.0',
       'moonwater.rna-chimeric-fusion-candidates@0.1.0',
+      'moonwater.somatic-panel-tumor-normal-qc@0.1.0',
     ]);
   });
 });
@@ -303,11 +305,11 @@ describe('catalog base URL helpers', () => {
     expect(() => catalogAssetUrl('https://example.test/a.wasm', '/')).toThrow(/Unsafe catalog path/);
   });
 
-  it('seals valid documentation.dataFlow profiles onto all 37 tools in public catalog', async () => {
+  it('seals valid documentation.dataFlow profiles onto all 38 tools in public catalog', async () => {
     type DocEntry = { id: string; dataFlow?: { inputPorts: Array<{ port: string }> } };
     type ToolEntry = { documentationRef: string; inputs: Array<{ name: string }> };
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.tools.length).toBe(37);
+    expect(snapshot.tools.length).toBe(38);
     const docs = (documents.documentation ?? []) as DocEntry[];
     const docById = new Map<string, DocEntry>(docs.map((doc) => [doc.id, doc]));
     for (const tool of snapshot.tools as ToolEntry[]) {

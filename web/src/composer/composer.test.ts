@@ -136,6 +136,11 @@ describe('visual recipe composer model', () => {
         expect(validation.usesExplicitInputs).toBe(true);
         expect(graph.inputs.length).toBe(2);
         expect(validation.sinkStepIds).toEqual(['extract_fusions']);
+      } else if (curated.ref.id === 'moonwater.somatic-panel-tumor-normal-qc') {
+        expect(validation.topology).toBe('dag');
+        expect(validation.usesExplicitInputs).toBe(true);
+        expect(graph.inputs.length).toBe(4);
+        expect(validation.sinkStepIds).toEqual(['panel_depth', 'identity_check']);
       } else {
         expect(validation.topology).toBe('linear');
         expect(validation.usesExplicitInputs).toBe(false);

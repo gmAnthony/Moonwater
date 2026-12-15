@@ -78,6 +78,15 @@ fn map_error(err: Error) -> AbiError {
         Error::InvalidQual { line, record, .. } => {
             AbiError::input("invalid_qual", err.to_string(), Some(line), Some(record))
         }
+        Error::MissingSample { .. } => {
+            AbiError::input("missing_sample", err.to_string(), None, None)
+        }
+        Error::InvalidFormatValue { line, record, .. } => AbiError::input(
+            "invalid_format_value",
+            err.to_string(),
+            Some(line),
+            Some(record),
+        ),
         Error::Io(io_err) => AbiError::input("io_error", io_err.to_string(), None, None),
         Error::VcfIo(vcf_err) => match vcf_err.kind() {
             VcfIoErrorKind::LineTooLong { .. } => {

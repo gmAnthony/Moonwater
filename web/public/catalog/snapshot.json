@@ -5,6 +5,98 @@
   "tools": [
     {
       "ref": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "name": "Tumor-Normal allele concordance",
+      "summary": "Zero-dependency LOH-aware sample identity concordance reducer comparing two moonwater.bam-allele-counts JSON summaries across a biallelic fingerprinting SNP panel to detect Tumor-Normal swaps at the browser edge.",
+      "domain": "alignments",
+      "kind": "reducer",
+      "maturity": "experimental",
+      "tags": [
+        "alignments",
+        "oncology",
+        "somatic",
+        "tumor-normal",
+        "identity",
+        "concordance",
+        "loh",
+        "qc",
+        "multi-input",
+        "streaming",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "sampleA",
+          "type": {
+            "id": "moonwater.bam-allele-counts.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
+        },
+        {
+          "name": "sampleB",
+          "type": {
+            "id": "moonwater.bam-allele-counts.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.exact-allele-counts-v1"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "concordance",
+          "type": {
+            "id": "moonwater.allele-concordance.summary",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.alignments.sample-concordance-v1"
+        }
+      ],
+      "documentationRef": "doc.moonwater.allele-concordance.0.1.0",
+      "configSchemaRef": "schema.moonwater.allele-concordance.v1",
+      "resolvedDefaults": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.allele-concordance/0.1.0/lib.rs",
+          "sha256": "d238f57ff5f7b9971ccc8d9bc8b1aae0503efb658fbf1be5321bbc900c7b7776",
+          "bytes": 57972,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-allele-concordance-matched-loh",
+        "ex-allele-concordance-swapped",
+        "ex-allele-concordance-insufficient",
+        "ex-allele-concordance-invalid-inconsistent"
+      ],
+      "evidenceIds": [
+        "ev-allele-concordance-matched-loh",
+        "ev-allele-concordance-swapped",
+        "ev-allele-concordance-insufficient"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-allele-concordance-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
@@ -61,6 +153,7 @@
       "configSchemaRef": "schema.moonwater.bam-allele-counts.v1",
       "resolvedDefaults": {
         "chromMismatchPolicy": "reject",
+        "includeStrandCounts": false,
         "minBaseq": 0,
         "minMapq": 0,
         "nonSnpPolicy": "reject",
@@ -70,8 +163,8 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-allele-counts/1.0.0/lib.rs",
-          "sha256": "d8895dbae81cc15594defc6fd73495c158d45bef93728e40f2f3953c932f5257",
-          "bytes": 58816,
+          "sha256": "c884d0b71a3d2b9fc483eb2443977f1197fc654b90a2b49632663e4f6eb95a68",
+          "bytes": 66107,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -260,6 +353,8 @@
           20,
           30
         ],
+        "dropoutDepth": 0,
+        "includePanelQc": false,
         "minMapq": 0,
         "primaryOnly": true,
         "requireBgzfEof": false
@@ -267,8 +362,8 @@
       "sourceFiles": [
         {
           "path": "assets/moonwater.bam-depth/1.0.0/lib.rs",
-          "sha256": "7c3258bf39082f76927b4526e5fa318efb08feab47d42488edddb20d41ed8e95",
-          "bytes": 61868,
+          "sha256": "595fd75e8ff6c49d8d7235184f208a05994704e957a4fbf0c1da850436e14b99",
+          "bytes": 69028,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -2963,16 +3058,21 @@
       "resolvedDefaults": {
         "biallelicOnly": false,
         "chrom": "",
+        "maxVaf": "",
+        "minAltReads": 0,
         "minQual": 0,
+        "minVaf": "",
+        "missingFormatPolicy": "drop",
         "missingQualPolicy": "keep",
         "passOnly": false,
+        "sampleIndex": 0,
         "variantType": "all"
       },
       "sourceFiles": [
         {
           "path": "assets/moonwater.vcf-filter/1.0.0/lib.rs",
-          "sha256": "7a9a258a400010fc5c104492756b24beca0e93813a3783b377f4a05fa38d6cfb",
-          "bytes": 63530,
+          "sha256": "3acc9b4c56e5fa5e795b44eda0a35f08ea31af34e145e0eb052ecaf10172004c",
+          "bytes": 85745,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -3164,6 +3264,25 @@
   ],
   "artifacts": [
     {
+      "id": "art-allele-concordance-wasm",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/moonwater_allele_concordance_wasm.wasm",
+        "sha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+        "bytes": 153538,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.allele-concordance-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
       "id": "art-bam-allele-counts-wasm",
       "subject": {
         "id": "moonwater.bam-allele-counts",
@@ -3173,8 +3292,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.bam-allele-counts/1.0.0/moonwater_bam_allele_counts_wasm.wasm",
-        "sha256": "10642a362aa376685a47254eb6f799f1a062b5dc19bb395c24b293dc9aca5740",
-        "bytes": 291101,
+        "sha256": "b9de1e3bcd11096c2106dd3a10f5100150e09fbe43418888ee0132f777b5b9b5",
+        "bytes": 293509,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3211,8 +3330,8 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.bam-depth/1.0.0/moonwater_bam_depth_wasm.wasm",
-        "sha256": "84bb6c231be254d14a24ffc872457f57b0402f5d7e805365bef9dddfa0b39e33",
-        "bytes": 299835,
+        "sha256": "c28e8d2ebdae82386a850cf62613a53dbec7f5b0ec403de58f99dd7db2dab0fc",
+        "bytes": 303346,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3819,8 +3938,8 @@
       "interface": "moonwater-abi-v1",
       "asset": {
         "path": "assets/moonwater.vcf-filter/1.0.0/moonwater_vcf_filter_wasm.wasm",
-        "sha256": "6118df5765166720b0d44abe6953355c37e914b26238c8a6aa3ed2587e64b840",
-        "bytes": 126778,
+        "sha256": "3df1353ab23b33a112dd1f58ba4aaa71b75ad46c3b691a8a86b538ed70011ea2",
+        "bytes": 139259,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
@@ -3868,6 +3987,185 @@
     }
   ],
   "examples": [
+    {
+      "id": "ex-allele-concordance-matched-loh",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "label": "Matched Tumor-Normal pair with somatic LOH site and strand counts (verdict: matched)",
+      "inputs": {
+        "sampleA": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/tumor-matched.json",
+          "sha256": "aa5138e8a59c99fcb9475ce23a3f82754369318098866ccf2dcae1865d653c97",
+          "bytes": 2516,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sampleB": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/normal-matched.json",
+          "sha256": "fcf191d8f723bd7e61ef7f4fb7a0feaaa26ff51c0d2e6f1bad1e544a502630fb",
+          "bytes": 1400,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/expected-matched.json",
+        "sha256": "9cd856239e527b83f864ffc86703967bb46325035c998b12e5b49c398d8ec540",
+        "bytes": 352,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-allele-concordance-wasm"
+    },
+    {
+      "id": "ex-allele-concordance-swapped",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "label": "Swapped/unrelated sample pair with 3 opposite homozygotes (verdict: swapped_or_unrelated)",
+      "inputs": {
+        "sampleA": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/tumor-matched-swapped.json",
+          "sha256": "aa5138e8a59c99fcb9475ce23a3f82754369318098866ccf2dcae1865d653c97",
+          "bytes": 2516,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sampleB": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/sample-swapped.json",
+          "sha256": "88cd090e82a1f4e08650354be05d1ce1462a30b6c102545a047d2058b360ffad",
+          "bytes": 1400,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/expected-swapped.json",
+        "sha256": "efec1fb560343203d05c6cd739e6eb74cab06073c7dbcdc64cfe8fe1e3477ba6",
+        "bytes": 363,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-allele-concordance-wasm"
+    },
+    {
+      "id": "ex-allele-concordance-insufficient",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "label": "Low-coverage sample failing minInformativeSites gate (verdict: insufficient_sites)",
+      "inputs": {
+        "sampleA": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/tumor-matched-lowdepth.json",
+          "sha256": "aa5138e8a59c99fcb9475ce23a3f82754369318098866ccf2dcae1865d653c97",
+          "bytes": 2516,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sampleB": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/low-depth.json",
+          "sha256": "24fb245a967fd219b69c13ec6bd1fd152705b023344fa47fd6b3a59d84d79cdc",
+          "bytes": 379,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/expected-insufficient.json",
+        "sha256": "274adfb4b6ea819690e0050734e97e23fc6f3fd85801e1e4add8be5c403d9f05",
+        "bytes": 357,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-allele-concordance-wasm"
+    },
+    {
+      "id": "ex-allele-concordance-invalid-inconsistent",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "label": "Inconsistent refCount + altCount > depth rejected fail-closed (rejected)",
+      "inputs": {
+        "sampleA": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/invalid-inconsistent.json",
+          "sha256": "87a9b0cf7fa39763f44d3b713ed54cee162334b0561ffba45f7fe56d65b21348",
+          "bytes": 96,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "sampleB": {
+          "path": "assets/moonwater.allele-concordance/0.1.0/normal-matched-invalid.json",
+          "sha256": "fcf191d8f723bd7e61ef7f4fb7a0feaaa26ff51c0d2e6f1bad1e544a502630fb",
+          "bytes": 1400,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "hetMaxAf": "0.75",
+        "hetMinAf": "0.25",
+        "homAltMinAf": "0.90",
+        "homRefMaxAf": "0.10",
+        "maxOppositeHomSites": 0,
+        "minConcordance": "0.90",
+        "minDepth": 20,
+        "minInformativeSites": 10
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-allele-concordance-wasm"
+    },
     {
       "id": "ex-bam-allele-counts-default",
       "subject": {
@@ -9687,12 +9985,111 @@
   ],
   "evidence": [
     {
+      "id": "ev-allele-concordance-matched-loh",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+      "configSha256": "a816aafee56f52c41cf4fd3026fe98e959c1ed5c5fa9e5d3bb8d37adf6a689d2",
+      "fixtureSha256": "e6d7ea6b74a60da6b5b6d40a9e0f2d9f66384668ebdb3b6214b596bca8d68fc9",
+      "expectedSha256": "9cd856239e527b83f864ffc86703967bb46325035c998b12e5b49c398d8ec540",
+      "reference": {
+        "name": "moonwater-allele-concordance-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.allele-concordance-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.allele-concordance-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-15T03:35:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/evidence-matched-loh.json",
+        "sha256": "b611ccd430e7e7be7e288a74bde64b253d06086ce4ae6049d29e155b32683e0f",
+        "bytes": 228,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-allele-concordance-swapped",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+      "configSha256": "a816aafee56f52c41cf4fd3026fe98e959c1ed5c5fa9e5d3bb8d37adf6a689d2",
+      "fixtureSha256": "c7cf91eb19388d6abfe3be6353b1784322ca383bc542da36f7613a19b04d2744",
+      "expectedSha256": "efec1fb560343203d05c6cd739e6eb74cab06073c7dbcdc64cfe8fe1e3477ba6",
+      "reference": {
+        "name": "moonwater-allele-concordance-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.allele-concordance-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.allele-concordance-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-15T03:35:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/evidence-swapped.json",
+        "sha256": "5f7d68136c095532786238ebbe5f3c6e033efb5fff45f3de8d62273324237812",
+        "bytes": 243,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-allele-concordance-insufficient",
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+      "configSha256": "a816aafee56f52c41cf4fd3026fe98e959c1ed5c5fa9e5d3bb8d37adf6a689d2",
+      "fixtureSha256": "d903267016ad1b2fabb9f42a905cedc78ca31fffd79df9fbb25ad4a7e31443b3",
+      "expectedSha256": "274adfb4b6ea819690e0050734e97e23fc6f3fd85801e1e4add8be5c403d9f05",
+      "reference": {
+        "name": "moonwater-allele-concordance-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.allele-concordance-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.allele-concordance-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-15T03:35:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.allele-concordance/0.1.0/evidence-insufficient.json",
+        "sha256": "100467f58e6889169ec97284501befae68cafe2cff0ae7cb1ad69dc131d2b472",
+        "bytes": 198,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
       "id": "ev-bam-allele-counts-default",
       "subject": {
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "10642a362aa376685a47254eb6f799f1a062b5dc19bb395c24b293dc9aca5740",
+      "artifactSha256": "b9de1e3bcd11096c2106dd3a10f5100150e09fbe43418888ee0132f777b5b9b5",
       "configSha256": "7939b703cc12a99acb5c98cbfb196efcd9f67b92905844b63673ec5736a681b5",
       "fixtureSha256": "e3b3a6d89c9c137ce88e9c570571f508f03faab338cc03e71978924c806b39e1",
       "expectedSha256": "329520e29c491280d0e4f401bf7dc459c6ccbddf957b144c111b7f698a24c30b",
@@ -9725,7 +10122,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "10642a362aa376685a47254eb6f799f1a062b5dc19bb395c24b293dc9aca5740",
+      "artifactSha256": "b9de1e3bcd11096c2106dd3a10f5100150e09fbe43418888ee0132f777b5b9b5",
       "configSha256": "42090c52e8d4e43901721a2ce04ed3a2834490ea3ec14bf45b734684ed2db0db",
       "fixtureSha256": "e3b3a6d89c9c137ce88e9c570571f508f03faab338cc03e71978924c806b39e1",
       "expectedSha256": "6e43ace39e8fc6587365b503b481f9d0cca4cff824d563c212688773e11c15ed",
@@ -9758,7 +10155,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "10642a362aa376685a47254eb6f799f1a062b5dc19bb395c24b293dc9aca5740",
+      "artifactSha256": "b9de1e3bcd11096c2106dd3a10f5100150e09fbe43418888ee0132f777b5b9b5",
       "configSha256": "4e972914f6b946857057a6e2c2070e2933a377d02033b2b7973ac440f17237cf",
       "fixtureSha256": "619697552ff06dbf0e4baa9743b2ff34f32ae4af8113bde461cc875caf5c908a",
       "expectedSha256": "3500f007a2b0cb038112474bc761f034c3ea290facde4a0276126dcd5b6ae626",
@@ -9791,7 +10188,7 @@
         "id": "moonwater.bam-allele-counts",
         "version": "1.0.0"
       },
-      "artifactSha256": "10642a362aa376685a47254eb6f799f1a062b5dc19bb395c24b293dc9aca5740",
+      "artifactSha256": "b9de1e3bcd11096c2106dd3a10f5100150e09fbe43418888ee0132f777b5b9b5",
       "configSha256": "7939b703cc12a99acb5c98cbfb196efcd9f67b92905844b63673ec5736a681b5",
       "fixtureSha256": "83ddae4eb62872026b03428dd4094c6b87fbec5f10091d079b8d71931468040c",
       "expectedSha256": "c35c39659bca0176f637a5c8e72f0f77e31560d94fa85a24dd9f5131e192419b",
@@ -9923,7 +10320,7 @@
         "id": "moonwater.bam-depth",
         "version": "1.0.0"
       },
-      "artifactSha256": "84bb6c231be254d14a24ffc872457f57b0402f5d7e805365bef9dddfa0b39e33",
+      "artifactSha256": "c28e8d2ebdae82386a850cf62613a53dbec7f5b0ec403de58f99dd7db2dab0fc",
       "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
       "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
       "expectedSha256": "7e9613877146e2ce9f076ef59e3e313b8826475b8e51b0580f5b181d757a4315",
@@ -9956,7 +10353,7 @@
         "id": "moonwater.bam-depth",
         "version": "1.0.0"
       },
-      "artifactSha256": "84bb6c231be254d14a24ffc872457f57b0402f5d7e805365bef9dddfa0b39e33",
+      "artifactSha256": "c28e8d2ebdae82386a850cf62613a53dbec7f5b0ec403de58f99dd7db2dab0fc",
       "configSha256": "777e3ccc1c297cbf3c00e199efc29de7cb9ecd3a7f6d2fadcf2cfae75cd76612",
       "fixtureSha256": "403ebfb58f7755977bd15c969b138061e1f2c210f3452b7517fccf658415bc65",
       "expectedSha256": "743d0365b8b707ca4a8a77f93fd91b300576f270402d7bd5bf44d979b7dc0a01",
@@ -9989,7 +10386,7 @@
         "id": "moonwater.bam-depth",
         "version": "1.0.0"
       },
-      "artifactSha256": "84bb6c231be254d14a24ffc872457f57b0402f5d7e805365bef9dddfa0b39e33",
+      "artifactSha256": "c28e8d2ebdae82386a850cf62613a53dbec7f5b0ec403de58f99dd7db2dab0fc",
       "configSha256": "f49b8f8c701d64f56b888e094645a1902d09e01c809a0f9fb007a2005f079f08",
       "fixtureSha256": "7324a05db002d6d02e097688cdfe0d48110644678b696b7e6bf6598da45ea9f4",
       "expectedSha256": "14535fa2f72436466500d10073bc9f0ac7f9df386bb6036f02b973301a5acbb4",
@@ -13091,7 +13488,7 @@
         "id": "moonwater.vcf-filter",
         "version": "1.0.0"
       },
-      "artifactSha256": "6118df5765166720b0d44abe6953355c37e914b26238c8a6aa3ed2587e64b840",
+      "artifactSha256": "3df1353ab23b33a112dd1f58ba4aaa71b75ad46c3b691a8a86b538ed70011ea2",
       "configSha256": "6b28ad215c115e07dd1056cb8aabf090150d58a6d29316bc3d36dee2070580fe",
       "fixtureSha256": "fe41bbb9b7831efa48ae3631f09a6493cc48b7342fbc725e97bbf7683cdff1e5",
       "expectedSha256": "ec9d74795662ca8042fd66defcee342d95c21a11af4bbe27275423e05ecca2df",
@@ -13124,7 +13521,7 @@
         "id": "moonwater.vcf-filter",
         "version": "1.0.0"
       },
-      "artifactSha256": "6118df5765166720b0d44abe6953355c37e914b26238c8a6aa3ed2587e64b840",
+      "artifactSha256": "3df1353ab23b33a112dd1f58ba4aaa71b75ad46c3b691a8a86b538ed70011ea2",
       "configSha256": "5c99ca6b29b74a547cb7fb82216088aca91c50d465a5d2591b80e0f77c72a79e",
       "fixtureSha256": "fe41bbb9b7831efa48ae3631f09a6493cc48b7342fbc725e97bbf7683cdff1e5",
       "expectedSha256": "58b8f43fa5067feb44c1c3efe48cd095ed6497ea1bfd37fbc9898d9335df27dc",
@@ -13157,7 +13554,7 @@
         "id": "moonwater.vcf-filter",
         "version": "1.0.0"
       },
-      "artifactSha256": "6118df5765166720b0d44abe6953355c37e914b26238c8a6aa3ed2587e64b840",
+      "artifactSha256": "3df1353ab23b33a112dd1f58ba4aaa71b75ad46c3b691a8a86b538ed70011ea2",
       "configSha256": "2fb346b95acb7632a7725ca336a2c17efa9c75c269b96b2d60b77ecea7d53484",
       "fixtureSha256": "19b26bbc1fd6214884e80b1ec4390fc7cbd713110ebf732cdc50f7d997545752",
       "expectedSha256": "19b26bbc1fd6214884e80b1ec4390fc7cbd713110ebf732cdc50f7d997545752",

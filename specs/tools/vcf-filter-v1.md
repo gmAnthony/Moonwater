@@ -181,3 +181,13 @@ Validation rules:
    cross-checking standalone `moonwater-vcf-filter`, `moonwater run moonwater.vcf-filter`,
    the live pipe `moonwater-vcf-filter | moonwater-vcf-stats`, and
    `moonwater run-recipe recipes/vcf-filter-and-stats.json` byte-for-byte.
+
+## 7. Additive Somatic `FORMAT` Extension (ADR-0018 Phase 3)
+
+- Optional config keys `sampleIndex` (`0..=1_000_000`, default `0`), `minVaf` (`""` or decimal in `[0, 1]`, `<= 12` fractional digits), `maxVaf` (`""` or decimal in `[0, 1]`, `<= 12` fractional digits, `minVaf <= maxVaf`), `minAltReads` (`0..=1_000_000_000`, default `0`), and `missingFormatPolicy` (`"drop" | "keep"`, default `"drop"`).
+- When `minVaf == ""`, `maxVaf == ""`, and `minAltReads == 0` (defaults), `FORMAT` and sample columns are untouched and frozen `1.0.0` behavior is preserved byte-for-byte (including sites-only VCFs).
+- When any somatic filter is active:
+  - Fails closed before header emission with `MissingSample` (`missing_sample`, exit `2`) if `sampleIndex >= header.samples.len()`.
+  - Evaluates `minAltReads` against `max(alt_ad)` in `FORMAT/AD`, and evaluates `minVaf`/`maxVaf` via exact zero-float base-10 decimal comparison against `FORMAT/AF` with exact `u128` rational fallback to `max(alt_ad) / (ref_ad + sum(alt_ad))` from `FORMAT/AD` when `FORMAT/AF` is absent or `.`.
+  - Malformed `FORMAT/AF` or `FORMAT/AD` numeric values fail closed with PHI-safe `InvalidFormatValue` (`invalid_format_value`, exit `2`) without echoing raw sample values.
+

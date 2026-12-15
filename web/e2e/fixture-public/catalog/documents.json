@@ -2,6 +2,10 @@
   "schemaVersion": "1",
   "toolIndex": [
     {
+      "id": "moonwater.allele-concordance",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-allele-counts",
       "defaultVersion": "1.0.0"
     },
@@ -163,6 +167,66 @@
     }
   ],
   "documentation": [
+    {
+      "id": "doc.moonwater.allele-concordance.0.1.0",
+      "title": "Tumor-Normal allele concordance 0.1.0",
+      "whenToUse": "Use it to verify paired Tumor-Normal (or longitudinal biopsy) sample identity in-browser or on CLI by comparing two moonwater.bam-allele-counts JSON reports across a fingerprinting SNP panel before launching somatic variant calling, tolerating somatic Loss of Heterozygosity (LOH) while flagging opposite-homozygote sample swaps.",
+      "whenNotToUse": "Do not feed raw BAM files or VCF files directly (run moonwater.bam-allele-counts on each BAM first, or run the moonwater.somatic-panel-tumor-normal-qc recipe). Do not treat structural genotype concordance as clinical CAP/CLIA sample-identity validation (scientificValidation: not-provided).",
+      "assumptions": [
+        "Both `sampleA` and `sampleB` are valid UTF-8 `moonwater.bam-allele-counts.summary` v1 JSON objects containing a `sites` array; additional site fields such as `includeStrandCounts: true` strand metrics are ignored cleanly.",
+        "Every site is validated fail-closed (`pos >= 1`, single A/C/G/T `ref != alt`, `refCount + altCount <= depth`, no duplicate `(chrom, pos, ref, alt)` within a sample).",
+        "Genotype calls (`HomRef`, `Het`, `HomAlt`, `Ambiguous`) use exact zero-float `u128` rational comparisons against `homRefMaxAf < hetMinAf <= hetMaxAf < homAltMinAf`.",
+        "LOH-aware concordance counts opposite homozygotes (`0/0` vs `1/1`) as discordant while treating somatic LOH transitions (`0/1` <-> `0/0` or `1/1`) as LOH-compatible, and reports both `exactConcordance` and `lohAwareConcordance`.",
+        "Zero shared sites caused by UCSC (`chr1`) vs Ensembl (`1`) contig prefix mismatch fail closed with `chrom_mismatch` (exit code 2)."
+      ],
+      "limitations": [
+        "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.allele-concordance --out <DIR>`.",
+        "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 3); `scientificValidation` is `not-provided`."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/allele-concordance-v1.md",
+          "note": "Approved contract for moonwater.allele-concordance 0.1.0 (ADR-0018 Phase 3)."
+        },
+        {
+          "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
+          "note": "ADR-0018 recording LOH-aware somatic Tumor-Normal identity concordance and panel QC."
+        },
+        {
+          "label": "validation/allele-concordance/verify_reference.py",
+          "note": "Independent pure-Python exact Fraction verifier confirming matched LOH, swapped opposite-homozygote detection, insufficient-sites gating, fail-closed errors, and native/WASM byte parity."
+        }
+      ],
+      "complexity": {
+        "summary": "Indexes `sampleA` sites in a deterministic BTreeMap, probes `sampleB` sites, and emits exact concordance summary at finish",
+        "time": "O((S_A + S_B) log S_A)",
+        "space": "O(S_A + S_B)",
+        "variables": [
+          "S_A = distinct SNP sites in sampleA",
+          "S_B = distinct SNP sites in sampleB"
+        ],
+        "note": "Class 2 bounded-state streaming (moonwater-stream-v1, ports [\"sampleA\", \"sampleB\"]): streams both JSON reports within max_input_bytes/max_sites limits and emits canonical JSON at finish."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "sampleA",
+            "role": "materialize-index"
+          },
+          {
+            "port": "sampleB",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "light",
+        "hostGuidance": "Consumes two upstream moonwater.bam-allele-counts JSON reports (typically a few KiB for a 20-50 SNP fingerprinting panel) and emits a compact LOH-aware identity verdict."
+      },
+      "markdown": "Zero-dependency LOH-aware Tumor–Normal sample identity concordance reducer (`moonwater-allele-concordance`, ADR-0018 Phase 3).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.allele-concordance --out <DIR>`.\n- **Somatic LOH-aware verdict**: distinguishes true sample swaps (`0/0` vs `1/1` opposite homozygotes -> `swapped_or_unrelated`) from somatic Loss of Heterozygosity (`0/1` -> `0/0` or `1/1` -> `matched`), while emitting exact 6-decimal `exactConcordance`, `lohAwareConcordance`, `oppositeHomRate`, and `meanAbsAfDiff`.\n- **Multi-input streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"sampleA\",\"sampleB\"]`, composing directly with `moonwater.bam-allele-counts`."
+    },
     {
       "id": "doc.moonwater.bam-allele-counts.1.0.0",
       "title": "BAM per-site allele counts 1.0.0",
@@ -2135,12 +2199,13 @@
     {
       "id": "doc.moonwater.vcf-filter.1.0.0",
       "title": "VCF variant filter 1.0.0",
-      "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, and exact chromosome name before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
-      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, sample-level genotype/INFO expression filtering, or variant normalization/left-alignment.",
+      "whenToUse": "Use it to stream-filter plain-text VCF 4.x files (sites-only or multi-sample) by exact FILTER == \"PASS\", biallelic site status, strict site variant type (all, snp, indel, mnp, other), exact arbitrary-precision decimal QUAL >= minQual, explicit missing-QUAL policy, exact chromosome name, and optional somatic FORMAT/AF & FORMAT/AD thresholds (minVaf, maxVaf, minAltReads on QUAL=. Mutect2/Strelka2/ClairS/VarDict somatic VCFs) before computing variant statistics or downstream analyses, or copy crates/vcf-filter/src/lib.rs directly into your Rust codebase.",
+      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) files directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, arbitrary INFO expression filtering, or variant normalization/left-alignment.",
       "assumptions": [
         "Input is plain-text VCF 4.x conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, positive 1-based POS, printable ASCII CHROM/REF/ALT/QUAL/FILTER; compressed and 0-byte inputs rejected).",
         "QUAL on every data record must be `.` or a valid non-negative finite ASCII decimal number; negative values, leading `+`, NaN, Inf, or garbage tokens are rejected deterministically with InvalidQual (exit code 2).",
         "QUAL >= minQual uses exact arbitrary-precision base-10 decimal comparison with zero floating-point drift (for example 29.9999999999999999 < 30 is false and 3e1 >= 30 is true), and missingQualPolicy is completely orthogonal to minQual.",
+        "Optional somatic FORMAT filters (minVaf, maxVaf, minAltReads, sampleIndex, missingFormatPolicy) default to disabled (preserving 1.0.0 sites-only and multi-sample behavior byte-for-byte). When enabled, VAF uses exact zero-float FORMAT/AF decimal comparison with exact u128 FORMAT/AD rational fallback (`max(alt_ad) / (ref_ad + sum(alt_ad))`) when FORMAT/AF is absent or `.`.",
         "variantType uses strict/pure site semantics matching moonwater.vcf-stats allele classification: every comma-separated ALT allele must classify into the requested type; mixed sites such as REF=A, ALT=G,AT are dropped for both snp and indel.",
         "All original ## meta-information lines and the #CHROM column header are preserved verbatim (normalized to LF), followed by matching data rows verbatim in original input order (normalized to LF)."
       ],
@@ -2184,7 +2249,7 @@
         "computeWeight": "light",
         "hostGuidance": "Streams VCF headers and records incrementally in O(1) record RAM; when selective filtering feeds multi-step VCF pipelines, 32 KiB x 32 pipes keep latency low."
       },
-      "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` comparison**: compares arbitrary-precision base-10 decimals and scientific notation without floating-point drift.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
+      "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` & somatic `FORMAT/AF` / `FORMAT/AD` comparison**: compares arbitrary-precision base-10 decimals and exact rational AD ratios without floating-point drift, supporting `QUAL=.` somatic VCFs (Mutect2, Strelka2, ClairS, LoFreq, VarDict).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
     },
     {
       "id": "doc.moonwater.vcf-normalize.1.0.0",
@@ -2392,6 +2457,68 @@
   ],
   "configSchemas": [
     {
+      "id": "schema.moonwater.allele-concordance.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "minDepth",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 20
+        },
+        {
+          "name": "homRefMaxAf",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.10"
+        },
+        {
+          "name": "hetMinAf",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.25"
+        },
+        {
+          "name": "hetMaxAf",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.75"
+        },
+        {
+          "name": "homAltMinAf",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.90"
+        },
+        {
+          "name": "minInformativeSites",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 10
+        },
+        {
+          "name": "minConcordance",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "default": "0.90"
+        },
+        {
+          "name": "maxOppositeHomSites",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bam-allele-counts.v1",
       "version": "1",
       "fields": [
@@ -2434,6 +2561,11 @@
         },
         {
           "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "includeStrandCounts",
           "kind": "boolean",
           "default": false
         }
@@ -2562,6 +2694,18 @@
           "name": "requireBgzfEof",
           "kind": "boolean",
           "default": false
+        },
+        {
+          "name": "includePanelQc",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "dropoutDepth",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
         }
       ]
     },
@@ -3752,6 +3896,43 @@
           "minLength": 0,
           "maxLength": 256,
           "default": ""
+        },
+        {
+          "name": "sampleIndex",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "default": 0
+        },
+        {
+          "name": "minVaf",
+          "kind": "string",
+          "minLength": 0,
+          "maxLength": 32,
+          "default": ""
+        },
+        {
+          "name": "maxVaf",
+          "kind": "string",
+          "minLength": 0,
+          "maxLength": 32,
+          "default": ""
+        },
+        {
+          "name": "minAltReads",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "missingFormatPolicy",
+          "kind": "enum",
+          "values": [
+            "drop",
+            "keep"
+          ],
+          "default": "drop"
         }
       ]
     },
@@ -7303,6 +7484,12 @@
   ],
   "suites": [
     {
+      "id": "suite.allele-concordance-v1",
+      "version": "1",
+      "name": "allele-concordance v1 LOH-aware identity suite",
+      "note": "Verified against independent pure-Python exact Fraction oracle across matched Tumor-Normal LOH, swapped opposite-homozygote detection, insufficient-sites gating, fail-closed validation, and native/WASM byte parity in validation/allele-concordance/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.bam-allele-counts-v1",
       "version": "1",
       "name": "bam-allele-counts v1 independent Fraction oracle and samtools mpileup parity suite",
@@ -7539,6 +7726,10 @@
   ],
   "manifests": [
     {
+      "id": "manifest.allele-concordance-wasm.0.1.0",
+      "summary": "Release build of moonwater-allele-concordance-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-allele-counts-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -7721,16 +7912,20 @@
   ],
   "semanticContracts": [
     {
+      "id": "semantic.alignments.exact-allele-counts-v1",
+      "summary": "Canonical JSON report emitted by moonwater.bam-allele-counts containing per-site exact base/deletion counts at VCF biallelic SNP sites."
+    },
+    {
+      "id": "semantic.alignments.sample-concordance-v1",
+      "summary": "Canonical JSON summary reporting exact and LOH-aware biallelic SNP genotype concordance, opposite-homozygote count/rate, mean absolute AF difference, and Tumor-Normal identity verdict (`matched`, `swapped_or_unrelated`, `insufficient_sites`)."
+    },
+    {
       "id": "semantic.alignments.bam-v1",
       "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
     },
     {
       "id": "semantic.variants.plain-text-vcf4",
       "summary": "Plain-text VCF 4.x variant stream conforming to moonwater-vcfio (##fileformat=VCFv... and #CHROM headers validated, compressed input rejected)."
-    },
-    {
-      "id": "semantic.alignments.exact-allele-counts-v1",
-      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v1.0.0 (bgzfEofPresent, siteCount, coveredSiteCount, skippedNonSnpCount, totalEvaluatedDepth, and VCF-ordered sites with A/C/G/T/N/del counts and exact 6-decimal altFraction/maf)."
     },
     {
       "id": "semantic.intervals.plain-text-bed3",
@@ -7859,16 +8054,22 @@
   ],
   "typeDocs": [
     {
+      "id": "moonwater.bam-allele-counts.summary",
+      "version": "1",
+      "name": "BAM allele-counts summary JSON",
+      "summary": "Canonical JSON object emitted by moonwater.bam-allele-counts containing a `sites` array of per-site allele counts."
+    },
+    {
+      "id": "moonwater.allele-concordance.summary",
+      "version": "1",
+      "name": "Allele concordance summary JSON",
+      "summary": "Canonical JSON object reporting LOH-aware sample identity concordance metrics and verdict."
+    },
+    {
       "id": "bytes",
       "version": "1",
       "name": "bytes",
       "summary": "Opaque byte sequence."
-    },
-    {
-      "id": "moonwater.bam-allele-counts.summary",
-      "version": "1",
-      "name": "moonwater.bam-allele-counts.summary",
-      "summary": "Exact canonical JSON per-site BAM allele-count summary emitted by moonwater.bam-allele-counts v1.0.0."
     },
     {
       "id": "moonwater.bam-chimeric.report",
@@ -7968,6 +8169,10 @@
     }
   ],
   "commandDocs": [
+    {
+      "id": "doc.command.allele-concordance-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-allele-concordance -- tumor-counts.json normal-counts.json` or `moonwater run moonwater.allele-concordance --input-port sampleA=tumor-counts.json --input-port sampleB=normal-counts.json`, or verify via `python3 validation/allele-concordance/verify_reference.py`."
+    },
     {
       "id": "doc.command.bam-allele-counts-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-allele-counts -- -a sample.bam -s sites.vcf`, `moonwater bam-allele-counts --alignments sample.bam --sites sites.vcf`, or `moonwater run moonwater.bam-allele-counts --config '{}' --input-port alignments=sample.bam --input-port sites=sites.vcf`, or verify via `python3 validation/bam-allele-counts/verify_reference.py`."
@@ -9524,6 +9729,138 @@
     },
     {
       "ref": {
+        "id": "moonwater.somatic-panel-tumor-normal-qc",
+        "version": "0.1.0"
+      },
+      "name": "Somatic panel & Tumor-Normal pre-flight QC (exon drop-out + FFPE strand counts + LOH-aware identity)",
+      "summary": "Four-step multi-port, dual-sink DAG recipe for browser/clinic-edge oncology panel pre-flight QC (ADR-0018 Phase 3): streams the Tumor BAM against the ordered panel BED to report on-target read fraction, clinical depth floors (100x/250x/500x), and explicit exon drop-out intervals (moonwater.bam-depth with includePanelQc=true), while jointly counting strand-split alleles (FFPE C>T/8-oxoG strand bias via moonwater.bam-allele-counts with includeStrandCounts=true) across a biallelic fingerprinting SNP panel on both Tumor and Normal BAMs and verifying LOH-aware Tumor-Normal sample identity (moonwater.allele-concordance). Structural contract composition only; scientificValidation is not-provided.",
+      "maturity": "experimental",
+      "inputs": [
+        {
+          "name": "tumor_alignments",
+          "toStep": "panel_depth",
+          "toPort": "alignments"
+        },
+        {
+          "name": "tumor_alignments",
+          "toStep": "tumor_alleles",
+          "toPort": "alignments"
+        },
+        {
+          "name": "normal_alignments",
+          "toStep": "normal_alleles",
+          "toPort": "alignments"
+        },
+        {
+          "name": "panel_targets",
+          "toStep": "panel_depth",
+          "toPort": "targets"
+        },
+        {
+          "name": "fingerprint_sites",
+          "toStep": "tumor_alleles",
+          "toPort": "sites"
+        },
+        {
+          "name": "fingerprint_sites",
+          "toStep": "normal_alleles",
+          "toPort": "sites"
+        }
+      ],
+      "steps": [
+        {
+          "id": "panel_depth",
+          "tool": {
+            "id": "moonwater.bam-depth",
+            "version": "1.0.0"
+          },
+          "config": {
+            "chromMismatchPolicy": "reject",
+            "countDeletions": false,
+            "depthThresholds": [
+              1,
+              20,
+              100,
+              250,
+              500
+            ],
+            "dropoutDepth": 100,
+            "includePanelQc": true,
+            "minMapq": 20,
+            "primaryOnly": true,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "tumor_alleles",
+          "tool": {
+            "id": "moonwater.bam-allele-counts",
+            "version": "1.0.0"
+          },
+          "config": {
+            "chromMismatchPolicy": "reject",
+            "includeStrandCounts": true,
+            "minBaseq": 20,
+            "minMapq": 20,
+            "nonSnpPolicy": "reject",
+            "primaryOnly": true,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "normal_alleles",
+          "tool": {
+            "id": "moonwater.bam-allele-counts",
+            "version": "1.0.0"
+          },
+          "config": {
+            "chromMismatchPolicy": "reject",
+            "includeStrandCounts": true,
+            "minBaseq": 20,
+            "minMapq": 20,
+            "nonSnpPolicy": "reject",
+            "primaryOnly": true,
+            "requireBgzfEof": false
+          }
+        },
+        {
+          "id": "identity_check",
+          "tool": {
+            "id": "moonwater.allele-concordance",
+            "version": "0.1.0"
+          },
+          "config": {
+            "hetMaxAf": "0.75",
+            "hetMinAf": "0.25",
+            "homAltMinAf": "0.90",
+            "homRefMaxAf": "0.10",
+            "maxOppositeHomSites": 0,
+            "minConcordance": "0.90",
+            "minDepth": 20,
+            "minInformativeSites": 10
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "tumor_alleles",
+          "fromPort": "counts",
+          "toStep": "identity_check",
+          "toPort": "sampleA"
+        },
+        {
+          "fromStep": "normal_alleles",
+          "fromPort": "counts",
+          "toStep": "identity_check",
+          "toPort": "sampleB"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "External inputs fan out tumor_alignments -> panel_depth.alignments and tumor_alleles.alignments (semantic.alignments.bam-v1), normal_alignments -> normal_alleles.alignments (semantic.alignments.bam-v1), panel_targets -> panel_depth.targets (semantic.intervals.plain-text-bed3), and fingerprint_sites -> tumor_alleles.sites and normal_alleles.sites (semantic.variants.plain-text-vcf4). tumor_alleles.counts and normal_alleles.counts emit moonwater.bam-allele-counts.summary v1 (semantic.alignments.exact-allele-counts-v1), matching identity_check.sampleA and identity_check.sampleB verbatim. Both terminal sinks (panel_depth and identity_check) emit exact canonical JSON for the ADR-0009 multi-sink bundle. Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+      "scientificValidation": "not-provided"
+    },
+    {
+      "ref": {
         "id": "moonwater.vcf-filter-and-stats",
         "version": "1.0.0"
       },
@@ -9622,6 +9959,13 @@
     }
   ],
   "scientificValidation": [
+    {
+      "subject": {
+        "id": "moonwater.allele-concordance",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
     {
       "subject": {
         "id": "moonwater.bam-allele-counts",
@@ -9975,6 +10319,13 @@
     {
       "subject": {
         "id": "moonwater.rna-chimeric-fusion-candidates",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.somatic-panel-tumor-normal-qc",
         "version": "0.1.0"
       },
       "state": "not-provided"

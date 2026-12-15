@@ -9,7 +9,9 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
 
-use moonwater_vcf_filter::{filter_vcf, Config, Error, Limits, MissingQualPolicy, VariantType};
+use moonwater_vcf_filter::{
+    filter_vcf, Config, Error, Limits, MissingFormatPolicy, MissingQualPolicy, VariantType,
+};
 use moonwater_vcfio::ErrorKind as VcfIoErrorKind;
 
 const USAGE: &str = "\
@@ -17,8 +19,9 @@ Usage: moonwater-vcf-filter [OPTIONS] [FILE]
 
 Stream-filters plain-text VCF 4.x records by exact FILTER, biallelic status,
 strict site variant type, arbitrary-precision decimal QUAL, missing-QUAL policy,
-and exact chromosome name. Reads from stdin when FILE is omitted or `-`; writes
-validated filtered VCF 4.x to stdout.
+exact chromosome name, and optional somatic FORMAT/AF and FORMAT/AD thresholds.
+Reads from stdin when FILE is omitted or `-`; writes validated filtered VCF 4.x
+to stdout.
 
 Scientific configuration:
   --pass-only                         Keep only records where FILTER == PASS
@@ -28,6 +31,11 @@ Scientific configuration:
   --min-qual <N>                      Exact inclusive minimum QUAL (0..=1000000000, default: 0)
   --missing-qual <keep|drop>          Policy when QUAL == `.` (default: keep)
   --chrom <NAME>                      Exact case-sensitive CHROM filter (default: all)
+  --sample-index <N>                  0-based sample index for somatic FORMAT filters (default: 0)
+  --min-vaf <DEC>                     Exact inclusive minimum FORMAT/AF or AD VAF in [0, 1]
+  --max-vaf <DEC>                     Exact inclusive maximum FORMAT/AF or AD VAF in [0, 1]
+  --min-alt-reads <N>                 Exact inclusive minimum FORMAT/AD alt count (default: 0)
+  --missing-format <drop|keep>        Policy when required FORMAT/AF or AD is missing (default: drop)
 
 Execution settings (never change scientific results):
   --max-line-bytes <BYTES>            Maximum bytes per line (default: 1048576)
@@ -101,6 +109,48 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .next()
                     .ok_or_else(|| "--chrom requires a chromosome name".to_string())?;
                 config.chrom = value;
+            }
+            "--sample-index" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--sample-index requires a non-negative integer".to_string())?;
+                config.sample_index = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --sample-index `{value}`"))?;
+            }
+            "--min-vaf" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--min-vaf requires a decimal in [0, 1]".to_string())?;
+                config.min_vaf = value;
+            }
+            "--max-vaf" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--max-vaf requires a decimal in [0, 1]".to_string())?;
+                config.max_vaf = value;
+            }
+            "--min-alt-reads" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--min-alt-reads requires a non-negative integer".to_string())?;
+                config.min_alt_reads = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --min-alt-reads `{value}`"))?;
+            }
+            "--missing-format" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--missing-format requires `drop` or `keep`".to_string())?;
+                config.missing_format_policy = match value.as_str() {
+                    "drop" => MissingFormatPolicy::Drop,
+                    "keep" => MissingFormatPolicy::Keep,
+                    other => {
+                        return Err(format!(
+                            "unsupported --missing-format `{other}`; expected `drop` or `keep`"
+                        ));
+                    }
+                };
             }
             "--max-line-bytes" => {
                 let value = iter
@@ -187,7 +237,10 @@ fn run() -> Result<ExitCode, (u8, String)> {
             e if e.is_limit() => 4,
             Error::Io(_) => 1,
             Error::VcfIo(vcf_err) if vcf_err.kind() == VcfIoErrorKind::Io => 1,
-            Error::VcfIo(_) | Error::InvalidQual { .. } => 2,
+            Error::VcfIo(_)
+            | Error::InvalidQual { .. }
+            | Error::MissingSample { .. }
+            | Error::InvalidFormatValue { .. } => 2,
         };
         (code, err.to_string())
     })?;

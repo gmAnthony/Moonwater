@@ -123,6 +123,15 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                     ChromMismatchPolicy::parse(&val).map_err(|e| e.to_string())?;
             }
             "--require-bgzf-eof" => config.require_bgzf_eof = true,
+            "--include-panel-qc" => config.include_panel_qc = true,
+            "--dropout-depth" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--dropout-depth requires a non-negative integer".to_string())?;
+                config.dropout_depth = val
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --dropout-depth `{val}`"))?;
+            }
             "--max-decompressed-bytes" => {
                 let val = args
                     .next()
