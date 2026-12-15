@@ -19,7 +19,9 @@ path = "src/main.rs"
 [dependencies]
 moonwater-bam-allele-counts = { path = "../bam-allele-counts" }
 moonwater-bam-depth = { path = "../bam-depth" }
+moonwater-bam-filter = { path = "../bam-filter" }
 moonwater-bam-mod-pileup = { path = "../bam-mod-pileup" }
+moonwater-bam-redact = { path = "../bam-redact" }
 moonwater-bam-stats = { path = "../bam-stats" }
 moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }

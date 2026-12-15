@@ -237,6 +237,10 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
         rel_path: "src/record.rs",
         contents: include_str!("../../bamio/src/record.rs"),
     },
+    EmbeddedSource {
+        rel_path: "src/writer.rs",
+        contents: include_str!("../../bamio/src/writer.rs"),
+    },
 ];
 
 /// All registered Moonwater microtools supported by `moonwater vendor`.
@@ -264,6 +268,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bam-depth/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bam-filter",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-filter",
+        lib_name: "moonwater_bam_filter",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo],
+        cargo_toml: include_str!("../../bam-filter/Cargo.toml"),
+        lib_rs: include_str!("../../bam-filter/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-mod-pileup",
         version: "1.0.0",
         crate_name: "moonwater-bam-mod-pileup",
@@ -273,6 +288,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         shared_deps: &[SharedDep::BamIo],
         cargo_toml: include_str!("../../bam-mod-pileup/Cargo.toml"),
         lib_rs: include_str!("../../bam-mod-pileup/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.bam-redact",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-redact",
+        lib_name: "moonwater_bam_redact",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo],
+        cargo_toml: include_str!("../../bam-redact/Cargo.toml"),
+        lib_rs: include_str!("../../bam-redact/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.bam-stats",

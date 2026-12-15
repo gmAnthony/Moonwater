@@ -844,6 +844,76 @@ def bam_mod_pileup(
     )
 
 
+def bam_redact(
+    input_data: DataInput,
+    *,
+    seed: int,
+    scrub_headers: bool = True,
+    scrub_read_names: bool = True,
+    scrub_sequences: bool = True,
+    aux_tag_policy: str = "strip_identifying",
+    compression_level: int = 6,
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Deterministically scrub PHI from a BGZF/gzip SAMv1 BAM stream and return redacted BGZF BAM bytes."""
+    return _DEFAULT_CLIENT.bam_redact(
+        input_data,
+        seed=seed,
+        scrub_headers=scrub_headers,
+        scrub_read_names=scrub_read_names,
+        scrub_sequences=scrub_sequences,
+        aux_tag_policy=aux_tag_policy,
+        compression_level=compression_level,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bam_filter(
+    input_data: DataInput,
+    *,
+    include_flags: int = 0,
+    exclude_flags: int = 0,
+    min_mapq: int = 0,
+    min_read_length: int = 0,
+    regions: Sequence[Mapping[str, Any]] | None = None,
+    chrom_mismatch_policy: str = "reject",
+    strip_tags: Sequence[str] | None = None,
+    keep_tags: Sequence[str] | None = None,
+    compression_level: int = 6,
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Stream-filter a BGZF/gzip SAMv1 BAM by flags, MAPQ, read length, regions, and tags."""
+    return _DEFAULT_CLIENT.bam_filter(
+        input_data,
+        include_flags=include_flags,
+        exclude_flags=exclude_flags,
+        min_mapq=min_mapq,
+        min_read_length=min_read_length,
+        regions=regions,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        strip_tags=strip_tags,
+        keep_tags=keep_tags,
+        compression_level=compression_level,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def bam_depth(
     alignments: DataInput,
     targets: DataInput,
@@ -1137,7 +1207,9 @@ __all__ = [
     "__version__",
     "bam_allele_counts",
     "bam_depth",
+    "bam_filter",
     "bam_mod_pileup",
+    "bam_redact",
     "bam_stats",
     "bed_complement",
     "bed_intersect",

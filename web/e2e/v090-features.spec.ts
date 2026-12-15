@@ -218,12 +218,26 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater');
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows');
   expect(body).toContain('validation/tier2b/run_conformance.py');
-  expect(body).toContain('33 sealed microtools across 9 domains');
-  expect(body).toContain('20 supporting `moonwater-stream-v1`');
-  expect(body).toContain('32 `released`, 1 `experimental`');
+  expect(body).toContain('35 sealed microtools across 9 domains');
+  expect(body).toContain('22 supporting `moonwater-stream-v1`');
+  expect(body).toContain('32 `released`, 3 `experimental`');
   expect(body).toContain('moonwater.seq-stats@1.0.0');
+  expect(body).toContain('moonwater.bam-redact@0.1.0');
+  expect(body).toContain('moonwater.bam-filter@0.1.0');
   expect(body).toContain('moonwater.mlp-infer@0.1.0');
   expect(body).toContain('moonwater-stream-v1 [model -> features]');
   expect(body).toContain('moonwater-stream-v1 [r1 -> r2]');
   expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@0.1.0');
+});
+
+test('runs moonwater.bam-redact and moonwater.bam-filter streaming examples live in Chrome WASM', async ({ page }) => {
+  await page.goto('/tools/moonwater.bam-redact/versions/0.1.0?tab=examples');
+  await expect(page.getByRole('heading', { level: 1, name: 'BAM PHI redactor' })).toBeVisible();
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/, { timeout: 20_000 });
+
+  await page.goto('/tools/moonwater.bam-filter/versions/0.1.0?tab=examples');
+  await expect(page.getByRole('heading', { level: 1, name: 'BAM alignment & tag filter' })).toBeVisible();
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.getByRole('status')).toHaveText(/Comparison passed/, { timeout: 20_000 });
 });

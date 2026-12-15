@@ -1327,6 +1327,86 @@ class Moonwater:
         )
         return raw.decode("utf-8")
 
+    def bam_redact(
+        self,
+        input_data: DataInput,
+        *,
+        seed: int,
+        scrub_headers: bool = True,
+        scrub_read_names: bool = True,
+        scrub_sequences: bool = True,
+        aux_tag_policy: str = "strip_identifying",
+        compression_level: int = 6,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically scrub PHI from a BGZF/gzip SAMv1 BAM stream and return redacted BGZF BAM bytes."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        return self._run_data(
+            "moonwater.bam-redact",
+            {
+                "seed": seed,
+                "scrubHeaders": scrub_headers,
+                "scrubReadNames": scrub_read_names,
+                "scrubSequences": scrub_sequences,
+                "auxTagPolicy": aux_tag_policy,
+                "compressionLevel": compression_level,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def bam_filter(
+        self,
+        input_data: DataInput,
+        *,
+        include_flags: int = 0,
+        exclude_flags: int = 0,
+        min_mapq: int = 0,
+        min_read_length: int = 0,
+        regions: Sequence[Mapping[str, Any]] | None = None,
+        chrom_mismatch_policy: str = "reject",
+        strip_tags: Sequence[str] | None = None,
+        keep_tags: Sequence[str] | None = None,
+        compression_level: int = 6,
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Stream-filter a BGZF/gzip SAMv1 BAM by flags, MAPQ, read length, regions, and tags."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        return self._run_data(
+            "moonwater.bam-filter",
+            {
+                "includeFlags": include_flags,
+                "excludeFlags": exclude_flags,
+                "minMapq": min_mapq,
+                "minReadLength": min_read_length,
+                "regions": list(regions) if regions is not None else None,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "stripTags": list(strip_tags) if strip_tags is not None else None,
+                "keepTags": list(keep_tags) if keep_tags is not None else None,
+                "compressionLevel": compression_level,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
     def bam_depth(
         self,
         alignments: DataInput,

@@ -1,0 +1,19 @@
+[package]
+name = "moonwater-bam-filter"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic streaming SAMv1 BAM record and auxiliary-tag filter microtool (ADR-0017 Pillar 2)."
+
+[lib]
+name = "moonwater_bam_filter"
+
+[[bin]]
+name = "moonwater-bam-filter"
+path = "src/main.rs"
+
+# Optional adapter dependency recorded under Constitution Article 10 (ADR-0004, ADR-0012, ADR-0017 Pillar 2).
+# Reuses `moonwater-bamio` (pure-Rust flate2 / miniz_oxide + crc32fast): 0 new external crates in Cargo.lock.
+[dependencies]
+moonwater-bamio = { path = "../bamio" }

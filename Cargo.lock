@@ -78,6 +78,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-filter"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-filter-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-filter",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-mod-pileup"
 version = "1.0.0"
 dependencies = [
@@ -90,6 +105,21 @@ name = "moonwater-bam-mod-pileup-wasm"
 version = "1.0.0"
 dependencies = [
  "moonwater-bam-mod-pileup",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bam-redact"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-redact-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-redact",
  "moonwater-wasm-abi",
 ]
 
@@ -296,7 +326,9 @@ version = "1.1.0"
 dependencies = [
  "moonwater-bam-allele-counts",
  "moonwater-bam-depth",
+ "moonwater-bam-filter",
  "moonwater-bam-mod-pileup",
+ "moonwater-bam-redact",
  "moonwater-bam-stats",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",

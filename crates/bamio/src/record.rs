@@ -467,6 +467,124 @@ impl<'a> Iterator for AuxIter<'a> {
     }
 }
 
+/// One raw SAMv1 §4.2.4 auxiliary field preserving exact serialized framing bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuxRawField<'a> {
+    /// Two-byte ASCII tag identifier (e.g., `*b"RG"`, `*b"MM"`, `*b"CG"`).
+    pub tag: [u8; 2],
+    /// Raw SAMv1 §4.2.4 type byte (`A`, `c`, `C`, `s`, `S`, `i`, `I`, `f`, `Z`, `H`, `B`).
+    pub val_type: u8,
+    /// Exact serialized bytes `[tag[0], tag[1], val_type, payload...]` for lossless passthrough.
+    pub raw: &'a [u8],
+}
+
+/// Zero-copy, bounds-checked iterator over raw serialized SAMv1 §4.2.4 auxiliary fields.
+#[derive(Debug, Clone)]
+pub struct AuxRawIter<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    record_index: u64,
+}
+
+impl<'a> AuxRawIter<'a> {
+    pub(crate) fn new(bytes: &'a [u8], record_index: u64) -> Self {
+        Self {
+            bytes,
+            pos: 0,
+            record_index,
+        }
+    }
+
+    #[inline]
+    fn fail(&mut self) -> Option<Result<AuxRawField<'a>, BamError>> {
+        self.pos = self.bytes.len();
+        Some(Err(BamError::InvalidAuxData {
+            record: self.record_index,
+        }))
+    }
+}
+
+impl<'a> Iterator for AuxRawIter<'a> {
+    type Item = Result<AuxRawField<'a>, BamError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.pos >= self.bytes.len() {
+            return None;
+        }
+        let start = self.pos;
+        if self.bytes.len() - self.pos < 3 {
+            return self.fail();
+        }
+        let tag = [self.bytes[self.pos], self.bytes[self.pos + 1]];
+        let val_type = self.bytes[self.pos + 2];
+        self.pos += 3;
+
+        match val_type {
+            b'A' | b'c' | b'C' => {
+                if self.bytes.len() - self.pos < 1 {
+                    return self.fail();
+                }
+                self.pos += 1;
+            }
+            b's' | b'S' => {
+                if self.bytes.len() - self.pos < 2 {
+                    return self.fail();
+                }
+                self.pos += 2;
+            }
+            b'i' | b'I' | b'f' => {
+                if self.bytes.len() - self.pos < 4 {
+                    return self.fail();
+                }
+                self.pos += 4;
+            }
+            b'Z' | b'H' => {
+                let tail = &self.bytes[self.pos..];
+                let Some(nul_rel) = tail.iter().position(|&b| b == 0) else {
+                    return self.fail();
+                };
+                self.pos += nul_rel + 1;
+            }
+            b'B' => {
+                if self.bytes.len() - self.pos < 5 {
+                    return self.fail();
+                }
+                let subtype = self.bytes[self.pos];
+                let count = u32::from_le_bytes([
+                    self.bytes[self.pos + 1],
+                    self.bytes[self.pos + 2],
+                    self.bytes[self.pos + 3],
+                    self.bytes[self.pos + 4],
+                ]);
+                self.pos += 5;
+                let elem_size: usize = match subtype {
+                    b'c' | b'C' => 1,
+                    b's' | b'S' => 2,
+                    b'i' | b'I' | b'f' => 4,
+                    _ => return self.fail(),
+                };
+                let Some(count_usize) = usize::try_from(count).ok() else {
+                    return self.fail();
+                };
+                let Some(payload_bytes) = count_usize.checked_mul(elem_size) else {
+                    return self.fail();
+                };
+                if payload_bytes > self.bytes.len() - self.pos {
+                    return self.fail();
+                }
+                self.pos += payload_bytes;
+            }
+            _ => return self.fail(),
+        }
+
+        Some(Ok(AuxRawField {
+            tag,
+            val_type,
+            raw: &self.bytes[start..self.pos],
+        }))
+    }
+}
+
 /// Reusable BAM alignment record buffer populated by [`crate::BamReader::next_record`].
 ///
 /// Reusing one `BamRecordBuf` across all records in a stream eliminates per-read
@@ -755,5 +873,12 @@ impl BamRecordBuf {
     #[inline]
     pub fn aux_iter(&self) -> AuxIter<'_> {
         AuxIter::new(self.aux_bytes(), self.record_index)
+    }
+
+    /// Iterate over raw serialized SAMv1 §4.2.4 auxiliary fields for lossless
+    /// tag filtering, stripping, or selective rewriting.
+    #[inline]
+    pub fn aux_raw_iter(&self) -> AuxRawIter<'_> {
+        AuxRawIter::new(self.aux_bytes(), self.record_index)
     }
 }

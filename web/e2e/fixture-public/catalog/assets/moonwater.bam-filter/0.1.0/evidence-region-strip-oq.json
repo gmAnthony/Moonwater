@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact region overlap and OQ auxiliary tag removal against samtools 1.19.2 view -x OQ. Component conformance only."}
