@@ -348,6 +348,7 @@ dependencies = [
  "moonwater-gffio",
  "moonwater-gzip-decompress",
  "moonwater-mlp-infer",
+ "moonwater-mod-pileup-merge",
  "moonwater-redact",
  "moonwater-seq-detect",
  "moonwater-seq-filter",
@@ -441,6 +442,18 @@ name = "moonwater-mlp-infer-wasm"
 version = "0.1.0"
 dependencies = [
  "moonwater-mlp-infer",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-mod-pileup-merge"
+version = "0.1.0"
+
+[[package]]
+name = "moonwater-mod-pileup-merge-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-mod-pileup-merge",
  "moonwater-wasm-abi",
 ]
 

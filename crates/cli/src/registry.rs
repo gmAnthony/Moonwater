@@ -573,6 +573,13 @@ const MLP_INFER_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../mlp-infer/tests/infer.rs"),
 }];
 
+const MOD_PILEUP_MERGE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "mod_pileup_merge.rs",
+    contents: include_str!("../../mod-pileup-merge/src/lib.rs"),
+}];
+
+const MOD_PILEUP_MERGE_TESTS: &[EmbeddedFile] = &[];
+
 const REDACT_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "redact.rs",
     contents: include_str!("../../redact/src/lib.rs"),
@@ -1127,6 +1134,19 @@ pub const TOOLS: &[ToolEntry] = &[
         test_files: MLP_INFER_TESTS,
     },
     ToolEntry {
+        id: "moonwater.mod-pileup-merge",
+        version: "0.1.0",
+        crate_name: "moonwater-mod-pileup-merge",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../mod-pileup-merge/moonwater-tool.json"),
+        source_files: MOD_PILEUP_MERGE_SOURCES,
+        test_files: MOD_PILEUP_MERGE_TESTS,
+    },
+    ToolEntry {
         id: "moonwater.redact",
         version: "1.0.0",
         crate_name: "moonwater-redact",
@@ -1543,6 +1563,11 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.mlp-infer", "0.1.0") => moonwater_mlp_infer::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.mod-pileup-merge", "0.1.0") => {
+            moonwater_mod_pileup_merge::parse_config(config_json)
+                .map(|_| ())
+                .map_err(|e| CliError::config(e.to_string()))
+        }
         ("moonwater.redact", "1.0.0") => moonwater_redact::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1766,6 +1791,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         }
         ("moonwater.mlp-infer", "0.1.0") => Err(CliError::usage(
             "moonwater.mlp-infer requires multiple named input ports (`model`, `features`); pass `--input-port model=<SAFETENSORS> --input-port features=<FILE>`",
+        )),
+        ("moonwater.mod-pileup-merge", "0.1.0") => Err(CliError::usage(
+            "moonwater.mod-pileup-merge requires multiple named input ports (`left`, `right`); pass `--input-port left=<PILEUP_A> --input-port right=<PILEUP_B>`",
         )),
         ("moonwater.redact", "1.0.0") => {
             let config = moonwater_redact::parse_config(config_json)
@@ -2205,6 +2233,32 @@ fn run_tool_multi_inner<W: Write>(
                 &mlp_limits,
             )
             .map_err(map_mlp_infer_err)?;
+            writer
+                .flush()
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.mod-pileup-merge", "0.1.0") => {
+            let config = moonwater_mod_pileup_merge::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let merge_limits = moonwater_mod_pileup_merge::Limits::new(
+                limits.max_line_bytes,
+                limits.max_records as u64,
+                limits.max_records,
+            );
+            let left_reader = inputs.remove("left").ok_or_else(|| {
+                CliError::usage("missing required input port `left`").with_port("left")
+            })?;
+            let right_reader = inputs.remove("right").ok_or_else(|| {
+                CliError::usage("missing required input port `right`").with_port("right")
+            })?;
+            moonwater_mod_pileup_merge::merge_pileups(
+                left_reader,
+                right_reader,
+                &mut writer,
+                &config,
+                &merge_limits,
+            )
+            .map_err(map_mod_pileup_merge_err)?;
             writer
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
@@ -2704,6 +2758,25 @@ fn map_mlp_infer_err(err: moonwater_mlp_infer::Error) -> CliError {
     } else {
         CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
     }
+}
+
+fn map_mod_pileup_merge_err(err: moonwater_mod_pileup_merge::Error) -> CliError {
+    let mut cli_err = if matches!(err, moonwater_mod_pileup_merge::Error::Io(_)) {
+        CliError::io(err.to_string())
+    } else if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        let mut e = CliError::limit(err.kind_name(), err.to_string());
+        e.line = err.line();
+        e.record = err.record();
+        e
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    };
+    if let Some(port) = err.port() {
+        cli_err = cli_err.with_port(port);
+    }
+    cli_err
 }
 
 fn map_redact_err(err: moonwater_redact::Error) -> CliError {
@@ -6222,8 +6295,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_35_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 35);
+    fn all_36_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 36);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

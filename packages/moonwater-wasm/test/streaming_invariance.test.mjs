@@ -214,10 +214,10 @@ function loadExampleInputs(ex, portOrder) {
 }
 
 describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance suite', () => {
-  it('verifies all 35 sealed WASM artifacts have 0 host imports, exact SHA-256, and catalog parity', async () => {
-    assert.equal(snapshot.tools.length, 35, 'expected 35 tools in snapshot.json');
-    assert.equal(documents.toolIndex.length, 35, 'expected 35 tools in documents.json');
-    assert.equal(wasmArtifacts.length, 35, 'expected 35 sealed .wasm artifacts in snapshot.json');
+  it('verifies all 36 sealed WASM artifacts have 0 host imports, exact SHA-256, and catalog parity', async () => {
+    assert.equal(snapshot.tools.length, 36, 'expected 36 tools in snapshot.json');
+    assert.equal(documents.toolIndex.length, 36, 'expected 36 tools in documents.json');
+    assert.equal(wasmArtifacts.length, 36, 'expected 36 sealed .wasm artifacts in snapshot.json');
 
     let streamingCount = 0;
     for (const artifact of wasmArtifacts) {
@@ -245,10 +245,10 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         );
       }
     }
-    assert.equal(streamingCount, 22, 'expected exactly 22 moonwater-stream-v1 streaming WASM tools');
+    assert.equal(streamingCount, 23, 'expected exactly 23 moonwater-stream-v1 streaming WASM tools');
   });
 
-  it('proves extreme chunk-boundary invariance (1 B, 7 B, 67 B, default vs single-shot mw_execute) for all 22 streaming WASMs', async () => {
+  it('proves extreme chunk-boundary invariance (1 B, 7 B, 67 B, default vs single-shot mw_execute) for all 23 streaming WASMs', async () => {
     const encoder = new TextEncoder();
     const streamingArtifacts = [];
 
@@ -259,7 +259,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         streamingArtifacts.push({ artifact, wasmBytes, info });
       }
     }
-    assert.equal(streamingArtifacts.length, 22);
+    assert.equal(streamingArtifacts.length, 23);
 
     const chunkSizes = [1, 7, 67, undefined];
 
@@ -328,7 +328,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
     }
   });
 
-  it('enforces adversarial zero-trap guarantee across all 22 streaming WASMs and recovers cleanly', async () => {
+  it('enforces adversarial zero-trap guarantee across all 23 streaming WASMs and recovers cleanly', async () => {
     const rng = new SplitMix64(0x2026_1214_57EE_A111n);
     const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80, 0x81, 0xc0, 0xaf, 0xed, 0xa0, 0x80, 0x00]);
     const streamingArtifacts = [];
@@ -340,7 +340,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         streamingArtifacts.push({ artifact, wasmBytes, info });
       }
     }
-    assert.equal(streamingArtifacts.length, 22);
+    assert.equal(streamingArtifacts.length, 23);
 
     for (const { artifact, wasmBytes, info } of streamingArtifacts) {
       const toolKey = `${artifact.subject.id}@${artifact.subject.version}`;

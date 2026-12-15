@@ -1665,6 +1665,11 @@ class MlpPrediction:
     probabilities: tuple[str, ...] | None
     predicted_index: int
     predicted_label: str | None
+    abstained: bool | None = None
+    abstention_reasons: tuple[str, ...] | None = None
+    confidence: str | None = None
+    covered_feature_count: int | None = None
+    top_margin: str | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> MlpPrediction:
@@ -1679,22 +1684,55 @@ class MlpPrediction:
             probs = tuple(raw_probs)
         else:
             raise TypeError("expected list[str] or None for 'probabilities'")
+        abstained: bool | None = None
+        abstention_reasons: tuple[str, ...] | None = None
+        confidence: str | None = None
+        covered_feature_count: int | None = None
+        top_margin: str | None = None
+        if "abstained" in data:
+            raw_abs = data["abstained"]
+            if not isinstance(raw_abs, bool):
+                raise TypeError("expected bool for 'abstained'")
+            abstained = raw_abs
+            raw_reasons = data["abstentionReasons"]
+            if not isinstance(raw_reasons, list) or not all(
+                isinstance(v, str) for v in raw_reasons
+            ):
+                raise TypeError("expected list[str] for 'abstentionReasons'")
+            abstention_reasons = tuple(raw_reasons)
+            confidence = _require_str(data, "confidence")
+            covered_feature_count = _require_int(data, "coveredFeatureCount")
+            top_margin = _require_str(data, "topMargin")
         return cls(
             sample_id=_require_str(data, "sampleId"),
             logits=tuple(raw_logits),
             probabilities=probs,
             predicted_index=_require_int(data, "predictedIndex"),
             predicted_label=_optional_str(data, "predictedLabel"),
+            abstained=abstained,
+            abstention_reasons=abstention_reasons,
+            confidence=confidence,
+            covered_feature_count=covered_feature_count,
+            top_margin=top_margin,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "logits": list(self.logits),
-            "predictedIndex": self.predicted_index,
-            "predictedLabel": self.predicted_label,
-            "probabilities": list(self.probabilities) if self.probabilities is not None else None,
-            "sampleId": self.sample_id,
-        }
+        out: dict[str, Any] = {}
+        if self.abstained is not None:
+            out["abstained"] = self.abstained
+            out["abstentionReasons"] = list(self.abstention_reasons or ())
+            out["confidence"] = self.confidence
+            out["coveredFeatureCount"] = self.covered_feature_count
+        out["logits"] = list(self.logits)
+        out["predictedIndex"] = self.predicted_index
+        out["predictedLabel"] = self.predicted_label
+        out["probabilities"] = (
+            list(self.probabilities) if self.probabilities is not None else None
+        )
+        out["sampleId"] = self.sample_id
+        if self.abstained is not None:
+            out["topMargin"] = self.top_margin
+        return out
 
 
 @dataclass(frozen=True)

@@ -126,6 +126,11 @@ describe('visual recipe composer model', () => {
         expect(validation.usesExplicitInputs).toBe(true);
         expect(graph.inputs.length).toBe(4);
         expect(validation.sinkStepIds).toEqual(['infer_mlp']);
+      } else if (curated.ref.id === 'moonwater.nanopore-intraoperative-methylation-step') {
+        expect(validation.topology).toBe('dag');
+        expect(validation.usesExplicitInputs).toBe(true);
+        expect(graph.inputs.length).toBe(5);
+        expect(validation.sinkStepIds).toEqual(['infer_mlp']);
       } else {
         expect(validation.topology).toBe('linear');
         expect(validation.usesExplicitInputs).toBe(false);

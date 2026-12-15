@@ -87,8 +87,14 @@ Consequently:
 | Field | Type | Values / Constraints | Required | Default | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `format` | `enum` | `"tsv"`, `"bed_values"` | No | `"tsv"` | Explicit input feature representation (never auto-detected). |
-| `layers` | `array<object>` | Non-empty; must include `>= 1` `"linear"` layer | **Yes** | — | Explicit ordered sequence of forward layers (see §3.1). |
+| `layers` | `array<object>` | Non-empty; must include `>= 1` `"linear"` layer (mutually exclusive with `ensembleModels`) | Yes (unless `ensembleModels` set) | — | Explicit ordered sequence of forward layers for a single model (see §3.1). |
+| `ensembleModels` | `array<array<object>> \| null` | Non-empty array of valid layer stacks, all sharing identical `(inputDim, outputDim)` (mutually exclusive with `layers`) | No | `null` | Optional multi-submodel ensemble packed inside the single `safetensors` `model` artifact (ADR-0018). |
+| `ensembleAggregation` | `enum` | `"mean_probabilities"`, `"mean_logits"` | No | `"mean_probabilities"` | How submodel outputs combine when `ensembleModels` is non-null. |
 | `outputActivation` | `enum` | `"none"`, `"softmax"`, `"sigmoid"` | No | `"softmax"` | Output probability transform applied to final logits. |
+| `temperature` | `number \| string` | Finite positive `f64` (`> 0.0`) | No | `1.0` | Softmax temperature scaling (`softmax(logits / temperature)`); default `1.0` preserves exact unscaled behavior. |
+| `featureEncoding` | `enum` | `"raw"`, `"bipolar_threshold"` | No | `"raw"` | Feature value mapping. `"raw"` passes numeric values unchanged. `"bipolar_threshold"` maps observed values `>= bipolarThreshold` to `+1.0`, `< bipolarThreshold` to `-1.0`, and missing/`.` entries (under `missingFeaturePolicy: "zero"`) to `0.0` (Sturgeon/TUCAN sparse `{-1, 0, +1}` CpG encoding). |
+| `bipolarThreshold` | `number \| string` | Finite `f64` | No | `0.5` | Threshold used when `featureEncoding == "bipolar_threshold"`. |
+| `abstention` | `object \| null` | `{"minCoveredFeatures": int >= 0?, "minConfidence": f64 in [0, 1]?, "minMargin": f64 in [0, 1]?}` | No | `null` | Optional intraoperative abstention gate (ADR-0018). When `null`, existing prediction JSON keys are emitted unchanged; when non-null, emits `abstained`, `abstentionReasons`, `confidence`, `coveredFeatureCount`, and `topMargin` on every prediction. |
 | `featureNames` | `array<string> \| null` | Non-empty unique non-empty strings when non-null | Required if `format == "bed_values"` | `null` | Exact feature names defining model input order. |
 | `classLabels` | `array<string> \| null` | Non-empty array of non-empty strings; length must equal `outputDim` | No | `null` | Optional human-readable class labels mapped to `predictedIndex`. |
 | `sampleId` | `string` | Non-empty UTF-8 string | No | `"sample_1"` | Sample identifier emitted when `format == "bed_values"`. |
@@ -101,6 +107,7 @@ Strict JSON rules:
 - Config JSON must be a valid UTF-8 JSON object with no unknown keys, no
   duplicate keys, and no trailing bytes; violations fail closed with
   `InvalidConfig` (exit code `3`, `STATUS_CONFIG = 3`).
+- Exactly one of `layers` or `ensembleModels` must be provided.
 
 #### 3.1 Layer Specifications (`layers[i]`)
 
@@ -234,14 +241,27 @@ All arithmetic executes in IEEE-754 `f64` without FMA contraction or fast-math:
   - `gelu_tanh(x) = 0.5 * x * (1.0 + tanh(sqrt(2 / pi) * (x + 0.044715 * x^3)))`
   - `gelu(x) = 0.5 * x * (1.0 + erf(x / sqrt(2)))` using Cody (1969) rational
     Chebyshev `erf` (`< 1e-15` max absolute error vs IEEE `f64` `math.erf`)
-- **Output activation**:
+- **Output activation & temperature scaling**:
   - `"none"`: `probabilities = null`
-  - `"softmax"`: `m = max_i logits[i]`, `e[i] = exp(logits[i] - m)`, `probabilities[i] = e[i] / sum_j e[j]`
-  - `"sigmoid"`: `probabilities[i] = sigmoid(logits[i])`
+  - `"softmax"`: `scaled[i] = if temperature == 1.0 { logits[i] } else { logits[i] / temperature }`, `m = max_i scaled[i]`, `e[i] = exp(scaled[i] - m)`, `probabilities[i] = e[i] / sum_j e[j]`
+  - `"sigmoid"`: `probabilities[i] = sigmoid(if temperature == 1.0 { logits[i] } else { logits[i] / temperature })`
+- **Multi-submodel ensembles (`ensembleModels`)**:
+  - All submodels MUST share identical `(inputDim, outputDim)` (else `shape_mismatch`, exit `2`).
+  - Under `"mean_probabilities"` (default): evaluate each submodel $k \in \{0..M-1\}$ to obtain `logits_k` and `probs_k`, then average elementwise (`logits[i] = (sum_k logits_k[i]) / M`, `probabilities[i] = (sum_k probs_k[i]) / M`); `predictedIndex` breaks ties by lowest index on `probabilities` (or `logits` if `outputActivation == "none"`).
+  - Under `"mean_logits"`: average `logits_k` elementwise first, then apply output activation once.
+- **Bipolar sparse encoding (`featureEncoding == "bipolar_threshold"`)**:
+  - For each observed feature value `v`: `encoded = if v >= bipolarThreshold { 1.0 } else { -1.0 }`.
+  - In `bed_values` mode, missing features and `.` entries under `missingFeaturePolicy == "zero"` remain `0.0` (unobserved), cleanly separating unmethylated (`-1.0`), uncovered (`0.0`), and methylated (`+1.0`).
+- **Abstention gate (`abstention != null`)**:
+  - `coveredFeatureCount`: in `bed_values` mode, exact count of required features observed with a non-`.` numeric value; in `tsv` mode, `inputDim` (all columns are explicitly present in TSV rows).
+  - `scores`: `probabilities` if present, else `logits`. `confidence = max_i scores[i]`; `topMargin = top1 - top2` (or `0.0` if `outputDim == 1`).
+  - `abstentionReasons`: deterministic sorted list including `"insufficient_covered_features"` if `coveredFeatureCount < minCoveredFeatures`, `"low_confidence"` if `confidence < minConfidence`, and `"low_margin"` if `topMargin < minMargin`.
+  - `abstained`: `!abstentionReasons.is_empty()`.
+  - When `abstention` is `null` (default), none of these 5 keys are emitted, preserving exact `0.1.0` JSON output bytes.
 - **Non-finite guard**: if any intermediate or final logit/probability becomes `NaN` or `Inf`, fail closed (`non_finite_output`, exit code `2`).
-- **`predictedIndex`**: `argmax_i logits[i]`, breaking exact ties deterministically by lowest index `i`.
+- **`predictedIndex`**: `argmax_i scores[i]` (logits for single model or `mean_logits`, probabilities for `mean_probabilities`), breaking exact ties deterministically by lowest index `i`.
 - **`predictedLabel`**: `classLabels[predictedIndex]` when `classLabels` is provided, else `null`.
-- **Float serialization**: every value in `logits` and `probabilities` is formatted as a JSON string with exactly 6 decimal places using round-half-to-even on the IEEE-754 `f64` value, normalizing `"-0.000000"` to `"0.000000"`.
+- **Float serialization**: every value in `logits`, `probabilities`, `confidence`, and `topMargin` is formatted as a JSON string with exactly 6 decimal places using round-half-to-even on the IEEE-754 `f64` value, normalizing `"-0.000000"` to `"0.000000"`.
 
 ### Canonical Output JSON (`moonwater.mlp-infer.predictions` v1)
 

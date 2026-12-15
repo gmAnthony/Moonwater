@@ -1625,9 +1625,15 @@ class Moonwater:
         model: DataInput,
         features: DataInput,
         *,
-        layers: Sequence[Mapping[str, Any]],
+        layers: Sequence[Mapping[str, Any]] | None = None,
+        ensemble_models: Sequence[Sequence[Mapping[str, Any]]] | None = None,
+        ensemble_aggregation: str | None = None,
         format: MlpFeatureFormat = "tsv",
         output_activation: MlpOutputActivation = "softmax",
+        temperature: float | str | None = None,
+        feature_encoding: str | None = None,
+        bipolar_threshold: float | str | None = None,
+        abstention: Mapping[str, Any] | None = None,
         feature_names: Sequence[str] | None = None,
         class_labels: Sequence[str] | None = None,
         sample_id: str = "sample_1",
@@ -1648,7 +1654,6 @@ class Moonwater:
         effective_limits = self._resolve_input_limit(max_input_bytes, limits)
         config: dict[str, Any] = {
             "format": format,
-            "layers": [dict(layer) for layer in layers],
             "outputActivation": output_activation,
             "sampleId": sample_id,
             "featureNameColumn": feature_name_column,
@@ -1656,6 +1661,22 @@ class Moonwater:
             "missingFeaturePolicy": missing_feature_policy,
             "duplicateFeaturePolicy": duplicate_feature_policy,
         }
+        if layers is not None:
+            config["layers"] = [dict(layer) for layer in layers]
+        if ensemble_models is not None:
+            config["ensembleModels"] = [
+                [dict(layer) for layer in stack] for stack in ensemble_models
+            ]
+        if ensemble_aggregation is not None:
+            config["ensembleAggregation"] = ensemble_aggregation
+        if temperature is not None:
+            config["temperature"] = temperature
+        if feature_encoding is not None:
+            config["featureEncoding"] = feature_encoding
+        if bipolar_threshold is not None:
+            config["bipolarThreshold"] = bipolar_threshold
+        if abstention is not None:
+            config["abstention"] = dict(abstention)
         if feature_names is not None:
             config["featureNames"] = list(feature_names)
         if class_labels is not None:
@@ -1671,6 +1692,38 @@ class Moonwater:
         json_bytes = Path(output_path).read_bytes() if output_path is not None else raw
         payload = _decode_json_output(json_bytes, "moonwater.mlp-infer")
         return MlpInferResult.from_dict(payload)
+
+    def mod_pileup_merge(
+        self,
+        left: DataInput,
+        right: DataInput,
+        *,
+        min_valid_cov: int = 1,
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        duplicate_site_policy: str = "reject",
+        chrom_order: str = "lexicographic",
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically merge two 8-column ``moonwater.bam-mod-pileup`` BED3+ tables via exact monoid summation."""
+        _split_data_input(left)
+        _split_data_input(right)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        return self.run_multi(
+            "moonwater.mod-pileup-merge",
+            {
+                "minValidCov": min_valid_cov,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "duplicateSitePolicy": duplicate_site_policy,
+                "chromOrder": chrom_order,
+            },
+            input_ports={"left": left, "right": right},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=limits,
+        )
 
 
 __all__ = [

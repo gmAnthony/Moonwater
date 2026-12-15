@@ -488,6 +488,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../mlp-infer/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.mod-pileup-merge",
+        version: "0.1.0",
+        crate_name: "moonwater-mod-pileup-merge",
+        lib_name: "moonwater_mod_pileup_merge",
+        layout: VendorLayout::SingleFile,
+        external_dependencies: 0,
+        shared_deps: &[],
+        cargo_toml: include_str!("../../mod-pileup-merge/Cargo.toml"),
+        lib_rs: include_str!("../../mod-pileup-merge/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.redact",
         version: "1.0.0",
         crate_name: "moonwater-redact",
@@ -754,6 +765,20 @@ fn single_file_readme(tool: &VendorTool) -> String {
                  let mut out = Vec::new();\n\
                  infer(model.as_slice(), features.as_slice(), &mut out, &cfg, &Limits::default())?;\n\
                  print!(\"{{}}\", String::from_utf8_lossy(&out));\n\
+                 Ok(())\n\
+             }}"
+        )
+    } else if tool.id == "moonwater.mod-pileup-merge" {
+        format!(
+            "mod {module};\n\
+             \n\
+             use {module}::{{merge_pileups_bytes, Config, Limits}};\n\
+             \n\
+             fn main() -> Result<(), {module}::Error> {{\n\
+                 let left: &[u8] = b\"chr1\\t100\\t101\\t1.000000\\t2\\t2\\t0\\t+\\n\";\n\
+                 let right: &[u8] = b\"chr1\\t100\\t101\\t0.000000\\t1\\t0\\t1\\t+\\n\";\n\
+                 let merged = merge_pileups_bytes(left, right, &Config::default(), &Limits::default())?;\n\
+                 print!(\"{{}}\", String::from_utf8_lossy(&merged));\n\
                  Ok(())\n\
              }}"
         )

@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 35)
+            self.assertEqual(len(client.list_tools()), 36)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -151,6 +151,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.gff-to-bed",
                 "moonwater.gzip-decompress",
                 "moonwater.mlp-infer",
+                "moonwater.mod-pileup-merge",
                 "moonwater.redact",
                 "moonwater.seq-detect",
                 "moonwater.seq-filter",
@@ -174,7 +175,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 35)
+        self.assertEqual(len(entries), 36)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -532,7 +533,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 13)
+        self.assertEqual(len(recipe_files), 14)
 
         cases = [
             (
@@ -4802,6 +4803,84 @@ class BamRedactAndFilterTests(unittest.TestCase):
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-filter")
             self.assertEqual(verified.tool_version, "0.1.0")
+
+
+class ModPileupMergeAndIntraopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+
+    def test_mod_pileup_merge_fixtures_commutativity_and_receipt(self) -> None:
+        fx = CRATES_DIR / "mod-pileup-merge" / "fixtures"
+        b1 = fx / "batch-1.bed"
+        b2 = fx / "batch-2.bed"
+        expected = (fx / "expected-merged.bed").read_bytes()
+
+        out_ab = moonwater.mod_pileup_merge(b1, b2)
+        out_ba = self.client.mod_pileup_merge(b2.read_bytes(), b1.read_bytes())
+        self.assertEqual(out_ab, expected)
+        self.assertEqual(out_ba, expected)
+
+        out_cov3 = moonwater.mod_pileup_merge(b1, b2, min_valid_cov=3)
+        self.assertEqual(out_cov3, (fx / "expected-mincov3.bed").read_bytes())
+
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.mod_pileup_merge(b1, fx / "mismatch-ensembl.bed")
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "merge.receipt.json"
+            out_file = Path(tmp) / "merged.bed"
+            moonwater.mod_pileup_merge(
+                b1,
+                b2,
+                output_path=out_file,
+                receipt_path=receipt_file,
+            )
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_ports={"left": b1, "right": b2},
+                output_path=out_file,
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.mod-pileup-merge")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+    def test_mlp_infer_bipolar_temperature_and_abstention(self) -> None:
+        fx = CRATES_DIR / "mlp-infer" / "fixtures"
+        demo_layers = [
+            {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"},
+            {
+                "type": "layer_norm",
+                "weight": "ln1.weight",
+                "bias": "ln1.bias",
+                "eps": "1e-5",
+            },
+            {"type": "activation", "fn": "gelu"},
+            {"type": "linear", "weight": "fc2.weight", "bias": "fc2.bias"},
+        ]
+        res = moonwater.mlp_infer(
+            fx / "demo-mlp.safetensors",
+            fx / "probes.bed",
+            layers=demo_layers,
+            format="bed_values",
+            feature_names=["cg000001", "cg000002", "cg000003", "cg_uncovered"],
+            class_labels=["class_alpha", "class_beta", "class_gamma"],
+            missing_feature_policy="zero",
+            feature_encoding="bipolar_threshold",
+            bipolar_threshold="0.5",
+            temperature="1.5",
+            abstention={
+                "minCoveredFeatures": 4,
+                "minConfidence": "0.50",
+                "minMargin": "0.10",
+            },
+        )
+        pred = res.predictions[0]
+        self.assertEqual(pred.covered_feature_count, 3)
+        self.assertTrue(pred.abstained)
+        self.assertIn("insufficient_covered_features", pred.abstention_reasons or ())
+        self.assertIsNotNone(pred.confidence)
+        self.assertIsNotNone(pred.top_margin)
 
 
 if __name__ == "__main__":

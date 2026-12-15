@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact (modCount, unmodCount) summation, 6-decimal round-half-to-even modFraction, and monoid identity/commutativity/associativity against validation/mod-pileup-merge/verify_reference.py. Component conformance only."}

@@ -1,0 +1,299 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.mod-pileup-merge",
+      "version": "0.1.0"
+    },
+    "name": "Modification pileup monoid merge",
+    "summary": "Zero-dependency deterministic commutative monoid accumulator merging two 8-column moonwater.bam-mod-pileup BED3+ base-modification pileups by exact (modCount, unmodCount) summation for incremental intraoperative Nanopore streaming.",
+    "domain": "alignments",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "methylation",
+      "nanopore",
+      "pileup",
+      "monoid",
+      "intraoperative",
+      "oncology",
+      "bed",
+      "multi-input",
+      "streaming",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "left",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      },
+      {
+        "name": "right",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "merged",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.mod-pileup-merge.0.1.0",
+    "configSchemaRef": "schema.moonwater.mod-pileup-merge.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "chromOrder": "lexicographic",
+      "duplicateSitePolicy": "reject",
+      "minValidCov": 1
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.mod-pileup-merge.0.1.0",
+    "title": "Modification pileup monoid merge 0.1.0",
+    "whenToUse": "Use it to incrementally accumulate sequential 1-5 minute Nanopore BAM modification pileups (from moonwater.bam-mod-pileup) during live intraoperative sequencing or merge parallel genomic shards without re-decoding prior BAM files, yielding exact site-level counts identical to a single monolithic bam-mod-pileup run.",
+    "whenNotToUse": "Do not feed arbitrary 3-column BED files, compressed .gz streams (decompress first), or non-bam-mod-pileup TSV tables. Do not treat structural monoid equivalence as clinical or biological validation (scientificValidation: not-provided).",
+    "assumptions": [
+      "Both `left` and `right` ports accept 8-column `moonwater.bam-mod-pileup` BED3+ TSV (`chrom\\tstart\\tend\\tmodFraction\\tvalidCov\\tmodCount\\tunmodCount\\tstrand`); 0-byte empty input is valid as the monoid identity.",
+      "Every input row is strictly validated (`end == start + 1`, `validCov >= 1`, `modCount + unmodCount == validCov`, `strand in {'+', '-'}`); inconsistent counts fail closed with exit code 2.",
+      "Under default `chromOrder=\"lexicographic\"` and `minValidCov=1`, merging forms an exact commutative monoid: `merge(empty, A) == A`, `merge(A, B) == merge(B, A)`, and `merge(merge(A, B), C) == merge(A, merge(B, C))` byte-for-byte.",
+      "Output `modFraction` is always recomputed from merged integer counts `(modCount, validCov)` via exact 6-decimal `u128` round-half-to-even arithmetic matching `moonwater.bam-mod-pileup`.",
+      "`chromMismatchPolicy=\"reject\"` (default) fails closed if `left` and `right` mix UCSC (`chr1`) and Ensembl (`1`) chromosome naming with zero overlap."
+    ],
+    "limitations": [
+      "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.mod-pileup-merge --out <DIR>`.",
+      "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 1); `scientificValidation` is `not-provided`."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/mod-pileup-merge-v1.md",
+        "note": "Approved contract for moonwater.mod-pileup-merge 0.1.0 (ADR-0018 Phase 1)."
+      },
+      {
+        "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
+        "note": "ADR-0018 recording the real-time intraoperative Nanopore methylation loop and monoid pileup accumulator."
+      },
+      {
+        "label": "validation/mod-pileup-merge/verify_reference.py",
+        "note": "Independent pure-Python reference verifier confirming monoid laws, exact round-half-to-even parity, fail-closed errors, and native/WASM byte parity."
+      }
+    ],
+    "complexity": {
+      "summary": "Streams `left` then `right` line-by-line into a deterministic site-count map and emits sorted merged BED3+ sites at finish",
+      "time": "O((R_left + R_right) log S)",
+      "space": "O(S + L_max)",
+      "variables": [
+        "R_left, R_right = input rows across left and right pileups",
+        "S = distinct (chrom, start, strand) genomic sites",
+        "L_max = longest single input line in bytes"
+      ],
+      "note": "Class 2 bounded-state streaming (moonwater-stream-v1, ports [\"left\", \"right\"]): streams both ports incrementally in O(S) site-table memory."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "left",
+          "role": "materialize-index"
+        },
+        {
+          "port": "right",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "light",
+      "hostGuidance": "Streams `left` (cumulative prior pileup) then `right` (new sequencing batch pileup) into an exact O(S) site accumulator and emits canonical merged BED3+ rows at finish."
+    },
+    "markdown": "Zero-dependency deterministic commutative monoid accumulator for `moonwater.bam-mod-pileup` BED3+ tables (`moonwater-mod-pileup-merge`, ADR-0018 Phase 1).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.mod-pileup-merge --out <DIR>`.\n- **Exact intraoperative accumulation**: `merge(bam-mod-pileup(batch_1), bam-mod-pileup(batch_2))` produces exact site counts and 6-decimal round-half-to-even `modFraction` identical to running `bam-mod-pileup` once on the combined BAM.\n- **Multi-input streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"left\",\"right\"]` with fail-closed count consistency and UCSC/Ensembl contig-mismatch guardrails."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.mod-pileup-merge.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minValidCov",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 1
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "duplicateSitePolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "sum"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "chromOrder",
+        "kind": "enum",
+        "values": [
+          "lexicographic",
+          "first_seen"
+        ],
+        "default": "lexicographic"
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text 8-column bam-mod-pileup BED3+ TSV (chrom, start, end=start+1, modFraction, validCov, modCount, unmodCount, strand); empty 0-byte input is valid as the monoid identity."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.mod-pileup-merge-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-mod-pileup-merge -- batch-1.bed batch-2.bed > merged.bed` or `moonwater run moonwater.mod-pileup-merge --input-port left=batch-1.bed --input-port right=batch-2.bed --output merged.bed`, or verify via `python3 validation/mod-pileup-merge/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.mod-pileup-merge-v1",
+    "version": "1",
+    "name": "mod-pileup-merge v1 monoid algebra and parity suite",
+    "note": "Verified against independent pure-Python exact rational oracle across monoid laws (identity, commutativity, associativity), minValidCov gating, fail-closed validation, and native/WASM byte parity in validation/mod-pileup-merge/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/mod-pileup-merge/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-mod-pileup-merge-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_mod_pileup_merge_wasm.wasm",
+    "assetName": "moonwater_mod_pileup_merge_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.mod-pileup-merge-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-mod-pileup-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-mod-pileup-merge-default",
+      "label": "Merge two sequential Nanopore modification pileup batches (default commutative monoid)",
+      "inputPaths": {
+        "left": "fixtures/batch-1.bed",
+        "right": "fixtures/batch-2.bed"
+      },
+      "assetNames": {
+        "left": "batch-1.bed",
+        "right": "batch-2.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 1
+      },
+      "expectedPath": "fixtures/expected-merged.bed",
+      "expectedAssetName": "expected-merged.bed",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mod-pileup-merge-default",
+        "detailsAssetName": "evidence-default.json",
+        "referenceName": "moonwater-mod-pileup-merge-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact (modCount, unmodCount) summation, 6-decimal round-half-to-even modFraction, and monoid identity/commutativity/associativity against validation/mod-pileup-merge/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-mod-pileup-merge-mincov3",
+      "label": "Merge two batches and gate surviving sites at minValidCov=3",
+      "inputPaths": {
+        "left": "fixtures/batch-1.bed",
+        "right": "fixtures/batch-2.bed"
+      },
+      "assetNames": {
+        "left": "batch-1-mincov3.bed",
+        "right": "batch-2-mincov3.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 3
+      },
+      "expectedPath": "fixtures/expected-mincov3.bed",
+      "expectedAssetName": "expected-mincov3.bed",
+      "expectedMediaType": "text/tab-separated-values",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-mod-pileup-merge-mincov3",
+        "detailsAssetName": "evidence-mincov3.json",
+        "referenceName": "moonwater-mod-pileup-merge-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified minValidCov=3 filtering after cumulative count summation against validation/mod-pileup-merge/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-mod-pileup-merge-chrom-mismatch",
+      "label": "UCSC vs Ensembl contig naming mismatch (rejected fail-closed)",
+      "inputPaths": {
+        "left": "fixtures/batch-1.bed",
+        "right": "fixtures/mismatch-ensembl.bed"
+      },
+      "assetNames": {
+        "left": "batch-1-mismatch.bed",
+        "right": "mismatch-ensembl.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 1
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}
