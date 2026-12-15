@@ -1,54 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
-import { canonicalJson } from '../catalog/hash.ts';
 import type { Artifact, Ref } from '../catalog/types.ts';
 import type { StreamInputSource } from './adapter.ts';
-import { resolveBrowserExecutionProfile, type BrowserExecutionProfileOptions } from './environment.ts';
+import { type BrowserExecutionProfileOptions } from './environment.ts';
 import { WorkbenchError, type FailureKind } from './errors.ts';
-import { assertAssetBudget } from './limits.ts';
-import type { StreamDigest } from './receipt.ts';
+import { capTimeout } from './policy.ts';
 import {
-  RECIPE_RUNNER_ABI,
-  RECIPE_RUNNER_V2_ABI,
   RecipeTimeoutError,
   createIdleRecipeState,
-  materializeStreamSource,
-  runRecipePipeline,
+  createInitialStepTraces,
+  isStreamInputSource,
   sourceByteLength,
   type RecipeInitialInput,
   type RecipeRunState,
-  type RecipeStepExecutor,
   type ResolvedRecipeStep,
-  type StepExecutionInput,
-  type StepExecutionOutput,
 } from './recipeRunner.ts';
 
-type WorkerProgressMessage = {
-  type: 'progress';
-  runId: number;
-  port: string;
-  bytesProcessed: number;
-  totalBytes: number;
-  chunkBytes: number;
-};
-
-type WorkerResponse =
-  | { type: 'ready'; runId: number; supportsStreaming?: boolean; streamPortOrder?: string[] }
-  | WorkerProgressMessage
-  | { type: 'result'; runId: number; outputBytes: ArrayBuffer; preview: unknown; warnings: string[] }
-  | {
-      type: 'stream-result';
-      runId: number;
-      outputBytes?: ArrayBuffer;
-      outputBlob: Blob;
-      previewBytes: ArrayBuffer;
-      preview: unknown;
-      warnings: string[];
-      inputDigests: Record<string, StreamDigest>;
-      outputDigest: StreamDigest;
-      portOrder: string[];
-      chunkBytes: number;
-    }
+type WorkerRecipeResponse =
+  | { type: 'recipe-state'; runId: number; state: RecipeRunState }
+  | { type: 'recipe-done'; runId: number; state: RecipeRunState }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
 
 export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?: Ref) {
@@ -57,25 +27,32 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
   const msgSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const activeRunMsgIdRef = useRef<number | null>(null);
 
-  const stopWorker = useCallback(() => {
+  const stopWorker = useCallback((terminateWorker = true) => {
     abortRef.current?.abort();
     abortRef.current = null;
-    workerRef.current?.terminate();
-    workerRef.current = null;
+    if (activeRunMsgIdRef.current !== null && workerRef.current) {
+      workerRef.current.postMessage({ type: 'cancel-recipe', runId: activeRunMsgIdRef.current });
+      activeRunMsgIdRef.current = null;
+    }
+    if (terminateWorker) {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    }
   }, []);
 
-  useEffect(() => stopWorker, [stopWorker]);
+  useEffect(() => () => stopWorker(true), [stopWorker]);
 
   const reset = useCallback(() => {
     runSeq.current += 1;
-    stopWorker();
+    stopWorker(true);
     setState(createIdleRecipeState(steps));
   }, [steps, stopWorker]);
 
   const cancel = useCallback(() => {
     runSeq.current += 1;
-    stopWorker();
+    stopWorker(true);
     setState((previous) => ({
       ...previous,
       phase: 'canceled',
@@ -99,227 +76,214 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
       },
     ) => {
       const runId = ++runSeq.current;
-      stopWorker();
+      // Abort any prior in-flight run without tearing down the warm cached Worker unless it is mid-execution.
+      stopWorker(activeRunMsgIdRef.current !== null);
       const abort = new AbortController();
       abortRef.current = abort;
-      const workerSlot: { current: Worker | null } = { current: null };
 
-      const executeInWorker: RecipeStepExecutor = async ({
-        step,
-        moduleBytes,
-        inputBytes: stepInputBytes,
-        inputPorts,
-        inputSource,
-        inputPortSources,
-        config,
-        streamProfile,
-        chunkBytes,
-        totalModuleBytes,
-        timeoutMs,
-        signal,
-        onStreamProgress,
-      }: StepExecutionInput): Promise<StepExecutionOutput> => {
-        if (!workerSlot.current) {
-          const created = new Worker(new URL('./calibration.worker.ts', import.meta.url), { type: 'module' });
-          workerSlot.current = created;
-          workerRef.current = created;
-        }
-        const activeWorker = workerSlot.current;
-        const stepDeadline = performance.now() + timeoutMs;
-
-        const prepareId = ++msgSeq.current;
-        const moduleCopy = moduleBytes.slice();
-        const adapterId = step.artifact.demoAdapterId ?? step.artifact.interface ?? RECIPE_RUNNER_ABI;
-        activeWorker.postMessage(
-          { type: 'prepare', runId: prepareId, adapterId, moduleBytes: moduleCopy.buffer },
-          [moduleCopy.buffer],
-        );
-        const prepared = await nextMessage(
-          activeWorker,
-          prepareId,
-          signal,
-          stepDeadline - performance.now(),
-          step.stepId,
-        );
-        if (prepared.type === 'error') {
-          throw new WorkbenchError(prepared.failure, prepared.message);
-        }
-        if (prepared.type !== 'ready') {
-          throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
-        }
-
-        const isMultiPort =
-          step.artifact.interface === RECIPE_RUNNER_V2_ABI
-          || inputPorts !== undefined
-          || inputPortSources !== undefined;
-
-        const remainingForExec = stepDeadline - performance.now();
-        if (remainingForExec <= 0) {
-          activeWorker.terminate();
-          throw new RecipeTimeoutError(`Timed out while running step "${step.stepId}". The execution worker was terminated.`);
-        }
-
-        if (prepared.supportsStreaming) {
-          const profile = streamProfile ?? resolveBrowserExecutionProfile(options?.executionProfileOptions);
-          const effectiveChunk = chunkBytes ?? profile.chunkBytes;
-          const portOrder =
-            prepared.streamPortOrder && prepared.streamPortOrder.length > 0
-              ? prepared.streamPortOrder
-              : isMultiPort
-                ? Object.keys(inputPortSources ?? inputPorts ?? {}).sort()
-                : [step.tool.inputs[0]?.name ?? 'input'];
-
-          const streamInputs: Record<string, StreamInputSource> = {};
-          const transferables: Transferable[] = [];
-
-          if (isMultiPort) {
-            const sources = inputPortSources ?? inputPorts ?? {};
-            for (const [portName, src] of Object.entries(sources)) {
-              if (src instanceof Uint8Array) {
-                const copy = src.slice();
-                streamInputs[portName] = copy;
-                transferables.push(copy.buffer);
-              } else {
-                // Zero-copy structured clone of Blob / File into the worker!
-                streamInputs[portName] = src;
-              }
-            }
-          } else {
-            const targetPort = portOrder[0];
-            const src = inputSource ?? stepInputBytes;
-            if (src instanceof Uint8Array) {
-              const copy = src.slice();
-              streamInputs[targetPort] = copy;
-              transferables.push(copy.buffer);
-            } else {
-              streamInputs[targetPort] = src;
-            }
-          }
-
-          const executeId = ++msgSeq.current;
-          activeWorker.postMessage(
-            {
-              type: 'execute-stream',
-              runId: executeId,
-              streamInputs,
-              config,
-              meta: { maxDecompressedBytes: profile.maxDecompressedBytes },
-              chunkBytes: effectiveChunk,
-            },
-            transferables,
-          );
-
-          const result = await nextTerminalMessage(
-            activeWorker,
-            executeId,
-            signal,
-            Math.max(remainingForExec, timeoutMs),
-            step.stepId,
-            (progress) => {
-              onStreamProgress?.({
-                port: progress.port,
-                bytesProcessed: progress.bytesProcessed,
-                totalBytes: progress.totalBytes,
-                chunkBytes: progress.chunkBytes,
-              });
-            },
-          );
-          if (result.type === 'error') {
-            throw new WorkbenchError(result.failure, result.message);
-          }
-          if (result.type !== 'stream-result') {
-            throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
-          }
-          return {
-            outputBytes: result.outputBytes ? new Uint8Array(result.outputBytes) : new Uint8Array(0),
-            outputBytesOmitted: result.outputBytes === undefined,
-            outputBlob: result.outputBlob,
-            previewBytes: new Uint8Array(result.previewBytes),
-            inputDigests: result.inputDigests,
-            outputDigest: result.outputDigest,
-            portOrder: result.portOrder,
-            streamed: true,
-            chunkBytes: result.chunkBytes,
-            warnings: result.warnings,
-          };
-        }
-
-        // Non-streaming WASM module: enforce contiguous browser policy budget BEFORE materializing any Blob.
-        const configBytes = new TextEncoder().encode(canonicalJson(config));
-        const stepTotalInputBytes = isMultiPort
-          ? Object.values(inputPortSources ?? inputPorts ?? {}).reduce((sum, src) => sum + sourceByteLength(src), 0)
-          : sourceByteLength(inputSource ?? stepInputBytes);
-        assertAssetBudget({
-          inputBytes: stepTotalInputBytes,
-          moduleBytes: totalModuleBytes ?? moduleBytes.byteLength,
-          expectedBytes: 0,
-          configBytes: configBytes.byteLength,
-          adapterId,
+      const traces = createInitialStepTraces(steps);
+      if (steps.length === 0) {
+        setState({
+          phase: 'failed',
+          summary: 'Recipe defines no steps. Execution was not started.',
+          steps: traces,
+          streamingStepIds: [],
+          failure: 'preparation',
         });
+        return;
+      }
 
-        const executeId = ++msgSeq.current;
-        if (isMultiPort) {
-          const sources = inputPortSources ?? inputPorts ?? {};
-          const portBuffers: Record<string, ArrayBuffer> = {};
-          const transfers: ArrayBuffer[] = [];
-          for (const [portName, src] of Object.entries(sources)) {
-            const bytes = await materializeStreamSource(src);
-            if (signal?.aborted) throw new DOMException('The recipe run was canceled.', 'AbortError');
-            const copy = bytes.slice();
-            portBuffers[portName] = copy.buffer;
-            transfers.push(copy.buffer);
-          }
-          activeWorker.postMessage(
-            { type: 'execute', runId: executeId, inputs: portBuffers, config },
-            transfers,
-          );
-        } else {
-          const bytes = inputSource ? await materializeStreamSource(inputSource) : stepInputBytes;
-          if (signal?.aborted) throw new DOMException('The recipe run was canceled.', 'AbortError');
-          const inputCopy = bytes.slice();
-          activeWorker.postMessage(
-            { type: 'execute', runId: executeId, inputBytes: inputCopy.buffer, config },
-            [inputCopy.buffer],
-          );
-        }
-        const result = await nextMessage(
-          activeWorker,
-          executeId,
-          signal,
-          stepDeadline - performance.now(),
-          step.stepId,
-        );
-        if (result.type === 'error') {
-          throw new WorkbenchError(result.failure, result.message);
-        }
-        if (result.type !== 'result') {
-          throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
-        }
-        return {
-          outputBytes: new Uint8Array(result.outputBytes),
-          streamed: false,
-          warnings: result.warnings,
-        };
-      };
-      Object.defineProperty(executeInWorker, 'supportsStreaming', { value: true, enumerable: true });
+      const isMulti = !isStreamInputSource(input);
+      const totalInitialBytes = isMulti
+        ? Object.values(input).reduce((sum, src) => sum + sourceByteLength(src), 0)
+        : sourceByteLength(input);
+
+      const uniqueArtifacts = new Map<string, Artifact>();
+      if (options?.gzipDecompressArtifact) {
+        uniqueArtifacts.set(options.gzipDecompressArtifact.id, options.gzipDecompressArtifact);
+      }
+      for (const step of steps) {
+        uniqueArtifacts.set(step.artifact.id, step.artifact);
+      }
+
+      setState({
+        phase: 'preparing',
+        summary: `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'}.`,
+        steps: traces,
+        streamingStepIds: [],
+        inputBytes: totalInitialBytes,
+      });
 
       try {
-        await runRecipePipeline(steps, input, {
-          loadModule: (artifact, signal) => fetchCatalogAsset(artifact.asset, signal),
-          executeStep: executeInWorker,
-          recipeRef,
-          gzipDecompressArtifact: options?.gzipDecompressArtifact,
-          timeoutMs: options?.timeoutMs,
-          executionProfileOptions: options?.executionProfileOptions,
-          chunkBytes: options?.chunkBytes,
-          signal: abort.signal,
-          onUpdate: (next) => {
-            if (runSeq.current === runId) setState(next);
-          },
+        const fetched = await Promise.all(
+          [...uniqueArtifacts.values()].map(async (artifact) => {
+            const bytes = await fetchCatalogAsset(artifact.asset, abort.signal);
+            return [artifact.id, bytes] as const;
+          }),
+        );
+        if (runSeq.current !== runId || abort.signal.aborted) return;
+
+        if (!workerRef.current) {
+          workerRef.current = new Worker(new URL('./calibration.worker.ts', import.meta.url), {
+            type: 'module',
+          });
+        }
+        const worker = workerRef.current;
+
+        const modulesByArtifactId: Record<string, ArrayBuffer> = {};
+        const transfers: ArrayBuffer[] = [];
+        for (const [artifactId, bytes] of fetched) {
+          const owned = bytes.slice();
+          modulesByArtifactId[artifactId] = owned.buffer;
+          transfers.push(owned.buffer);
+        }
+
+        let initialInputPayload: RecipeInitialInput;
+        if (isMulti) {
+          const clonedMap: Record<string, StreamInputSource> = {};
+          for (const [portName, src] of Object.entries(input)) {
+            if (src instanceof Uint8Array) {
+              const owned = src.slice();
+              clonedMap[portName] = owned;
+              transfers.push(owned.buffer);
+            } else {
+              clonedMap[portName] = src;
+            }
+          }
+          initialInputPayload = clonedMap;
+        } else if (input instanceof Uint8Array) {
+          const owned = input.slice();
+          initialInputPayload = owned;
+          transfers.push(owned.buffer);
+        } else {
+          initialInputPayload = input;
+        }
+
+        const msgId = ++msgSeq.current;
+        activeRunMsgIdRef.current = msgId;
+        const timeoutMs = capTimeout(options?.timeoutMs);
+
+        const finalState = await new Promise<RecipeRunState>((resolve, reject) => {
+          let settled = false;
+          let timer = 0;
+
+          const cleanup = () => {
+            window.clearTimeout(timer);
+            worker.removeEventListener('message', onMessage);
+            worker.removeEventListener('error', onError);
+            abort.signal.removeEventListener('abort', onAbort);
+          };
+
+          const finish = (cb: () => void) => {
+            if (settled) return;
+            settled = true;
+            if (activeRunMsgIdRef.current === msgId) activeRunMsgIdRef.current = null;
+            cleanup();
+            cb();
+          };
+
+          const armTimeout = () => {
+            if (timer !== 0) window.clearTimeout(timer);
+            timer = window.setTimeout(() => {
+              worker.terminate();
+              if (workerRef.current === worker) workerRef.current = null;
+              finish(() => reject(new RecipeTimeoutError('Timed out. The execution worker was terminated.')));
+            }, Math.max(1, Math.ceil(timeoutMs)));
+          };
+
+          const onMessage = (event: MessageEvent<WorkerRecipeResponse>) => {
+            const msg = event.data;
+            if (msg.runId !== msgId) return;
+            if (msg.type === 'recipe-state') {
+              armTimeout();
+              if (runSeq.current === runId) setState(msg.state);
+              return;
+            }
+            if (msg.type === 'recipe-done') {
+              const doneState = msg.state;
+              finish(() => resolve(doneState));
+              return;
+            }
+            if (msg.type === 'error') {
+              const { failure, message } = msg;
+              finish(() => reject(new WorkbenchError(failure, message)));
+            }
+          };
+
+          const onError = () => {
+            worker.terminate();
+            if (workerRef.current === worker) workerRef.current = null;
+            finish(() => reject(new WorkbenchError('preparation', 'The execution worker failed. Execution was not started.')));
+          };
+
+          const onAbort = () => {
+            finish(() => reject(new DOMException('The recipe run was canceled.', 'AbortError')));
+          };
+
+          if (abort.signal.aborted) {
+            onAbort();
+            return;
+          }
+
+          armTimeout();
+          abort.signal.addEventListener('abort', onAbort);
+          worker.addEventListener('message', onMessage);
+          worker.addEventListener('error', onError);
+
+          worker.postMessage(
+            {
+              type: 'run-recipe',
+              runId: msgId,
+              steps,
+              initialInput: initialInputPayload,
+              modulesByArtifactId,
+              recipeRef,
+              gzipDecompressArtifact: options?.gzipDecompressArtifact,
+              timeoutMs: options?.timeoutMs,
+              executionProfileOptions: options?.executionProfileOptions,
+              chunkBytes: options?.chunkBytes,
+            },
+            transfers,
+          );
+        });
+
+        if (runSeq.current === runId) {
+          setState(finalState);
+        }
+      } catch (error) {
+        if (runSeq.current !== runId) return;
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          setState((previous) => ({
+            ...previous,
+            phase: 'canceled',
+            summary: 'Canceled. The execution worker was terminated.',
+            activeStepIndex: undefined,
+            streaming: previous.streaming ? { ...previous.streaming, active: false } : undefined,
+            steps: previous.steps.map((t) => (t.status === 'running' ? { ...t, status: 'idle' } : t)),
+          }));
+          return;
+        }
+        if (error instanceof RecipeTimeoutError) {
+          setState((previous) => ({
+            ...previous,
+            phase: 'timed-out',
+            summary: error.message,
+            activeStepIndex: undefined,
+            streaming: previous.streaming ? { ...previous.streaming, active: false } : undefined,
+          }));
+          return;
+        }
+        const failure: FailureKind = error instanceof WorkbenchError ? error.failure : 'preparation';
+        const message = error instanceof Error ? error.message : 'Execution failed.';
+        setState({
+          phase: 'failed',
+          summary: message,
+          steps: traces,
+          streamingStepIds: [],
+          inputBytes: totalInitialBytes,
+          failure,
         });
       } finally {
-        workerSlot.current?.terminate();
-        if (workerRef.current === workerSlot.current) workerRef.current = null;
         if (abortRef.current === abort) abortRef.current = null;
       }
     },
@@ -327,81 +291,4 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
   );
 
   return { state, run, cancel, reset };
-}
-
-function nextMessage(
-  worker: Worker,
-  msgId: number,
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-  stepId: string,
-): Promise<WorkerResponse> {
-  return nextTerminalMessage(worker, msgId, signal, timeoutMs, stepId);
-}
-
-function nextTerminalMessage(
-  worker: Worker,
-  msgId: number,
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-  stepId: string,
-  onProgress?: (event: WorkerProgressMessage) => void,
-): Promise<WorkerResponse> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timer = 0;
-
-    const cleanup = () => {
-      window.clearTimeout(timer);
-      worker.removeEventListener('message', onMessage);
-      worker.removeEventListener('error', onError);
-      signal?.removeEventListener('abort', onAbort);
-    };
-
-    const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      callback();
-    };
-
-    const armTimeout = () => {
-      if (timer !== 0) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        worker.terminate();
-        finish(() =>
-          reject(new RecipeTimeoutError(`Timed out while running step "${stepId}". The execution worker was terminated.`)),
-        );
-      }, Math.max(1, Math.ceil(timeoutMs)));
-    };
-
-    const onMessage = (event: MessageEvent<WorkerResponse>) => {
-      if (event.data.runId !== msgId) return;
-      if (event.data.type === 'progress') {
-        // Refresh inactivity timer whenever a chunk completes so multi-GB streams stay alive.
-        armTimeout();
-        onProgress?.(event.data);
-        return;
-      }
-      finish(() => resolve(event.data));
-    };
-
-    const onError = () => {
-      finish(() => reject(new WorkbenchError('preparation', 'The execution worker failed. Execution was not started.')));
-    };
-
-    const onAbort = () => {
-      finish(() => reject(new DOMException('The recipe run was canceled.', 'AbortError')));
-    };
-
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-
-    armTimeout();
-    signal?.addEventListener('abort', onAbort);
-    worker.addEventListener('message', onMessage);
-    worker.addEventListener('error', onError);
-  });
 }

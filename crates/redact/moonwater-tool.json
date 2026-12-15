@@ -96,6 +96,20 @@
       ],
       "note": "Streams FASTA, FASTQ, BED3+, and VCF 4.x records in one linear pass using a single reused record buffer bounded by max_record_bytes / max_line_bytes and max_records."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "input",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streams records incrementally with a bounded salted/keyed pseudonymous identifier map (when deterministic pseudonymization is enabled); pass 256 KiB BufReader/BufWriter for stdio throughput."
+    },
     "markdown": "Deterministic, grammar-preserving non-cryptographic anonymizer (**\"keep the grammar, remove the biology\"**) for plain-text FASTA, FASTQ, BED3+, and VCF 4.x bug reproducers (`moonwater-redact`).\n\n> **Privacy notice:** `moonwater.redact` is a non-cryptographic structural scrambler for sharing bug reproducers\u2014it is **not** an encryption tool or a legal HIPAA Safe Harbor certification (`scientificValidation: \"not-provided\"`).\n\n- **Zero external dependencies** (`moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **100% offline & deterministic**: explicit `format` and `seed` (`SplitMix64`), zero network uploads in Chrome WASM, bit-for-bit cross-checked against Python.\n- **Composable outputs**: redacted paired FASTQ passes `moonwater.fastq-pair-check`; redacted BED/VCF preserve interval stats, variant classes, and cross-file overlaps."
   },
   "configSchema": {

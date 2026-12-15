@@ -20,8 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use moonwater_cli::json::{parse_json, JsonValue};
 use moonwater_cli::registry::{
-    check_recipe, find_tool, run_recipe, run_recipe_buffered, run_recipe_with_pipe, run_tool,
-    validated_recipe_json, ExecLimits, EXIT_CONFIG, EXIT_INPUT, EXIT_LIMIT,
+    check_recipe, find_tool, plan_recipe_waves, run_recipe, run_recipe_buffered,
+    run_recipe_with_pipe, run_tool, validated_recipe_json, ExecLimits, RecipeEdgeFlowKind,
+    EXIT_CONFIG, EXIT_INPUT, EXIT_LIMIT,
 };
 
 fn moonwater_bin() -> Command {
@@ -577,4 +578,16 @@ fn check_recipe_rejects_diamond_dag_bytes_fanout_sink_and_fasta_to_qual() {
         check_recipe(fasta_to_qual).expect_err("FASTA seq-filter -> seq-qual must be rejected");
     assert_eq!(err_fasta.exit_code, EXIT_CONFIG);
     assert!(err_fasta.message.contains("incompatible edge"));
+}
+
+#[test]
+fn fastq_qc_bundle_wave_plan_is_single_wave_streaming_tree() {
+    let recipe = load_recipe("recipes/fastq-qc-bundle.json");
+    let plan = plan_recipe_waves(&recipe);
+    assert_eq!(plan.num_waves, 1);
+    assert!(plan.wave_of_step.iter().all(|&w| w == 0));
+    assert!(plan
+        .edge_kinds
+        .iter()
+        .all(|&k| k == RecipeEdgeFlowKind::StreamEdge));
 }

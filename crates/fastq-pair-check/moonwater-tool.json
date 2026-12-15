@@ -99,6 +99,24 @@
       ],
       "note": "Reads one FASTQ record at a time from r1 and r2 into two reused buffers (bounded by max_record_bytes) and stores at most one firstMismatch summary; under mismatchPolicy=reject, stops immediately at the first divergence."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "r1",
+          "role": "lockstep-stream"
+        },
+        {
+          "port": "r2",
+          "role": "lockstep-stream"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Advances `r1` and `r2` strictly in record lockstep using O(max_record_bytes) memory and fails closed on mismatch; do not pipe an upstream splitter across both ports without wave cut or balanced buffering."
+    },
     "markdown": "Streaming `O(L_max)`-RAM 2-input paired-end FASTQ (`R1`/`R2`) lockstep synchronization pre-flight auditor (`moonwater-fastq-pair-check`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `r1` and `r2`.\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Illumina & exact ID matching**: handles modern Casava 1.8+ (`@INST:... 1:N:0:ATCG`) and legacy `/1` & `/2` headers while actively catching swapped R1/R2 mates (`invalid_mate_suffix`).\n- **Exact conservation law**: `matchedPairs + mismatchCount == max(r1Records, r2Records)` under `mismatchPolicy=report`, or fail-fast exit code `2` (`pair_mismatch`) under `mismatchPolicy=reject`."
   },
   "configSchema": {

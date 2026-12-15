@@ -101,12 +101,16 @@ fn run() -> Result<(), Error> {
     };
 
     let stdout = io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
+    let mut writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
 
     let stats = match cli.input {
         Some(path) => {
             let file = File::open(&path).map_err(Error::Io)?;
-            compress(BufReader::new(file), &mut writer, &cli.config)?
+            compress(
+                BufReader::with_capacity(256 * 1024, file),
+                &mut writer,
+                &cli.config,
+            )?
         }
         None => {
             let stdin = io::stdin();

@@ -88,6 +88,20 @@
       ],
       "note": "Truly streaming: validates and projects one 9-column record at a time with zero sorting or buffering across records; bounded by max_line_bytes and max_records."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "annotations",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "light",
+      "hostGuidance": "Streams GFF3/GTF records line-by-line (keeping bounded attribute/ID tables if GTF exon grouping applies) and emits compact BED rows incrementally; pair with 256 KiB BufReader/BufWriter."
+    },
     "markdown": "Streaming GFF3/GTF to BED3/BED6 coordinate projection microtool (`moonwater-gff-to-bed`).\n\n- **Zero external dependencies** (`moonwater-gffio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-merge`, `moonwater.bed-stats`, `moonwater.bed-intersect`, `moonwater.bed-complement`, `moonwater.bed-slop`, and `moonwater.vcf-bed-intersect`."
   },
   "configSchema": {

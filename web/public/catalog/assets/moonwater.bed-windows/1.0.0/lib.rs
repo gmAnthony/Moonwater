@@ -3,6 +3,8 @@
 //! Contract: `specs/tools/bed-windows-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: `moonwater-bedio` (internal, 0 external dependencies)
+//! Data-flow: `O(targets)-bounded-state`; inputs `genome` (materialize-index); emission `incremental-records` (pipelineBreaker: `false`,
+//! volume: `expanding`, compute: `light`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

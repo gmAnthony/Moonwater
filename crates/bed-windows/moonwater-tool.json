@@ -88,6 +88,20 @@
       ],
       "note": "Validates the full genome table and exact output byte budget before emitting any byte (0 output bytes on error), uses saturating/checked u64 arithmetic to prevent coordinate overflow, and streams formatted lines with a fixed scratch buffer."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "genome",
+          "role": "materialize-index"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "expanding",
+      "computeWeight": "light",
+      "hostGuidance": "Ingests small `genome` chrom-sizes table into RAM and expands into potentially multi-GB BED window streams; downstream backpressure (128 KiB x 16 bounded pipe + 256 KiB BufWriter) is strongly recommended."
+    },
     "markdown": "Exact deterministic genomic window partitioner for `.chrom.sizes` and `.fa.fai` genome tables (`moonwater-bed-windows`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only), `#![forbid(unsafe_code)]`, and **overflow-safe `u64` arithmetic**.\n- **Tiling, sliding, and gapped modes**: contiguous (`stepSize == windowSize`), overlapping sliding with Approved Decision 1A terminal clamping (`stepSize < windowSize`), gapped (`stepSize > windowSize`), optional `minWindowSize` tail filtering, and optional BED4 `{chrom}_{idx}` naming (`emitName: true`).\n- **Fail-closed resource guards**: enforces `max_input_bytes` and `max_output_bytes` (with an `O(G)` analytical pre-check) before emitting any output byte.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

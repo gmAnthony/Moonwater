@@ -31,7 +31,7 @@ struct BamStatsStreamSession {
 }
 
 impl StreamSession for BamStatsStreamSession {
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
         if port != "alignments" {
             return Err(AbiError::config(format!(
                 "unknown streaming port `{port}` for moonwater.bam-stats"
@@ -42,10 +42,10 @@ impl StreamSession for BamStatsStreamSession {
             .as_mut()
             .ok_or_else(|| AbiError::config("port `alignments` has already reached EOF"))?;
         stream.push(chunk).map_err(map_error)?;
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         if port != "alignments" {
             return Err(AbiError::config(format!(
                 "unknown streaming port `{port}` for moonwater.bam-stats"
@@ -57,14 +57,15 @@ impl StreamSession for BamStatsStreamSession {
             .ok_or_else(|| AbiError::config("port `alignments` has already reached EOF"))?;
         let stats = stream.finish().map_err(map_error)?;
         self.completed = Some(stats);
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stats = self.completed.ok_or_else(|| {
             AbiError::config("cannot finish streaming session: port `alignments` has not ended")
         })?;
-        Ok(stats.to_canonical_json())
+        out.extend_from_slice(&stats.to_canonical_json());
+        Ok(())
     }
 }
 

@@ -155,12 +155,17 @@ fn run() -> Result<(), Error> {
     };
 
     let stdout = io::stdout();
-    let writer = BufWriter::new(stdout.lock());
+    let writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
 
     match cli.input {
         Some(path) => {
             let file = File::open(&path).map_err(Error::Io)?;
-            pileup_to_writer(BufReader::new(file), writer, &cli.config, cli.limits)?;
+            pileup_to_writer(
+                BufReader::with_capacity(256 * 1024, file),
+                writer,
+                &cli.config,
+                cli.limits,
+            )?;
         }
         None => {
             let stdin = io::stdin();

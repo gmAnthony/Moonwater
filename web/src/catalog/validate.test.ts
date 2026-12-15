@@ -53,9 +53,9 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.0.0 release snapshot with 32 released Tier A tools, 1 experimental Tier B tool, 12 released recipes, and 1 experimental recipe', async () => {
+  it('publishes official v1.1.0 release snapshot with 32 released Tier A tools, 1 experimental Tier B tool, 12 released recipes, and 1 experimental recipe', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.snapshotId).toBe('v1.0.0');
+    expect(snapshot.snapshotId).toBe('v1.1.0');
 
     const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
     const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');
@@ -213,6 +213,53 @@ describe('test catalog with development fixtures', () => {
       expect(missingResult.errors.join('\n')).toContain('result');
     }
   });
+
+  it('validates documentation dataFlow profiles and enforces tool.inputs port parity', async () => {
+    const { snapshot, documents } = await loadCatalog();
+    const bedMap = snapshot.tools.find((item: { ref: { id: string } }) => item.ref.id === 'moonwater.bed-map');
+    const validSample = structuredClone({ snapshot, documents });
+    const validDoc = validSample.documents.documentation.find((item: { id: string }) => item.id === bedMap.documentationRef);
+    if (!validDoc.dataFlow) {
+      validDoc.dataFlow = {
+        memoryClass: 'O(targets)-bounded-state',
+        inputPorts: [
+          { port: 'targets', role: 'materialize-index' },
+          { port: 'values', role: 'stream-probe' },
+        ],
+        emission: 'on-port-eof',
+        pipelineBreaker: true,
+        volumeProfile: 'preserving',
+        computeWeight: 'moderate',
+        hostGuidance: 'Drain targets first then stream values.',
+      };
+    }
+    const okRes = await validateCatalog(validSample.snapshot, validSample.documents);
+    expect(okRes.ok ? [] : okRes.errors).toEqual([]);
+
+    const badEnum = structuredClone({ snapshot, documents });
+    const badDoc = badEnum.documents.documentation.find((item: { id: string }) => item.id === bedMap.documentationRef);
+    badDoc.dataFlow = {
+      ...validDoc.dataFlow,
+      computeWeight: 'extreme',
+    };
+    const enumRes = await validateCatalog(badEnum.snapshot, badEnum.documents);
+    expect(enumRes.ok).toBe(false);
+    if (!enumRes.ok) {
+      expect(enumRes.errors.join('\n')).toContain('computeWeight');
+    }
+
+    const badPorts = structuredClone({ snapshot, documents });
+    const badPortDoc = badPorts.documents.documentation.find((item: { id: string }) => item.id === bedMap.documentationRef);
+    badPortDoc.dataFlow = {
+      ...validDoc.dataFlow,
+      inputPorts: [{ port: 'targets', role: 'materialize-index' }],
+    };
+    const portRes = await validateCatalog(badPorts.snapshot, badPorts.documents);
+    expect(portRes.ok).toBe(false);
+    if (!portRes.ok) {
+      expect(portRes.errors.join('\n')).toContain('missing declared input port "values"');
+    }
+  });
 });
 
 describe('catalog base URL helpers', () => {
@@ -248,5 +295,22 @@ describe('catalog base URL helpers', () => {
     expect(() => catalogUrl('../secret.json', '/Moonwater/')).toThrow(/Unsafe catalog path/);
     expect(() => catalogAssetUrl('/etc/passwd', '/Moonwater/')).toThrow(/Unsafe catalog path/);
     expect(() => catalogAssetUrl('https://example.test/a.wasm', '/')).toThrow(/Unsafe catalog path/);
+  });
+
+  it('seals valid documentation.dataFlow profiles onto all 33 tools in public catalog', async () => {
+    type DocEntry = { id: string; dataFlow?: { inputPorts: Array<{ port: string }> } };
+    type ToolEntry = { documentationRef: string; inputs: Array<{ name: string }> };
+    const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
+    expect(snapshot.tools.length).toBe(33);
+    const docs = (documents.documentation ?? []) as DocEntry[];
+    const docById = new Map<string, DocEntry>(docs.map((doc) => [doc.id, doc]));
+    for (const tool of snapshot.tools as ToolEntry[]) {
+      const doc = docById.get(tool.documentationRef);
+      expect(doc).toBeDefined();
+      expect(doc?.dataFlow).toBeDefined();
+      const dfPorts = [...(doc?.dataFlow?.inputPorts.map((p) => p.port) ?? [])].sort();
+      const declPorts = [...tool.inputs.map((p) => p.name)].sort();
+      expect(dfPorts).toEqual(declPorts);
+    }
   });
 });

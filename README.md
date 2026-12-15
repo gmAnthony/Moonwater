@@ -11,15 +11,16 @@ microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
 into your own codebase, or adopted independently as crates, CLI tools, Python
 bindings, or WASM modules.
 
-## Project status (`v1.0.0` release)
+## Project status (`v1.1.0` release)
 
-Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md),
-**32 Tier A microtools** across 8 domains, **12 curated recipes**, and all
-Moonwater platform contracts (`moonwater-abi-v1`/`v2`, `moonwater-stream-v1`,
-ADR-0008 receipts, ADR-0010 Error Contract v2, ADR-0011 multi-port DAG recipes,
-unified `moonwater` CLI, `python/moonwater`, and `@moonwater/wasm`) are
-graduated to **`1.0.0` (`maturity: "released"`)** with strict Constitution
-Article 12 SemVer compatibility guarantees. Tier B frozen-model inference
+Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)
+and [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md),
+the **32 Tier A microtools** across 8 domains and **12 curated recipes** remain
+frozen at **`1.0.0` (`maturity: "released"`)** with Constitution Article 12
+SemVer guarantees, while `v1.1.0` ships placement-aware wave scheduling,
+machine-checked `dataFlow` profiles across all 33 tools, WASM scratch-buffer
+reuse + lockstep `moonwater-stream-v1` fusion, 24 Lean 4 formal proofs, and
+the Visual Recipe Composer data-flow simulator. Tier B frozen-model inference
 (`moonwater.mlp-infer`) and its recipe
 (`moonwater.nanopore-methylation-to-mlp-infer`) remain at **`0.1.0`
 (`maturity: "experimental"`)**. All 33 microtools and 13 curated recipes retain
@@ -34,8 +35,8 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   - [`crates/vcfio`](crates/vcfio/README.md): streaming plain-text VCF 4.x reading for native and WebAssembly targets (0 external dependencies).
   - [`crates/gffio`](crates/gffio/README.md): streaming plain-text GFF3 and GTF 9-column gene annotation reading with strict coordinate/attribute validation and `##FASTA` termination (0 external dependencies).
   - `crates/bamio`: streaming read-only SAMv1 §4.2 BAM header, record, push decoder (`PushBamDecoder`), CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`) reader reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
-  - `crates/wasm-abi`: isolates the frozen `1.0.0` `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 18 high-volume WASM microtools, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md)) linear-memory FFI boundaries (zero host imports).
-  - [`packages/moonwater-wasm`](packages/moonwater-wasm/README.md) (`@moonwater/wasm` v1.0.0, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md), [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)): zero-dependency embeddable TypeScript/ESM SDK for browsers and Node 22+ (`inspectMoonwaterModule`, `runMoonwaterTool`, `runMoonwaterRecipe`, `IncrementalSha256`, environment-aware `File.slice()` streaming, and ADR-0008 receipts), published via npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`).
+  - `crates/wasm-abi`: isolates the frozen `1.0.0` `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 18 high-volume WASM microtools with reusable linear-memory scratch buffers, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)) linear-memory FFI boundaries (zero host imports).
+  - [`packages/moonwater-wasm`](packages/moonwater-wasm/README.md) (`@moonwater/wasm` v1.1.0, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md), [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)): zero-dependency embeddable TypeScript/ESM SDK for browsers and Node 22+ (`inspectMoonwaterModule`, `createMoonwaterStreamSession`, `planRecipeWaves`, `runMoonwaterTool`, `runMoonwaterRecipe` with lockstep wave streaming, `IncrementalSha256`, environment-aware `File.slice()` streaming, and ADR-0008 receipts), published via npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`).
   - [`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md): copy-pasteable zero-upload `@moonwater/wasm` browser portal starter streaming local Nanopore BAM methylation → frozen-model MLP inference with ADR-0008 receipts (`scientificValidation: "not-provided"`, zero clinical weights shipped).
 - **33 microtools across 9 domains (32 `released` Tier A tools at `v1.0.0` + 1 `experimental` Tier B tool at `v0.1.0`)**:
   - **Sequence** (`crates/seq-*`, `crates/fastq-*`, 0 external dependencies, `released` `v1.0.0`):

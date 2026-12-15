@@ -1316,6 +1316,9 @@ pub fn list_tools_json() -> Result<String, CliError> {
         if let Some(complexity) = doc.get("complexity") {
             summary.insert("complexity".to_string(), complexity.clone());
         }
+        if let Some(data_flow) = doc.get("dataFlow") {
+            summary.insert("dataFlow".to_string(), data_flow.clone());
+        }
         summary.insert(
             "license".to_string(),
             JsonValue::String("MIT OR Apache-2.0".to_string()),
@@ -1981,21 +1984,43 @@ fn run_tool_multi_inner<W: Write>(
                 .map_err(|e| CliError::config(e.to_string()))?;
             let map_limits =
                 moonwater_bed_map::Limits::new(limits.max_line_bytes, limits.max_records);
-            let targets_reader = inputs.remove("targets").ok_or_else(|| {
+            let mut targets_reader = inputs.remove("targets").ok_or_else(|| {
                 CliError::usage("missing required input port `targets`").with_port("targets")
             })?;
-            let values_reader = inputs.remove("values").ok_or_else(|| {
+            let mut values_reader = inputs.remove("values").ok_or_else(|| {
                 CliError::usage("missing required input port `values`").with_port("values")
             })?;
-            moonwater_bed_map::map_intervals(
-                targets_reader,
-                values_reader,
-                writer,
-                &config,
-                &map_limits,
-            )
-            .map(|_| ())
-            .map_err(map_bed_map_err)
+            let mut stream = moonwater_bed_map::BedMapStream::new(config, map_limits)
+                .map_err(map_bed_map_err)?;
+            loop {
+                let buf = targets_reader.fill_buf().map_err(|e| {
+                    CliError::io(format!("failed to read port `targets`: {e}")).with_port("targets")
+                })?;
+                let len = buf.len();
+                if len == 0 {
+                    break;
+                }
+                stream.push_targets(buf).map_err(map_bed_map_err)?;
+                targets_reader.consume(len);
+            }
+            stream.end_targets().map_err(map_bed_map_err)?;
+            drop(targets_reader);
+
+            loop {
+                let buf = values_reader.fill_buf().map_err(|e| {
+                    CliError::io(format!("failed to read port `values`: {e}")).with_port("values")
+                })?;
+                let len = buf.len();
+                if len == 0 {
+                    break;
+                }
+                stream.push_values(buf).map_err(map_bed_map_err)?;
+                values_reader.consume(len);
+            }
+            stream.end_values().map_err(map_bed_map_err)?;
+            drop(values_reader);
+
+            stream.finish(writer).map(|_| ()).map_err(map_bed_map_err)
         }
         ("moonwater.bed-nuc", "1.0.0") => {
             let config = moonwater_bed_nuc::parse_config(config_json)
@@ -3960,15 +3985,984 @@ struct StageOutcome {
     sink_bytes: Option<Vec<u8>>,
 }
 
+/// Declarative per-port ingestion contract from a tool's `dataFlow` profile (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFlowPortRole {
+    StreamProbe,
+    MaterializeIndex,
+    MaterializeAll,
+    LockstepStream,
+}
+
+/// Declarative output-to-input byte volume classification (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFlowVolumeProfile {
+    Expanding,
+    Preserving,
+    Filtering,
+    FixedSummary,
+}
+
+/// Declarative execution-only compute cost weight for wave `--threads` budgeting (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFlowComputeWeight {
+    Light,
+    Moderate,
+    Heavy,
+}
+
+/// Edge transfer mode selected by [`plan_recipe_waves`] (ADR-0016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipeEdgeFlowKind {
+    StageCut,
+    StreamEdge,
+}
+
+/// Deterministic wave-decomposed streaming plan for a validated acyclic DAG (ADR-0016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeWavePlan {
+    pub num_waves: usize,
+    pub wave_of_step: Vec<usize>,
+    pub edge_kinds: Vec<RecipeEdgeFlowKind>,
+}
+
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[derive(Debug, Clone)]
+struct ToolDataFlowProfile {
+    input_ports: Vec<(String, DataFlowPortRole)>,
+    volume_profile: DataFlowVolumeProfile,
+    compute_weight: DataFlowComputeWeight,
+}
+
+fn tool_data_flow(tool: &ToolEntry) -> ToolDataFlowProfile {
+    let parsed = parse_json(tool.manifest_json).expect("embedded tool manifest must parse");
+    let df = parsed
+        .as_object()
+        .and_then(|root| root.get("documentation"))
+        .and_then(JsonValue::as_object)
+        .and_then(|doc| doc.get("dataFlow"))
+        .and_then(JsonValue::as_object);
+
+    let Some(df_obj) = df else {
+        let fallback_ports = tool_input_ports(tool)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, _)| (name, DataFlowPortRole::StreamProbe))
+            .collect();
+        return ToolDataFlowProfile {
+            input_ports: fallback_ports,
+            volume_profile: DataFlowVolumeProfile::Preserving,
+            compute_weight: DataFlowComputeWeight::Moderate,
+        };
+    };
+
+    let mut input_ports = Vec::new();
+    if let Some(arr) = df_obj.get("inputPorts").and_then(JsonValue::as_array) {
+        for item in arr {
+            if let Some(obj) = item.as_object() {
+                if let (Some(port), Some(role_str)) = (
+                    obj.get("port").and_then(JsonValue::as_str),
+                    obj.get("role").and_then(JsonValue::as_str),
+                ) {
+                    let role = match role_str {
+                        "stream-probe" => DataFlowPortRole::StreamProbe,
+                        "materialize-index" => DataFlowPortRole::MaterializeIndex,
+                        "materialize-all" => DataFlowPortRole::MaterializeAll,
+                        "lockstep-stream" => DataFlowPortRole::LockstepStream,
+                        other => panic!("unknown dataFlow role `{other}` on {}", tool.id),
+                    };
+                    input_ports.push((port.to_string(), role));
+                }
+            }
+        }
+    }
+
+    let volume_profile = match df_obj.get("volumeProfile").and_then(JsonValue::as_str) {
+        Some("expanding") => DataFlowVolumeProfile::Expanding,
+        Some("preserving") => DataFlowVolumeProfile::Preserving,
+        Some("filtering") => DataFlowVolumeProfile::Filtering,
+        Some("fixed-summary") => DataFlowVolumeProfile::FixedSummary,
+        other => panic!("unknown dataFlow volumeProfile `{other:?}` on {}", tool.id),
+    };
+
+    let compute_weight = match df_obj.get("computeWeight").and_then(JsonValue::as_str) {
+        Some("light") => DataFlowComputeWeight::Light,
+        Some("moderate") => DataFlowComputeWeight::Moderate,
+        Some("heavy") => DataFlowComputeWeight::Heavy,
+        other => panic!("unknown dataFlow computeWeight `{other:?}` on {}", tool.id),
+    };
+
+    ToolDataFlowProfile {
+        input_ports,
+        volume_profile,
+        compute_weight,
+    }
+}
+
+fn port_role_for(profile: &ToolDataFlowProfile, port_name: &str) -> DataFlowPortRole {
+    profile
+        .input_ports
+        .iter()
+        .find(|(name, _)| name == port_name)
+        .map_or(DataFlowPortRole::StreamProbe, |(_, role)| *role)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_parallel_capable_tool(tool_id: &str) -> bool {
+    matches!(
+        tool_id,
+        "moonwater.seq-filter"
+            | "moonwater.seq-kmer"
+            | "moonwater.seq-qual"
+            | "moonwater.seq-revcomp"
+            | "moonwater.seq-stats"
+            | "moonwater.seq-trim"
+            | "moonwater.vcf-filter"
+            | "moonwater.vcf-stats"
+    )
+}
+
+/// Decompose a validated acyclic recipe DAG into sequential `StageCut` waves and
+/// concurrent intra-wave streaming trees (`StreamEdge`), satisfying all five
+/// `ValidWavePlan` invariants proven in `formal/lean/Moonwater/RecipeDag.lean`.
+pub fn plan_recipe_waves(recipe: &ValidatedRecipe) -> RecipeWavePlan {
+    let n = recipe.ordered_steps.len();
+    let profiles: Vec<ToolDataFlowProfile> = recipe
+        .ordered_steps
+        .iter()
+        .map(|s| tool_data_flow(s.tool))
+        .collect();
+
+    let mut incoming_by_step: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut outgoing_by_step: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (e_idx, edge) in recipe.edges.iter().enumerate() {
+        incoming_by_step[edge.to_step].push(e_idx);
+        outgoing_by_step[edge.from_step].push(e_idx);
+    }
+
+    // Step 1: Tentatively mark at most one incoming edge per step as StreamEdge
+    // when its target port declares role `stream-probe`.
+    let mut edge_kinds = vec![RecipeEdgeFlowKind::StageCut; recipe.edges.len()];
+    for to_idx in 0..n {
+        let mut chosen_stream = false;
+        for &e_idx in &incoming_by_step[to_idx] {
+            let edge = &recipe.edges[e_idx];
+            if !chosen_stream
+                && port_role_for(&profiles[to_idx], &edge.to_port) == DataFlowPortRole::StreamProbe
+            {
+                edge_kinds[e_idx] = RecipeEdgeFlowKind::StreamEdge;
+                chosen_stream = true;
+            }
+        }
+    }
+
+    // Step 2: Fixed-point wave assignment + mixed-output normalization + demand pull.
+    let mut wave_of_step = vec![0usize; n];
+    for _pass in 0..=recipe.edges.len() {
+        // Every producer feeding any StageCut edge cuts all its outgoing edges so each
+        // step writes either into a bounded intra-wave pipe/fanout OR into a materialized Arc.
+        let mut mixed_demoted = false;
+        for out_edges in &outgoing_by_step {
+            let has_cut = out_edges
+                .iter()
+                .any(|&ei| edge_kinds[ei] == RecipeEdgeFlowKind::StageCut);
+            let has_stream = out_edges
+                .iter()
+                .any(|&ei| edge_kinds[ei] == RecipeEdgeFlowKind::StreamEdge);
+            if has_cut && has_stream {
+                for &ei in out_edges {
+                    edge_kinds[ei] = RecipeEdgeFlowKind::StageCut;
+                }
+                mixed_demoted = true;
+            }
+        }
+
+        // Forward topological longest-StageCut-path depth.
+        wave_of_step.fill(0);
+        for step_idx in 0..n {
+            let mut w = 0usize;
+            for &e_idx in &incoming_by_step[step_idx] {
+                let parent_w = wave_of_step[recipe.edges[e_idx].from_step];
+                match edge_kinds[e_idx] {
+                    RecipeEdgeFlowKind::StageCut => w = w.max(parent_w + 1),
+                    RecipeEdgeFlowKind::StreamEdge => w = w.max(parent_w),
+                }
+            }
+            wave_of_step[step_idx] = w;
+        }
+
+        // Demand-driven pull alignment: pure-streaming producers pull up to match their
+        // earliest downstream StreamEdge consumer so heavy readers start inside target waves.
+        for u in (0..n).rev() {
+            let out_edges = &outgoing_by_step[u];
+            if !out_edges.is_empty()
+                && out_edges
+                    .iter()
+                    .all(|&ei| edge_kinds[ei] == RecipeEdgeFlowKind::StreamEdge)
+            {
+                let min_child_wave = out_edges
+                    .iter()
+                    .map(|&ei| wave_of_step[recipe.edges[ei].to_step])
+                    .min()
+                    .unwrap_or(wave_of_step[u]);
+                if min_child_wave > wave_of_step[u] {
+                    wave_of_step[u] = min_child_wave;
+                }
+            }
+        }
+
+        // Verify wave convexity: any StreamEdge straddling waves (e.g., diamond branch)
+        // must become a StageCut before the next pass.
+        let mut cross_wave_demoted = false;
+        for (e_idx, edge) in recipe.edges.iter().enumerate() {
+            if edge_kinds[e_idx] == RecipeEdgeFlowKind::StreamEdge
+                && wave_of_step[edge.from_step] != wave_of_step[edge.to_step]
+            {
+                edge_kinds[e_idx] = RecipeEdgeFlowKind::StageCut;
+                cross_wave_demoted = true;
+            }
+        }
+
+        if !mixed_demoted && !cross_wave_demoted {
+            break;
+        }
+    }
+
+    let num_waves = wave_of_step.iter().copied().max().map_or(0, |m| m + 1);
+
+    // Assert ValidWavePlan Lean 4 invariants (ADR-0016).
+    for &w in &wave_of_step {
+        assert!(w < num_waves, "wave index out of bounds");
+    }
+    for (e_idx, edge) in recipe.edges.iter().enumerate() {
+        match edge_kinds[e_idx] {
+            RecipeEdgeFlowKind::StageCut => {
+                assert!(
+                    wave_of_step[edge.from_step] < wave_of_step[edge.to_step],
+                    "stageCut edge must advance to a strictly later wave"
+                );
+            }
+            RecipeEdgeFlowKind::StreamEdge => {
+                assert_eq!(
+                    wave_of_step[edge.from_step], wave_of_step[edge.to_step],
+                    "streamEdge must stay inside one wave"
+                );
+            }
+        }
+    }
+    for in_edges in &incoming_by_step {
+        let stream_in = in_edges
+            .iter()
+            .filter(|&&ei| edge_kinds[ei] == RecipeEdgeFlowKind::StreamEdge)
+            .count();
+        assert!(stream_in <= 1, "no step may receive >1 incoming streamEdge");
+    }
+
+    RecipeWavePlan {
+        num_waves,
+        wave_of_step,
+        edge_kinds,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_step_pipe_params(
+    producer: &ToolEntry,
+    stream_children: &[&ToolEntry],
+    base_chunk_bytes: usize,
+    base_max_chunks: usize,
+) -> (usize, usize) {
+    if base_chunk_bytes != crate::pipe::DEFAULT_PIPE_CHUNK_BYTES
+        || base_max_chunks != crate::pipe::DEFAULT_PIPE_CAPACITY_CHUNKS
+    {
+        return (base_chunk_bytes, base_max_chunks);
+    }
+
+    let prod_profile = tool_data_flow(producer);
+    let child_has_heavy = stream_children
+        .iter()
+        .any(|c| tool_data_flow(c).compute_weight == DataFlowComputeWeight::Heavy);
+
+    if stream_children.len() >= 2 && child_has_heavy {
+        (64 * 1024, 64)
+    } else if prod_profile.volume_profile == DataFlowVolumeProfile::Expanding
+        || producer.id == "moonwater.bam-mod-pileup"
+    {
+        (128 * 1024, 16)
+    } else if stream_children.len() == 1
+        && prod_profile.volume_profile == DataFlowVolumeProfile::Filtering
+    {
+        (32 * 1024, 32)
+    } else {
+        (base_chunk_bytes, base_max_chunks)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn partition_wave_threads(total_threads: usize, steps: &[&ToolEntry]) -> Vec<usize> {
+    if steps.len() <= 1 || total_threads <= 1 {
+        return vec![total_threads.max(1); steps.len()];
+    }
+    let mut parallel_indices = Vec::new();
+    let mut weights = Vec::new();
+    for (idx, step) in steps.iter().enumerate() {
+        if is_parallel_capable_tool(step.id) {
+            let w = match tool_data_flow(step).compute_weight {
+                DataFlowComputeWeight::Light => 1usize,
+                DataFlowComputeWeight::Moderate => 2usize,
+                DataFlowComputeWeight::Heavy => 4usize,
+            };
+            parallel_indices.push(idx);
+            weights.push(w);
+        }
+    }
+    if parallel_indices.len() <= 1 {
+        return vec![total_threads.max(1); steps.len()];
+    }
+
+    let mut alloc = vec![1usize; steps.len()];
+    let p_count = parallel_indices.len();
+    if total_threads <= p_count {
+        return alloc;
+    }
+    let extra = total_threads - p_count;
+    let total_weight: usize = weights.iter().sum();
+
+    let mut rem_entries: Vec<(usize, usize, usize)> = Vec::with_capacity(p_count);
+    let mut assigned = 0usize;
+    for (&step_pos, &w) in parallel_indices.iter().zip(&weights) {
+        let base_add = (extra * w) / total_weight;
+        let rem = (extra * w) % total_weight;
+        alloc[step_pos] += base_add;
+        assigned += base_add;
+        rem_entries.push((rem, w, step_pos));
+    }
+    // Deterministic largest-remainder tie break: higher remainder, then higher weight, then earlier index.
+    rem_entries.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    for &(_, _, step_pos) in rem_entries.iter().take(extra - assigned) {
+        alloc[step_pos] += 1;
+    }
+    alloc
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct TrackedStageReader {
+    inner: StageReader,
+    saw_aborted: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for TrackedStageReader {
+    fn drop(&mut self) {
+        if self.inner.saw_aborted_eof() {
+            self.saw_aborted
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::io::Read for TrackedStageReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BufRead for TrackedStageReader {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.inner.consume(amt);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn acquire_ext_reader(
+    ext_name: &str,
+    input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+    remaining_ext: &mut HashMap<&str, usize>,
+    ext_bufs: &mut HashMap<String, Arc<[u8]>>,
+    limits: &ExecLimits,
+) -> Result<Box<dyn BufRead + Send>, CliError> {
+    let rem = remaining_ext
+        .get_mut(ext_name)
+        .expect("validated external consumer count");
+    if *rem == 1 && !ext_bufs.contains_key(ext_name) {
+        *rem = 0;
+        return Ok(input_readers
+            .remove(ext_name)
+            .expect("validated external recipe input"));
+    }
+    if !ext_bufs.contains_key(ext_name) {
+        let mut raw = input_readers
+            .remove(ext_name)
+            .expect("validated external recipe input");
+        let cap = (limits.max_input_bytes as u64).saturating_add(1);
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut raw, cap), &mut buf).map_err(
+            |e| {
+                CliError::io(format!("failed to read recipe input `{ext_name}`: {e}"))
+                    .with_port(ext_name)
+            },
+        )?;
+        if buf.len() > limits.max_input_bytes {
+            return Err(CliError::limit(
+                "input_too_large",
+                format!(
+                    "fanned-out recipe input `{ext_name}` exceeds max_input_bytes ({})",
+                    limits.max_input_bytes
+                ),
+            )
+            .with_port(ext_name));
+        }
+        ext_bufs.insert(ext_name.to_string(), Arc::from(buf));
+    }
+    let shared = Arc::clone(&ext_bufs[ext_name]);
+    *rem -= 1;
+    if *rem == 0 {
+        ext_bufs.remove(ext_name);
+    }
+    Ok(Box::new(Cursor::new(shared)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum ComponentStepInput<R: BufRead + Send> {
+    SingleRoot(R),
+    StepPorts {
+        static_readers: BTreeMap<String, Box<dyn BufRead + Send>>,
+        stream_port: Option<String>,
+        stream_reader: Option<StageReader>,
+        single_ext_port_name: Option<String>,
+    },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_component_step<R: BufRead + Send, W2: Write>(
+    step: &ValidatedStep,
+    input: ComponentStepInput<R>,
+    declared_port_count: usize,
+    writer: &mut W2,
+    step_limits: &ExecLimits,
+) -> (Result<(), CliError>, bool) {
+    match input {
+        ComponentStepInput::SingleRoot(mut reader) => {
+            let res = run_tool(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut reader,
+                writer,
+                step_limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            });
+            (res, false)
+        }
+        ComponentStepInput::StepPorts {
+            mut static_readers,
+            stream_port,
+            stream_reader,
+            single_ext_port_name,
+        } => {
+            if declared_port_count == 1 {
+                if let Some(mut sr) = stream_reader {
+                    let res = run_tool(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        &mut sr,
+                        writer,
+                        step_limits,
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                    });
+                    let saw_aborted = sr.saw_aborted_eof();
+                    drop(sr);
+                    return (res, saw_aborted);
+                }
+                let (port_key, mut reader) = static_readers
+                    .into_iter()
+                    .next()
+                    .expect("single-port step must have static reader");
+                let res = run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut reader,
+                    writer,
+                    step_limits,
+                )
+                .map_err(|e| {
+                    let e = e
+                        .with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id);
+                    if single_ext_port_name.is_some() {
+                        e.with_port_if_none(&port_key)
+                    } else {
+                        e
+                    }
+                });
+                if res.is_ok() && single_ext_port_name.is_some() {
+                    let _ = std::io::copy(&mut reader, &mut std::io::sink());
+                }
+                return (res, false);
+            }
+
+            let aborted_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if let (Some(port_name), Some(sr)) = (stream_port, stream_reader) {
+                static_readers.insert(
+                    port_name,
+                    Box::new(TrackedStageReader {
+                        inner: sr,
+                        saw_aborted: Arc::clone(&aborted_flag),
+                    }),
+                );
+            }
+            let res = run_tool_multi(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut static_readers,
+                writer,
+                step_limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            });
+            if res.is_ok() {
+                for r in static_readers.values_mut() {
+                    let _ = std::io::copy(r, &mut std::io::sink());
+                }
+            }
+            drop(static_readers);
+            (res, aborted_flag.load(std::sync::atomic::Ordering::Acquire))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn execute_recipe_waves_native<R: BufRead + Send, W: Write>(
+    recipe: &ValidatedRecipe,
+    mut single_root_reader: Option<R>,
+    mut ext_readers: Option<&mut BTreeMap<String, Box<dyn BufRead + Send>>>,
+    mut writer: W,
+    limits: &ExecLimits,
+    base_chunk_bytes: usize,
+    base_max_chunks: usize,
+) -> Result<(), CliError> {
+    let n = recipe.ordered_steps.len();
+    let wave_plan = plan_recipe_waves(recipe);
+    let sinks = recipe.sink_indices();
+    let single_sink = (sinks.len() == 1).then(|| sinks[0]);
+
+    let step_idx_by_id: HashMap<&str, usize> = recipe
+        .ordered_steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| (step.id.as_str(), idx))
+        .collect();
+
+    // Index incoming StageCut edges, StreamEdges, and StreamEdge children per step.
+    let mut stage_cut_in: Vec<Vec<(usize, &str)>> = vec![Vec::new(); n];
+    let mut stream_in: Vec<Option<(usize, &str)>> = vec![None; n];
+    let mut stream_children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut remaining_stage_cut_consumers: Vec<usize> = vec![0; n];
+
+    for (edge, &kind) in recipe.edges.iter().zip(&wave_plan.edge_kinds) {
+        match kind {
+            RecipeEdgeFlowKind::StageCut => {
+                stage_cut_in[edge.to_step].push((edge.from_step, edge.to_port.as_str()));
+                remaining_stage_cut_consumers[edge.from_step] += 1;
+            }
+            RecipeEdgeFlowKind::StreamEdge => {
+                stream_in[edge.to_step] = Some((edge.from_step, edge.to_port.as_str()));
+                stream_children[edge.from_step].push(edge.to_step);
+            }
+        }
+    }
+    for kids in &mut stream_children {
+        kids.sort_unstable();
+    }
+
+    let mut external_bindings: Vec<Vec<(&str, &str)>> = vec![Vec::new(); n];
+    let mut remaining_ext_consumers: HashMap<&str, usize> = HashMap::new();
+    for binding in &recipe.inputs {
+        let step_idx = step_idx_by_id[binding.to_step.as_str()];
+        external_bindings[step_idx].push((binding.name.as_str(), binding.to_port.as_str()));
+        *remaining_ext_consumers
+            .entry(binding.name.as_str())
+            .or_insert(0) += 1;
+    }
+    let mut ext_buffers: HashMap<String, Arc<[u8]>> = HashMap::new();
+
+    let mut stage_cut_buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
+    let mut sink_outputs: Vec<(usize, Vec<u8>)> = Vec::new();
+    let declared_ports_by_step: Vec<usize> = recipe
+        .ordered_steps
+        .iter()
+        .map(|s| Ok(tool_input_ports(s.tool)?.len()))
+        .collect::<Result<Vec<_>, CliError>>()?;
+
+    for wave_idx in 0..wave_plan.num_waves {
+        let wave_steps: Vec<usize> = (0..n)
+            .filter(|&idx| wave_plan.wave_of_step[idx] == wave_idx)
+            .collect();
+        let mut visited = vec![false; n];
+
+        for &root_idx in &wave_steps {
+            if visited[root_idx] {
+                continue;
+            }
+            // Collect connected streaming tree component starting at `root_idx`.
+            let mut comp_steps = Vec::new();
+            let mut stack = vec![root_idx];
+            while let Some(curr) = stack.pop() {
+                if visited[curr] {
+                    continue;
+                }
+                visited[curr] = true;
+                comp_steps.push(curr);
+                for &kid in &stream_children[curr] {
+                    stack.push(kid);
+                }
+            }
+            comp_steps.sort_unstable();
+            let k_comp = comp_steps.len();
+
+            if k_comp == 1 {
+                let idx = comp_steps[0];
+                let step = &recipe.ordered_steps[idx];
+                let is_direct_sink = single_sink == Some(idx);
+
+                let step_input = if !recipe.has_explicit_inputs() && idx == 0 {
+                    ComponentStepInput::SingleRoot(
+                        single_root_reader
+                            .take()
+                            .expect("single-input root reader must be available once"),
+                    )
+                } else {
+                    let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> =
+                        BTreeMap::new();
+                    let mut single_ext_port_name = None;
+                    if let Some(ref mut raw_ext) = ext_readers {
+                        for &(ext_name, to_port) in &external_bindings[idx] {
+                            let r = acquire_ext_reader(
+                                ext_name,
+                                raw_ext,
+                                &mut remaining_ext_consumers,
+                                &mut ext_buffers,
+                                limits,
+                            )?;
+                            if declared_ports_by_step[idx] == 1 {
+                                single_ext_port_name = Some(ext_name.to_string());
+                                static_readers.insert(ext_name.to_string(), r);
+                            } else {
+                                static_readers.insert(to_port.to_string(), r);
+                            }
+                        }
+                    }
+                    for &(from_idx, to_port) in &stage_cut_in[idx] {
+                        let buf = stage_cut_buffers[from_idx]
+                            .as_ref()
+                            .expect("StageCut upstream buffer populated in prior wave");
+                        static_readers
+                            .insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(buf))));
+                        remaining_stage_cut_consumers[from_idx] -= 1;
+                        if remaining_stage_cut_consumers[from_idx] == 0 {
+                            stage_cut_buffers[from_idx] = None;
+                        }
+                    }
+                    ComponentStepInput::StepPorts {
+                        static_readers,
+                        stream_port: None,
+                        stream_reader: None,
+                        single_ext_port_name,
+                    }
+                };
+
+                if is_direct_sink {
+                    let (res, _) = run_component_step(
+                        step,
+                        step_input,
+                        declared_ports_by_step[idx],
+                        &mut writer,
+                        limits,
+                    );
+                    res?;
+                    writer
+                        .flush()
+                        .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+                    return Ok(());
+                }
+
+                let mut out_buf = Vec::new();
+                let (res, _) = run_component_step(
+                    step,
+                    step_input,
+                    declared_ports_by_step[idx],
+                    &mut out_buf,
+                    limits,
+                );
+                res?;
+                if recipe.children[idx].is_empty() {
+                    sink_outputs.push((idx, out_buf));
+                } else {
+                    stage_cut_buffers[idx] = Some(Arc::from(out_buf));
+                }
+                continue;
+            }
+
+            // Multi-step intra-wave streaming tree component (k_comp >= 2).
+            let mut local_of: HashMap<usize, usize> = HashMap::with_capacity(k_comp);
+            for (pos, &idx) in comp_steps.iter().enumerate() {
+                local_of.insert(idx, pos);
+            }
+            let comp_tool_entries: Vec<&ToolEntry> = comp_steps
+                .iter()
+                .map(|&idx| recipe.ordered_steps[idx].tool)
+                .collect();
+            let thread_budgets = partition_wave_threads(limits.threads, &comp_tool_entries);
+            let direct_sink_pos = single_sink.and_then(|s_idx| local_of.get(&s_idx).copied());
+            let calling_pos = direct_sink_pos.unwrap_or(0);
+
+            let mut local_readers: Vec<Option<StageReader>> = (0..k_comp).map(|_| None).collect();
+            let mut local_writers: Vec<Option<StageWriter>> = (0..k_comp).map(|_| None).collect();
+            let mut outgoing_flags: Vec<Vec<crate::pipe::PipeCloseFlag>> = vec![Vec::new(); k_comp];
+
+            for (pos, &idx) in comp_steps.iter().enumerate() {
+                let kids = &stream_children[idx];
+                match kids.len() {
+                    0 => {
+                        if direct_sink_pos != Some(pos) {
+                            local_writers[pos] = Some(StageWriter::Sink(Vec::new()));
+                        }
+                    }
+                    1 => {
+                        let kid_idx = kids[0];
+                        let (c_bytes, c_max) = resolve_step_pipe_params(
+                            recipe.ordered_steps[idx].tool,
+                            &[recipe.ordered_steps[kid_idx].tool],
+                            base_chunk_bytes,
+                            base_max_chunks,
+                        );
+                        let (pw, pr, flag) = crate::pipe::bounded_pipe(c_bytes, c_max);
+                        local_writers[pos] = Some(StageWriter::Pipe(pw));
+                        local_readers[local_of[&kid_idx]] = Some(StageReader::Pipe(pr));
+                        outgoing_flags[pos] = vec![flag];
+                    }
+                    k => {
+                        let kid_tools: Vec<&ToolEntry> = kids
+                            .iter()
+                            .map(|&k_idx| recipe.ordered_steps[k_idx].tool)
+                            .collect();
+                        let (c_bytes, c_max) = resolve_step_pipe_params(
+                            recipe.ordered_steps[idx].tool,
+                            &kid_tools,
+                            base_chunk_bytes,
+                            base_max_chunks,
+                        );
+                        let (fw, readers, flags) = crate::pipe::bounded_fanout(k, c_bytes, c_max);
+                        local_writers[pos] = Some(StageWriter::Fanout(fw));
+                        for (&kid_idx, fr) in kids.iter().zip(readers) {
+                            local_readers[local_of[&kid_idx]] = Some(StageReader::Fanout(fr));
+                        }
+                        outgoing_flags[pos] = flags;
+                    }
+                }
+            }
+
+            // Prepare per-step non-stream inputs on the calling thread before scoping.
+            let mut prepared_inputs: Vec<Option<ComponentStepInput<R>>> =
+                Vec::with_capacity(k_comp);
+            for (pos, &idx) in comp_steps.iter().enumerate() {
+                if !recipe.has_explicit_inputs() && idx == 0 {
+                    prepared_inputs.push(Some(ComponentStepInput::SingleRoot(
+                        single_root_reader
+                            .take()
+                            .expect("single-input root reader must be available once"),
+                    )));
+                    continue;
+                }
+                let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+                let mut single_ext_port_name = None;
+                if let Some(ref mut raw_ext) = ext_readers {
+                    for &(ext_name, to_port) in &external_bindings[idx] {
+                        let r = acquire_ext_reader(
+                            ext_name,
+                            raw_ext,
+                            &mut remaining_ext_consumers,
+                            &mut ext_buffers,
+                            limits,
+                        )?;
+                        if declared_ports_by_step[idx] == 1 {
+                            single_ext_port_name = Some(ext_name.to_string());
+                            static_readers.insert(ext_name.to_string(), r);
+                        } else {
+                            static_readers.insert(to_port.to_string(), r);
+                        }
+                    }
+                }
+                for &(from_idx, to_port) in &stage_cut_in[idx] {
+                    let buf = stage_cut_buffers[from_idx]
+                        .as_ref()
+                        .expect("StageCut upstream buffer populated in prior wave");
+                    static_readers
+                        .insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(buf))));
+                    remaining_stage_cut_consumers[from_idx] -= 1;
+                    if remaining_stage_cut_consumers[from_idx] == 0 {
+                        stage_cut_buffers[from_idx] = None;
+                    }
+                }
+                let stream_port = stream_in[idx].map(|(_, p)| p.to_string());
+                let stream_reader = local_readers[pos].take();
+                prepared_inputs.push(Some(ComponentStepInput::StepPorts {
+                    static_readers,
+                    stream_port,
+                    stream_reader,
+                    single_ext_port_name,
+                }));
+            }
+
+            let outcomes: Vec<StageOutcome> = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(k_comp.saturating_sub(1));
+
+                for pos in 0..k_comp {
+                    if pos == calling_pos {
+                        continue;
+                    }
+                    let idx = comp_steps[pos];
+                    let step = &recipe.ordered_steps[idx];
+                    let decl_ports = declared_ports_by_step[idx];
+                    let step_input = prepared_inputs[pos].take().expect("prepared step input");
+                    let mut sw = local_writers[pos].take().expect("stage writer");
+                    let step_limits = ExecLimits {
+                        threads: thread_budgets[pos],
+                        ..*limits
+                    };
+
+                    handles.push((
+                        pos,
+                        scope.spawn(move || {
+                            let (res, saw_aborted_eof) = run_component_step(
+                                step,
+                                step_input,
+                                decl_ports,
+                                &mut sw,
+                                &step_limits,
+                            );
+                            let flush_res = sw.finish(res.is_ok()).map_err(|e| {
+                                e.with_step_if_none(&step.id)
+                                    .with_tool_if_none(step.tool.id)
+                            });
+                            let sink_bytes = sw.into_sink_bytes();
+                            StageOutcome {
+                                result: res.and(flush_res),
+                                saw_aborted_eof,
+                                sink_bytes,
+                            }
+                        }),
+                    ));
+                }
+
+                // Calling thread executes `calling_pos`.
+                let c_idx = comp_steps[calling_pos];
+                let c_step = &recipe.ordered_steps[c_idx];
+                let c_decl_ports = declared_ports_by_step[c_idx];
+                let c_input = prepared_inputs[calling_pos]
+                    .take()
+                    .expect("calling step input");
+                let c_limits = ExecLimits {
+                    threads: thread_budgets[calling_pos],
+                    ..*limits
+                };
+                let calling_outcome = if direct_sink_pos == Some(calling_pos) {
+                    let (res, saw_aborted_eof) =
+                        run_component_step(c_step, c_input, c_decl_ports, &mut writer, &c_limits);
+                    let flush_res = if res.is_ok() {
+                        writer.flush().map_err(|e| {
+                            CliError::io(format!("failed to flush output: {e}"))
+                                .with_step(&c_step.id)
+                                .with_tool(c_step.tool.id)
+                        })
+                    } else {
+                        Ok(())
+                    };
+                    StageOutcome {
+                        result: res.and(flush_res),
+                        saw_aborted_eof,
+                        sink_bytes: None,
+                    }
+                } else {
+                    let mut sw = local_writers[calling_pos].take().expect("calling writer");
+                    let (res, saw_aborted_eof) =
+                        run_component_step(c_step, c_input, c_decl_ports, &mut sw, &c_limits);
+                    let flush_res = sw.finish(res.is_ok()).map_err(|e| {
+                        e.with_step_if_none(&c_step.id)
+                            .with_tool_if_none(c_step.tool.id)
+                    });
+                    let sink_bytes = sw.into_sink_bytes();
+                    StageOutcome {
+                        result: res.and(flush_res),
+                        saw_aborted_eof,
+                        sink_bytes,
+                    }
+                };
+
+                let mut ordered: Vec<Option<StageOutcome>> = (0..k_comp).map(|_| None).collect();
+                ordered[calling_pos] = Some(calling_outcome);
+                for (pos, handle) in handles {
+                    let outcome = match handle.join() {
+                        Ok(o) => o,
+                        Err(_) => StageOutcome {
+                            result: Err(CliError::io(
+                                "internal recipe stage thread panicked unexpectedly",
+                            )),
+                            saw_aborted_eof: false,
+                            sink_bytes: None,
+                        },
+                    };
+                    ordered[pos] = Some(outcome);
+                }
+                ordered
+                    .into_iter()
+                    .map(|opt| opt.expect("every component stage produced an outcome"))
+                    .collect()
+            });
+
+            let comp_sinks = select_tree_outputs(outcomes, &outgoing_flags)?;
+            if direct_sink_pos.is_some() {
+                return Ok(());
+            }
+            for (pos, bytes) in comp_sinks {
+                let idx = comp_steps[pos];
+                if recipe.children[idx].is_empty() {
+                    sink_outputs.push((idx, bytes));
+                } else {
+                    stage_cut_buffers[idx] = Some(Arc::from(bytes));
+                }
+            }
+        }
+    }
+
+    write_fanout_bundle(recipe, sink_outputs, writer)
+}
+
 /// Execute a validated linear or single-root fan-out recipe in-process from
 /// `reader` to `writer`.
 ///
 /// On native targets, multi-step recipes run stages concurrently across bounded
 /// edge pipes (`bounded_pipe`) and zero-copy 1-to-N fan-out edges
-/// (`bounded_fanout`) sized to `DEFAULT_PIPE_CHUNK_BYTES` ×
-/// `DEFAULT_PIPE_CAPACITY_CHUNKS` (ADR-0005, ADR-0009). On single-threaded
-/// `wasm32` targets, falls back to [`run_recipe_buffered`] with bit-for-bit
-/// identical scientific output.
+/// (`bounded_fanout`) sized by placement-aware `dataFlow` profiles (ADR-0005,
+/// ADR-0009, ADR-0016). On single-threaded `wasm32` targets, falls back to
+/// [`run_recipe_buffered`] with bit-for-bit identical scientific output.
 pub fn run_recipe<R: BufRead + Send, W: Write>(
     recipe: &ValidatedRecipe,
     reader: R,
@@ -3986,9 +4980,9 @@ pub fn run_recipe<R: BufRead + Send, W: Write>(
 }
 
 /// Execute a validated linear, fan-out, or single-root diamond DAG recipe using
-/// explicit bounded edge-pipe sizing (`chunk_bytes` × `max_chunks` max in-flight
-/// bytes per edge on native for trees; provably deadlock-free staged topological
-/// evaluation for fan-in/diamond DAGs and `wasm32`).
+/// placement-aware wave decomposition and bounded edge-pipe sizing
+/// (`chunk_bytes` × `max_chunks` baseline or explicit test overrides on native;
+/// staged topological evaluation on `wasm32`).
 pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
     recipe: &ValidatedRecipe,
     reader: R,
@@ -4005,13 +4999,21 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
             "recipe declares named `inputs`; use `--input-port <name>=<PATH>` (`run_recipe_multi`)",
         ));
     }
-    if recipe.has_fan_in() {
-        let _ = (chunk_bytes, max_chunks);
-        return run_recipe_dag_single_input(recipe, reader, writer, limits);
-    }
 
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if recipe.has_fan_in() {
+            return execute_recipe_waves_native(
+                recipe,
+                Some(reader),
+                None,
+                writer,
+                limits,
+                chunk_bytes,
+                max_chunks,
+            );
+        }
+
         if recipe.ordered_steps.len() == 1 {
             let step = &recipe.ordered_steps[0];
             return run_tool(
@@ -4027,13 +5029,22 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
             });
         }
 
+        let all_tools: Vec<&ToolEntry> = recipe.ordered_steps.iter().map(|s| s.tool).collect();
+        let thread_budgets = partition_wave_threads(limits.threads, &all_tools);
+
         if recipe.is_linear() {
             let n = recipe.ordered_steps.len();
             let mut pipe_writers = Vec::with_capacity(n - 1);
             let mut pipe_readers = Vec::with_capacity(n - 1);
             let mut close_flags = Vec::with_capacity(n - 1);
-            for _ in 0..(n - 1) {
-                let (pw, pr, flag) = crate::pipe::bounded_pipe(chunk_bytes, max_chunks);
+            for i in 0..(n - 1) {
+                let (c_bytes, c_max) = resolve_step_pipe_params(
+                    recipe.ordered_steps[i].tool,
+                    &[recipe.ordered_steps[i + 1].tool],
+                    chunk_bytes,
+                    max_chunks,
+                );
+                let (pw, pr, flag) = crate::pipe::bounded_pipe(c_bytes, c_max);
                 pipe_writers.push(pw);
                 pipe_readers.push(pr);
                 close_flags.push(flag);
@@ -4048,6 +5059,10 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                 // Stage 0: reads from caller's `reader`, writes into edge 0.
                 let first = &recipe.ordered_steps[0];
                 let first_writer = pw_iter.next().expect("edge 0 writer");
+                let first_limits = ExecLimits {
+                    threads: thread_budgets[0],
+                    ..*limits
+                };
                 handles.push(scope.spawn(move || {
                     let mut pw = first_writer;
                     let res = run_tool(
@@ -4055,7 +5070,7 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                         first.config_canonical.as_bytes(),
                         reader,
                         &mut pw,
-                        limits,
+                        &first_limits,
                     )
                     .map_err(|e| {
                         e.with_step_if_none(&first.id)
@@ -4078,9 +5093,13 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                 }));
 
                 // Middle stages 1..n-1: each reads from edge i-1, writes into edge i.
-                for step in &recipe.ordered_steps[1..(n - 1)] {
+                for (mid_offset, step) in recipe.ordered_steps[1..(n - 1)].iter().enumerate() {
                     let stage_reader = pr_iter.next().expect("middle stage reader");
                     let stage_writer = pw_iter.next().expect("middle stage writer");
+                    let mid_limits = ExecLimits {
+                        threads: thread_budgets[mid_offset + 1],
+                        ..*limits
+                    };
                     handles.push(scope.spawn(move || {
                         let mut pr = stage_reader;
                         let mut pw = stage_writer;
@@ -4089,7 +5108,7 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                             step.config_canonical.as_bytes(),
                             &mut pr,
                             &mut pw,
-                            limits,
+                            &mid_limits,
                         )
                         .map_err(|e| {
                             e.with_step_if_none(&step.id)
@@ -4114,12 +5133,16 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                 // Final stage n-1 runs on the calling thread, writing directly to `writer`.
                 let last = &recipe.ordered_steps[n - 1];
                 let mut last_reader = pr_iter.next().expect("final stage reader");
+                let last_limits = ExecLimits {
+                    threads: thread_budgets[n - 1],
+                    ..*limits
+                };
                 let last_res = run_tool(
                     last.tool,
                     last.config_canonical.as_bytes(),
                     &mut last_reader,
                     writer,
-                    limits,
+                    &last_limits,
                 )
                 .map_err(|e| {
                     e.with_step_if_none(&last.id)
@@ -4157,14 +5180,29 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                     stage_writers[idx] = Some(StageWriter::Sink(Vec::new()));
                 }
                 1 => {
-                    let (pw, pr, flag) = crate::pipe::bounded_pipe(chunk_bytes, max_chunks);
+                    let (c_bytes, c_max) = resolve_step_pipe_params(
+                        recipe.ordered_steps[idx].tool,
+                        &[recipe.ordered_steps[kids[0]].tool],
+                        chunk_bytes,
+                        max_chunks,
+                    );
+                    let (pw, pr, flag) = crate::pipe::bounded_pipe(c_bytes, c_max);
                     stage_writers[idx] = Some(StageWriter::Pipe(pw));
                     stage_readers[kids[0]] = Some(StageReader::Pipe(pr));
                     outgoing_flags[idx] = vec![flag];
                 }
                 k => {
-                    let (fw, readers, flags) =
-                        crate::pipe::bounded_fanout(k, chunk_bytes, max_chunks);
+                    let kid_tools: Vec<&ToolEntry> = kids
+                        .iter()
+                        .map(|&kid| recipe.ordered_steps[kid].tool)
+                        .collect();
+                    let (c_bytes, c_max) = resolve_step_pipe_params(
+                        recipe.ordered_steps[idx].tool,
+                        &kid_tools,
+                        chunk_bytes,
+                        max_chunks,
+                    );
+                    let (fw, readers, flags) = crate::pipe::bounded_fanout(k, c_bytes, c_max);
                     stage_writers[idx] = Some(StageWriter::Fanout(fw));
                     for (&kid_idx, fr) in kids.iter().zip(readers) {
                         stage_readers[kid_idx] = Some(StageReader::Fanout(fr));
@@ -4181,6 +5219,10 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                 let step = &recipe.ordered_steps[idx];
                 let stage_reader = stage_readers[idx].take().expect("non-root stage reader");
                 let stage_writer = stage_writers[idx].take().expect("stage writer");
+                let step_limits = ExecLimits {
+                    threads: thread_budgets[idx],
+                    ..*limits
+                };
                 handles.push(scope.spawn(move || {
                     let mut sr = stage_reader;
                     let mut sw = stage_writer;
@@ -4189,7 +5231,7 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
                         step.config_canonical.as_bytes(),
                         &mut sr,
                         &mut sw,
-                        limits,
+                        &step_limits,
                     )
                     .map_err(|e| {
                         e.with_step_if_none(&step.id)
@@ -4214,12 +5256,16 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
             // Stage 0 (unique root) runs on the calling thread, reading from `reader`.
             let root_step = &recipe.ordered_steps[0];
             let mut root_writer = stage_writers[0].take().expect("root writer");
+            let root_limits = ExecLimits {
+                threads: thread_budgets[0],
+                ..*limits
+            };
             let root_res = run_tool(
                 root_step.tool,
                 root_step.config_canonical.as_bytes(),
                 reader,
                 &mut root_writer,
-                limits,
+                &root_limits,
             )
             .map_err(|e| {
                 e.with_step_if_none(&root_step.id)
@@ -4260,6 +5306,9 @@ pub fn run_recipe_with_pipe<R: BufRead + Send, W: Write>(
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (chunk_bytes, max_chunks);
+        if recipe.has_fan_in() {
+            return run_recipe_dag_single_input(recipe, reader, writer, limits);
+        }
         run_recipe_buffered(recipe, reader, writer, limits)
     }
 }
@@ -4649,8 +5698,30 @@ fn run_recipe_dag_single_input<R: BufRead, W: Write>(
 pub fn run_recipe_multi<W: Write>(
     recipe: &ValidatedRecipe,
     input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
-    mut writer: W,
+    writer: W,
     limits: &ExecLimits,
+) -> Result<(), CliError> {
+    run_recipe_multi_with_pipe(
+        recipe,
+        input_readers,
+        writer,
+        limits,
+        crate::pipe::DEFAULT_PIPE_CHUNK_BYTES,
+        crate::pipe::DEFAULT_PIPE_CAPACITY_CHUNKS,
+    )
+}
+
+/// Execute a validated multi-port recipe using placement-aware wave
+/// decomposition and bounded edge-pipe sizing (`chunk_bytes` × `max_chunks`
+/// baseline or explicit test overrides on native; staged topological
+/// evaluation on `wasm32`).
+pub fn run_recipe_multi_with_pipe<W: Write>(
+    recipe: &ValidatedRecipe,
+    input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+    writer: W,
+    limits: &ExecLimits,
+    chunk_bytes: usize,
+    max_chunks: usize,
 ) -> Result<(), CliError> {
     if limits.threads == 0 {
         return Err(CliError::config("threads must be >= 1"));
@@ -4681,6 +5752,33 @@ pub fn run_recipe_multi<W: Write>(
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        execute_recipe_waves_native::<std::io::Empty, W>(
+            recipe,
+            None,
+            Some(input_readers),
+            writer,
+            limits,
+            chunk_bytes,
+            max_chunks,
+        )
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (chunk_bytes, max_chunks);
+        run_recipe_multi_buffered(recipe, input_readers, writer, limits)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn run_recipe_multi_buffered<W: Write>(
+    recipe: &ValidatedRecipe,
+    input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
+    mut writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
     let n = recipe.ordered_steps.len();
     let sinks = recipe.sink_indices();
     let single_sink = (sinks.len() == 1).then(|| sinks[0]);
@@ -5043,5 +6141,28 @@ mod fanout_portable_tests {
         let outputs = root.get("outputs").and_then(JsonValue::as_object).unwrap();
         let keys: Vec<&str> = outputs.keys().map(String::as_str).collect();
         assert_eq!(keys, vec!["kmer", "qual", "stats"]);
+    }
+
+    #[test]
+    fn all_33_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 33);
+        for tool in TOOLS {
+            let profile = tool_data_flow(tool);
+            let declared_ports = tool_input_ports(tool).unwrap();
+            let mut df_names: Vec<String> = profile
+                .input_ports
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
+            df_names.sort();
+            let mut decl_names: Vec<String> =
+                declared_ports.into_iter().map(|(name, _)| name).collect();
+            decl_names.sort();
+            assert_eq!(
+                df_names, decl_names,
+                "dataFlow.inputPorts set mismatch on {}",
+                tool.id
+            );
+        }
     }
 }

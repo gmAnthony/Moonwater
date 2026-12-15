@@ -170,7 +170,7 @@ const RECIPE_DAG_MODULE: FormalModule = {
   filename: 'RecipeDag.lean',
   repoPath: 'formal/lean/Moonwater/RecipeDag.lean',
   summary:
-    'ADR-0011 multi-port recipe DAG execution: forward-edge topological order, staged topological evaluation readiness (zero wait-cycles -> deadlock freedom on all finite acyclic DAGs, including diamonds and fan-in joins), total termination, and ADR-0009 tree in-degree <= 1 precondition.',
+    'ADR-0011 multi-port recipe DAG execution and ADR-0016 wave-decomposed stage-cut streaming: forward-edge topological order, staged evaluation readiness, total termination, ADR-0009 tree in-degree <= 1, stage-cut wave readiness, intra-wave streaming no-fan-in, cross-wave acyclicity, and wave completion.',
   source: recipeDagSource,
   lineCount: countLines(recipeDagSource),
   tools: ['moonwater.vcf-bed-intersect', 'moonwater.bed-intersect'],
@@ -195,6 +195,26 @@ const RECIPE_DAG_MODULE: FormalModule = {
       summary: 'If inDegree edges v <= 1, no two distinct edges in edges can target v (formalizing the ADR-0009 streaming-tree precondition).',
       axioms: ['propext', 'Classical.choice', 'Quot.sound'],
     },
+    {
+      name: 'wavePlan_stageCut_ready',
+      summary: 'Under ValidWavePlan, before wave w begins every upstream stageCut producer feeding wave w is already completed.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'wavePlan_stream_no_fanin',
+      summary: 'Under ValidWavePlan, no step can receive two distinct incoming intra-wave streamEdge channels (preserving tree topology per wave).',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'wavePlan_no_cross_wave_cycle',
+      summary: 'Under ValidWavePlan, no directed edge path can return from the destination of any stageCut edge back to its source.',
+      axioms: [],
+    },
+    {
+      name: 'wavePlan_completes_all',
+      summary: 'Under ValidWavePlan, sequential wave evaluation completes every step in plan.steps across numWaves wave dispatches.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
   ],
 };
 
@@ -203,7 +223,7 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all formal proof libraries and printing #print axioms for all 20 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all formal proof libraries and printing #print axioms for all 24 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [

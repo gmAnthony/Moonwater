@@ -16,6 +16,7 @@ import {
   buildToolReceipt,
   canonicalJson,
   compareReceiptVerification,
+  createMoonwaterStreamSession,
   encodeMultiInputs,
   formatByteCount,
   formatStreamingBadge,
@@ -585,5 +586,112 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
     assert.equal(out.modelSha256, sha256Hex(model));
     assert.equal(out.sampleCount, 1);
     assert.ok(recipeRun.receiptJson.includes('"kind":"recipe"'));
+  });
+});
+
+describe('ADR-0016 lockstep multi-instance wave streaming', () => {
+  it('reuses linear-memory scratch buffers via createMoonwaterStreamSession and produces identical output', async () => {
+    const seqFilterWasm = readToolWasm('moonwater.seq-filter');
+    const fasta = new TextEncoder().encode('>r1\nACGTACGT\n>r2\nAC\n>r3\nGGCCGGCC\n');
+    const session = await createMoonwaterStreamSession(seqFilterWasm, {
+      config: { format: 'fasta', lineWidth: 0, maxLength: 100, maxNBases: 2, minLength: 4 },
+      chunkCapacityBytes: 16,
+    });
+    const emitted = [];
+    try {
+      for (let i = 0; i < fasta.byteLength; i += 7) {
+        session.push('sequences', fasta.subarray(i, Math.min(fasta.byteLength, i + 7)), (view) => {
+          if (view.byteLength > 0) emitted.push(new Uint8Array(view));
+        });
+      }
+      session.endPort('sequences', (view) => {
+        if (view.byteLength > 0) emitted.push(new Uint8Array(view));
+      });
+      session.finish((view) => {
+        if (view.byteLength > 0) emitted.push(new Uint8Array(view));
+      });
+    } finally {
+      session.dispose();
+    }
+    const text = new TextDecoder().decode(Buffer.concat(emitted));
+    assert.equal(text, '>r1\nACGTACGT\n>r3\nGGCCGGCC\n');
+  });
+
+  it('fuses linear chain filter-revcomp-stats and 1-to-3 fastq-qc-bundle with chunk invariance (17 B vs 64 KiB vs 512 KiB)', async () => {
+    const linearRecipe = readFileSync(join(repoRoot, 'recipes/filter-revcomp-stats.json'), 'utf8');
+    const fasta = new Uint8Array(readFileSync(join(repoRoot, 'crates/seq-filter/fixtures/contigs.fa')));
+    const results = [];
+    for (const chunkBytes of [17, 65536, 524288]) {
+      const res = await runMoonwaterRecipe({
+        recipe: linearRecipe,
+        resolveModule: (id, ver) => readToolWasm(id, ver),
+        inputs: { input: new Blob([fasta]) },
+        chunkBytes,
+      });
+      results.push(res);
+    }
+    assert.equal(results[0].wavePlan.numWaves, 1);
+    assert.deepEqual(results[0].wavePlan.edgeKinds, ['stream-edge', 'stream-edge']);
+    for (const r of results) {
+      assert.deepEqual(r.outputDigest, results[0].outputDigest);
+      assert.deepEqual(r.steps.map((s) => s.outputDigest), results[0].steps.map((s) => s.outputDigest));
+      assert.equal(r.receiptJson, results[0].receiptJson);
+    }
+
+    const fanoutRecipe = readFileSync(join(repoRoot, 'recipes/fastq-qc-bundle.json'), 'utf8');
+    const fastq = new Uint8Array(readFileSync(join(repoRoot, 'crates/seq-filter/fixtures/reads.fq')));
+    const fanRuns = [];
+    for (const chunkBytes of [17, 65536, 524288]) {
+      fanRuns.push(
+        await runMoonwaterRecipe({
+          recipe: fanoutRecipe,
+          resolveModule: (id, ver) => readToolWasm(id, ver),
+          inputs: { input: new Blob([fastq]) },
+          chunkBytes,
+        }),
+      );
+    }
+    assert.equal(fanRuns[0].wavePlan.numWaves, 1);
+    assert.deepEqual(fanRuns[0].wavePlan.edgeKinds, ['stream-edge', 'stream-edge', 'stream-edge']);
+    for (const r of fanRuns) {
+      assert.deepEqual(r.outputDigest, fanRuns[0].outputDigest);
+      assert.deepEqual(r.steps.map((s) => s.outputDigest), fanRuns[0].steps.map((s) => s.outputDigest));
+      assert.equal(r.receiptJson, fanRuns[0].receiptJson);
+    }
+  });
+
+  it('decomposes 2-wave multi-port clinical-panel-vcf-qc and preserves chunk-size & receipt invariance', async () => {
+    const recipe = readFileSync(join(repoRoot, 'recipes/clinical-panel-vcf-qc.json'), 'utf8');
+    const vcf = new Uint8Array(readFileSync(join(repoRoot, 'crates/vcf-filter/fixtures/sample.vcf')));
+    const bed = new Uint8Array(readFileSync(join(repoRoot, 'crates/bed-merge/fixtures/unsorted.bed')));
+
+    const runs = [];
+    for (const chunkBytes of [17, 65536, 524288]) {
+      runs.push(
+        await runMoonwaterRecipe({
+          recipe,
+          resolveModule: (id, ver) => readToolWasm(id, ver),
+          inputs: {
+            variants: new Blob([vcf]),
+            panel: new Blob([bed]),
+          },
+          chunkBytes,
+        }),
+      );
+    }
+
+    assert.equal(runs[0].wavePlan.numWaves, 2);
+    assert.deepEqual(runs[0].wavePlan.waveByStepId, {
+      merge_panel: 0,
+      filter_vcf: 1,
+      intersect: 1,
+      stats: 1,
+    });
+    assert.deepEqual(runs[0].wavePlan.edgeKinds, ['stream-edge', 'stage-cut', 'stream-edge']);
+    for (const r of runs) {
+      assert.deepEqual(r.outputDigest, runs[0].outputDigest);
+      assert.deepEqual(r.steps.map((s) => s.outputDigest), runs[0].steps.map((s) => s.outputDigest));
+      assert.equal(r.receiptJson, runs[0].receiptJson);
+    }
   });
 });

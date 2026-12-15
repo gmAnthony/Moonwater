@@ -3420,8 +3420,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_0_7_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "1.0.0")
+    def test_sdk_version_is_1_1_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "1.1.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"

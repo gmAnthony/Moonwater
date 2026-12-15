@@ -78,6 +78,20 @@
       ],
       "note": "Inspects at most 6 bytes for compressed magic signatures or skips leading empty lines in constant auxiliary memory without reading the body of the file; O(1) when input has no leading blank lines."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "bytes",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "early-prefix",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Inspects only a bounded leading prefix (`maxSniffBytes`) in O(1) RAM and may finish cleanly without consuming tail bytes (expected BrokenPipe if upstream pipe writer closes later)."
+    },
     "markdown": "Leading-byte sequence format detector microtool (`moonwater-seq-detect`).\n\n- **Zero dependencies** (Rust `std` only\u2014not even `moonwater-seqio`) and `#![forbid(unsafe_code)]`.\n- **Explicit composition**: lets callers and agents detect `fasta`, `fastq`, or `compressed` (`gzip`/`bzip2`/`xz`/`zstd`) explicitly instead of silent auto-guessing inside downstream tools."
   },
   "configSchema": {

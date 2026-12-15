@@ -78,16 +78,15 @@ struct ChromRenameStreamSession {
 }
 
 impl StreamSession for ChromRenameStreamSession {
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "aliases" => {
                 self.stream.push_aliases(chunk).map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             "input" => {
-                let mut out = Vec::new();
-                self.stream.push_input(chunk, &mut out).map_err(map_error)?;
-                Ok(out)
+                self.stream.push_input(chunk, out).map_err(map_error)?;
+                Ok(())
             }
             other => Err(AbiError::config(format!(
                 "unknown streaming port `{other}` for moonwater.chrom-rename"
@@ -95,16 +94,15 @@ impl StreamSession for ChromRenameStreamSession {
         }
     }
 
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "aliases" => {
                 self.stream.end_aliases().map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             "input" => {
-                let mut out = Vec::new();
-                self.stream.end_input(&mut out).map_err(map_error)?;
-                Ok(out)
+                self.stream.end_input(out).map_err(map_error)?;
+                Ok(())
             }
             other => Err(AbiError::config(format!(
                 "unknown streaming port `{other}` for moonwater.chrom-rename"
@@ -112,9 +110,9 @@ impl StreamSession for ChromRenameStreamSession {
         }
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+    fn finish(self: Box<Self>, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         let _report = self.stream.finish().map_err(map_error)?;
-        Ok(Vec::new())
+        Ok(())
     }
 }
 

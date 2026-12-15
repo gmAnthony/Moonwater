@@ -1,10 +1,19 @@
+import type { Artifact, Ref } from '../catalog/types.ts';
 import {
   createAdapter,
   type DemoAdapter,
   type StreamExecutionMeta,
   type StreamInputSource,
 } from './adapter.ts';
+import type { BrowserExecutionProfileOptions } from './environment.ts';
 import { WorkbenchError } from './errors.ts';
+import {
+  createAdapterStepExecutor,
+  runRecipePipeline,
+  type RecipeInitialInput,
+  type RecipeRunState,
+  type ResolvedRecipeStep,
+} from './recipeRunner.ts';
 
 type WorkerHost = {
   fetch: typeof fetch;
@@ -24,7 +33,31 @@ scope.WebSocket = function blockedSocket() {
   throw new Error('Network is disabled in the execution worker');
 } as unknown as typeof WebSocket;
 
+const MAX_COMPILED_MODULE_CACHE = 16;
+const PROGRESS_THROTTLE_MS = 40;
+const compiledModuleCache = new Map<string, WebAssembly.Module>();
+
+async function compileCachedModule(cacheKey: string, moduleBytes: Uint8Array): Promise<WebAssembly.Module> {
+  const existing = compiledModuleCache.get(cacheKey);
+  if (existing) {
+    // Refresh LRU recency order.
+    compiledModuleCache.delete(cacheKey);
+    compiledModuleCache.set(cacheKey, existing);
+    return existing;
+  }
+  const owned = new Uint8Array(moduleBytes.byteLength);
+  owned.set(moduleBytes);
+  const compiled = await WebAssembly.compile(owned);
+  if (compiledModuleCache.size >= MAX_COMPILED_MODULE_CACHE) {
+    const oldestKey = compiledModuleCache.keys().next().value;
+    if (oldestKey !== undefined) compiledModuleCache.delete(oldestKey);
+  }
+  compiledModuleCache.set(cacheKey, compiled);
+  return compiled;
+}
+
 let adapter: DemoAdapter | null = null;
+const recipeAborts = new Map<number, AbortController>();
 
 type WorkerRequest = {
   type: string;
@@ -37,6 +70,13 @@ type WorkerRequest = {
   config?: unknown;
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
+  steps?: ResolvedRecipeStep[];
+  initialInput?: RecipeInitialInput;
+  modulesByArtifactId?: Record<string, ArrayBuffer>;
+  recipeRef?: Ref;
+  gzipDecompressArtifact?: Artifact;
+  timeoutMs?: number;
+  executionProfileOptions?: BrowserExecutionProfileOptions;
 };
 
 scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
@@ -45,6 +85,68 @@ scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
 async function handle(message: WorkerRequest) {
   try {
+    if (message.type === 'cancel-recipe') {
+      recipeAborts.get(message.runId)?.abort();
+      recipeAborts.delete(message.runId);
+      return;
+    }
+    if (message.type === 'run-recipe') {
+      if (!message.steps || !message.initialInput || !message.modulesByArtifactId) {
+        throw new WorkbenchError('preparation', 'Recipe execution payload is incomplete. Execution was not started.');
+      }
+      const abort = new AbortController();
+      recipeAborts.set(message.runId, abort);
+
+      const moduleMap = new Map<string, Uint8Array>();
+      for (const [artifactId, buf] of Object.entries(message.modulesByArtifactId)) {
+        moduleMap.set(artifactId, new Uint8Array(buf));
+      }
+
+      const executeStep = createAdapterStepExecutor({
+        compileModule: compileCachedModule,
+      });
+
+      let lastPostTime = 0;
+      let lastKey = '';
+      try {
+        const finalState = await runRecipePipeline(message.steps, message.initialInput, {
+          loadModule: async (artifact) => {
+            const bytes = moduleMap.get(artifact.id);
+            if (!bytes) {
+              throw new WorkbenchError('preparation', `WASM artifact "${artifact.id}" was not loaded.`);
+            }
+            return bytes;
+          },
+          executeStep,
+          recipeRef: message.recipeRef,
+          gzipDecompressArtifact: message.gzipDecompressArtifact,
+          timeoutMs: message.timeoutMs,
+          executionProfileOptions: message.executionProfileOptions,
+          chunkBytes: message.chunkBytes,
+          signal: abort.signal,
+          onUpdate: (snapshot: RecipeRunState) => {
+            const statusKey = `${snapshot.phase}|${snapshot.activeStepIndex ?? -1}|${snapshot.steps.map((s) => s.status).join(',')}|${snapshot.streaming?.port ?? ''}`;
+            const nowMs = performance.now();
+            const isTerminalTick =
+              snapshot.phase !== 'running'
+              || statusKey !== lastKey
+              || (snapshot.streaming !== undefined
+                && snapshot.streaming.totalBytes > 0
+                && snapshot.streaming.bytesProcessed >= snapshot.streaming.totalBytes);
+            if (!isTerminalTick && nowMs - lastPostTime < PROGRESS_THROTTLE_MS) {
+              return;
+            }
+            lastKey = statusKey;
+            lastPostTime = nowMs;
+            scope.postMessage({ type: 'recipe-state', runId: message.runId, state: snapshot });
+          },
+        });
+        scope.postMessage({ type: 'recipe-done', runId: message.runId, state: finalState });
+      } finally {
+        recipeAborts.delete(message.runId);
+      }
+      return;
+    }
     if (message.type === 'prepare') {
       if (!message.moduleBytes) throw new WorkbenchError('preparation', 'Module bytes were not provided. Execution was not started.');
       adapter?.dispose();
@@ -89,12 +191,23 @@ async function handle(message: WorkerRequest) {
       if (!message.streamInputs) {
         throw new WorkbenchError('preparation', 'Streaming inputs were not provided. Execution was not started.');
       }
+      let lastProgressAt = 0;
+      let lastPort = '';
       const result = await adapter.executeStream({
         inputs: message.streamInputs,
         config: message.config,
         meta: message.meta,
         chunkBytes: message.chunkBytes,
         onProgress: (event) => {
+          const nowMs = performance.now();
+          const flush =
+            event.port !== lastPort
+            || event.bytesProcessed === 0
+            || event.bytesProcessed >= event.totalBytes
+            || nowMs - lastProgressAt >= PROGRESS_THROTTLE_MS;
+          if (!flush) return;
+          lastPort = event.port;
+          lastProgressAt = nowMs;
           scope.postMessage({
             type: 'progress',
             runId: message.runId,

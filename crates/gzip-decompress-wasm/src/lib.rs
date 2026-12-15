@@ -29,25 +29,26 @@ struct GzipDecompressStreamSession {
 }
 
 impl StreamSession for GzipDecompressStreamSession {
-    fn push(&mut self, _port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, _port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stream = self
             .stream
             .as_mut()
             .ok_or_else(|| AbiError::config("streaming port `compressed` already ended"))?;
-        stream.push(chunk).map_err(map_error)
+        stream.push_into(chunk, out).map_err(map_error)
     }
 
-    fn end_port(&mut self, _port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, _port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stream = self
             .stream
             .take()
             .ok_or_else(|| AbiError::config("streaming port `compressed` already ended"))?;
         let (remaining, _report) = stream.finish().map_err(map_error)?;
-        Ok(remaining)
+        out.extend_from_slice(&remaining);
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
-        Ok(Vec::new())
+    fn finish(self: Box<Self>, _out: &mut Vec<u8>) -> Result<(), AbiError> {
+        Ok(())
     }
 }
 

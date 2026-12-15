@@ -9,6 +9,8 @@
 //! (`default-features = false, features = ["rust_backend"]`), pure-Rust DEFLATE
 //! via `miniz_oxide` + `crc32fast`, zero C dependencies, portable across native,
 //! `wasm32-unknown-unknown`, and `wasm32-wasip1`.
+//! Data-flow: `O(1)-streaming`; inputs `alignments` (stream-probe); emission `summary-at-finish` (pipelineBreaker: `false`,
+//! volume: `fixed-summary`, compute: `moderate`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

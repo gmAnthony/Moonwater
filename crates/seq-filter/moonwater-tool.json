@@ -85,6 +85,20 @@
       ],
       "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes, independent of total input size."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "sequences",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streams FASTA/FASTQ records in O(1) record RAM; filtering selectivity justifies 32 KiB x 32 pipes to avoid stalling sparse surviving records before downstream sinks."
+    },
     "markdown": "Streaming FASTA/FASTQ length and N-count filter microtool (`moonwater-seq-filter`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly to `moonwater.seq-stats` in the `moonwater.filter-and-stats` recipe."
   },
   "configSchema": {

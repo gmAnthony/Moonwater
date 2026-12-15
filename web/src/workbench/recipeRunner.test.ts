@@ -12,6 +12,7 @@ import {
   createAdapterStepExecutor,
   formatByteCount,
   formatDurationMs,
+  planBrowserRecipeWaves,
   recipeInputPresets,
   resolveRecipePipeline,
   runRecipePipeline,
@@ -27,6 +28,9 @@ const clinicalPanelQcPath = fileURLToPath(new URL('../../../recipes/clinical-pan
 const gffExonVcfStatsPath = fileURLToPath(new URL('../../../recipes/gff-exon-panel-vcf-stats.json', import.meta.url));
 const nanoporeMultimodalBamPrepPath = fileURLToPath(
   new URL('../../../recipes/nanopore-multimodal-bam-prep.json', import.meta.url),
+);
+const nanoporeMethylationProbePrepPath = fileURLToPath(
+  new URL('../../../recipes/nanopore-methylation-probe-prep.json', import.meta.url),
 );
 
 function loadCatalog(dir: string): Catalog {
@@ -969,6 +973,187 @@ describe.runIf(typeof WebAssembly === 'object')('end-to-end sealed WASM recipe e
     expect(result.steps[0].status).toBe('error');
     expect(result.steps[1].status).toBe('idle');
     expect(arrayBufferCalled).toBe(false);
+  });
+});
+
+describe('ADR-0016 wave planning and lockstep multi-instance streaming', () => {
+  const publicCatalog = loadCatalog(publicCatalogDir);
+
+  it('plans execution waves and edge transfer modes across fan-out and multi-port StageCut recipes', () => {
+    const bundlePlan = resolveRecipePipeline(publicCatalog, loadFastqQcBundleRecipe(publicCatalog));
+    expect(bundlePlan.ok).toBe(true);
+    if (!bundlePlan.ok) return;
+    const bundleWaves = planBrowserRecipeWaves(bundlePlan.steps);
+    expect(bundleWaves.numWaves).toBe(1);
+    expect(bundleWaves.waveByStepId).toEqual({
+      filter: 0,
+      stats: 0,
+      qual: 0,
+      kmer: 0,
+    });
+    expect(bundleWaves.edgeKindByKey).toEqual({
+      'filter->stats:sequences': 'stream-edge',
+      'filter->qual:reads': 'stream-edge',
+      'filter->kmer:sequences': 'stream-edge',
+    });
+
+    const clinicalPlan = resolveRecipePipeline(publicCatalog, loadClinicalPanelQcRecipe(publicCatalog));
+    expect(clinicalPlan.ok).toBe(true);
+    if (!clinicalPlan.ok) return;
+    const clinicalWaves = planBrowserRecipeWaves(clinicalPlan.steps);
+    expect(clinicalWaves.numWaves).toBe(2);
+    expect(clinicalWaves.waveByStepId).toEqual({
+      merge_panel: 0,
+      filter_vcf: 1,
+      intersect: 1,
+      stats: 1,
+    });
+    expect(clinicalWaves.edgeKindByKey['merge_panel->intersect:regions']).toBe('stage-cut');
+    expect(clinicalWaves.edgeKindByKey['filter_vcf->intersect:variants']).toBe('stream-edge');
+    expect(clinicalWaves.edgeKindByKey['intersect->stats:variants']).toBe('stream-edge');
+
+    const probePrepRecipe =
+      publicCatalog.documents.recipes.find((item) => item.ref.id === 'moonwater.nanopore-methylation-probe-prep')
+      ?? (JSON.parse(readFileSync(nanoporeMethylationProbePrepPath, 'utf8')) as Recipe);
+    const probePrepPlan = resolveRecipePipeline(publicCatalog, probePrepRecipe);
+    expect(probePrepPlan.ok).toBe(true);
+    if (!probePrepPlan.ok) return;
+    const probePrepWaves = planBrowserRecipeWaves(probePrepPlan.steps);
+    expect(probePrepWaves.numWaves).toBe(2);
+    expect(probePrepWaves.waveByStepId).toEqual({
+      expand_probes: 0,
+      pileup: 1,
+      map_probes: 1,
+      sample_probes: 1,
+    });
+    expect(probePrepWaves.edgeKindByKey['expand_probes->map_probes:targets']).toBe('stage-cut');
+    expect(probePrepWaves.edgeKindByKey['pileup->map_probes:values']).toBe('stream-edge');
+    expect(probePrepWaves.edgeKindByKey['map_probes->sample_probes:intervals']).toBe('stream-edge');
+  });
+
+  it('matches lockstep wave execution across tiny and default chunks bit-for-bit against non-fused fallback', async () => {
+    const loadModule = loadDiskModule(publicCatalogDir);
+    const fusedExecutor = createAdapterStepExecutor();
+    const nonFusedExecutor: RecipeStepExecutor = (input) => fusedExecutor(input);
+    Object.defineProperty(nonFusedExecutor, 'supportsStreaming', { value: true, enumerable: true });
+
+    const readsBuffer = readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/1.0.0/reads.fq'));
+    const readsBytes = new Uint8Array(
+      readsBuffer.buffer.slice(readsBuffer.byteOffset, readsBuffer.byteOffset + readsBuffer.byteLength),
+    );
+    const bundlePlan = resolveRecipePipeline(publicCatalog, loadFastqQcBundleRecipe(publicCatalog));
+    expect(bundlePlan.ok).toBe(true);
+    if (!bundlePlan.ok) return;
+
+    const bundleBaseline = await runRecipePipeline(
+      bundlePlan.steps,
+      new Blob([readsBytes], { type: 'text/plain' }),
+      {
+        loadModule,
+        executeStep: nonFusedExecutor,
+        recipeRef: bundlePlan.recipeRef,
+        chunkBytes: 4096,
+      },
+    );
+    expect(bundleBaseline.phase).toBe('completed');
+
+    for (const chunkBytes of [17, 4096]) {
+      const fused = await runRecipePipeline(
+        bundlePlan.steps,
+        new Blob([readsBytes], { type: 'text/plain' }),
+        {
+          loadModule,
+          executeStep: fusedExecutor,
+          recipeRef: bundlePlan.recipeRef,
+          chunkBytes,
+        },
+      );
+      expect(fused.phase).toBe('completed');
+      expect(fused.finalOutputBytes).toEqual(bundleBaseline.finalOutputBytes);
+      expect(fused.finalOutputSha256).toBe(bundleBaseline.finalOutputSha256);
+      expect(fused.inputDigests).toEqual(bundleBaseline.inputDigests);
+      expect(fused.streamingStepIds).toEqual(expect.arrayContaining(['filter', 'kmer', 'qual', 'stats']));
+      expect(
+        fused.steps.map((s) => ({
+          stepId: s.stepId,
+          outputBytes: s.outputBytes,
+          outputSha256: s.outputSha256,
+          preview: s.preview,
+        })),
+      ).toEqual(
+        bundleBaseline.steps.map((s) => ({
+          stepId: s.stepId,
+          outputBytes: s.outputBytes,
+          outputSha256: s.outputSha256,
+          preview: s.preview,
+        })),
+      );
+    }
+
+    const vcfBytes = new TextEncoder().encode([
+      '##fileformat=VCFv4.2',
+      '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+      'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+      'chr1\t110\t.\tC\tT\t15\tPASS\t.',
+      'chr1\t500\t.\tT\tC\t80\tPASS\t.',
+      'chr2\t205\t.\tC\tG\t35\tPASS\t.',
+      '',
+    ].join('\n'));
+    const panelBytes = new TextEncoder().encode('chr2\t200\t220\nchr1\t100\t120\n');
+    const clinicalPlan = resolveRecipePipeline(publicCatalog, loadClinicalPanelQcRecipe(publicCatalog));
+    expect(clinicalPlan.ok).toBe(true);
+    if (!clinicalPlan.ok) return;
+
+    const clinicalBaseline = await runRecipePipeline(
+      clinicalPlan.steps,
+      {
+        variants: new Blob([vcfBytes], { type: 'text/plain' }),
+        panel: new Blob([panelBytes], { type: 'text/plain' }),
+      },
+      {
+        loadModule,
+        executeStep: nonFusedExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        chunkBytes: 4096,
+      },
+    );
+    expect(clinicalBaseline.phase).toBe('completed');
+
+    for (const chunkBytes of [17, 4096]) {
+      const fused = await runRecipePipeline(
+        clinicalPlan.steps,
+        {
+          variants: new Blob([vcfBytes], { type: 'text/plain' }),
+          panel: new Blob([panelBytes], { type: 'text/plain' }),
+        },
+        {
+          loadModule,
+          executeStep: fusedExecutor,
+          recipeRef: clinicalPlan.recipeRef,
+          chunkBytes,
+        },
+      );
+      expect(fused.phase).toBe('completed');
+      expect(fused.finalOutputBytes).toEqual(clinicalBaseline.finalOutputBytes);
+      expect(fused.finalOutputSha256).toBe(clinicalBaseline.finalOutputSha256);
+      expect(fused.inputDigests).toEqual(clinicalBaseline.inputDigests);
+      expect(fused.streamingStepIds).toEqual(expect.arrayContaining(['filter_vcf', 'intersect', 'stats']));
+      expect(
+        fused.steps.map((s) => ({
+          stepId: s.stepId,
+          outputBytes: s.outputBytes,
+          outputSha256: s.outputSha256,
+          preview: s.preview,
+        })),
+      ).toEqual(
+        clinicalBaseline.steps.map((s) => ({
+          stepId: s.stepId,
+          outputBytes: s.outputBytes,
+          outputSha256: s.outputSha256,
+          preview: s.preview,
+        })),
+      );
+    }
   });
 });
 

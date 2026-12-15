@@ -1,17 +1,21 @@
 import { configErrors } from '../catalog/config.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
-import type { Artifact, Asset, Catalog, Port, Recipe, Ref, ToolVersion } from '../catalog/types.ts';
+import type { Artifact, Asset, Catalog, DataFlowProfile, Port, Recipe, Ref, ToolVersion } from '../catalog/types.ts';
 import {
   MoonwaterAbiV1Adapter,
   MoonwaterAbiV2Adapter,
+  tryCreateBrowserStreamSession,
+  type BrowserStreamSession,
   type StreamInputSource,
   type StreamProgressEvent,
 } from './adapter.ts';
 import { previewOutput } from './compare.ts';
 import {
   MAX_STREAM_CHUNK_BYTES,
+  MIN_STREAM_CHUNK_BYTES,
   STREAM_INLINE_OUTPUT_LIMIT_BYTES,
+  clampStreamChunkBytes,
   resolveBrowserExecutionProfile,
   type BrowserExecutionProfile,
   type BrowserExecutionProfileOptions,
@@ -65,6 +69,7 @@ export type ResolvedRecipeStep = {
   tool: ToolVersion;
   artifact: Artifact;
   config: Record<string, unknown>;
+  dataFlow?: DataFlowProfile;
   incomingEdge?: ResolvedIncomingEdge;
   incomingEdges?: ResolvedIncomingEdge[];
   externalInputs?: { name: string; toPort: string }[];
@@ -72,6 +77,14 @@ export type ResolvedRecipeStep = {
   outgoingEdges?: ResolvedRecipeEdge[];
   isSink?: boolean;
   recipeRef?: Ref;
+};
+
+export type BrowserEdgeFlowKind = 'stream-edge' | 'stage-cut';
+
+export type BrowserWavePlan = {
+  numWaves: number;
+  waveByStepId: Record<string, number>;
+  edgeKindByKey: Record<string, BrowserEdgeFlowKind>;
 };
 
 export type RecipePlanResult =
@@ -190,9 +203,19 @@ export type StepExecutionOutput = {
   warnings: string[];
 };
 
+export type StreamSessionFactory = (params: {
+  step: ResolvedRecipeStep;
+  moduleBytes: Uint8Array;
+  config: Record<string, unknown>;
+  meta?: { maxDecompressedBytes?: number };
+  chunkCapacityBytes?: number;
+}) => Promise<BrowserStreamSession | null>;
+
 export type RecipeStepExecutor = ((input: StepExecutionInput) => Promise<StepExecutionOutput>) & {
   /** True when the executor can detect and run `moonwater-stream-v1` modules directly on `Blob`/`File` sources. */
   readonly supportsStreaming?: boolean;
+  /** Optional lockstep session factory used to stream chains/fan-out trees without materializing intermediate Blobs. */
+  readonly createStreamSession?: StreamSessionFactory;
 };
 export type ModuleBytesLoader = (artifact: Artifact, signal?: AbortSignal) => Promise<Uint8Array>;
 
@@ -569,10 +592,12 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
     }
   }
 
+  const docById = new Map((catalog.documents?.documentation ?? []).map((doc) => [doc.id, doc]));
   const resolvedSteps: ResolvedRecipeStep[] = orderedRaw.map((step, index) => {
     const tool = toolByStepId.get(step.id)!;
     const artifact = artifactByStepId.get(step.id)!;
     const config = configByStepId.get(step.id)!;
+    const dataFlow = docById.get(tool.documentationRef)?.dataFlow;
     const inEdgesRaw = incomingList.get(step.id) ?? [];
     const incomingEdges: ResolvedIncomingEdge[] = inEdgesRaw.map((edge) => ({
       fromStep: edge.fromStep,
@@ -594,6 +619,7 @@ export function resolveRecipePipeline(catalog: Catalog, recipe: Recipe): RecipeP
       tool,
       artifact,
       config,
+      ...(dataFlow ? { dataFlow } : {}),
       incomingEdge: incomingEdges.length === 1 ? incomingEdges[0] : undefined,
       incomingEdges,
       externalInputs: extInputs,
@@ -706,6 +732,154 @@ export function createIdleRecipeState(steps: readonly ResolvedRecipeStep[]): Rec
     steps: createInitialStepTraces(steps),
     streamingStepIds: [],
   };
+}
+
+function edgeFlowKey(fromStep: string, toStep: string, toPort: string): string {
+  return `${fromStep}->${toStep}:${toPort}`;
+}
+
+function concatStepBytes(chunks: Uint8Array<ArrayBuffer>[], totalBytes: number): Uint8Array<ArrayBuffer> {
+  if (totalBytes === 0 || chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1 && chunks[0].byteLength === totalBytes) return chunks[0].slice();
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function chooseBrowserComponentChunkBytes(
+  explicitChunkBytes: number | undefined,
+  defaultChunkBytes: number,
+  rootStep: ResolvedRecipeStep,
+  feedsStreamEdge: boolean,
+): number {
+  if (explicitChunkBytes !== undefined) return explicitChunkBytes;
+  const vol = rootStep.dataFlow?.volumeProfile;
+  let target = defaultChunkBytes;
+  if (vol === 'expanding') {
+    target = feedsStreamEdge ? 128 * 1024 : 256 * 1024;
+  } else if (vol === 'filtering') {
+    target = Math.max(defaultChunkBytes, 512 * 1024);
+  }
+  return clampStreamChunkBytes(Math.max(MIN_STREAM_CHUNK_BYTES, target));
+}
+
+export function planBrowserRecipeWaves(steps: readonly ResolvedRecipeStep[]): BrowserWavePlan {
+  const n = steps.length;
+  const stepIndexById = new Map<string, number>();
+  for (let i = 0; i < n; i += 1) {
+    stepIndexById.set(steps[i].stepId, i);
+  }
+
+  type InternalEdge = { key: string; fromIdx: number; toIdx: number; toPort: string };
+  const allEdges: InternalEdge[] = [];
+  const incomingByStep: number[][] = Array.from({ length: n }, () => []);
+  const outgoingByStep: number[][] = Array.from({ length: n }, () => []);
+
+  for (let toIdx = 0; toIdx < n; toIdx += 1) {
+    const step = steps[toIdx];
+    const inEdges = step.incomingEdges ?? (step.incomingEdge ? [step.incomingEdge] : []);
+    for (const edge of inEdges) {
+      const fromIdx = stepIndexById.get(edge.fromStep);
+      if (fromIdx === undefined) continue;
+      const eIdx = allEdges.length;
+      allEdges.push({
+        key: edgeFlowKey(edge.fromStep, step.stepId, edge.toPort),
+        fromIdx,
+        toIdx,
+        toPort: edge.toPort,
+      });
+      incomingByStep[toIdx].push(eIdx);
+      outgoingByStep[fromIdx].push(eIdx);
+    }
+  }
+
+  const isStreamCandidate = (step: ResolvedRecipeStep, toPort: string): boolean => {
+    if (step.dataFlow) {
+      const matched = step.dataFlow.inputPorts.find((p) => p.port === toPort);
+      if (matched) return matched.role === 'stream-probe';
+      return !step.dataFlow.pipelineBreaker;
+    }
+    return step.tool.inputs.length <= 1 || step.tool.inputs[step.tool.inputs.length - 1]?.name === toPort;
+  };
+
+  const edgeKinds: BrowserEdgeFlowKind[] = new Array(allEdges.length).fill('stage-cut');
+  for (let toIdx = 0; toIdx < n; toIdx += 1) {
+    const step = steps[toIdx];
+    let chosenStream = false;
+    for (const eIdx of incomingByStep[toIdx]) {
+      const edge = allEdges[eIdx];
+      if (!chosenStream && isStreamCandidate(step, edge.toPort)) {
+        edgeKinds[eIdx] = 'stream-edge';
+        chosenStream = true;
+      }
+    }
+  }
+
+  const waveOfStep = new Array<number>(n).fill(0);
+  for (let pass = 0; pass <= allEdges.length; pass += 1) {
+    let mixedDemoted = false;
+    for (const outList of outgoingByStep) {
+      const hasCut = outList.some((ei) => edgeKinds[ei] === 'stage-cut');
+      const hasStream = outList.some((ei) => edgeKinds[ei] === 'stream-edge');
+      if (hasCut && hasStream) {
+        for (const ei of outList) edgeKinds[ei] = 'stage-cut';
+        mixedDemoted = true;
+      }
+    }
+
+    waveOfStep.fill(0);
+    for (let idx = 0; idx < n; idx += 1) {
+      let w = 0;
+      for (const ei of incomingByStep[idx]) {
+        const parentW = waveOfStep[allEdges[ei].fromIdx];
+        w = Math.max(w, edgeKinds[ei] === 'stage-cut' ? parentW + 1 : parentW);
+      }
+      waveOfStep[idx] = w;
+    }
+
+    for (let u = n - 1; u >= 0; u -= 1) {
+      const outList = outgoingByStep[u];
+      if (outList.length > 0 && outList.every((ei) => edgeKinds[ei] === 'stream-edge')) {
+        let minChildWave = Number.POSITIVE_INFINITY;
+        for (const ei of outList) {
+          const toW = waveOfStep[allEdges[ei].toIdx];
+          if (toW < minChildWave) minChildWave = toW;
+        }
+        if (Number.isFinite(minChildWave) && minChildWave > waveOfStep[u]) {
+          waveOfStep[u] = minChildWave;
+        }
+      }
+    }
+
+    let crossWaveDemoted = false;
+    for (let ei = 0; ei < allEdges.length; ei += 1) {
+      if (edgeKinds[ei] === 'stream-edge') {
+        const e = allEdges[ei];
+        if (waveOfStep[e.fromIdx] !== waveOfStep[e.toIdx]) {
+          edgeKinds[ei] = 'stage-cut';
+          crossWaveDemoted = true;
+        }
+      }
+    }
+
+    if (!mixedDemoted && !crossWaveDemoted) break;
+  }
+
+  let maxWave = 0;
+  const waveByStepId: Record<string, number> = {};
+  for (let i = 0; i < n; i += 1) {
+    waveByStepId[steps[i].stepId] = waveOfStep[i];
+    if (waveOfStep[i] > maxWave) maxWave = waveOfStep[i];
+  }
+  const edgeKindByKey: Record<string, BrowserEdgeFlowKind> = {};
+  for (let ei = 0; ei < allEdges.length; ei += 1) {
+    edgeKindByKey[allEdges[ei].key] = edgeKinds[ei];
+  }
+  return { numWaves: maxWave + 1, waveByStepId, edgeKindByKey };
 }
 
 export async function runRecipePipeline(
@@ -1016,7 +1190,8 @@ export async function runRecipePipeline(
     const sinkSteps = steps.filter((step) => (step.isSink ?? !consumerCounts.has(step.stepId)));
     const outputsByStepId = new Map<string, StepArtifactBuffer>();
 
-    for (const [index, step] of steps.entries()) {
+    const runIsolatedStep = async (step: ResolvedRecipeStep, chunkOverride?: number) => {
+      const index = step.index;
       throwIfAborted(options.signal);
       const remainingMs = deadline - now();
       if (remainingMs <= 0) {
@@ -1035,6 +1210,7 @@ export async function runRecipePipeline(
       const inEdges = step.incomingEdges ?? (step.incomingEdge ? [step.incomingEdge] : []);
       const extInputs = step.externalInputs ?? [];
       const isMultiPortStep = step.artifact.interface === RECIPE_RUNNER_V2_ABI || step.tool.inputs.length > 1;
+      const stepChunkBytes = chunkOverride ?? effectiveChunkBytes;
 
       let stepInputSource: StreamInputSource | undefined;
       let stepInputPortSources: Record<string, StreamInputSource> | undefined;
@@ -1117,8 +1293,6 @@ export async function runRecipePipeline(
           throwIfAborted(options.signal);
         }
       } else {
-        // Streaming-capable executors consume zero-copy inputSource / inputPortSources directly
-        // and only materialize Uint8Array if the prepared WASM module lacks moonwater-stream-v1.
         if (stepInputSource instanceof Uint8Array) {
           stepInputBytes = stepInputSource;
         }
@@ -1159,7 +1333,7 @@ export async function runRecipePipeline(
         inputPortSources: stepInputPortSources,
         config: step.config,
         streamProfile: profile,
-        chunkBytes: effectiveChunkBytes,
+        chunkBytes: stepChunkBytes,
         totalModuleBytes: actualModuleBytes,
         timeoutMs: remainingMs,
         signal: options.signal,
@@ -1206,14 +1380,13 @@ export async function runRecipePipeline(
             port: lastPort,
             bytesProcessed: portDigest?.bytes ?? stepTotalInputBytes,
             totalBytes: portDigest?.bytes ?? stepTotalInputBytes,
-            chunkBytes: result.chunkBytes ?? effectiveChunkBytes,
+            chunkBytes: result.chunkBytes ?? stepChunkBytes,
             tier: profile.tier,
             note: profile.note,
             active: true,
           };
         }
 
-        // Reuse incrementally hashed external input digests from executeStream (zero extra pass!).
         if (result.inputDigests) {
           if (isMultiPortStep) {
             for (const ext of extInputs) {
@@ -1238,7 +1411,7 @@ export async function runRecipePipeline(
         }
       }
 
-      const artifactBuffer = await buildStepArtifactBuffer(result, effectiveChunkBytes, options.signal);
+      const artifactBuffer = await buildStepArtifactBuffer(result, stepChunkBytes, options.signal);
       throwIfAborted(options.signal);
 
       const preview = buildStepPreview(result, artifactBuffer, previewBudget);
@@ -1277,6 +1450,439 @@ export async function runRecipePipeline(
         inputSha256,
         inputDigests: buildCurrentInputDigests(),
       });
+    };
+
+    const sessionFactory = options.executeStep.createStreamSession;
+    if (!sessionFactory) {
+      for (const step of steps) {
+        await runIsolatedStep(step);
+      }
+    } else {
+      const wavePlan = planBrowserRecipeWaves(steps);
+      const stepById = new Map(steps.map((s) => [s.stepId, s]));
+      const streamInByStep = new Map<string, ResolvedIncomingEdge>();
+      const stageCutInByStep = new Map<string, ResolvedIncomingEdge[]>();
+
+      for (const step of steps) {
+        stageCutInByStep.set(step.stepId, []);
+        const inEdges = step.incomingEdges ?? (step.incomingEdge ? [step.incomingEdge] : []);
+        for (const edge of inEdges) {
+          const key = edgeFlowKey(edge.fromStep, step.stepId, edge.toPort);
+          if (wavePlan.edgeKindByKey[key] === 'stream-edge') {
+            streamInByStep.set(step.stepId, edge);
+          } else {
+            stageCutInByStep.get(step.stepId)!.push(edge);
+          }
+        }
+      }
+
+      // Build explicit outgoing stream edges per step (fromStep -> toStep:toPort).
+      const streamOutgoingByStep = new Map<string, { toStep: string; toPort: string }[]>();
+      for (const step of steps) streamOutgoingByStep.set(step.stepId, []);
+      for (const step of steps) {
+        const edge = streamInByStep.get(step.stepId);
+        if (edge) {
+          streamOutgoingByStep.get(edge.fromStep)!.push({ toStep: step.stepId, toPort: edge.toPort });
+        }
+      }
+
+      for (let waveIdx = 0; waveIdx < wavePlan.numWaves; waveIdx += 1) {
+        const waveSteps = steps.filter((s) => wavePlan.waveByStepId[s.stepId] === waveIdx);
+        const waveRoots = waveSteps.filter((s) => !streamInByStep.has(s.stepId));
+
+        for (const rootStep of waveRoots) {
+          const treeOrder: ResolvedRecipeStep[] = [];
+          const collectTree = (stepId: string) => {
+            treeOrder.push(stepById.get(stepId)!);
+            for (const child of streamOutgoingByStep.get(stepId)!) {
+              collectTree(child.toStep);
+            }
+          };
+          collectTree(rootStep.stepId);
+
+          const rootFeedsStream = streamOutgoingByStep.get(rootStep.stepId)!.length > 0;
+          const componentChunkBytes = chooseBrowserComponentChunkBytes(
+            options.chunkBytes,
+            effectiveChunkBytes,
+            rootStep,
+            rootFeedsStream,
+          );
+
+          if (treeOrder.length === 1) {
+            await runIsolatedStep(rootStep, componentChunkBytes);
+            continue;
+          }
+
+          // Try instantiating lockstep moonwater-stream-v1 sessions for every node in the tree.
+          const sessions = new Map<string, BrowserStreamSession>();
+          let canFuseTree = true;
+          const meta = { maxDecompressedBytes: profile.maxDecompressedBytes };
+
+          try {
+            for (const node of treeOrder) {
+              throwIfAborted(options.signal);
+              if (deadline - now() <= 0) {
+                activeStepIndex = node.index;
+                activeStepStart = undefined;
+                throw new RecipeTimeoutError(`Timed out before step "${node.stepId}". The execution worker was terminated.`);
+              }
+              const moduleBytes = moduleBytesById.get(node.artifact.id);
+              if (!moduleBytes) {
+                activeStepIndex = node.index;
+                throw new WorkbenchError('preparation', `WASM artifact "${node.artifact.id}" was not loaded.`);
+              }
+              activeStepIndex = node.index;
+              const session = await sessionFactory({
+                step: node,
+                moduleBytes,
+                config: node.config,
+                meta,
+                chunkCapacityBytes: componentChunkBytes,
+              });
+              if (!session) {
+                canFuseTree = false;
+                break;
+              }
+              const streamInEdge = streamInByStep.get(node.stepId);
+              if (streamInEdge) {
+                const lastPort = session.portOrder[session.portOrder.length - 1];
+                if (streamInEdge.toPort !== lastPort) {
+                  session.dispose();
+                  canFuseTree = false;
+                  break;
+                }
+              }
+              sessions.set(node.stepId, session);
+            }
+
+            if (!canFuseTree) {
+              for (const session of sessions.values()) session.dispose();
+              sessions.clear();
+              for (const node of treeOrder) {
+                await runIsolatedStep(node, componentChunkBytes);
+              }
+              continue;
+            }
+
+            // Prepare bindings & verify every declared port is satisfied cleanly.
+            const portSourceByNode = new Map<
+              string,
+              Map<string, { source: StreamInputSource; extName?: string }>
+            >();
+            const inBytesByStep = new Map<string, number>();
+            const outHashers = new Map<string, IncrementalSha256>();
+            const outChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
+            const outTotalByStep = new Map<string, number>();
+            const previewChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
+            const previewLenByStep = new Map<string, number>();
+
+            for (const node of treeOrder) {
+              const session = sessions.get(node.stepId)!;
+              const nodePorts = new Map<string, { source: StreamInputSource; extName?: string }>();
+              const extInputs = node.externalInputs ?? [];
+              const stageCuts = stageCutInByStep.get(node.stepId) ?? [];
+
+              if (!isMultiInput && node.index === 0 && extInputs.length === 0 && stageCuts.length === 0 && !streamInByStep.has(node.stepId)) {
+                if (session.portOrder.length !== 1) {
+                  throw new WorkbenchError(
+                    'config',
+                    `Multi-port module on "${node.stepId}" requires explicit recipe inputs bindings.`,
+                  );
+                }
+                if (rootInputSource) {
+                  nodePorts.set(session.portOrder[0], { source: rootInputSource, extName: 'input' });
+                }
+              } else {
+                for (const ext of extInputs) {
+                  const src = namedInputSources.get(ext.name);
+                  if (!src) {
+                    activeStepIndex = node.index;
+                    throw new WorkbenchError(
+                      'preparation',
+                      `Missing recipe input "${ext.name}" for step "${node.stepId}" port "${ext.toPort}".`,
+                    );
+                  }
+                  nodePorts.set(ext.toPort, { source: src, extName: ext.name });
+                }
+                for (const edge of stageCuts) {
+                  const upstream = outputsByStepId.get(edge.fromStep);
+                  if (!upstream) {
+                    activeStepIndex = node.index;
+                    throw new WorkbenchError(
+                      'preparation',
+                      `Missing upstream output bytes from step "${edge.fromStep}" for step "${node.stepId}" port "${edge.toPort}".`,
+                    );
+                  }
+                  nodePorts.set(edge.toPort, { source: upstream.source });
+                }
+              }
+
+              const streamInEdge = streamInByStep.get(node.stepId);
+              for (const port of session.portOrder) {
+                if (streamInEdge?.toPort !== port && !nodePorts.has(port)) {
+                  activeStepIndex = node.index;
+                  throw new WorkbenchError(
+                    'config',
+                    `Missing required streaming input port "${port}" on step "${node.stepId}".`,
+                  );
+                }
+              }
+
+              let initialStepBytes = 0;
+              for (const binding of nodePorts.values()) {
+                initialStepBytes += sourceByteLength(binding.source);
+              }
+              portSourceByNode.set(node.stepId, nodePorts);
+              inBytesByStep.set(node.stepId, initialStepBytes);
+              outHashers.set(node.stepId, new IncrementalSha256());
+              previewChunksByStep.set(node.stepId, []);
+              previewLenByStep.set(node.stepId, 0);
+              if (streamOutgoingByStep.get(node.stepId)!.length === 0) {
+                outChunksByStep.set(node.stepId, []);
+                outTotalByStep.set(node.stepId, 0);
+              }
+            }
+
+            // Mark all steps in the lockstep tree running.
+            const componentStart = now();
+            for (const node of treeOrder) {
+              traces[node.index] = {
+                ...traces[node.index],
+                status: 'running',
+                inputBytes: inBytesByStep.get(node.stepId) ?? 0,
+              };
+            }
+            activeStepIndex = rootStep.index;
+            activeStepStart = componentStart;
+            emit({
+              phase: 'running',
+              summary: `Streaming lockstep wave (${treeOrder.map((n) => n.stepId).join(' → ')}).`,
+              steps: traces,
+              decompression,
+              streaming: lastStreaming,
+              streamingStepIds,
+              activeStepIndex: rootStep.index,
+              inputBytes: totalInitialBytes,
+              inputSha256,
+              inputDigests: buildCurrentInputDigests(),
+            });
+
+            const emitFromStep = (stepId: string, view: Uint8Array): void => {
+              if (view.byteLength === 0) return;
+              outHashers.get(stepId)!.update(view);
+
+              const prevLen = previewLenByStep.get(stepId)!;
+              if (prevLen < previewBudget) {
+                const rem = previewBudget - prevLen;
+                const take = view.byteLength <= rem ? new Uint8Array(view) : view.subarray(0, rem).slice();
+                previewChunksByStep.get(stepId)!.push(take);
+                previewLenByStep.set(stepId, prevLen + take.byteLength);
+              }
+
+              const children = streamOutgoingByStep.get(stepId)!;
+              if (children.length === 0) {
+                const owned = new Uint8Array(view);
+                outChunksByStep.get(stepId)!.push(owned);
+                outTotalByStep.set(stepId, outTotalByStep.get(stepId)! + owned.byteLength);
+                return;
+              }
+
+              for (const child of children) {
+                const childStep = stepById.get(child.toStep)!;
+                const childSession = sessions.get(child.toStep)!;
+                inBytesByStep.set(child.toStep, (inBytesByStep.get(child.toStep) ?? 0) + view.byteLength);
+                activeStepIndex = childStep.index;
+                childSession.push(child.toPort, view, (childView) => emitFromStep(child.toStep, childView));
+              }
+            };
+
+            const pumpSourceIntoPort = async (
+              node: ResolvedRecipeStep,
+              session: BrowserStreamSession,
+              port: string,
+              source: StreamInputSource,
+              extName?: string,
+            ) => {
+              const hasher = new IncrementalSha256();
+              const isBlob = !(source instanceof Uint8Array);
+              const totalBytes = isBlob ? source.size : source.byteLength;
+
+              const emitProgress = (processed: number) => {
+                deadline = Math.max(deadline, now() + timeoutMs);
+                lastStreaming = {
+                  stepId: node.stepId,
+                  port,
+                  bytesProcessed: processed,
+                  totalBytes,
+                  chunkBytes: componentChunkBytes,
+                  tier: profile.tier,
+                  note: profile.note,
+                  active: true,
+                };
+                emit({
+                  phase: 'running',
+                  summary: `Streaming ${node.stepId}.${port} (${treeOrder.map((n) => n.stepId).join(' → ')}).`,
+                  steps: traces,
+                  decompression,
+                  streaming: lastStreaming,
+                  streamingStepIds,
+                  activeStepIndex: node.index,
+                  inputBytes: totalInitialBytes,
+                  inputSha256,
+                  inputDigests: buildCurrentInputDigests(),
+                });
+              };
+
+              if (totalBytes === 0) {
+                emitProgress(0);
+              } else {
+                for (let offset = 0; offset < totalBytes; offset += componentChunkBytes) {
+                  throwIfAborted(options.signal);
+                  if (now() > deadline) {
+                    activeStepIndex = node.index;
+                    throw new RecipeTimeoutError(`Timed out while streaming step "${node.stepId}". The execution worker was terminated.`);
+                  }
+                  const end = Math.min(totalBytes, offset + componentChunkBytes);
+                  const chunk = isBlob
+                    ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+                    : source.subarray(offset, end);
+                  hasher.update(chunk);
+                  activeStepIndex = node.index;
+                  session.push(port, chunk, (view) => emitFromStep(node.stepId, view));
+                  emitProgress(end);
+                }
+              }
+              activeStepIndex = node.index;
+              session.endPort(port, (view) => emitFromStep(node.stepId, view));
+
+              if (extName && !externalInputDigests.has(extName)) {
+                const digest: StreamDigest = {
+                  bytes: hasher.totalBytes(),
+                  sha256: hasher.digestHex(),
+                };
+                externalInputDigests.set(extName, digest);
+                if (!isMultiInput && extName === 'input') {
+                  inputSha256 = digest.sha256;
+                }
+              }
+            };
+
+            // Step A: Prime all materialize-index ports across the tree before probe streaming.
+            for (const node of treeOrder) {
+              const session = sessions.get(node.stepId)!;
+              const nodePorts = portSourceByNode.get(node.stepId)!;
+              const probePort = session.portOrder[session.portOrder.length - 1];
+              for (const port of session.portOrder) {
+                if (port === probePort) break;
+                const binding = nodePorts.get(port);
+                if (binding) {
+                  await pumpSourceIntoPort(node, session, port, binding.source, binding.extName);
+                }
+              }
+            }
+
+            // Step B: Stream root probe port lockstep across the tree.
+            const rootSession = sessions.get(rootStep.stepId)!;
+            const rootProbePort = rootSession.portOrder[rootSession.portOrder.length - 1];
+            const rootBinding = portSourceByNode.get(rootStep.stepId)!.get(rootProbePort)!;
+            await pumpSourceIntoPort(
+              rootStep,
+              rootSession,
+              rootProbePort,
+              rootBinding.source,
+              rootBinding.extName,
+            );
+            activeStepIndex = rootStep.index;
+            rootSession.finish((view) => emitFromStep(rootStep.stepId, view));
+
+            // Step C: Propagate EOF and finish downstream tree nodes in DFS parent-before-child order.
+            for (let i = 1; i < treeOrder.length; i += 1) {
+              const node = treeOrder[i];
+              const session = sessions.get(node.stepId)!;
+              const streamInEdge = streamInByStep.get(node.stepId)!;
+              activeStepIndex = node.index;
+              session.endPort(streamInEdge.toPort, (view) => emitFromStep(node.stepId, view));
+              session.finish((view) => emitFromStep(node.stepId, view));
+            }
+
+            const totalComponentMs = Math.max(0, now() - componentStart);
+            activeStepStart = undefined;
+
+            // Populate step traces, store leaf outputs ONLY, and free consumed StageCuts.
+            for (const node of treeOrder) {
+              if (!streamingStepIds.includes(node.stepId)) {
+                streamingStepIds.push(node.stepId);
+              }
+              const outHasher = outHashers.get(node.stepId)!;
+              const outTotal = outHasher.totalBytes();
+              const outDigest: StreamDigest = {
+                bytes: outTotal,
+                sha256: outHasher.digestHex(),
+              };
+              const prevChunks = previewChunksByStep.get(node.stepId)!;
+              const prevLen = previewLenByStep.get(node.stepId)!;
+              const previewBytes = concatStepBytes(prevChunks, prevLen);
+              const preview = outTotal > previewBudget
+                ? { text: `${new TextDecoder().decode(previewBytes)}\n… Preview truncated.`, truncated: true }
+                : previewOutput(previewBytes, previewBudget);
+
+              traces[node.index] = {
+                ...traces[node.index],
+                status: 'ok',
+                streamed: true,
+                elapsedMs: totalComponentMs,
+                inputBytes: inBytesByStep.get(node.stepId) ?? 0,
+                outputBytes: outDigest.bytes,
+                outputSha256: outDigest.sha256,
+                preview: preview.text,
+                previewTruncated: preview.truncated,
+                warnings: [],
+              };
+
+              if (streamOutgoingByStep.get(node.stepId)!.length === 0) {
+                const outChunks = outChunksByStep.get(node.stepId)!;
+                const outBlob = new Blob(outChunks, { type: 'application/octet-stream' });
+                const outBytes =
+                  outTotal <= STREAM_INLINE_OUTPUT_LIMIT_BYTES
+                    ? concatStepBytes(outChunks, outTotal)
+                    : undefined;
+                outputsByStepId.set(node.stepId, {
+                  source: outBlob,
+                  bytes: outBytes,
+                  blob: outBlob,
+                  digest: outDigest,
+                });
+              }
+
+              for (const edge of stageCutInByStep.get(node.stepId) ?? []) {
+                const remaining = (consumerCounts.get(edge.fromStep) ?? 1) - 1;
+                if (remaining <= 0) {
+                  outputsByStepId.delete(edge.fromStep);
+                } else {
+                  consumerCounts.set(edge.fromStep, remaining);
+                }
+              }
+            }
+
+            emit({
+              phase: 'running',
+              summary: `Completed lockstep wave (${treeOrder.map((n) => n.stepId).join(' → ')}).`,
+              steps: traces,
+              decompression,
+              streaming: lastStreaming,
+              streamingStepIds,
+              activeStepIndex: treeOrder[treeOrder.length - 1].index,
+              inputBytes: totalInitialBytes,
+              inputSha256,
+              inputDigests: buildCurrentInputDigests(),
+            });
+          } finally {
+            for (const session of sessions.values()) {
+              session.dispose();
+            }
+          }
+        }
+      }
     }
 
     // Ensure every external input has an exact ADR-0008 digest (incremental O(1) RAM for any remaining Blobs).
@@ -1451,6 +2057,11 @@ export async function runRecipePipeline(
         errorMessage: message,
       };
     }
+    for (let i = 0; i < traces.length; i += 1) {
+      if (traces[i].status === 'running') {
+        traces[i] = { ...traces[i], status: 'idle' };
+      }
+    }
     return emit({
       phase: 'failed',
       summary: decompressing
@@ -1472,7 +2083,13 @@ export async function runRecipePipeline(
   }
 }
 
-export function createAdapterStepExecutor(): RecipeStepExecutor {
+export type AdapterStepExecutorOptions = {
+  compileModule?: (cacheKey: string, moduleBytes: Uint8Array) => Promise<WebAssembly.Module>;
+};
+
+export function createAdapterStepExecutor(
+  executorOptions?: AdapterStepExecutorOptions,
+): RecipeStepExecutor {
   const executor: RecipeStepExecutor = async ({
     step,
     moduleBytes,
@@ -1576,7 +2193,25 @@ export function createAdapterStepExecutor(): RecipeStepExecutor {
       adapter.dispose();
     }
   };
+  const createStreamSession: StreamSessionFactory = async ({
+    step,
+    moduleBytes,
+    config,
+    meta,
+    chunkCapacityBytes,
+  }) => {
+    const cacheKey = step.artifact.asset.sha256 || step.artifact.id;
+    const moduleOrBytes = executorOptions?.compileModule
+      ? await executorOptions.compileModule(cacheKey, moduleBytes)
+      : moduleBytes;
+    return tryCreateBrowserStreamSession(moduleOrBytes, {
+      config,
+      meta,
+      chunkCapacityBytes,
+    });
+  };
   Object.defineProperty(executor, 'supportsStreaming', { value: true, enumerable: true });
+  Object.defineProperty(executor, 'createStreamSession', { value: createStreamSession, enumerable: true });
   return executor;
 }
 

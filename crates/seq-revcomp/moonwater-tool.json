@@ -87,6 +87,20 @@
       ],
       "note": "Truly streaming: O(1) records in memory using one reused record buffer bounded by max_record_bytes; complement and reversal execute in-place in linear time."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "sequences",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streams FASTA/FASTQ records 1:1 with bounded single-record buffer reuse; wrap stdio/file writers in a 256 KiB BufWriter for contiguous output flushes."
+    },
     "markdown": "Streaming DNA/RNA IUPAC reverse-complement microtool (`moonwater-seq-revcomp`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fasta-or-fastq`, connecting cleanly with `moonwater.seq-filter` and `moonwater.seq-stats`."
   },
   "configSchema": {

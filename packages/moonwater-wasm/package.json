@@ -1,6 +1,6 @@
 {
   "name": "@moonwater/wasm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-dependency embeddable WASM SDK for Project Moonwater scientific microtools and deterministic DAG recipes (browsers + Node 22+).",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://moonwater.dev",

@@ -90,6 +90,20 @@
       ],
       "note": "Rolling 2-bit updates run in O(1) time per base over one reused record buffer (bounded by max_record_bytes); distinct k-mer counts are stored in a hash map and sorted lexicographically once at EOF."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "sequences",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "heavy",
+      "hostGuidance": "Heavy streaming k-mer counter: `HashMap` resizes during ingestion can briefly stall upstream fan-out siblings unless edge queue slack is widened (e.g. 64 KiB x 64 Arc fan-out)."
+    },
     "markdown": "Exact 2-bit-packed DNA/RNA k-mer counter microtool (`moonwater-seq-kmer`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: consumes `semantic.sequence.plain-text-fasta-or-fastq`, connecting directly downstream of `moonwater.seq-filter` and `moonwater.seq-revcomp`."
   },
   "configSchema": {

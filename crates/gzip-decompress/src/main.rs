@@ -81,12 +81,17 @@ fn run() -> Result<(), Error> {
 
     let config = Config::default();
     let stdout = io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
+    let mut writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
 
     let report = match cli.input {
         Some(path) => {
             let file = File::open(&path).map_err(Error::Io)?;
-            decompress(BufReader::new(file), &mut writer, &config, &cli.limits)?
+            decompress(
+                BufReader::with_capacity(256 * 1024, file),
+                &mut writer,
+                &config,
+                &cli.limits,
+            )?
         }
         None => {
             let stdin = io::stdin();

@@ -83,6 +83,20 @@
       ],
       "note": "Streams plain-text VCF 4.x records in O(1) work per record with one reused record buffer and fixed per-chromosome counters, then sorts the C distinct chromosomes ascending by ASCII name; bounded by max_line_bytes and max_records."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "variants",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Streams VCF 4.x variant rows in O(1) memory per site and emits one canonical JSON summary at finish; pass 256 KiB BufReader on native file boundaries."
+    },
     "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
   },
   "configSchema": {

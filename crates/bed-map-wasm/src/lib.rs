@@ -70,7 +70,7 @@ struct BedMapStreamSession {
 }
 
 impl StreamSession for BedMapStreamSession {
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "targets" => self.stream.push_targets(chunk).map_err(map_error)?,
             "values" => self.stream.push_values(chunk).map_err(map_error)?,
@@ -80,10 +80,10 @@ impl StreamSession for BedMapStreamSession {
                 )));
             }
         }
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "targets" => self.stream.end_targets().map_err(map_error)?,
             "values" => self.stream.end_values().map_err(map_error)?,
@@ -93,13 +93,12 @@ impl StreamSession for BedMapStreamSession {
                 )));
             }
         }
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
-        let mut out = Vec::new();
-        self.stream.finish(&mut out).map_err(map_error)?;
-        Ok(out)
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
+        self.stream.finish(out).map_err(map_error)?;
+        Ok(())
     }
 }
 

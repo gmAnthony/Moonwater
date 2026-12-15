@@ -117,6 +117,24 @@
       ],
       "note": "Reuses one BamRecordBuf across the BAM stream (zero per-read heap retention) and a single contiguous difference array for all matched targets; prefix-sums once per target for exact min, max, totalBaseDepth, meanDepth, and threshold counts."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "targets",
+          "role": "materialize-index"
+        },
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "heavy",
+      "hostGuidance": "Drain `targets` (BED3+ intervals) to EOF first, then stream `alignments` (BAM) with 256 KiB buffering; peak RAM is O(total_target_bases) regardless of BAM size."
+    },
     "markdown": "Exact streaming read-only SAMv1 \u00a74.2 BAM per-base target coverage depth adapter (`moonwater-bam-depth`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `targets` (BED3+).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools depth 1.19.2` (`-G 0xF04`, `-J`, `-Q`).\n- **Silent chromosome-mismatch guardrail (`chromMismatchPolicy`)**: fails closed with `chrom_naming_mismatch` (exit `2`, 0 stdout bytes) on UCSC `chr1`/`chrM` vs Ensembl `1`/`MT` mismatches by default."
   },
   "configSchema": {

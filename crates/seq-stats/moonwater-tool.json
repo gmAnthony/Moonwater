@@ -84,6 +84,20 @@
       ],
       "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 stores one u64 length per record (8 bytes/record, ~400 MiB at 50M records; bounded by max_records)."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "sequences",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Lightweight streaming reducer (exact length histogram / summary stats) that scales smoothly alongside heavier fan-out consumers; pass 256 KiB BufReader."
+    },
     "markdown": "Streaming FASTA/FASTQ summary statistics microtool (`moonwater-seq-stats`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact canonical JSON**: emits `gcBases`, `calledBases`, `totalBases`, and `recordCount` so downstream tools can compute `meanLength` and GC fractions under either total-bases or ACGTU-only denominators with zero rounding drift."
   },
   "configSchema": {

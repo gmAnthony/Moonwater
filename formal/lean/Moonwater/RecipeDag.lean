@@ -316,4 +316,167 @@ theorem tree_has_no_fanin {edges : List Edge} {v : StepId}
     List.mem_filter.mpr ⟨h₂, beq_iff_eq.mpr hd₂⟩
   exact eq_of_mem_length_le_one hdeg hmem₁ hmem₂
 
+/-! ### ADR-0016 Wave-Decomposed Stage-Cut Streaming Plan -/
+
+/-- Classification of a recipe DAG data-flow edge under ADR-0016.
+    - `stageCut`: crosses a wave boundary; producer finishes and materializes
+      output before consumer's wave begins (used for pipeline breakers,
+      multi-port index/model inputs, and fan-in joins).
+    - `streamEdge`: stays within a single wave as a lockstep or bounded-channel
+      streaming pipe / single-writer fan-out tree branch. -/
+inductive EdgeKind where
+  | stageCut
+  | streamEdge
+  deriving Repr, DecidableEq
+
+/-- Boolean predicate identifying streaming edges without requiring `LawfulBEq`. -/
+def EdgeKind.isStreamEdge : EdgeKind → Bool
+  | .stageCut => false
+  | .streamEdge => true
+
+/-- A recipe DAG edge annotated with its ADR-0016 transfer mode. -/
+structure ClassifiedEdge where
+  src : StepId
+  dst : StepId
+  kind : EdgeKind
+  deriving Repr, DecidableEq
+
+/-- Directed reachability along classified recipe DAG edges. -/
+inductive EdgePath (edges : List ClassifiedEdge) : StepId → StepId → Prop where
+  | refl (u : StepId) : EdgePath edges u u
+  | step {u w : StepId} (e : ClassifiedEdge) (he : e ∈ edges) (hsrc : e.src = u)
+      (rest : EdgePath edges e.dst w) : EdgePath edges u w
+
+/-- Wave-decomposed execution plan for a recipe DAG (ADR-0016). -/
+structure WavePlan where
+  steps : List StepId
+  numWaves : Nat
+  waveOf : StepId → Nat
+  edges : List ClassifiedEdge
+
+/-- State produced by sequential wave execution. -/
+structure WaveEvalState where
+  completed : List StepId
+  wavesExecuted : Nat
+  deriving Repr, BEq
+
+/-- Steps assigned to wave `w`, preserving `plan.steps` order. -/
+def stepsInWave (plan : WavePlan) (w : Nat) : List StepId :=
+  plan.steps.filter (fun s => plan.waveOf s == w)
+
+/-- Execute waves `0 ..< k` sequentially on `plan`. -/
+def evalWavesUpTo (plan : WavePlan) : Nat → WaveEvalState
+  | 0 => { completed := [], wavesExecuted := 0 }
+  | k + 1 =>
+    let prev := evalWavesUpTo plan k
+    { completed := prev.completed ++ stepsInWave plan k
+      wavesExecuted := prev.wavesExecuted + 1 }
+
+/-- Execute all `plan.numWaves` waves of a `WavePlan`. -/
+def evalWaves (plan : WavePlan) : WaveEvalState :=
+  evalWavesUpTo plan plan.numWaves
+
+/-- Well-formedness invariants for an ADR-0016 wave-decomposed recipe plan:
+    1. Every step is assigned a wave strictly below `numWaves`.
+    2. Every edge connects steps in `plan.steps`.
+    3. Every `stageCut` edge crosses strictly forward to a later wave.
+    4. Every `streamEdge` connects steps inside the same wave.
+    5. Every step has at most one incoming `streamEdge` (no streaming fan-in). -/
+structure ValidWavePlan (plan : WavePlan) : Prop where
+  waveBound : ∀ s ∈ plan.steps, plan.waveOf s < plan.numWaves
+  edgesClosed : ∀ e ∈ plan.edges, e.src ∈ plan.steps ∧ e.dst ∈ plan.steps
+  stageCutForward : ∀ e ∈ plan.edges, e.kind = .stageCut → plan.waveOf e.src < plan.waveOf e.dst
+  streamSameWave : ∀ e ∈ plan.edges, e.kind = .streamEdge → plan.waveOf e.src = plan.waveOf e.dst
+  streamNoFanin : ∀ v, (plan.edges.filter (fun e => e.kind.isStreamEdge && (e.dst == v))).length ≤ 1
+
+private theorem mem_eq_of_length_le_one {α : Type} {xs : List α}
+    (hlen : xs.length ≤ 1) {a b : α} (ha : a ∈ xs) (hb : b ∈ xs) : a = b := by
+  cases xs with
+  | nil => cases ha
+  | cons x rest =>
+    cases rest with
+    | nil =>
+      simp at ha hb
+      exact ha.trans hb.symm
+    | cons _ _ =>
+      simp at hlen
+
+private theorem mem_evalWavesUpTo_of_lt (plan : WavePlan) {w : Nat} {s : StepId}
+    (hs : s ∈ plan.steps) (hlt : plan.waveOf s < w) :
+    s ∈ (evalWavesUpTo plan w).completed := by
+  induction w with
+  | zero => exact absurd hlt (Nat.not_lt_zero _)
+  | succ k ih =>
+    change s ∈ (evalWavesUpTo plan k).completed ++ stepsInWave plan k
+    rw [List.mem_append]
+    by_cases heq : plan.waveOf s = k
+    · right
+      exact List.mem_filter.mpr ⟨hs, beq_iff_eq.mpr heq⟩
+    · left
+      exact ih (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ hlt) heq)
+
+private theorem evalWavesUpTo_count (plan : WavePlan) (k : Nat) :
+    (evalWavesUpTo plan k).wavesExecuted = k := by
+  induction k with
+  | zero => rfl
+  | succ _ ih => simp [evalWavesUpTo, ih]
+
+private theorem edgePath_wave_mono (plan : WavePlan) (h : ValidWavePlan plan)
+    {u v : StepId} (hp : EdgePath plan.edges u v) :
+    plan.waveOf u ≤ plan.waveOf v := by
+  induction hp with
+  | refl _ => exact Nat.le_refl _
+  | step e he hsrc _ ih =>
+    have hedges : plan.waveOf e.src ≤ plan.waveOf e.dst := by
+      cases hk : e.kind with
+      | stageCut => exact Nat.le_of_lt (h.stageCutForward e he hk)
+      | streamEdge => exact Nat.le_of_eq (h.streamSameWave e he hk)
+    rw [← hsrc]
+    exact Nat.le_trans hedges ih
+
+/-- Stage-cut readiness theorem (ADR-0016): before wave `w` starts, every upstream
+    `stageCut` producer feeding a step in wave `w` is already completed. -/
+theorem wavePlan_stageCut_ready (plan : WavePlan) (h : ValidWavePlan plan)
+    {w : Nat} {e : ClassifiedEdge}
+    (he : e ∈ plan.edges) (hk : e.kind = .stageCut) (hdst : plan.waveOf e.dst = w) :
+    e.src ∈ (evalWavesUpTo plan w).completed := by
+  have hsrc := (h.edgesClosed e he).1
+  have hlt := h.stageCutForward e he hk
+  rw [hdst] at hlt
+  exact mem_evalWavesUpTo_of_lt plan hsrc hlt
+
+/-- Intra-wave streaming no-fan-in theorem (ADR-0016): no step in a valid wave
+    plan can receive two distinct incoming `streamEdge` channels. -/
+theorem wavePlan_stream_no_fanin (plan : WavePlan) (h : ValidWavePlan plan)
+    {v : StepId} {e₁ e₂ : ClassifiedEdge}
+    (h₁ : e₁ ∈ plan.edges) (h₂ : e₂ ∈ plan.edges)
+    (hk₁ : e₁.kind = .streamEdge) (hk₂ : e₂.kind = .streamEdge)
+    (hd₁ : e₁.dst = v) (hd₂ : e₂.dst = v) :
+    e₁ = e₂ := by
+  have hb₁ : e₁.kind.isStreamEdge = true := by rw [hk₁]; rfl
+  have hb₂ : e₂.kind.isStreamEdge = true := by rw [hk₂]; rfl
+  have hmem₁ : e₁ ∈ plan.edges.filter (fun e => e.kind.isStreamEdge && (e.dst == v)) :=
+    List.mem_filter.mpr ⟨h₁, Bool.and_eq_true_iff.mpr ⟨hb₁, beq_iff_eq.mpr hd₁⟩⟩
+  have hmem₂ : e₂ ∈ plan.edges.filter (fun e => e.kind.isStreamEdge && (e.dst == v)) :=
+    List.mem_filter.mpr ⟨h₂, Bool.and_eq_true_iff.mpr ⟨hb₂, beq_iff_eq.mpr hd₂⟩⟩
+  exact mem_eq_of_length_le_one (h.streamNoFanin v) hmem₁ hmem₂
+
+/-- Cross-wave acyclicity theorem (ADR-0016): no path in `plan.edges` can return
+    from the consumer back to the producer of any `stageCut` edge. -/
+theorem wavePlan_no_cross_wave_cycle (plan : WavePlan) (h : ValidWavePlan plan)
+    {e : ClassifiedEdge} (he : e ∈ plan.edges) (hk : e.kind = .stageCut) :
+    ¬ EdgePath plan.edges e.dst e.src := by
+  intro hback
+  have hle := edgePath_wave_mono plan h hback
+  have hlt := h.stageCutForward e he hk
+  exact Nat.not_le_of_gt hlt hle
+
+/-- Wave-plan total-completion theorem (ADR-0016): evaluating all `numWaves`
+    waves completes every step in `plan.steps` in `plan.numWaves` wave dispatches. -/
+theorem wavePlan_completes_all (plan : WavePlan) (h : ValidWavePlan plan) :
+    (∀ s ∈ plan.steps, s ∈ (evalWaves plan).completed) ∧
+    (evalWaves plan).wavesExecuted = plan.numWaves :=
+  ⟨fun s hs => mem_evalWavesUpTo_of_lt plan hs (h.waveBound s hs),
+   evalWavesUpTo_count plan plan.numWaves⟩
+
 end Moonwater.RecipeDag

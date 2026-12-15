@@ -18,19 +18,19 @@ To keep claims strictly honest under [Constitution Article 2](../CONSTITUTION.md
 | Tier | What it establishes | Current status for pilot tools |
 | --- | --- | --- |
 | **Tier 1: Unit & golden tests** | Determinism, error contracts, and ABI parity across native Rust, `wasm32-unknown-unknown`, and `wasm32-wasip1` | Passed in CI |
-| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`) | **20 / 20 theorems kernel-checked** (this pilot) |
+| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`) | **24 / 24 theorems kernel-checked** (this pilot) |
 | **Tier 2b: Implementation verification & differential testing** | Live comparison against `seqkit`/`bedtools`/`bcftools` ([Differential Characterization Report](differential-characterization.md)); formal Rust-to-spec equivalence (Aeneas/Kani) | Differential suite passed; Rust extraction/bounded model checking is a **future milestone** |
 | **Tier 3: Scientific / clinical validation** | Fitness for a specific wet-lab assay, reference build, or medical decision on real samples | **`not-provided`** (belongs to the laboratory or study) |
 
 ### What this pilot proves vs. does not prove
 
-- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, commutative-monoid chunk invariance, and staged topological DAG deadlock freedom & total termination).
+- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, commutative-monoid chunk invariance, staged topological DAG deadlock freedom & total termination, and wave-decomposed stage-cut streaming readiness & acyclicity).
 - **Not yet proved formally:** Byte-level FASTA/FASTQ/BED/VCF parsing, UTF-8/ASCII framing, `u64` checked arithmetic overflow paths, OS/WASM thread scheduling, and Rust-to-Lean code equivalence. Those boundaries remain covered by Tier 1/2b Rust tests, differential tests, and `#![forbid(unsafe_code)]`.
 
 ## Verified Modules and Theorems
 
 Toolchain: `leanprover/lean4:v4.36.0` (Lake `5.0.0`, zero external dependencies).
-All 20 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion or classical decidability is elaborated) with zero `sorryAx` and zero custom axioms.
+All 24 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion or classical decidability is elaborated; `wavePlan_no_cross_wave_cycle` uses zero axioms) with zero `sorryAx` and zero custom axioms.
 
 ### 1. `Moonwater.IntervalAlgebra` — Half-Open Genomic Interval Algebra
 
@@ -76,11 +76,11 @@ All 20 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `reduceSerial_append` | `reduceSerial (xs ++ ys) = (reduceSerial xs).combine (reduceSerial ys)`. | `propext`, `Quot.sound` |
 | `reduceChunked_eq_reduceSerial` | For every chunk partition `chunks`, `reduceChunked chunks = reduceSerial chunks.flatten` (`--threads N` equals `--threads 1`). | `propext`, `Quot.sound` |
 
-### 4. `Moonwater.RecipeDag` — Multi-Port Acyclic DAG Deadlock Freedom (ADR-0011)
+### 4. `Moonwater.RecipeDag` — Multi-Port Acyclic DAG Deadlock Freedom & Wave-Decomposed Streaming (ADR-0011, ADR-0016)
 
 - **Source:** `formal/lean/Moonwater/RecipeDag.lean`
-- **Corresponding decisions:** [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md), [ADR-0009](decisions/0009-single-pass-fanout-recipes.md)
-- **Model:** Finite directed multi-port recipe graphs (`StepId := Nat`, `PortId := Nat`, `Edge`, `ExternalInput`), duplicate-free topological orders (`IsTopologicalOrder`), staged topological evaluation (`stagedEval`), upstream readiness (`AllStepsReadyDuring`), and step `inDegree`.
+- **Corresponding decisions:** [ADR-0011](decisions/0011-multi-port-recipes-and-dag-execution.md), [ADR-0009](decisions/0009-single-pass-fanout-recipes.md), [ADR-0016](decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)
+- **Model:** Finite directed multi-port recipe graphs (`StepId := Nat`, `PortId := Nat`, `Edge`, `ExternalInput`), duplicate-free topological orders (`IsTopologicalOrder`), staged topological evaluation (`stagedEval`), upstream readiness (`AllStepsReadyDuring`), step `inDegree`, plus ADR-0016 `WavePlan` (`EdgeKind`: `stageCut` vs `streamEdge`, `ClassifiedEdge`, `EdgePath`, `stepsInWave`, `evalWaves`, `ValidWavePlan`).
 
 | Theorem | Mathematical statement | Axioms |
 | --- | --- | --- |
@@ -88,6 +88,10 @@ All 20 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `stagedEval_all_inputs_ready` | Stepping through any topologically ordered DAG via `stagedEval`, every step `s` finds all upstream edge sources already in `completed` prior to dispatch (zero wait-cycles → deadlock freedom on all acyclic DAGs, including diamonds and fan-in joins). | `propext` |
 | `stagedEval_completes_all` | `stagedEval order` completes every step in `order` in exactly `order.length` dispatch steps (total termination). | `propext`, `Quot.sound` |
 | `tree_has_no_fanin` | If `inDegree edges v ≤ 1`, then any two edges in `edges` targeting `v` are equal (connecting ADR-0009's tree precondition to ADR-0011's fan-in boundary). | `propext`, `Classical.choice`, `Quot.sound` |
+| `wavePlan_stageCut_ready` | Under `ValidWavePlan`, before wave `w` starts, every upstream `stageCut` producer feeding a step in wave `w` is already completed. | `propext`, `Classical.choice`, `Quot.sound` |
+| `wavePlan_stream_no_fanin` | Under `ValidWavePlan`, no step can receive two distinct incoming `streamEdge` channels (preserving tree topology per wave). | `propext`, `Classical.choice`, `Quot.sound` |
+| `wavePlan_no_cross_wave_cycle` | Under `ValidWavePlan`, no path in `plan.edges` can return from the destination of any `stageCut` edge back to its source. | *(none)* |
+| `wavePlan_completes_all` | Under `ValidWavePlan`, evaluating all `numWaves` waves completes every step in `plan.steps` in `plan.numWaves` wave dispatches. | `propext`, `Classical.choice`, `Quot.sound` |
 
 ## Reproducing Locally
 
@@ -101,7 +105,7 @@ The script checks that:
 
 1. No proof file contains `sorry`, `admit`, `partial`, or custom `axiom` declarations.
 2. `lake build` compiles all modules in `formal/lean/` with zero errors and zero warnings.
-3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 20 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
+3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 24 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
 
 ## Future Milestones
 

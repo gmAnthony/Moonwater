@@ -135,6 +135,24 @@
       ],
       "note": "Class 2 bounded-state streaming (ADR-0013): ingests and compiles `model` first (freeing raw safetensors bytes on end_port(\"model\")), then streams `features` line-by-line."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "model",
+          "role": "materialize-index"
+        },
+        {
+          "port": "features",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Materializes frozen JSON `model` weights first, then streams `features` row-by-row with bounded workspace vectors and emits one canonical JSON prediction report at finish."
+    },
     "markdown": "Tier B deterministic, zero-dependency frozen-model MLP inference runner (`moonwater-mlp-infer`).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.mlp-infer --out <DIR>`.\n- **Multi-input + streaming WebAssembly (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"model\",\"features\"]`.\n- **Safetensors + SHA-256 provenance**: validates `F32`/`F64` safetensors fail-closed (rejecting `NaN`/`Inf` weights) and embeds exact `modelSha256` in canonical JSON predictions.\n- **Decision 4A BED composition**: `format: \"bed_values\"` plugs directly downstream of `moonwater.bed-sample` / `moonwater.bed-map` (`semantic.intervals.plain-text-bed3`).\n- **Honest scope (Articles 2 & 7)**: zero clinical weights shipped; `scientificValidation: not-provided`."
   },
   "configSchema": {

@@ -51,6 +51,20 @@ export type StreamAdapterResult = {
   chunkBytes: number;
 };
 
+export type BrowserStreamSession = {
+  readonly portOrder: readonly string[];
+  push: (port: string, chunk: Uint8Array, onEmit?: (emittedView: Uint8Array) => void) => void;
+  endPort: (port: string, onEmit?: (emittedView: Uint8Array) => void) => void;
+  finish: (onEmit?: (emittedView: Uint8Array) => void) => void;
+  dispose: () => void;
+};
+
+export type CreateBrowserStreamSessionOptions = {
+  config: unknown;
+  meta?: StreamExecutionMeta;
+  chunkCapacityBytes?: number;
+};
+
 export interface DemoAdapter {
   readonly id: string;
   readonly supportedAbi: string;
@@ -203,6 +217,270 @@ export function readStreamPortOrder(exports: MoonwaterStreamV1Exports): string[]
   return ports;
 }
 
+function initBrowserStreamSession(
+  exports: MoonwaterStreamV1Exports,
+  config: unknown,
+  resolvedMeta: StreamExecutionMeta,
+  chunkCapacityBytes?: number,
+  precomputedPortOrder?: string[],
+): BrowserStreamSession {
+  const portOrder = precomputedPortOrder ?? readStreamPortOrder(exports);
+  const encoder = new TextEncoder();
+  const configBytes = encoder.encode(canonicalJson(config));
+  const metaBytes = encoder.encode(canonicalJson(resolvedMeta));
+
+  const configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
+  if (configBytes.byteLength > 0 && configPtr === 0) {
+    throw new WorkbenchError('limit', 'Module refused to allocate config buffer. Execution was not started.');
+  }
+  let metaPtr = 0;
+  try {
+    metaPtr = metaBytes.byteLength > 0 ? exports.mw_alloc(metaBytes.byteLength) : 0;
+    if (metaBytes.byteLength > 0 && metaPtr === 0) {
+      throw new WorkbenchError('limit', 'Module refused to allocate stream metadata buffer. Execution was not started.');
+    }
+    if (configBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
+    }
+    if (metaBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.byteLength).set(metaBytes);
+    }
+
+    let beginStatus: number;
+    try {
+      beginStatus = exports.mw_stream_begin(configPtr, configBytes.byteLength, metaPtr, metaBytes.byteLength);
+    } catch {
+      throw new WorkbenchError('trap', 'WASM trap during mw_stream_begin. The module aborted. This is not a scientific input error.');
+    }
+    if (beginStatus !== 0) {
+      const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+      throwStatusError(beginStatus, errText, 'mw_stream_begin');
+    }
+  } finally {
+    if (metaPtr !== 0 && metaBytes.byteLength > 0) exports.mw_dealloc(metaPtr, metaBytes.byteLength);
+    if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
+  }
+
+  const portBuffers = new Map<string, { ptr: number; len: number }>();
+  let chunkPtr = 0;
+  let chunkCap = 0;
+  let disposed = false;
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (chunkPtr !== 0 && chunkCap > 0) {
+      exports.mw_dealloc(chunkPtr, chunkCap);
+      chunkPtr = 0;
+      chunkCap = 0;
+    }
+    for (const entry of portBuffers.values()) {
+      if (entry.ptr !== 0 && entry.len > 0) {
+        exports.mw_dealloc(entry.ptr, entry.len);
+      }
+    }
+    portBuffers.clear();
+  };
+
+  try {
+    const portEncoded: Array<{ bytes: Uint8Array; ptr: number }> = [];
+    for (const port of portOrder) {
+      const bytes = encoder.encode(port);
+      const ptr = bytes.byteLength > 0 ? exports.mw_alloc(bytes.byteLength) : 0;
+      if (bytes.byteLength > 0 && ptr === 0) {
+        throw new WorkbenchError('limit', `Module refused to allocate port name buffer for "${port}". Execution was not started.`);
+      }
+      portBuffers.set(port, { ptr, len: bytes.byteLength });
+      portEncoded.push({ bytes, ptr });
+    }
+
+    const requestedCap =
+      chunkCapacityBytes !== undefined && chunkCapacityBytes > 0
+        ? Math.min(MAX_STREAM_CHUNK_BYTES, Math.floor(chunkCapacityBytes))
+        : 0;
+    if (requestedCap > 0) {
+      chunkPtr = exports.mw_alloc(requestedCap);
+      if (chunkPtr === 0) {
+        throw new WorkbenchError('limit', `Module refused to allocate ${requestedCap}-byte stream chunk buffer.`);
+      }
+      chunkCap = requestedCap;
+    }
+
+    for (const entry of portEncoded) {
+      if (entry.bytes.byteLength > 0) {
+        new Uint8Array(exports.memory.buffer, entry.ptr, entry.bytes.byteLength).set(entry.bytes);
+      }
+    }
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+
+  const ensureOpen = () => {
+    if (disposed) {
+      throw new WorkbenchError('preparation', 'Streaming session has been disposed. Execution was not started.');
+    }
+  };
+
+  const resolvePortBuf = (port: string) => {
+    const existing = portBuffers.get(port);
+    if (existing) return existing;
+    const bytes = encoder.encode(port);
+    const ptr = bytes.byteLength > 0 ? exports.mw_alloc(bytes.byteLength) : 0;
+    if (bytes.byteLength > 0 && ptr === 0) {
+      throw new WorkbenchError('limit', `Module refused to allocate port name buffer for "${port}".`);
+    }
+    if (bytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes);
+    }
+    const entry = { ptr, len: bytes.byteLength };
+    portBuffers.set(port, entry);
+    return entry;
+  };
+
+  const emitView = (onEmit?: (emittedView: Uint8Array) => void) => {
+    if (!onEmit) return;
+    const outLen = exports.mw_output_len();
+    if (outLen <= 0) return;
+    const outPtr = exports.mw_output_ptr();
+    onEmit(new Uint8Array(exports.memory.buffer, outPtr, outLen));
+  };
+
+  const ensureChunkCapacity = (needed: number) => {
+    if (needed <= chunkCap) return;
+    if (chunkPtr !== 0 && chunkCap > 0) {
+      exports.mw_dealloc(chunkPtr, chunkCap);
+      chunkPtr = 0;
+      chunkCap = 0;
+    }
+    const allocLen = Math.min(MAX_STREAM_CHUNK_BYTES, needed);
+    const nextPtr = exports.mw_alloc(allocLen);
+    if (nextPtr === 0) {
+      throw new WorkbenchError('limit', `Module refused to allocate ${allocLen}-byte stream chunk buffer.`);
+    }
+    chunkPtr = nextPtr;
+    chunkCap = allocLen;
+  };
+
+  return {
+    portOrder,
+    push(port, chunk, onEmit) {
+      ensureOpen();
+      const portEntry = resolvePortBuf(port);
+      if (chunk.byteLength === 0) {
+        let status: number;
+        try {
+          status = exports.mw_stream_push(portEntry.ptr, portEntry.len, 0, 0);
+        } catch {
+          throw new WorkbenchError('trap', `WASM trap during mw_stream_push on port "${port}". This is not a scientific input error.`);
+        }
+        if (status !== 0) {
+          const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+          throwStatusError(status, errText, 'mw_stream_push');
+        }
+        emitView(onEmit);
+        return;
+      }
+
+      for (let offset = 0; offset < chunk.byteLength; offset += MAX_STREAM_CHUNK_BYTES) {
+        const end = Math.min(chunk.byteLength, offset + MAX_STREAM_CHUNK_BYTES);
+        const slice =
+          offset === 0 && end === chunk.byteLength ? chunk : chunk.subarray(offset, end);
+        ensureChunkCapacity(slice.byteLength);
+        new Uint8Array(exports.memory.buffer, chunkPtr, slice.byteLength).set(slice);
+        let status: number;
+        try {
+          status = exports.mw_stream_push(portEntry.ptr, portEntry.len, chunkPtr, slice.byteLength);
+        } catch {
+          throw new WorkbenchError('trap', `WASM trap during mw_stream_push on port "${port}". This is not a scientific input error.`);
+        }
+        if (status !== 0) {
+          const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+          throwStatusError(status, errText, 'mw_stream_push');
+        }
+        emitView(onEmit);
+      }
+    },
+    endPort(port, onEmit) {
+      ensureOpen();
+      const portEntry = resolvePortBuf(port);
+      let status: number;
+      try {
+        status = exports.mw_stream_end_port(portEntry.ptr, portEntry.len);
+      } catch {
+        throw new WorkbenchError('trap', `WASM trap during mw_stream_end_port on port "${port}". This is not a scientific input error.`);
+      }
+      if (status !== 0) {
+        const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+        throwStatusError(status, errText, 'mw_stream_end_port');
+      }
+      emitView(onEmit);
+    },
+    finish(onEmit) {
+      ensureOpen();
+      let status: number;
+      try {
+        status = exports.mw_stream_finish();
+      } catch {
+        throw new WorkbenchError('trap', 'WASM trap during mw_stream_finish. The module aborted. This is not a scientific input error.');
+      }
+      if (status !== 0) {
+        const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
+        throwStatusError(status, errText, 'mw_stream_finish');
+      }
+      emitView(onEmit);
+    },
+    dispose,
+  };
+}
+
+export async function tryCreateBrowserStreamSession(
+  moduleOrBytes: WebAssembly.Module | ArrayBuffer | Uint8Array,
+  options: CreateBrowserStreamSessionOptions,
+): Promise<BrowserStreamSession | null> {
+  let compiled: WebAssembly.Module;
+  if (moduleOrBytes instanceof WebAssembly.Module) {
+    compiled = moduleOrBytes;
+  } else {
+    const owned = new Uint8Array(moduleOrBytes.byteLength);
+    owned.set(moduleOrBytes instanceof Uint8Array ? moduleOrBytes : new Uint8Array(moduleOrBytes));
+    try {
+      compiled = await WebAssembly.compile(owned);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'The module bytes were rejected.';
+      throw new WorkbenchError('preparation', `Module failed to compile. Execution was not started. ${detail}`);
+    }
+  }
+
+  if (WebAssembly.Module.imports(compiled).length > 0) {
+    throw new WorkbenchError('preparation', 'Module declares host imports and cannot execute in the zero-import sandbox.');
+  }
+
+  let instance: WebAssembly.Instance;
+  try {
+    instance = await WebAssembly.instantiate(compiled, {});
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'The module bytes were rejected.';
+    throw new WorkbenchError('preparation', `Module failed to instantiate. Execution was not started. ${detail}`);
+  }
+
+  if (!supportsStreaming(instance.exports)) {
+    return null;
+  }
+
+  const profile = resolveBrowserExecutionProfile();
+  const resolvedMeta: StreamExecutionMeta = {
+    maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+    ...options.meta,
+  };
+  return initBrowserStreamSession(
+    instance.exports,
+    options.config,
+    resolvedMeta,
+    options.chunkCapacityBytes ?? profile.chunkBytes,
+  );
+}
+
 export async function executeStream(
   exports: MoonwaterStreamV1Exports,
   params: ExecuteStreamParams,
@@ -246,13 +524,10 @@ export async function executeStream(
     }
   }
 
-  const encoder = new TextEncoder();
-  const configBytes = encoder.encode(canonicalJson(params.config));
   const resolvedMeta: StreamExecutionMeta = {
     maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
     ...params.meta,
   };
-  const metaBytes = encoder.encode(canonicalJson(resolvedMeta));
 
   const outputHasher = new IncrementalSha256();
   const outputChunks: Uint8Array<ArrayBuffer>[] = [];
@@ -262,79 +537,43 @@ export async function executeStream(
   let previewCollectedBytes = 0;
   const previewBudget = sitePolicy.previewBudgetBytes;
 
-  const collectOutputChunk = () => {
-    const chunk = readModuleOutputSlice(exports);
-    if (chunk.byteLength === 0) return;
-    outputHasher.update(chunk);
-    outputChunks.push(chunk);
-    outputTotalBytes += chunk.byteLength;
+  const collectOutputView = (view: Uint8Array) => {
+    if (view.byteLength === 0) return;
+    outputHasher.update(view);
+    const owned = new Uint8Array(view);
+    outputChunks.push(owned);
+    outputTotalBytes += owned.byteLength;
     if (previewCollectedBytes < previewBudget) {
       const remaining = previewBudget - previewCollectedBytes;
-      const take = chunk.byteLength <= remaining ? chunk : chunk.slice(0, remaining);
+      const take = owned.byteLength <= remaining ? owned : owned.slice(0, remaining);
       previewChunks.push(take);
       previewCollectedBytes += take.byteLength;
     }
   };
 
-  // 1. mw_stream_begin(config, meta)
-  const configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
-  if (configBytes.byteLength > 0 && configPtr === 0) {
-    throw new WorkbenchError('limit', 'Module refused to allocate config buffer. Execution was not started.');
-  }
-  let metaPtr = 0;
-  try {
-    metaPtr = metaBytes.byteLength > 0 ? exports.mw_alloc(metaBytes.byteLength) : 0;
-    if (metaBytes.byteLength > 0 && metaPtr === 0) {
-      throw new WorkbenchError('limit', 'Module refused to allocate stream metadata buffer. Execution was not started.');
-    }
-    if (configBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
-    }
-    if (metaBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.byteLength).set(metaBytes);
-    }
-
-    let beginStatus: number;
-    try {
-      beginStatus = exports.mw_stream_begin(configPtr, configBytes.byteLength, metaPtr, metaBytes.byteLength);
-    } catch {
-      throw new WorkbenchError('trap', 'WASM trap during mw_stream_begin. The module aborted. This is not a scientific input error.');
-    }
-    if (beginStatus !== 0) {
-      const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
-      throwStatusError(beginStatus, errText, 'mw_stream_begin');
-    }
-    collectOutputChunk();
-  } finally {
-    if (metaPtr !== 0 && metaBytes.byteLength > 0) exports.mw_dealloc(metaPtr, metaBytes.byteLength);
-    if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
-  }
-
-  // 2. Push ordered input ports chunk-by-chunk, hashing inputs incrementally in O(1) RAM.
-  const inputDigests: Record<string, StreamDigest> = {};
+  let maxInputBytes = 0;
   for (const port of portOrder) {
-    const source = params.inputs[port];
-    const isBlob = !(source instanceof Uint8Array);
-    const totalBytes = isBlob ? source.size : source.byteLength;
-    const portNameBytes = encoder.encode(port);
-    const portHasher = new IncrementalSha256();
+    const src = params.inputs[port];
+    const len = src instanceof Uint8Array ? src.byteLength : src.size;
+    if (len > maxInputBytes) maxInputBytes = len;
+  }
+  const initialChunkCap = maxInputBytes > 0 ? Math.min(chunkBytes, maxInputBytes) : 0;
 
-    const portPtr = exports.mw_alloc(portNameBytes.byteLength);
-    if (portNameBytes.byteLength > 0 && portPtr === 0) {
-      throw new WorkbenchError('limit', `Module refused to allocate port name buffer for "${port}". Execution was not started.`);
-    }
-    const chunkBufLen = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
-    let chunkPtr = 0;
-    try {
-      if (chunkBufLen > 0) {
-        chunkPtr = exports.mw_alloc(chunkBufLen);
-        if (chunkPtr === 0) {
-          throw new WorkbenchError('limit', `Module refused to allocate ${chunkBufLen}-byte stream chunk buffer.`);
-        }
-      }
+  const session = initBrowserStreamSession(
+    exports,
+    params.config,
+    resolvedMeta,
+    initialChunkCap,
+    portOrder,
+  );
 
-      // Write port name after both allocations so linear memory growth cannot invalidate the view.
-      new Uint8Array(exports.memory.buffer, portPtr, portNameBytes.byteLength).set(portNameBytes);
+  const inputDigests: Record<string, StreamDigest> = {};
+  try {
+    for (const port of portOrder) {
+      const source = params.inputs[port];
+      const isBlob = !(source instanceof Uint8Array);
+      const totalBytes = isBlob ? source.size : source.byteLength;
+      const portHasher = new IncrementalSha256();
 
       if (totalBytes === 0) {
         params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
@@ -344,66 +583,23 @@ export async function executeStream(
           const chunk = isBlob
             ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
             : source.subarray(offset, end);
-
-          if (chunk.byteLength > chunkBufLen) {
-            throw new WorkbenchError('limit', `Stream chunk (${chunk.byteLength} bytes) exceeded allocated buffer (${chunkBufLen} bytes).`);
-          }
           portHasher.update(chunk);
-
-          // Re-read memory.buffer before copying in case previous push grew linear memory.
-          if (chunk.byteLength > 0) {
-            new Uint8Array(exports.memory.buffer, chunkPtr, chunk.byteLength).set(chunk);
-          }
-
-          let pushStatus: number;
-          try {
-            pushStatus = exports.mw_stream_push(portPtr, portNameBytes.byteLength, chunkPtr, chunk.byteLength);
-          } catch {
-            throw new WorkbenchError('trap', `WASM trap during mw_stream_push on port "${port}". This is not a scientific input error.`);
-          }
-          if (pushStatus !== 0) {
-            const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
-            throwStatusError(pushStatus, errText, 'mw_stream_push');
-          }
-          collectOutputChunk();
+          session.push(port, chunk, collectOutputView);
           params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
         }
       }
 
-      let endStatus: number;
-      try {
-        endStatus = exports.mw_stream_end_port(portPtr, portNameBytes.byteLength);
-      } catch {
-        throw new WorkbenchError('trap', `WASM trap during mw_stream_end_port on port "${port}". This is not a scientific input error.`);
-      }
-      if (endStatus !== 0) {
-        const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
-        throwStatusError(endStatus, errText, 'mw_stream_end_port');
-      }
-      collectOutputChunk();
-    } finally {
-      if (chunkPtr !== 0 && chunkBufLen > 0) exports.mw_dealloc(chunkPtr, chunkBufLen);
-      if (portPtr !== 0 && portNameBytes.byteLength > 0) exports.mw_dealloc(portPtr, portNameBytes.byteLength);
+      session.endPort(port, collectOutputView);
+      inputDigests[port] = {
+        bytes: portHasher.totalBytes(),
+        sha256: portHasher.digestHex(),
+      };
     }
 
-    inputDigests[port] = {
-      bytes: portHasher.totalBytes(),
-      sha256: portHasher.digestHex(),
-    };
+    session.finish(collectOutputView);
+  } finally {
+    session.dispose();
   }
-
-  // 3. mw_stream_finish()
-  let finishStatus: number;
-  try {
-    finishStatus = exports.mw_stream_finish();
-  } catch {
-    throw new WorkbenchError('trap', 'WASM trap during mw_stream_finish. The module aborted. This is not a scientific input error.');
-  }
-  if (finishStatus !== 0) {
-    const errText = new TextDecoder().decode(readModuleOutputSlice(exports));
-    throwStatusError(finishStatus, errText, 'mw_stream_finish');
-  }
-  collectOutputChunk();
 
   const outputBlob = new Blob(outputChunks, { type: 'application/octet-stream' });
   const outputBytes =

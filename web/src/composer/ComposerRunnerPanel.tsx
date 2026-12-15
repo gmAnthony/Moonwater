@@ -127,6 +127,7 @@ export function ComposerRunnerPanel({
   validation,
   byoModules,
   onAttachByoWasm,
+  onRunStateChange,
 }: {
   catalog: Catalog;
   graph: ComposerGraph;
@@ -134,6 +135,7 @@ export function ComposerRunnerPanel({
   validation: ComposerValidationResult;
   byoModules: ReadonlyMap<string, ByoWasmModule>;
   onAttachByoWasm?: (stepId: string, file: File) => Promise<string | null>;
+  onRunStateChange?: (info: { running: boolean; activeStepId: string | null }) => void;
 }) {
   const hasCustomWasm = hasCustomWasmSteps(graph);
   const customSteps = useMemo(
@@ -167,6 +169,17 @@ export function ComposerRunnerPanel({
     () => `${canonicalJson(recipe)}::${loadedByoSignature}`,
     [loadedByoSignature, recipe],
   );
+
+  const blocked =
+    validation.composition !== 'compatible'
+    || (hasCustomWasm && missingCustomSteps.length > 0)
+    || !plan.ok;
+
+  useEffect(() => {
+    if (blocked) {
+      onRunStateChange?.({ running: false, activeStepId: null });
+    }
+  }, [blocked, onRunStateChange]);
 
   if (validation.composition !== 'compatible') {
     return (
@@ -212,6 +225,7 @@ export function ComposerRunnerPanel({
         sinkStepIds={plan.sinkStepIds}
         customSteps={customSteps}
         byoModules={byoModules}
+        onRunStateChange={onRunStateChange}
       />
     );
   }
@@ -225,6 +239,7 @@ export function ComposerRunnerPanel({
       recipeInputs={plan.recipeInputs}
       hasExplicitInputs={plan.hasExplicitInputs}
       sinkStepIds={plan.sinkStepIds}
+      onRunStateChange={onRunStateChange}
     />
   );
 }
@@ -334,6 +349,7 @@ function CatalogComposerRunner(props: {
   recipeInputs: readonly ResolvedRecipeInput[];
   hasExplicitInputs: boolean;
   sinkStepIds: readonly string[];
+  onRunStateChange?: (info: { running: boolean; activeStepId: string | null }) => void;
 }) {
   const runner = useRecipeRunner(props.steps, props.recipe.ref);
   return <ComposerRunnerActive {...props} runner={runner} customSteps={[]} />;
@@ -348,6 +364,7 @@ function ByoComposerRunner(props: {
   sinkStepIds: readonly string[];
   customSteps: readonly ComposerStepNode[];
   byoModules: ReadonlyMap<string, ByoWasmModule>;
+  onRunStateChange?: (info: { running: boolean; activeStepId: string | null }) => void;
 }) {
   const runner = useMixedComposerRunner(props.steps, props.recipe.ref, props.byoModules);
   return (
@@ -360,6 +377,7 @@ function ByoComposerRunner(props: {
       sinkStepIds={props.sinkStepIds}
       customSteps={props.customSteps}
       runner={runner}
+      onRunStateChange={props.onRunStateChange}
     />
   );
 }
@@ -373,6 +391,7 @@ function ComposerRunnerActive({
   sinkStepIds,
   customSteps,
   runner,
+  onRunStateChange,
 }: {
   catalog: Catalog;
   recipe: Recipe;
@@ -382,6 +401,7 @@ function ComposerRunnerActive({
   sinkStepIds: readonly string[];
   customSteps: readonly ComposerStepNode[];
   runner: ActiveRunnerHandle;
+  onRunStateChange?: (info: { running: boolean; activeStepId: string | null }) => void;
 }) {
   const hasCustomWasm = customSteps.length > 0;
   const gzipArtifact = useMemo(() => findGzipDecompressArtifact(catalog), [catalog]);
@@ -495,6 +515,15 @@ function ComposerRunnerActive({
   }, [pendingPresets]);
 
   const busy = runner.state.phase === 'preparing' || runner.state.phase === 'running';
+  const liveActiveStepId =
+    runner.state.activeStepIndex !== undefined
+      ? (steps[runner.state.activeStepIndex]?.stepId ?? null)
+      : null;
+
+  useEffect(() => {
+    onRunStateChange?.({ running: busy, activeStepId: liveActiveStepId });
+  }, [busy, liveActiveStepId, onRunStateChange]);
+
   const presetLoading = pendingPresets.length > 0;
 
   const inputError = useMemo(() => {

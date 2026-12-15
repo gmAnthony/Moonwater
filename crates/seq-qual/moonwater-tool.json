@@ -83,6 +83,20 @@
       ],
       "note": "Truly streaming: branchless 256-entry stack histogram over one reused FASTQ record buffer (bounded by max_record_bytes); final summary scans at most 94 Phred bins in O(1)."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "reads",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Fixed-histogram O(1)-RAM FASTQ Phred reducer keeping pace easily as a lightweight fan-out sibling; supply 256 KiB BufReader on native file boundaries."
+    },
     "markdown": "Streaming FASTQ Phred quality summary microtool (`moonwater-seq-qual`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits `sumQ`, `q20Bases`, `q30Bases`, `minQ`, `medianQ`, `maxQ`, and sparse `qHistogram` with zero floating-point drift."
   },
   "configSchema": {

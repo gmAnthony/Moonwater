@@ -36,20 +36,19 @@ struct BedSampleStreamSession {
 }
 
 impl StreamSession for BedSampleStreamSession {
-    fn push(&mut self, _port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, _port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
         self.stream.push(chunk).map_err(map_error)?;
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn end_port(&mut self, _port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, _port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         self.stream.end_intervals().map_err(map_error)?;
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
-        let mut out = Vec::new();
-        self.stream.finish(&mut out).map_err(map_error)?;
-        Ok(out)
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
+        self.stream.finish(out).map_err(map_error)?;
+        Ok(())
     }
 }
 

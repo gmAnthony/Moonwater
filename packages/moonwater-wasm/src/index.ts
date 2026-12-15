@@ -56,12 +56,16 @@ export {
 export {
   DEFAULT_PREVIEW_LIMIT_BYTES,
   MoonwaterWasmError,
+  createMoonwaterStreamSession,
   encodeMultiInputs,
   inspectMoonwaterModule,
   runMoonwaterTool,
+  tryCreateMoonwaterStreamSession,
+  type CreateStreamSessionOptions,
   type InspectModuleOptions,
   type MoonwaterModuleInput,
   type MoonwaterModuleInspection,
+  type MoonwaterStreamSession,
   type MoonwaterWasmErrorOptions,
   type RunMoonwaterToolOptions,
   type RunMoonwaterToolResult,
@@ -72,7 +76,11 @@ export {
 
 export {
   runMoonwaterRecipe,
+  type DataFlowComputeWeight,
+  type DataFlowPortRole,
+  type DataFlowVolumeProfile,
   type MoonwaterRecipe,
+  type RecipeEdgeFlowKind,
   type RecipeEdgeSpec,
   type RecipeInputBinding,
   type RecipeProgressEvent,
@@ -80,6 +88,8 @@ export {
   type RecipeStepSpec,
   type RecipeToolRef,
   type RecipeTopology,
+  type RecipeWavePlan,
   type RunMoonwaterRecipeOptions,
   type RunMoonwaterRecipeResult,
+  type ToolDataFlowHint,
 } from './recipe.js';

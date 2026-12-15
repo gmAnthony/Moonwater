@@ -190,6 +190,17 @@ test('publishes ADR-0015 on the /about/decisions page', async ({ page }) => {
   await expect(page.getByText(/v1\.0\.0/i).first()).toBeVisible();
 });
 
+test('publishes ADR-0016 on the /about/decisions page', async ({ page }) => {
+  await page.goto('/about/decisions');
+  await expect(page.getByRole('heading', { name: 'Architecture Decisions' })).toBeVisible();
+  const adrLink = page.getByRole('link', { name: /ADR-0016/i });
+  await expect(adrLink).toBeVisible();
+  await adrLink.click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText('ADR-0016').first()).toBeVisible();
+  await expect(page.getByText(/WavePlan/i).first()).toBeVisible();
+});
+
 test('publishes the /about/agents guide and auto-generated /llms.txt machine-readable index', async ({ page, request }) => {
   await page.goto('/about/agents');
   await expect(page.getByRole('heading', { level: 1, name: 'For AI Agents' })).toBeVisible();

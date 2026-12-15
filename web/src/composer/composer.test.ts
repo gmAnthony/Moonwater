@@ -19,6 +19,12 @@ import {
   verifyByoWasmAttachment,
   type ByoWasmModule,
 } from './byoWasm.ts';
+import {
+  createFlowSimulation,
+  planComposerDataFlow,
+  resetFlowSimulation,
+  stepFlowSimulation,
+} from './dataFlowPlan.ts';
 import { effectiveSemanticContract, portFormatBadge } from './formats.ts';
 import {
   INPUT_NODE_HEIGHT,
@@ -1170,5 +1176,77 @@ describe('visual recipe composer model', () => {
     expect(report.customArtifacts).toHaveLength(1);
     expect(report.customArtifacts[0].sha256).toBe(seqInspection.sha256);
     expect(report.customArtifacts[0].source).toBe('user-local');
+  });
+
+  it('plans execution waves and simulates deterministic StageCut and fan-out packet flow', () => {
+    const clinicalRecipe = catalog.documents.recipes.find(
+      (r) => r.ref.id === 'moonwater.clinical-panel-vcf-qc',
+    );
+    expect(clinicalRecipe).toBeDefined();
+    if (!clinicalRecipe) return;
+
+    const clinicalGraph = graphFromRecipe(catalog, clinicalRecipe);
+    const clinicalFlow = planComposerDataFlow(catalog, clinicalGraph);
+    expect(clinicalFlow.numWaves).toBe(2);
+    expect(clinicalFlow.hasCycle).toBe(false);
+    expect(clinicalFlow.stepById.merge_panel.waveIndex).toBe(0);
+    expect(clinicalFlow.stepById.filter_vcf.waveIndex).toBe(1);
+    expect(clinicalFlow.stepById.intersect.waveIndex).toBe(1);
+    expect(clinicalFlow.stepById.stats.waveIndex).toBe(1);
+    expect(clinicalFlow.edgeById['step:merge_panel.merged->intersect.regions']?.transferMode).toBe('stage-cut');
+    expect(clinicalFlow.edgeById['step:filter_vcf.filtered->intersect.variants']?.transferMode).toBe('stream');
+    expect(clinicalFlow.edgeById['step:intersect.filtered->stats.variants']?.transferMode).toBe('stream');
+
+    let simA = createFlowSimulation(clinicalFlow, { active: true, playing: false });
+    let simB = createFlowSimulation(clinicalFlow, { active: true, playing: false });
+    let sawWave1 = false;
+    let sawPeakMergePanelFill = false;
+
+    for (let i = 0; i < 40; i += 1) {
+      simA = stepFlowSimulation(simA, clinicalFlow, clinicalGraph, 0.25);
+      simB = stepFlowSimulation(simB, clinicalFlow, clinicalGraph, 0.25);
+      expect(simA).toEqual(simB);
+      if ((simA.stageFillByStepId.merge_panel ?? 0) >= 1) sawPeakMergePanelFill = true;
+      if (simA.currentWave === 1) sawWave1 = true;
+      if (simA.completed) break;
+    }
+
+    expect(sawPeakMergePanelFill).toBe(true);
+    expect(sawWave1).toBe(true);
+    expect(simA.completed).toBe(true);
+
+    const resetSim = resetFlowSimulation(clinicalFlow, { active: true, playing: false });
+    expect(resetSim.tick).toBe(0);
+    expect(resetSim.currentWave).toBe(0);
+    expect(resetSim.packets).toEqual([]);
+
+    const fanoutRecipe = catalog.documents.recipes.find(
+      (r) => r.ref.id === 'moonwater.fastq-qc-bundle',
+    );
+    expect(fanoutRecipe).toBeDefined();
+    if (!fanoutRecipe) return;
+
+    const fanoutGraph = graphFromRecipe(catalog, fanoutRecipe);
+    const fanoutFlow = planComposerDataFlow(catalog, fanoutGraph);
+    expect(fanoutFlow.numWaves).toBe(1);
+    expect(fanoutFlow.edgeById['step:filter.filtered->stats.sequences']?.transferMode).toBe('stream');
+    expect(fanoutFlow.edgeById['step:filter.filtered->qual.reads']?.transferMode).toBe('stream');
+    expect(fanoutFlow.edgeById['step:filter.filtered->kmer.sequences']?.transferMode).toBe('stream');
+
+    let fanSim = createFlowSimulation(fanoutFlow, { active: true, playing: false });
+    let sawMultiBranchSplit = false;
+    for (let i = 0; i < 20; i += 1) {
+      fanSim = stepFlowSimulation(fanSim, fanoutFlow, fanoutGraph, 0.34);
+      const outEdgesActive = new Set(
+        fanSim.packets
+          .map((p) => p.edgeId)
+          .filter((id) => id.startsWith('step:filter.filtered->')),
+      );
+      if (outEdgesActive.size === 3) {
+        sawMultiBranchSplit = true;
+        break;
+      }
+    }
+    expect(sawMultiBranchSplit).toBe(true);
   });
 });

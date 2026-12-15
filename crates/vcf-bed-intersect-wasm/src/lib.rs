@@ -76,18 +76,15 @@ struct VcfBedIntersectStreamSession {
 }
 
 impl StreamSession for VcfBedIntersectStreamSession {
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "regions" => {
                 self.stream.push_regions(chunk).map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             "variants" => {
-                let mut out = Vec::new();
-                self.stream
-                    .push_variants(chunk, &mut out)
-                    .map_err(map_error)?;
-                Ok(out)
+                self.stream.push_variants(chunk, out).map_err(map_error)?;
+                Ok(())
             }
             other => Err(AbiError::config(format!(
                 "unknown streaming port `{other}` for moonwater.vcf-bed-intersect"
@@ -95,16 +92,15 @@ impl StreamSession for VcfBedIntersectStreamSession {
         }
     }
 
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "regions" => {
                 self.stream.end_regions().map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             "variants" => {
-                let mut out = Vec::new();
-                self.stream.end_variants(&mut out).map_err(map_error)?;
-                Ok(out)
+                self.stream.end_variants(out).map_err(map_error)?;
+                Ok(())
             }
             other => Err(AbiError::config(format!(
                 "unknown streaming port `{other}` for moonwater.vcf-bed-intersect"
@@ -112,9 +108,9 @@ impl StreamSession for VcfBedIntersectStreamSession {
         }
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+    fn finish(self: Box<Self>, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         let _report = self.stream.finish().map_err(map_error)?;
-        Ok(Vec::new())
+        Ok(())
     }
 }
 

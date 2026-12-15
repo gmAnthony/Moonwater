@@ -16,6 +16,7 @@ import { Button } from '../components/ui/button.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { cn } from '../lib/utils.ts';
 import type { ByoWasmModule } from './byoWasm.ts';
+import type { ComposerDataFlowPlan, FlowSimulationState } from './dataFlowPlan.ts';
 import { formatShortLabel, portFormatBadge } from './formats.ts';
 import {
   CUSTOM_STEP_HEADER_HEIGHT,
@@ -60,12 +61,35 @@ function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
   return `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
 }
 
+function bezierPoint(x1: number, y1: number, x2: number, y2: number, t: number): { x: number; y: number } {
+  const dx = Math.max(56, Math.min(180, Math.abs(x2 - x1) * 0.5));
+  const c1x = x1 + dx;
+  const c2x = x2 - dx;
+  const clamped = Math.max(0, Math.min(1, t));
+  const u = 1 - clamped;
+  const x =
+    u * u * u * x1
+    + 3 * u * u * clamped * c1x
+    + 3 * u * clamped * clamped * c2x
+    + clamped * clamped * clamped * x2;
+  const y =
+    u * u * u * y1
+    + 3 * u * u * clamped * y1
+    + 3 * u * clamped * clamped * y2
+    + clamped * clamped * clamped * y2;
+  return { x, y };
+}
+
 export function ComposerCanvas({
   catalog,
   graph,
   validation,
   selection,
   byoModules,
+  dataFlowPlan,
+  simulation,
+  liveRunning,
+  liveActiveStepId,
   onSelect,
   onMoveNode,
   onConnectEdge,
@@ -76,6 +100,10 @@ export function ComposerCanvas({
   validation: ComposerValidationResult;
   selection: ComposerSelection;
   byoModules?: ReadonlyMap<string, ByoWasmModule>;
+  dataFlowPlan?: ComposerDataFlowPlan;
+  simulation?: FlowSimulationState | null;
+  liveRunning?: boolean;
+  liveActiveStepId?: string | null;
   onSelect: (next: ComposerSelection) => void;
   onMoveNode: (kind: 'input' | 'step', id: string, x: number, y: number) => void;
   onConnectEdge: (edge: ComposerEdge) => void;
@@ -444,6 +472,8 @@ export function ComposerCanvas({
               const isSelected = selection?.kind === 'edge' && selection.id === edge.id;
               const isHovered = hoveredEdgeId === edge.id;
               const isActive = isSelected || isHovered;
+              const edgeFlow = dataFlowPlan?.edgeById[edge.id];
+              const isStageCut = compatible && edgeFlow?.transferMode === 'stage-cut';
               const d = bezierPath(start.x, start.y, end.x, end.y);
               const stroke = !compatible
                 ? 'var(--destructive)'
@@ -467,7 +497,11 @@ export function ComposerCanvas({
                 >
                   <title>
                     {label}
-                    {!compatible && reason ? ` — ${reason}` : ''}
+                    {!compatible && reason
+                      ? ` — ${reason}`
+                      : edgeFlow
+                        ? ` [${edgeFlow.transferMode} · ${edgeFlow.sizingHint}]`
+                        : ''}
                   </title>
                   {/* Wide transparent hit area for easy selection and hover */}
                   <path
@@ -486,13 +520,40 @@ export function ComposerCanvas({
                     fill="none"
                     stroke={stroke}
                     strokeWidth={isSelected ? 2.75 : isHovered ? 2.5 : 2}
-                    strokeDasharray={compatible ? undefined : '6 4'}
+                    strokeDasharray={!compatible ? '6 4' : isStageCut ? '5 3' : undefined}
                     markerEnd={marker}
                     className="transition-colors"
                   />
                 </g>
               );
             })}
+
+            {/* Simulated byte-packet layer (shown only during structural simulation, never mixed with live telemetry) */}
+            {simulation?.active && !liveRunning
+              ? simulation.packets.map((pkt) => {
+                  const geom = renderedEdges.find((re) => re.edge.id === pkt.edgeId);
+                  if (!geom) return null;
+                  const pt = bezierPoint(
+                    geom.start.x,
+                    geom.start.y,
+                    geom.end.x,
+                    geom.end.y,
+                    pkt.progress,
+                  );
+                  return (
+                    <circle
+                      key={pkt.id}
+                      data-testid="composer-flow-packet"
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={Math.max(2.5, 3.5 * pkt.relativeSize)}
+                      fill={pkt.isSummaryEof ? 'var(--background)' : 'var(--foreground)'}
+                      stroke="var(--foreground)"
+                      strokeWidth={pkt.isSummaryEof ? 1.75 : 1.25}
+                    />
+                  );
+                })
+              : null}
 
             {/* Live draft wire while connecting */}
             {wiring && cursorPos ? (
@@ -609,6 +670,12 @@ export function ComposerCanvas({
             const headerHeight = isCustom ? CUSTOM_STEP_HEADER_HEIGHT : STEP_HEADER_HEIGHT;
             const rows = Math.max(tool?.inputs.length ?? 1, tool?.outputs.length ?? 1, 1);
             const missingByoBinary = Boolean(custom && byoModules && !byoModules.has(custom.sha256));
+            const stepFlow = dataFlowPlan?.stepById[step.id];
+            const stageFill =
+              simulation?.active && !liveRunning
+                ? (simulation.stageFillByStepId[step.id] ?? 0)
+                : 0;
+            const isLiveActive = Boolean(liveRunning && liveActiveStepId === step.id);
 
             return (
               <div
@@ -624,11 +691,13 @@ export function ComposerCanvas({
                   'absolute flex flex-col rounded-xl border bg-card shadow-xs transition-shadow',
                   isSelected
                     ? 'border-foreground ring-2 ring-foreground/15'
-                    : hasError
-                      ? 'border-destructive/70'
-                      : isCustom
-                        ? 'border-warning/70 hover:border-warning'
-                        : 'border-border hover:border-foreground/40',
+                    : isLiveActive
+                      ? 'border-foreground/70 ring-2 ring-foreground/15'
+                      : hasError
+                        ? 'border-destructive/70'
+                        : isCustom
+                          ? 'border-warning/70 hover:border-warning'
+                          : 'border-border hover:border-foreground/40',
                 )}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -639,7 +708,7 @@ export function ComposerCanvas({
                 <div
                   style={{ height: headerHeight }}
                   className={cn(
-                    'flex cursor-grab flex-col justify-center gap-1 rounded-t-xl border-b px-3 py-2 active:cursor-grabbing',
+                    'relative flex cursor-grab flex-col justify-center gap-1 overflow-hidden rounded-t-xl border-b px-3 py-2 active:cursor-grabbing',
                     isCustom ? 'bg-warning/10 border-warning/30' : 'bg-muted/35',
                   )}
                   onPointerDown={(event) => startDrag(event, 'step', step.id, step.x, step.y)}
@@ -654,6 +723,16 @@ export function ComposerCanvas({
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      {stepFlow ? (
+                        <Badge
+                          variant="outline"
+                          data-testid={`composer-step-wave-${step.id}`}
+                          title={`Wave ${stepFlow.waveIndex} · ${stepFlow.memoryClass} · ${stepFlow.volumeProfile} (${stepFlow.computeWeight})`}
+                          className="px-1.5 py-0 font-mono text-[10px]"
+                        >
+                          W{stepFlow.waveIndex}
+                        </Badge>
+                      ) : null}
                       {!isCustom && isMultiInput ? (
                         <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
                           abi-v2
@@ -710,6 +789,14 @@ export function ComposerCanvas({
                       <span className="shrink-0 font-mono text-[10px]">{step.toolRef.version}</span>
                     </div>
                   )}
+                  {stageFill > 0 ? (
+                    <div
+                      data-testid={`composer-stage-fill-${step.id}`}
+                      aria-hidden="true"
+                      style={{ width: `${Math.round(stageFill * 100)}%` }}
+                      className="pointer-events-none absolute right-0 bottom-0 left-0 h-0.5 bg-foreground/60 transition-all"
+                    />
+                  ) : null}
                 </div>
 
                 {/* Ports area */}
@@ -718,6 +805,15 @@ export function ComposerCanvas({
                     const inPort = tool?.inputs[rowIndex];
                     const outPort = tool?.outputs[rowIndex];
                     const inBound = inPort ? boundPortKeys.has(`${step.id}.${inPort.name}`) : false;
+                    const portRole = inPort ? stepFlow?.portRoles[inPort.name] : undefined;
+                    const portRoleShort =
+                      portRole === 'materialize-index'
+                        ? 'index'
+                        : portRole === 'materialize-all'
+                          ? 'buffer'
+                          : portRole
+                            ? 'stream'
+                            : null;
                     const isWiringFromOut =
                       outPort
                       && wiring?.kind === 'step'
@@ -765,6 +861,14 @@ export function ComposerCanvas({
                             <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
                               {portFormatBadge(inPort, step.config)}
                             </span>
+                            {portRoleShort ? (
+                              <span
+                                title={`Port role: ${portRole}`}
+                                className="shrink-0 rounded border border-border/80 bg-background px-1 py-0 font-mono text-[9px] text-muted-foreground"
+                              >
+                                {portRoleShort}
+                              </span>
+                            ) : null}
                           </div>
                         ) : (
                           <span />

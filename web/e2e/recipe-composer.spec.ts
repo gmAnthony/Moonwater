@@ -119,3 +119,22 @@ test('clones multi-port DAG clinical-panel-vcf-qc into composer and flags intent
   await expect(page.getByTestId('composer-validation-ok')).toBeVisible();
   await expect(page.getByTestId('composer-edge-warning-in:panel->merge_panel.intervals')).toHaveCount(0);
 });
+
+test('visualizes placement-aware execution waves and structural byte-packet flow simulation', async ({ page }) => {
+  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/1.0.0');
+  await expect(page.getByTestId('recipe-dataflow-plan')).toContainText('2 execution waves');
+
+  await page.getByRole('link', { name: 'Clone in Composer' }).click();
+  await expect(page).toHaveURL(/\/recipes\/composer\?from=moonwater\.clinical-panel-vcf-qc/);
+
+  await expect(page.getByTestId('composer-step-wave-merge_panel')).toHaveText('W0');
+  await expect(page.getByTestId('composer-step-wave-intersect')).toHaveText('W1');
+  await expect(page.getByTestId('composer-step-wave-filter_vcf')).toHaveText('W1');
+  await expect(page.getByTestId('composer-step-wave-stats')).toHaveText('W1');
+
+  await page.getByTestId('composer-simulate-flow-toggle').click();
+  await expect(page.getByTestId('composer-flow-mode-badge')).toContainText('Simulated flow · structural preview');
+
+  await page.getByTestId('composer-sim-step').click();
+  expect(await page.getByTestId('composer-flow-packet').count()).toBeGreaterThan(0);
+});

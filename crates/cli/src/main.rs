@@ -29,7 +29,10 @@ use moonwater_cli::receipt::{
     canonical_recipe_sha256, digest_mismatch_error, parse_receipt, recipe_hash_mismatch_error,
     recipe_identity_mismatch_error, Receipt, ReceiptKind, StreamDigest, VerificationReport,
 };
-use moonwater_cli::sha256::{hash_reader, HashingBufReader, HashingWriter, SharedHashingBufReader};
+use moonwater_cli::sha256::{
+    hash_reader, BufferedHashingWriter, HashingBufReader, SharedHashingBufReader,
+    DEFAULT_IO_BUFFER_BYTES,
+};
 use moonwater_cli::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
     run_recipe_multi, run_tool, run_tool_multi, tool_input_ports, validate_tool_config,
@@ -663,7 +666,10 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             let mut handles = BTreeMap::new();
             for (port_name, path) in &input_ports {
                 let raw_reader: Box<dyn io::BufRead + Send> = if path == "-" {
-                    Box::new(BufReader::new(io::stdin()))
+                    Box::new(BufReader::with_capacity(
+                        DEFAULT_IO_BUFFER_BYTES,
+                        io::stdin(),
+                    ))
                 } else {
                     let file = File::open(path).map_err(|e| {
                         CliError::io(format!(
@@ -672,7 +678,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                         .with_tool(tool.id)
                         .with_port(port_name)
                     })?;
-                    Box::new(BufReader::new(file))
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 };
                 let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
                 readers.insert(port_name.clone(), Box::new(hashing_reader));
@@ -680,16 +686,16 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
             }
 
             let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
-                None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+                None | Some("-") => Box::new(io::stdout()),
                 Some(path) => {
                     let file = File::create(path).map_err(|e| {
                         CliError::io(format!("failed to create output `{path}`: {e}"))
                             .with_tool(tool.id)
                     })?;
-                    Box::new(BufWriter::new(file))
+                    Box::new(file)
                 }
             };
-            let mut hashing_writer = HashingWriter::new(raw_writer);
+            let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
 
             run_tool_multi(
                 tool,
@@ -707,7 +713,9 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 let (sha256, bytes) = handle.snapshot();
                 input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
             }
-            let (out_sha256, out_bytes) = hashing_writer.finish();
+            let (out_sha256, out_bytes) = hashing_writer.finish().map_err(|e| {
+                CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+            })?;
             let config_val =
                 parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
             let receipt = Receipt::for_tool(
@@ -725,7 +733,10 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
         for (port_name, path) in &input_ports {
             let reader: Box<dyn io::BufRead + Send> = if path == "-" {
-                Box::new(BufReader::new(io::stdin()))
+                Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                ))
             } else {
                 let file = File::open(path).map_err(|e| {
                     CliError::io(format!(
@@ -734,19 +745,22 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     .with_tool(tool.id)
                     .with_port(port_name)
                 })?;
-                Box::new(BufReader::new(file))
+                Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
             };
             readers.insert(port_name.clone(), reader);
         }
 
         let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
-            None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
             Some(path) => {
                 let file = File::create(path).map_err(|e| {
                     CliError::io(format!("failed to create output `{path}`: {e}"))
                         .with_tool(tool.id)
                 })?;
-                Box::new(BufWriter::new(file))
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
             }
         };
 
@@ -1057,18 +1071,18 @@ fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
         }
     }
 
-    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
-        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
-        Some(path) => {
-            let file = File::create(path).map_err(|e| {
-                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
-            })?;
-            Box::new(BufWriter::new(file))
-        }
-    };
-
     if let Some(rpath) = receipt_path.as_deref() {
-        let mut hashing_writer = HashingWriter::new(raw_writer);
+        let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(io::stdout()),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(file)
+            }
+        };
+        let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
         run_tool_multi(
             tool,
             config_bytes,
@@ -1086,7 +1100,9 @@ fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
             let (sha256, bytes) = handle.snapshot();
             input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
         }
-        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let (out_sha256, out_bytes) = hashing_writer
+            .finish()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
         let config_val =
             parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
         let receipt = Receipt::for_tool(
@@ -1099,7 +1115,19 @@ fn cmd_bam_allele_counts(args: &[String]) -> Result<ExitCode, CliError> {
         );
         write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
     } else {
-        let mut writer = raw_writer;
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            }
+        };
         run_tool_multi(tool, config_bytes, &mut readers, writer.as_mut(), &limits)?;
         writer
             .flush()
@@ -1151,7 +1179,10 @@ fn open_port_reader_with_optional_gzip(
     hash_input: bool,
 ) -> Result<OpenedPort, CliError> {
     let raw_reader: Box<dyn io::BufRead + Send> = if path == "-" {
-        Box::new(BufReader::new(io::stdin()))
+        Box::new(BufReader::with_capacity(
+            DEFAULT_IO_BUFFER_BYTES,
+            io::stdin(),
+        ))
     } else {
         let file = File::open(path).map_err(|e| {
             CliError::io(format!(
@@ -1160,7 +1191,7 @@ fn open_port_reader_with_optional_gzip(
             .with_tool(tool_id)
             .with_port(port_name)
         })?;
-        Box::new(BufReader::new(file))
+        Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
     };
 
     match decompress {
@@ -1450,18 +1481,18 @@ fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
         }
     }
 
-    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
-        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
-        Some(path) => {
-            let file = File::create(path).map_err(|e| {
-                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
-            })?;
-            Box::new(BufWriter::new(file))
-        }
-    };
-
     if let Some(rpath) = receipt_path.as_deref() {
-        let mut hashing_writer = HashingWriter::new(raw_writer);
+        let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(io::stdout()),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(file)
+            }
+        };
+        let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
         run_tool_multi(
             tool,
             config_bytes,
@@ -1479,7 +1510,9 @@ fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
             let (sha256, bytes) = handle.snapshot();
             input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
         }
-        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let (out_sha256, out_bytes) = hashing_writer
+            .finish()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
         let config_val =
             parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
         let receipt = Receipt::for_tool(
@@ -1492,7 +1525,19 @@ fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
         );
         write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
     } else {
-        let mut writer = raw_writer;
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            }
+        };
         run_tool_multi(tool, config_bytes, &mut readers, writer.as_mut(), &limits)?;
         writer
             .flush()
@@ -1706,18 +1751,18 @@ fn cmd_chrom_rename(args: &[String]) -> Result<ExitCode, CliError> {
         }
     }
 
-    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
-        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
-        Some(path) => {
-            let file = File::create(path).map_err(|e| {
-                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
-            })?;
-            Box::new(BufWriter::new(file))
-        }
-    };
-
     if let Some(rpath) = receipt_path.as_deref() {
-        let mut hashing_writer = HashingWriter::new(raw_writer);
+        let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(io::stdout()),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(file)
+            }
+        };
+        let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
         run_tool_multi(
             tool,
             config_bytes,
@@ -1735,7 +1780,9 @@ fn cmd_chrom_rename(args: &[String]) -> Result<ExitCode, CliError> {
             let (sha256, bytes) = handle.snapshot();
             input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
         }
-        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let (out_sha256, out_bytes) = hashing_writer
+            .finish()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
         let config_val =
             parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
         let receipt = Receipt::for_tool(
@@ -1748,7 +1795,19 @@ fn cmd_chrom_rename(args: &[String]) -> Result<ExitCode, CliError> {
         );
         write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
     } else {
-        let mut writer = raw_writer;
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            }
+        };
         run_tool_multi(tool, config_bytes, &mut readers, writer.as_mut(), &limits)?;
         writer
             .flush()
@@ -1941,18 +2000,18 @@ fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
         }
     }
 
-    let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
-        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
-        Some(path) => {
-            let file = File::create(path).map_err(|e| {
-                CliError::io(format!("failed to create output `{path}`: {e}")).with_tool(tool.id)
-            })?;
-            Box::new(BufWriter::new(file))
-        }
-    };
-
     if let Some(rpath) = receipt_path.as_deref() {
-        let mut hashing_writer = HashingWriter::new(raw_writer);
+        let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(io::stdout()),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(file)
+            }
+        };
+        let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
         run_tool_multi(
             tool,
             &config_bytes,
@@ -1970,7 +2029,9 @@ fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
             let (sha256, bytes) = handle.snapshot();
             input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
         }
-        let (out_sha256, out_bytes) = hashing_writer.finish();
+        let (out_sha256, out_bytes) = hashing_writer
+            .finish()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
         let config_val =
             parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
         let receipt = Receipt::for_tool(
@@ -1983,7 +2044,19 @@ fn cmd_mlp_infer(args: &[String]) -> Result<ExitCode, CliError> {
         );
         write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
     } else {
-        let mut writer = raw_writer;
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            }
+        };
         run_tool_multi(tool, &config_bytes, &mut readers, writer.as_mut(), &limits)?;
         writer
             .flush()
@@ -2491,7 +2564,10 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             let mut handles = BTreeMap::new();
             for (port_name, port_path) in &input_ports {
                 let raw_reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
-                    Box::new(BufReader::new(io::stdin()))
+                    Box::new(BufReader::with_capacity(
+                        DEFAULT_IO_BUFFER_BYTES,
+                        io::stdin(),
+                    ))
                 } else {
                     let file = File::open(port_path).map_err(|e| {
                         CliError::io(format!(
@@ -2499,7 +2575,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                         ))
                         .with_port(port_name)
                     })?;
-                    Box::new(BufReader::new(file))
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 };
                 let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
                 readers.insert(port_name.clone(), Box::new(hashing_reader));
@@ -2507,15 +2583,15 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             }
 
             let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
-                None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+                None | Some("-") => Box::new(io::stdout()),
                 Some(opath) => {
                     let file = File::create(opath).map_err(|e| {
                         CliError::io(format!("failed to create output `{opath}`: {e}"))
                     })?;
-                    Box::new(BufWriter::new(file))
+                    Box::new(file)
                 }
             };
-            let mut hashing_writer = HashingWriter::new(raw_writer);
+            let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
 
             run_recipe_multi(&validated, &mut readers, &mut hashing_writer, &limits)?;
             hashing_writer
@@ -2527,7 +2603,9 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 let (sha256, bytes) = handle.snapshot();
                 input_digests.insert(port_name, StreamDigest::new(sha256, bytes));
             }
-            let (out_sha256, out_bytes) = hashing_writer.finish();
+            let (out_sha256, out_bytes) = hashing_writer
+                .finish()
+                .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
             let receipt = Receipt::for_recipe_multi(
                 validated.id,
                 validated.version,
@@ -2543,7 +2621,10 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
         for (port_name, port_path) in &input_ports {
             let reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
-                Box::new(BufReader::new(io::stdin()))
+                Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                ))
             } else {
                 let file = File::open(port_path).map_err(|e| {
                     CliError::io(format!(
@@ -2551,17 +2632,20 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                     ))
                     .with_port(port_name)
                 })?;
-                Box::new(BufReader::new(file))
+                Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
             };
             readers.insert(port_name.clone(), reader);
         }
 
         let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
-            None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
             Some(opath) => {
                 let file = File::create(opath)
                     .map_err(|e| CliError::io(format!("failed to create output `{opath}`: {e}")))?;
-                Box::new(BufWriter::new(file))
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
             }
         };
 
@@ -2897,7 +2981,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     }
                 }
 
-                let mut hashing_sink = HashingWriter::new(io::sink());
+                let mut hashing_sink = BufferedHashingWriter::new(io::sink());
                 let run_res = run_tool_multi(
                     tool,
                     config_canonical.as_bytes(),
@@ -2960,7 +3044,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     }
                 }
 
-                let (out_sha256, out_bytes) = hashing_sink.finish();
+                let (out_sha256, out_bytes) = hashing_sink
+                    .finish()
+                    .map_err(|e| CliError::io(format!("failed to flush verification sink: {e}")))?;
                 StreamDigest::new(out_sha256, out_bytes)
             } else {
                 let port_name = declared_ports
@@ -3128,7 +3214,10 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                 let mut handles = BTreeMap::new();
                 for (port_name, port_path) in &input_ports {
                     let raw_reader: Box<dyn io::BufRead + Send> = if port_path == "-" {
-                        Box::new(BufReader::new(io::stdin()))
+                        Box::new(BufReader::with_capacity(
+                            DEFAULT_IO_BUFFER_BYTES,
+                            io::stdin(),
+                        ))
                     } else {
                         let file = File::open(port_path).map_err(|e| {
                             CliError::io(format!(
@@ -3136,14 +3225,14 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                             ))
                             .with_port(port_name)
                         })?;
-                        Box::new(BufReader::new(file))
+                        Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                     };
                     let (hashing_reader, handle) = SharedHashingBufReader::new(raw_reader);
                     readers.insert(port_name.clone(), Box::new(hashing_reader));
                     handles.insert(port_name.clone(), handle);
                 }
 
-                let mut hashing_sink = HashingWriter::new(io::sink());
+                let mut hashing_sink = BufferedHashingWriter::new(io::sink());
                 let run_res =
                     run_recipe_multi(&validated, &mut readers, &mut hashing_sink, &limits);
                 drop(readers);
@@ -3183,7 +3272,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
                     }
                 }
 
-                let (out_sha256, out_bytes) = hashing_sink.finish();
+                let (out_sha256, out_bytes) = hashing_sink
+                    .finish()
+                    .map_err(|e| CliError::io(format!("failed to flush verification sink: {e}")))?;
                 StreamDigest::new(out_sha256, out_bytes)
             } else {
                 if !input_ports.is_empty() {
@@ -3416,11 +3507,14 @@ where
 {
     let reader: Box<dyn io::BufRead + Send> = match decompress {
         None => match input_path {
-            None | Some("-") => Box::new(BufReader::new(io::stdin())),
+            None | Some("-") => Box::new(BufReader::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdin(),
+            )),
             Some(path) => {
                 let file = File::open(path)
                     .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                Box::new(BufReader::new(file))
+                Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
             }
         },
         Some(DecompressCodec::Gzip) => {
@@ -3433,8 +3527,7 @@ where
             let mut decompressed = Vec::new();
             match input_path {
                 None | Some("-") => {
-                    let stdin = io::stdin();
-                    let lock = stdin.lock();
+                    let lock = BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, io::stdin());
                     moonwater_gzip_decompress::decompress(
                         lock,
                         &mut decompressed,
@@ -3446,7 +3539,7 @@ where
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    let buf_reader = BufReader::new(file);
+                    let buf_reader = BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file);
                     moonwater_gzip_decompress::decompress(
                         buf_reader,
                         &mut decompressed,
@@ -3461,11 +3554,14 @@ where
     };
 
     let mut writer: Box<dyn Write + Send> = match output_path {
-        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+        None | Some("-") => Box::new(BufWriter::with_capacity(
+            DEFAULT_IO_BUFFER_BYTES,
+            io::stdout(),
+        )),
         Some(path) => {
             let file = File::create(path)
                 .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
-            Box::new(BufWriter::new(file))
+            Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
         }
     };
 
@@ -3488,25 +3584,28 @@ where
     match decompress {
         None => {
             let raw_reader: Box<dyn io::BufRead + Send> = match input_path {
-                None | Some("-") => Box::new(BufReader::new(io::stdin())),
+                None | Some("-") => Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                )),
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    Box::new(BufReader::new(file))
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 }
             };
             let mut hashing_reader = HashingBufReader::new(raw_reader);
 
             let raw_writer: Box<dyn Write + Send> = match output_path {
-                None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+                None | Some("-") => Box::new(io::stdout()),
                 Some(path) => {
                     let file = File::create(path).map_err(|e| {
                         CliError::io(format!("failed to create output `{path}`: {e}"))
                     })?;
-                    Box::new(BufWriter::new(file))
+                    Box::new(file)
                 }
             };
-            let mut hashing_writer = HashingWriter::new(raw_writer);
+            let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
 
             f(&mut hashing_reader, &mut hashing_writer)?;
             hashing_writer
@@ -3517,7 +3616,9 @@ where
                 .map_err(|e| CliError::io(format!("failed to finish hashing input stream: {e}")))?;
 
             let (in_sha256, in_bytes) = hashing_reader.finish();
-            let (out_sha256, out_bytes) = hashing_writer.finish();
+            let (out_sha256, out_bytes) = hashing_writer
+                .finish()
+                .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
             Ok((
                 StreamDigest::new(in_sha256, in_bytes),
                 StreamDigest::new(out_sha256, out_bytes),
@@ -3531,8 +3632,10 @@ where
             let mut decompressed = Vec::new();
             let (in_sha256, in_bytes) = match input_path {
                 None | Some("-") => {
-                    let stdin = io::stdin();
-                    let mut hashing_raw = HashingBufReader::new(stdin.lock());
+                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
+                        DEFAULT_IO_BUFFER_BYTES,
+                        io::stdin(),
+                    ));
                     moonwater_gzip_decompress::decompress(
                         &mut hashing_raw,
                         &mut decompressed,
@@ -3548,7 +3651,10 @@ where
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    let mut hashing_raw = HashingBufReader::new(BufReader::new(file));
+                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
+                        DEFAULT_IO_BUFFER_BYTES,
+                        file,
+                    ));
                     moonwater_gzip_decompress::decompress(
                         &mut hashing_raw,
                         &mut decompressed,
@@ -3565,22 +3671,24 @@ where
 
             let mut cursor = Cursor::new(decompressed);
             let raw_writer: Box<dyn Write + Send> = match output_path {
-                None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+                None | Some("-") => Box::new(io::stdout()),
                 Some(path) => {
                     let file = File::create(path).map_err(|e| {
                         CliError::io(format!("failed to create output `{path}`: {e}"))
                     })?;
-                    Box::new(BufWriter::new(file))
+                    Box::new(file)
                 }
             };
-            let mut hashing_writer = HashingWriter::new(raw_writer);
+            let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
 
             f(&mut cursor, &mut hashing_writer)?;
             hashing_writer
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
 
-            let (out_sha256, out_bytes) = hashing_writer.finish();
+            let (out_sha256, out_bytes) = hashing_writer
+                .finish()
+                .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
             Ok((
                 StreamDigest::new(in_sha256, in_bytes),
                 StreamDigest::new(out_sha256, out_bytes),
@@ -3603,15 +3711,18 @@ where
     match decompress {
         None => {
             let raw_reader: Box<dyn io::BufRead + Send> = match input_path {
-                None | Some("-") => Box::new(BufReader::new(io::stdin())),
+                None | Some("-") => Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                )),
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    Box::new(BufReader::new(file))
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 }
             };
             let mut hashing_reader = HashingBufReader::new(raw_reader);
-            let mut hashing_sink = HashingWriter::new(io::sink());
+            let mut hashing_sink = BufferedHashingWriter::new(io::sink());
 
             let run_res = f(&mut hashing_reader, &mut hashing_sink);
             let drain_res = hashing_reader.drain_to_eof();
@@ -3635,7 +3746,9 @@ where
                     &observed_input,
                 ));
             }
-            let (out_sha256, out_bytes) = hashing_sink.finish();
+            let (out_sha256, out_bytes) = hashing_sink
+                .finish()
+                .map_err(|e| CliError::io(format!("failed to flush verification sink: {e}")))?;
             Ok(StreamDigest::new(out_sha256, out_bytes))
         }
         Some(DecompressCodec::Gzip) => {
@@ -3644,8 +3757,10 @@ where
             let mut decompressed = Vec::new();
             let (gz_res, drain_res, observed_raw) = match input_path {
                 None | Some("-") => {
-                    let stdin = io::stdin();
-                    let mut hashing_raw = HashingBufReader::new(stdin.lock());
+                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
+                        DEFAULT_IO_BUFFER_BYTES,
+                        io::stdin(),
+                    ));
                     let gz_res = moonwater_gzip_decompress::decompress(
                         &mut hashing_raw,
                         &mut decompressed,
@@ -3660,7 +3775,10 @@ where
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    let mut hashing_raw = HashingBufReader::new(BufReader::new(file));
+                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
+                        DEFAULT_IO_BUFFER_BYTES,
+                        file,
+                    ));
                     let gz_res = moonwater_gzip_decompress::decompress(
                         &mut hashing_raw,
                         &mut decompressed,
@@ -3694,9 +3812,11 @@ where
             }
 
             let mut cursor = Cursor::new(decompressed);
-            let mut hashing_sink = HashingWriter::new(io::sink());
+            let mut hashing_sink = BufferedHashingWriter::new(io::sink());
             f(&mut cursor, &mut hashing_sink)?;
-            let (out_sha256, out_bytes) = hashing_sink.finish();
+            let (out_sha256, out_bytes) = hashing_sink
+                .finish()
+                .map_err(|e| CliError::io(format!("failed to flush verification sink: {e}")))?;
             Ok(StreamDigest::new(out_sha256, out_bytes))
         }
     }

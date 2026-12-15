@@ -89,6 +89,20 @@
       ],
       "note": "Streams plain-text BED3+ records in one pass using Algorithm R with zero floating-point arithmetic, validates every record even when sampleSize=0, checks whenFewer before emitting any bytes, and preserves all BED3+ columns verbatim."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "intervals",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "filtering",
+      "computeWeight": "light",
+      "hostGuidance": "Deterministic reservoir sampler retaining only K raw BED lines in RAM regardless of input stream size; downstream receives zero bytes until EOF triggers sorted/input-order emission."
+    },
     "markdown": "Exact deterministic single-pass reservoir sampler for plain-text BED3+ intervals (`moonwater-bed-sample`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only), `#![forbid(unsafe_code)]`, and **zero floating-point math**.\n- **Bit-for-bit reproducible**: explicit `sampleSize` and `seed` driving `SplitMix64` + Lemire's unbiased `u128` rejection + Algorithm R + optional Fisher-Yates shuffle.\n- **Verbatim BED3+ passthrough**: strips UCSC `browser`/`track`/`#` lines, enforces strict `[start, end)` validation (even when `sampleSize: 0`), and preserves all extra BED columns verbatim.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

@@ -550,6 +550,60 @@ function ContractPanel({
           </div>
         </Section>
       ) : null}
+      {doc?.dataFlow ? (
+        <Section
+          title="Data-flow profile"
+          id="data-flow"
+          description="Standalone integration and pipeline buffer-sizing contract (execution guidance; never alters scientific output)."
+        >
+          <div className="rounded-lg border" data-testid="tool-dataflow-card">
+            <Table>
+              <caption className="sr-only">Microtool data-flow profile</caption>
+              <TableBody>
+                <TableRow>
+                  <TableHead scope="row" className="w-40">Memory class</TableHead>
+                  <TableCell><Mono>{doc.dataFlow.memoryClass}</Mono></TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableHead scope="row" className="align-top pt-2.5">Port roles (drain order)</TableHead>
+                  <TableCell className="whitespace-normal">
+                    <div className="flex flex-wrap gap-1.5">
+                      {doc.dataFlow.inputPorts.map((entry, idx) => (
+                        <Badge key={entry.port} variant={entry.role === 'stream-probe' ? 'secondary' : 'outline'}>
+                          <Mono>{idx + 1}. {entry.port}</Mono>: {entry.role}
+                        </Badge>
+                      ))}
+                    </div>
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableHead scope="row">Emission &amp; breaker</TableHead>
+                  <TableCell className="whitespace-normal">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Mono>{doc.dataFlow.emission}</Mono>
+                      {doc.dataFlow.pipelineBreaker ? (
+                        <Badge variant="outline">pipelineBreaker: true</Badge>
+                      ) : (
+                        <Badge variant="secondary">pipelineBreaker: false</Badge>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableHead scope="row">Volume &amp; weight</TableHead>
+                  <TableCell>
+                    <Mono>{doc.dataFlow.volumeProfile}</Mono> · <Mono>{doc.dataFlow.computeWeight}</Mono>
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableHead scope="row" className="align-top pt-2.5">Host guidance</TableHead>
+                  <TableCell className="whitespace-normal text-muted-foreground">{doc.dataFlow.hostGuidance}</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+        </Section>
+      ) : null}
       <Section title="Scientific parameters">
         <ParameterForm schema={schema} config={config} resetKey={refKey(tool.ref)} onChange={onChange} onInvalid={onInvalid} />
         <Button type="button" variant="outline" size="sm" onClick={() => downloadJson(`${tool.ref.id}-${tool.ref.version}-defaults.json`, tool.resolvedDefaults)}>
@@ -1158,7 +1212,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
             setReceiptText(event.target.value);
             setCheckState({ status: 'idle' });
           }}
-          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"1.0.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"1.0.0"}}'
+          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"1.0.0"}}'
           className="w-full rounded-md border border-input bg-transparent p-3 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
 
