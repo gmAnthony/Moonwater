@@ -14,16 +14,19 @@ Any unexpected divergence or uncharacterized behavior causes the suite to fail w
 
 | Property | Recorded Value |
 | --- | --- |
-| **Recorded Date (UTC)** | `2026-12-11` |
+| **Recorded Date (UTC)** | `2026-12-15` |
 | **Host Platform** | `Linux-6.18.65-x86_64-with-glibc2.39` (`x86_64`) |
 | **Python Runner** | Python `3.12.16` (zero external dependencies; stdlib only) |
-| **Moonwater Binary** | `target/debug/moonwater` (`moonwater-cli v0.6.0` dev build with `v0.7.0` tools: 22 tools + `gzip-decompress` round-trip in stress-fixture suite; 17 tools + 1 multi-port DAG recipe in real-corpus suite) |
+| **Node.js Runner** | `v22.23.5` (WASM parity via `@moonwater/wasm`, zero host imports) |
+| **Moonwater Binary** | `target/debug/moonwater` (`moonwater-cli v1.1.0`, sealed catalog `v1.1.0` — 32 `1.0.0` `released` tools + `moonwater.mlp-infer@0.1.0` `experimental`: 22 tools + `gzip-decompress` round-trip in the stress-fixture suite; 17 tools in the property-based fuzzer; `moonwater.mlp-infer@0.1.0` in the high-dimensional numerical equivalence harness; 17 tools + 1 multi-port DAG recipe in the real-corpus suite) |
 | **Reference — Sequence** | `seqkit v2.3.0` (`/usr/bin/seqkit`) |
 | **Reference — Intervals & Annotations** | `bedtools v2.31.1` (`/usr/bin/bedtools`) |
 | **Reference — Variants** | `bcftools 1.19 / Using htslib 1.19` (`/usr/bin/bcftools`) |
 | **Reference — Alignments** | `samtools 1.19.2 / Using htslib 1.19` (`/usr/bin/samtools`) |
 | **Reference — Compression** | `bgzip (htslib) 1.19` (`/usr/bin/bgzip`) & `gzip 1.12` (`/usr/bin/gzip`) |
 | **Stress-Fixture Suite Result** | **63 / 63 passed** (`36 EXACT_AGREEMENT`, `27 DELIBERATE_DIVERGENCE`, `0 failed`) |
+| **Property-Based Fuzzer Result** | **510 / 510 passed** (`0` unexpected divergences across 5 suites, `--seed 20261214 --cases 30`, `14.34s`) |
+| **High-Dimensional `mlp-infer` Equivalence** | **4 / 4 suites passed** (`71` samples, `0` argmax flips, `maxAbsLogitDiff <= 4.99e-7`, `maxAbsProbDiff <= 5.00e-7`, `100%` CLI == WASM output & ADR-0008 receipt parity, `0` WASM host imports; `torchAvailable: false`) |
 
 ### Characterized Tool Coverage
 
@@ -34,8 +37,9 @@ Any unexpected divergence or uncharacterized behavior causes the suite to fail w
 - **Privacy / Redaction Interoperability (`seqkit v2.3.0`, `bedtools v2.31.1`, `bcftools 1.19`):** `moonwater.redact` (FASTQ, BED, and VCF)
 - **Compression Adapters (`bgzip (htslib) 1.19`, `gzip 1.12`):** `moonwater.bgzf-compress` (verified alongside `moonwater.gzip-decompress`)
 - **Alignments Adapters (`samtools 1.19.2`):** `moonwater.bam-stats`, `moonwater.bam-depth`, `moonwater.bam-allele-counts`
+- **Frozen-Model Inference (`experimental`, pure-Python IEEE-754 `f64` oracle + CLI==WASM parity):** `moonwater.mlp-infer@0.1.0` (`validation/mlp-infer/verify_pytorch_equivalence.py`; automatically includes live `torch` float64/float32 checks when PyTorch is installed)
 
-> **Other `v0.6.0`/`v0.7.0` tools verified by independent stdlib Python oracles (not external binaries in this suite):** `moonwater.chrom-rename` (`validation/chrom-rename/verify_reference.py`; no single standard CLI incumbent comparable to `bedtools`/`samtools`), `moonwater.bam-mod-pileup` (`validation/bam-mod-pileup/verify_reference.py`; `modkit` is not installed in this VM), and `moonwater.bed-sample` (`validation/bed-sample/verify_reference.py`) are cross-checked byte-for-byte against independent pure-Python reference implementations and native-vs-WASM parity tests.
+> **Additional `v1.1.0` tools verified by independent stdlib Python oracles (external incumbents not installed in this VM):** `moonwater.chrom-rename` (`validation/chrom-rename/verify_reference.py`), `moonwater.bam-mod-pileup` (`validation/bam-mod-pileup/verify_reference.py`; `modkit` not installed), `moonwater.bed-sample` (`validation/bed-sample/verify_reference.py`), `moonwater.seq-trim` (`validation/seq-trim/verify_reference.py`; `cutadapt`/`fastp` not installed), and `moonwater.seq-kmer` (`validation/seq-kmer/verify_reference.py`; `jellyfish` not installed) are cross-checked byte-for-byte against independent pure-Python reference implementations and native-vs-WASM parity tests. See [Optional External Incumbents Not Installed in This VM](#optional-external-incumbents-not-installed-in-this-vm) below.
 
 ## Real-World-Shaped Stress Corpus
 
@@ -213,13 +217,75 @@ Scaling beyond small hand-crafted fixtures surfaced four real-world behaviors th
 3. **Unshifted lowercase SNPs in `bcftools norm 1.19` (`moonwater.vcf-normalize`):** Across `1,900` scale nucleotide variants (`600` realigned/trimmed), `moonwater.vcf-normalize` and `bcftools norm -f -c e` match 100% on normalized positions and uppercase alleles, while `bcftools norm` leaves `48` unshifted lowercase SNPs (`t -> c`) lowercase whereas `moonwater.vcf-normalize` canonically uppercases every nucleotide allele (`T -> C`).
 4. **Anchor-base indel/MNP heuristic in `bcftools stats` on redacted VCFs (`moonwater.redact`):** Redacting thousands of variants preserves 100% of VCF 4.2 syntax, sample counts, record counts, multiallelic counts, and `moonwater.vcf-stats` length classes (`snp`/`indel`/`mnp`/`other`), while `moonwater.redact`'s independent random base replacement intentionally removes shared `REF[0] == ALT[0]` anchor bases on indels, causing `bcftools stats` to reclassify unanchored redacted indels under `others`.
 
+## Property-Based Differential Fuzzing (`v1.1.0`)
+
+> **Tier 2 Component Differential Fuzzing — NOT Tier 3 Clinical Validation.**
+> Beyond fixed curated edge fixtures, `validation/differential/fuzz_differential.py` (Python 3.12 stdlib only, zero external packages) generates deterministic randomized *valid* messy genomics datasets from a seed (`--seed 20261214`, `--cases 30` per suite) and asserts **100% exact agreement** against live installed community tools on every generated dataset. Any single mismatch aborts with a non-zero exit code.
+
+Executed live on `2026-12-15` (`moonwater-cli v1.1.0` vs `seqkit v2.3.0`, `bedtools v2.31.1`, `bcftools 1.19`, `samtools 1.19.2`, `bgzip 1.19`):
+
+| Suite | Community Incumbent | Cases | Randomized Checks Passed | Unexpected Divergences | Elapsed | Tools & Properties Checked |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| **Sequence** | `seqkit v2.3.0` | `30` | `120 / 120` | `0` | `6.15s` | `seq-stats` (wrapped CRLF/LF mixed-case DNA IUPAC FASTA & FASTQ counts/min/max/N50/GC%), `seq-filter` (byte-for-byte), `seq-revcomp` (byte-for-byte across all 30 IUPAC bytes), `seq-qual` (exact Q20/Q30 counts & rates across Phred+33 boundaries + `@`/`+` leading qualities) |
+| **Intervals** | `bedtools v2.31.1` | `30` | `120 / 120` | `0` | `2.45s` | `bed-merge` (`-d 0` & random `-d k` on unsorted UCSC+BED6 vs ASCII-sorted `bedtools merge`, byte-for-byte), `bed-intersect` (`keep-a` `-u` & `exclude-a` `-v`, byte-for-byte), `bed-complement` (non-lexicographic genome order with uncovered & saturated contigs, byte-for-byte), `bed-slop` (unstranded BED4 & strand-aware `+`/`-` BED6 with `0`/`L_c` clamps, byte-for-byte) |
+| **Variants** | `bcftools 1.19` | `30` | `120 / 120` | `0` | `2.50s` | `vcf-stats` (`records`, `samples`, `indels`, `mnps`, `ts`, `tv`), `vcf-filter` (`PASS` & `biallelicOnly` exact record sequences), `vcf-bed-intersect` (`keep` & `exclude` vs `-T --targets-overlap 1`), `vcf-normalize` (repeat-rich references, padded SNPs/MNPs/indels & multiallelic joint parsimony vs `bcftools norm -f -c e`, tuple-for-tuple) |
+| **Alignments** | `samtools 1.19.2` | `30` | `90 / 90` | `0` | `2.13s` | `bam-stats` (all 32 `flagstat` `qcPass`/`qcFail` counters + `idxstats` per-reference & `*` unplaced unmapped on mixed flags & `M`/`I`/`D`/`N`/`S` CIGARs), `bam-depth` (default & `countDeletions: true` vs `samtools depth -aa` / `-J`), `bam-allele-counts` (default & `primaryOnly: false` vs `samtools mpileup -A -B -d 0 -x`) |
+| **Compression** | `bgzip (htslib) 1.19` | `30` | `60 / 60` | `0` | `1.08s` | Bidirectional round-trip across 0 B, 1 B, exact `65,279`/`65,280`/`65,281` B, `130,560`/`130,561` B, and random multi-block `>65,280` B payloads: `bgzf-compress` -> `bgzip -t` & `bgzip -dc`, plus `bgzip -c` -> `gzip-decompress` |
+| **Total** | **5 live incumbents** | **`150`** | **`510 / 510`** | **`0`** | **`14.34s`** | **17 Moonwater tools verified at 100% exact parity** |
+
+- **Empirical fuzzing observation (`moonwater.vcf-normalize` vs `bcftools norm 1.19`):** On randomized repeat-rich contigs (seed `20261214`, case 10), left-alignment shifted a downstream repeat insertion (`POS=64 -> 53`) past an upstream right-trimmed SNP (`POS=52 -> 54`). `bcftools norm 1.19` re-sorts records within its sliding sort window so the output order swaps, whereas `moonwater.vcf-normalize` streams records in strictly `O(1)` variant memory without reordering. Comparing normalized `(CHROM, POS, ID, REF, ALT)` tuples sorted by unique record coordinates confirmed **100% exact per-record tuple parity** across all `30 / 30` randomized VCFs.
+
+## High-Dimensional `moonwater.mlp-infer` Numerical Equivalence & CLI==WASM Parity (`v1.1.0`)
+
+> **Experimental Tool Notice (`maturity: "experimental"`, `scientificValidation: "not-provided"`):**
+> `moonwater.mlp-infer@0.1.0` executes frozen dense neural networks from `safetensors` weights in deterministic IEEE-754 `f64` arithmetic with zero external dependencies. Numerical equivalence verifies arithmetic reproducibility and native-vs-WASM bit-identity — it does **not** clinically validate any trained model or diagnostic classifier.
+
+`validation/mlp-infer/verify_pytorch_equivalence.py` evaluates three high-dimensional synthetic architectures (`--seed 20261214`, `71` total samples across `4` suites) through **three independent execution paths**:
+
+1. Independent pure-Python IEEE-754 `f64` oracle (plus live `torch` `nn.Module` in `float64`/`float32` automatically when PyTorch is installed; `torchAvailable: false` in this VM);
+2. Native Rust `moonwater run moonwater.mlp-infer@0.1.0 --receipt` + offline `moonwater verify-receipt`;
+3. Sealed WebAssembly `web/public/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm` (SHA-256 `9c85a0a04a90b718490a2211aaf6fdbf9cd02ca10020ae540a371447e08b36c2`) executed via Node `v22.23.5` + `@moonwater/wasm` (`runMoonwaterTool`, `moonwater-stream-v1`, **`0` host imports**).
+
+Executed live on `2026-12-15` (`6.22s` total):
+
+| Suite | Architecture & Weight Dtype | Format / Samples | Model SHA-256 (prefix) | `maxAbsLogitDiff` (vs raw `f64`) | `maxAbsProbDiff` (vs raw `f64`) | 6dp Oracle Exact | Argmax Flips | CLI == WASM Output & Receipt | Receipt Verified |
+| --- | --- | --- | --- | ---: | ---: | :---: | ---: | :---: | :---: |
+| `Methylation-4096-F32-tsv` | `4096 -> 128 -> 32 -> 8` (`Linear+LN+GELU` x2 + `Linear+Softmax`, `F32`, `2,117,269` B) | `tsv` (`25`) | `a117961ef15f` | `4.97e-07` | `4.99e-07` | `true` (`0.0`) | `0` | `true` (`0` imports) | `true` |
+| `Methylation-4096-F32-bed` | `4096 -> 128 -> 32 -> 8` (BED4+ `4,096` probes, `F32`, `2,117,269` B) | `bed_values` (`1`) | `a117961ef15f` | `4.97e-07` | `4.69e-07` | `true` (`0.0`) | `0` | `true` (`0` imports) | `true` |
+| `BatchNorm-1024-F64-tsv` | `1024 -> 64 -> 4` (`Linear+BatchNorm(eval)+ReLU` + `Linear+Sigmoid`, `F64`, `529,527` B) | `tsv` (`25`) | `25755f25a6fa` | `4.89e-07` | `5.00e-07` | `true` (`0.0`) | `0` | `true` (`0` imports) | `true` |
+| `Near-Tie-Boundary-256-tsv` | `256 -> 32 -> 6` (`Linear+Tanh` + `Linear+Softmax`, `F32`, `33,978` B, exact `0.0` & near-tie logits) | `tsv` (`20`) | `93fc123ee6c0` | `4.99e-07` | `4.99e-07` | `true` (`0.0`) | `0` | `true` (`0` imports) | `true` |
+
+Every raw-vs-formatted delta lies strictly within the 6-decimal round-half-to-even quantization half-ULP (`<= 5.0e-7`), formatted 6-decimal JSON matches the independent pure-Python IEEE-754 `f64` oracle byte-for-byte (`maxAbsFormattedLogitDiff = 0.0` across all `71` samples), `0` argmax flips occurred even on exact-tie and `~1e-5` near-tie logits, and native Rust CLI and streamed `moonwater-stream-v1` WASM produced **100% byte-identical outputs and identical ADR-0008 SHA-256 receipts**.
+
+## Optional External Incumbents Not Installed in This VM
+
+In keeping with [Constitution Article 2](../CONSTITUTION.md#article-2-evidence-before-claims), we report transparently which optional community incumbents were **not** installed in this VM during the `2026-12-15` characterization run, alongside the exact commands to cross-check them on a workstation that has them installed:
+
+| Optional Incumbent | Moonwater Tool | Current Verification in This VM | Command on a Workstation with the Incumbent Installed |
+| --- | --- | --- | --- |
+| **`torch` (PyTorch)** | `moonwater.mlp-infer@0.1.0` | Verified against independent pure-Python IEEE-754 `f64` oracle + CLI==WASM parity (`torchAvailable: false`) | `python3 validation/mlp-infer/verify_pytorch_equivalence.py --json /tmp/mlp-equiv.json` (auto-detects `import torch` and reports live `float64` & `float32` deltas alongside the stdlib oracle) |
+| **`modkit` (ONT)** | `moonwater.bam-mod-pileup@1.0.0` | Verified byte-for-byte against independent pure-Python SAMv1 `MM`/`ML` oracle (`validation/bam-mod-pileup/verify_reference.py`) | Compare `moonwater run moonwater.bam-mod-pileup` against `modkit pileup --filter-threshold <t> <in.bam> -` on unindexed/indexed `MM`/`ML` BAMs |
+| **`cutadapt` / `fastp`** | `moonwater.seq-trim@1.0.0` | Verified byte-for-byte against independent pure-Python Mott/adapter oracle (`validation/seq-trim/verify_reference.py`) | Compare `moonwater run moonwater.seq-trim` (`qualityCutoff`, `adapter3p`) against `cutadapt -q <Q> -a <ADAPTER> -m <MINLEN>` |
+| **`jellyfish`** | `moonwater.seq-kmer@1.0.0` | Verified byte-for-byte against independent pure-Python k-mer oracle (`validation/seq-kmer/verify_reference.py`) | Compare `moonwater run moonwater.seq-kmer` (`k`, `canonical`) against `jellyfish count -m <K> [-C] && jellyfish dump -c` |
+
 ## Reproducing Locally
 
 From the repository root (with `seqkit`, `bedtools`, `bcftools`, `samtools`, `bgzip`, and `gzip` installed on `PATH`):
 
 ```bash
 cargo build --bin moonwater --locked
+
+# 1. Curated 63-case real-tool differential suite
 python3 validation/differential/run_differential.py --require-all-refs
+
+# 2. Seeded property-based differential fuzzer (510 randomized checks across 5 suites)
+python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30 --json /tmp/fuzz-diff.json
+
+# 3. High-dimensional moonwater.mlp-infer numerical equivalence & CLI==WASM parity
+python3 validation/mlp-infer/verify_pytorch_equivalence.py --json /tmp/mlp-equiv.json
+
+# 4. Full Tier 2b conformance + audit-ready Laboratory IQ/OQ Markdown report
+python3 validation/tier2b/run_conformance.py --skip-wasi --report-md /tmp/moonwater-iq-oq.md
 ```
 
 To run the **offline deterministic real-world-scale differential suite** (zero network access, zero PHI):
