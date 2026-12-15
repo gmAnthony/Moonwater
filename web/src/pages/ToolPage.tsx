@@ -23,6 +23,7 @@ import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
+import { verificationProfileForTool } from './verificationProfiles.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
@@ -283,19 +284,55 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
         </div>
       </PageHeader>
       <div className="space-y-3">
-        <Alert variant="muted">
-          <Info />
-          <AlertDescription>
-            {isFixtureRecord
-              ? 'Development fixture. Not a released Moonwater tool. '
-              : tool.maturity === 'released'
-                ? 'Released Moonwater microtool (v1.0.0 frozen contract). '
-                : 'Experimental Moonwater microtool. Not yet frozen at 1.0.0. '}
-            {validation?.state === 'provided-with-scope'
-              ? `Scientifically validated within this scope: ${validation.scope ?? 'not stated'}.`
-              : 'Not scientifically validated.'}
-          </AlertDescription>
-        </Alert>
+        {(() => {
+          const profile = verificationProfileForTool(tool.ref.id);
+          const hasFormal = Boolean(formalProofForTool(tool.ref.id));
+          const summaryBits: string[] = [];
+          if (profile) {
+            summaryBits.push(profile.standards.join(' · '));
+            if (profile.differential) {
+              summaryBits.push(
+                profile.differential.fuzzed
+                  ? `Differential + fuzzed vs ${profile.differential.reference}`
+                  : `Differential vs ${profile.differential.reference}`,
+              );
+            }
+            if (hasFormal) summaryBits.push('Lean 4 spec proved');
+            if (profile.streamingInvariant) summaryBits.push('Streaming chunk-invariant');
+          }
+          return (
+            <Alert variant="muted" data-testid="tool-status-banner">
+              <Info />
+              <AlertDescription className="space-y-1">
+                <div>
+                  {isFixtureRecord
+                    ? 'Development fixture. Not a released Moonwater tool. '
+                    : tool.maturity === 'released'
+                      ? 'Released Moonwater microtool (v1.0.0 frozen contract). '
+                      : 'Experimental Moonwater microtool. Not yet frozen at 1.0.0. '}
+                  {validation?.state === 'provided-with-scope'
+                    ? `Scientifically validated within this scope: ${validation.scope ?? 'not stated'}.`
+                    : 'Not scientifically validated.'}
+                </div>
+                {profile ? (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">Component-verified:</span>
+                    <span>{summaryBits.join(' · ')}</span>
+                    {tab !== 'validation' ? (
+                      <button
+                        type="button"
+                        onClick={() => setTab('validation')}
+                        className="font-medium text-foreground underline underline-offset-4"
+                      >
+                        View verification details
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </AlertDescription>
+            </Alert>
+          );
+        })()}
         {tool.maturity === 'deprecated' ? (
           <Alert variant="destructive">
             <AlertTriangle />
@@ -1388,45 +1425,167 @@ function ValidationPanel({ tool }: { tool: ToolVersion }) {
   if (state.status !== 'ready') return null;
   const records = state.catalog.snapshot.evidence.filter((item) => tool.evidenceIds.includes(item.id));
   const hasFormalProof = Boolean(formalProofForTool(tool.ref.id));
-  if (records.length === 0 && !hasFormalProof) {
+  const profile = verificationProfileForTool(tool.ref.id);
+  if (records.length === 0 && !hasFormalProof && !profile) {
     return <EmptyPanel>No evidence records are published for this version. Component conformance: not tested. Scientific validation: not provided.</EmptyPanel>;
   }
   return (
     <div className="space-y-6">
-      <p className="max-w-3xl text-sm text-muted-foreground">Passing a listed case is not universal correctness, clinical suitability, or scientific validation of a workflow.</p>
+      <p className="max-w-3xl text-sm text-muted-foreground">
+        Passing component checks, differential suites, or formal specification proofs is not universal correctness,
+        clinical suitability, or scientific validation of a workflow.{' '}
+        <Link to="/about/validation" className="text-foreground underline underline-offset-4">
+          Read the full Validation &amp; Standards framework
+        </Link>
+        .
+      </p>
+
+      {profile ? (
+        <section
+          data-testid="tool-verification-profile"
+          aria-labelledby="tool-verification-profile-heading"
+          className="space-y-4 rounded-lg border bg-muted/20 p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-1">
+              <h2
+                id="tool-verification-profile-heading"
+                className="flex items-center gap-2 text-sm font-semibold text-foreground"
+              >
+                <ShieldCheck className="size-4 text-muted-foreground" />
+                Verification &amp; Standards Profile
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Governing standards and automated Tier 2 verification layers for <Mono>{tool.ref.id}</Mono>.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {profile.standards.map((std) => (
+                <Badge key={std} variant="outline" className="font-mono text-[0.7rem] font-normal">
+                  {std}
+                </Badge>
+              ))}
+            </div>
+          </div>
+
+          <dl className="grid gap-3 border-t pt-3 text-sm sm:grid-cols-2">
+            <div className="space-y-1">
+              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span>Component goldens &amp; WASM parity</span>
+                <StatusBadge kind="pass">{`${records.length} ${records.length === 1 ? 'record' : 'records'}`}</StatusBadge>
+              </dt>
+              <dd className="text-xs leading-5 text-foreground/90">
+                {profile.oracle}. {profile.zeroHostImports ? '0 WASM host imports.' : null}
+              </dd>
+            </div>
+
+            <div className="space-y-1">
+              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span>External differential &amp; fuzzing</span>
+                {profile.differential ? (
+                  <StatusBadge kind="pass">
+                    {profile.differential.fuzzed ? 'Diff + Fuzzed' : 'Diff verified'}
+                  </StatusBadge>
+                ) : (
+                  <StatusBadge kind="quiet">Python oracle</StatusBadge>
+                )}
+              </dt>
+              <dd className="text-xs leading-5 text-foreground/90">
+                {profile.differential ? (
+                  <>
+                    {profile.differential.summary}.{' '}
+                    <Link to="/about/validation/differential" className="font-medium text-foreground underline underline-offset-4">
+                      View differential report
+                    </Link>
+                  </>
+                ) : (
+                  'Cross-checked against an independent stdlib Python reference oracle; external incumbent not required in CI.'
+                )}
+              </dd>
+            </div>
+
+            <div className="space-y-1">
+              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span>Streaming WASM chunk-invariance</span>
+                <StatusBadge kind={profile.streamingInvariant ? 'pass' : 'quiet'}>
+                  {profile.streamingInvariant ? '1 B–64 KiB verified' : 'Buffered ABI'}
+                </StatusBadge>
+              </dt>
+              <dd className="text-xs leading-5 text-foreground/90">
+                {profile.streamingInvariant
+                  ? 'Supports moonwater-stream-v1; verified byte-identical across 1 B, 7 B, 67 B, and single-shot chunks with zero traps.'
+                  : 'Executes via bounded buffered WASM ABI (moonwater-abi-v1/v2) with 0 host imports.'}
+              </dd>
+            </div>
+
+            <div className="space-y-1">
+              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span>Provenance receipt hashing</span>
+                <StatusBadge kind="pass">NIST FIPS 180-4</StatusBadge>
+              </dt>
+              <dd className="text-xs leading-5 text-foreground/90">
+                ADR-0008 SHA-256 receipts verified against official NIST FIPS 180-4 vectors and SHAVS §6.4 Monte Carlo
+                checkpoints (CLI + browser SDK).
+              </dd>
+            </div>
+
+            <div className="space-y-1 sm:col-span-2">
+              <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span>Tier 3 clinical / biological validation</span>
+                <StatusBadge kind="warn">Not provided</StatusBadge>
+              </dt>
+              <dd className="text-xs leading-5 text-muted-foreground">
+                Owned by the laboratory or clinical study (e.g., local Performance Qualification against NIST GIAB /
+                SEQC2 controls).
+              </dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
+
       {hasFormalProof ? <ToolFormalProofCard toolId={tool.ref.id} /> : null}
+
       {records.length === 0 ? (
         <EmptyPanel>No component conformance evidence records are published for this version. Component conformance: not tested. Scientific validation: not provided.</EmptyPanel>
       ) : (
-        <div className="space-y-4">
-          {records.map((item) => (
-            <article key={item.id} className="space-y-4 rounded-lg border p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="flex items-center gap-2 font-mono text-sm font-medium"><FlaskConical className="size-4 text-muted-foreground" />{item.id}</h2>
-                <p className="text-sm">Component conformance: <StatusBadge kind={outcomeKind(item.outcome)}>{item.outcome}</StatusBadge>.</p>
-              </div>
-              <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
-                <dt className="text-muted-foreground">Provenance</dt>
-                <dd>{item.provenance}. {item.provenance === 'illustrative' ? 'Illustrative timestamp, not a laboratory run.' : null}</dd>
-                <dt className="text-muted-foreground">Compiled equivalence</dt>
-                <dd>{item.artifactSha256 ? <>recorded for artifact <Hash value={item.artifactSha256} /></> : 'not tested'}</dd>
-                <dt className="text-muted-foreground">Reference</dt>
-                <dd>{item.reference.name} {item.reference.version}</dd>
-                <dt className="text-muted-foreground">Target · suite</dt>
-                <dd><Mono>{item.target}</Mono> · <Mono>{item.suite.id} {item.suite.version}</Mono></dd>
-                <dt className="text-muted-foreground">Policy</dt>
-                <dd><Mono>{item.comparisonPolicyRef}</Mono></dd>
-                <dt className="text-muted-foreground">Fixture</dt>
-                <dd><Hash value={item.fixtureSha256} /></dd>
-                <dt className="text-muted-foreground">Config</dt>
-                <dd><Hash value={item.configSha256} /></dd>
-                <dt className="text-muted-foreground">Expected</dt>
-                <dd><Hash value={item.expectedSha256} /></dd>
-              </dl>
-              <EvidenceNote asset={item.details} />
-            </article>
-          ))}
-        </div>
+        <section className="space-y-4">
+          <div className="space-y-1">
+            <SectionHeading>Published Golden Evidence Records</SectionHeading>
+            <p className="text-xs text-muted-foreground">
+              Cryptographic SHA-256 audit trail binding each published fixture, canonical configuration, expected
+              output, and compiled WASM artifact.
+            </p>
+          </div>
+          <div className="space-y-4">
+            {records.map((item) => (
+              <article key={item.id} className="space-y-4 rounded-lg border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 font-mono text-sm font-medium"><FlaskConical className="size-4 text-muted-foreground" />{item.id}</h3>
+                  <p className="text-sm">Component conformance: <StatusBadge kind={outcomeKind(item.outcome)}>{item.outcome}</StatusBadge>.</p>
+                </div>
+                <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
+                  <dt className="text-muted-foreground">Provenance</dt>
+                  <dd>{item.provenance}. {item.provenance === 'illustrative' ? 'Illustrative timestamp, not a laboratory run.' : null}</dd>
+                  <dt className="text-muted-foreground">Compiled equivalence</dt>
+                  <dd>{item.artifactSha256 ? <>recorded for artifact <Hash value={item.artifactSha256} /></> : 'not tested'}</dd>
+                  <dt className="text-muted-foreground">Reference</dt>
+                  <dd>{item.reference.name} {item.reference.version}</dd>
+                  <dt className="text-muted-foreground">Target · suite</dt>
+                  <dd><Mono>{item.target}</Mono> · <Mono>{item.suite.id} {item.suite.version}</Mono></dd>
+                  <dt className="text-muted-foreground">Policy</dt>
+                  <dd><Mono>{item.comparisonPolicyRef}</Mono></dd>
+                  <dt className="text-muted-foreground">Fixture</dt>
+                  <dd><Hash value={item.fixtureSha256} /></dd>
+                  <dt className="text-muted-foreground">Config</dt>
+                  <dd><Hash value={item.configSha256} /></dd>
+                  <dt className="text-muted-foreground">Expected</dt>
+                  <dd><Hash value={item.expectedSha256} /></dd>
+                </dl>
+                <EvidenceNote asset={item.details} />
+              </article>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

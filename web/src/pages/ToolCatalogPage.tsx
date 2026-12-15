@@ -1,11 +1,14 @@
 import { Link, useSearchParams } from 'react-router';
 import { Boxes, SearchX } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
-import { filterTools, versionIsRunnable } from '../catalog/model.ts';
+import { filterTools } from '../catalog/model.ts';
 import { ComplexitySummary, Highlight, PageHeader, StatusBadge } from '../components/design.tsx';
 import { maturityKind } from '../components/status.ts';
+import { Badge } from '../components/ui/badge.tsx';
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.tsx';
+import { verificationTagsForTool } from './verificationProfiles.ts';
 
 export function ToolCatalogPage() {
   const state = useCatalog();
@@ -52,7 +55,7 @@ export function ToolCatalogPage() {
                 <TableHead>Domain</TableHead>
                 <TableHead>Kind</TableHead>
                 <TableHead>Complexity</TableHead>
-                <TableHead>Demo</TableHead>
+                <TableHead>Verification</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -61,6 +64,8 @@ export function ToolCatalogPage() {
                 next.delete('example');
                 next.set('tab', 'overview');
                 const isFixture = tool.ref.id.startsWith('dev.') || tool.ref.id.startsWith('fixture.');
+                const tags = verificationTagsForTool(tool.ref.id);
+                const validationHref = `/tools/${tool.ref.id}/versions/${tool.ref.version}?tab=validation`;
                 return (
                   <TableRow key={`${tool.ref.id}@${tool.ref.version}`}>
                     <TableCell>
@@ -79,8 +84,31 @@ export function ToolCatalogPage() {
                         to={`/tools/${tool.ref.id}/versions/${tool.ref.version}?tab=contract`}
                       />
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {versionIsRunnable(state.catalog, tool) ? (isFixture ? 'Runnable fixture' : 'Runnable WASM') : 'No runnable demo'}
+                    <TableCell>
+                      {tags.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {tags.map((tag) => (
+                            <Tooltip key={tag.label}>
+                              <TooltipTrigger asChild>
+                                <Link
+                                  to={validationHref}
+                                  className="rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                >
+                                  <Badge
+                                    variant={tag.label === 'Lean 4' ? 'secondary' : 'outline'}
+                                    className="font-mono text-[0.7rem] font-normal transition-colors hover:bg-accent"
+                                  >
+                                    {tag.label}
+                                  </Badge>
+                                </Link>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-xs">{tag.detail}</TooltipContent>
+                            </Tooltip>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{isFixture ? 'Dev fixture' : 'Component goldens'}</span>
+                      )}
                     </TableCell>
                   </TableRow>
                 );
@@ -92,3 +120,4 @@ export function ToolCatalogPage() {
     </div>
   );
 }
+
