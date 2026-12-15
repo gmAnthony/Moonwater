@@ -1,0 +1,81 @@
+"""
+Project Moonwater — Starter Snakemake 8+ Workflow
+Runs deterministic Moonwater BAM QC and multi-port clinical panel VCF QC inside
+the signed GHCR workflow OCI image, emitting and verifying ADR-0008 SHA-256
+provenance receipts for every step.
+
+Example:
+  snakemake -s examples/workflows/snakemake/Snakefile \
+    --configfile examples/workflows/snakemake/config.yaml \
+    --sdm apptainer --cores 2
+"""
+
+configfile: "config.yaml"
+
+MOONWATER_IMAGE = config.get(
+    "moonwater_container",
+    "docker://ghcr.io/gmanthony/moonwater:1.1.0-workflow",
+)
+SAMPLES = config["samples"]
+
+
+rule all:
+    input:
+        expand("results/{sample}.bam-stats.json", sample=SAMPLES),
+        expand("results/{sample}.bam-stats.receipt.json", sample=SAMPLES),
+        expand("results/{sample}.panel-vcf-qc.json", sample=SAMPLES),
+        expand("results/{sample}.panel-vcf-qc.receipt.json", sample=SAMPLES),
+
+
+rule moonwater_bam_stats:
+    input:
+        bam=lambda wc: SAMPLES[wc.sample]["bam"],
+    output:
+        stats="results/{sample}.bam-stats.json",
+        receipt="results/{sample}.bam-stats.receipt.json",
+    params:
+        require_eof=lambda wc: "true" if config.get("require_bgzf_eof", False) else "false",
+    container:
+        MOONWATER_IMAGE
+    shell:
+        r"""
+        set -euo pipefail
+        moonwater run moonwater.bam-stats@1.0.0 \
+            --config '{{"requireBgzfEof":{params.require_eof}}}' \
+            --input "{input.bam}" \
+            --output "{output.stats}" \
+            --receipt "{output.receipt}"
+        moonwater verify-receipt "{output.receipt}" \
+            --input "{input.bam}" \
+            --output "{output.stats}" > /dev/null
+        """
+
+
+rule moonwater_panel_vcf_qc:
+    input:
+        variants=lambda wc: SAMPLES[wc.sample]["vcf"],
+        panel=config["panel_bed"],
+        recipe=config["recipe_json"],
+    output:
+        summary="results/{sample}.panel-vcf-qc.json",
+        receipt="results/{sample}.panel-vcf-qc.receipt.json",
+    threads: config.get("threads", 2)
+    container:
+        MOONWATER_IMAGE
+    shell:
+        r"""
+        set -euo pipefail
+        moonwater check-recipe "{input.recipe}" > /dev/null
+        moonwater run-recipe "{input.recipe}" \
+            --input-port "variants={input.variants}" \
+            --input-port "panel={input.panel}" \
+            --threads {threads} \
+            --output "{output.summary}" \
+            --receipt "{output.receipt}"
+        moonwater verify-receipt "{output.receipt}" \
+            --recipe "{input.recipe}" \
+            --input-port "variants={input.variants}" \
+            --input-port "panel={input.panel}" \
+            --output "{output.summary}" \
+            --threads {threads} > /dev/null
+        """

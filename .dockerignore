@@ -1,0 +1,17 @@
+# Minimal build context for Moonwater static musl OCI images.
+.git
+.github
+target
+calibration
+web
+packages
+python
+examples
+benchmarks
+formal
+docs
+Formula
+skills
+validation
+test-results
+*.log

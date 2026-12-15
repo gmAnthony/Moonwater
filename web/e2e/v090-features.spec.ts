@@ -215,6 +215,8 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/releases');
   expect(body).toContain('https://www.npmjs.com/package/@moonwater/wasm');
   expect(body).toContain('https://pypi.org/project/moonwater/');
+  expect(body).toContain('https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater');
+  expect(body).toContain('https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows');
   expect(body).toContain('validation/tier2b/run_conformance.py');
   expect(body).toContain('33 sealed microtools across 9 domains');
   expect(body).toContain('18 supporting `moonwater-stream-v1`');

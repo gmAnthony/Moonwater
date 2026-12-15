@@ -27,10 +27,12 @@ import { verificationProfileForTool } from './verificationProfiles.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import {
+  GHCR_CONTAINER_URL,
   GITHUB_LATEST_RELEASE_URL,
   GITHUB_REPO_URL,
   NPM_WASM_URL,
   PYPI_MOONWATER_URL,
+  WORKFLOW_MODULES_URL,
   githubBlobUrl,
   githubTreeUrl,
   isRealMoonwaterTool,
@@ -1850,6 +1852,33 @@ function DownloadsPanel({ tool }: { tool: ToolVersion }) {
                 </a>
               </div>
               <p className="font-mono text-xs text-muted-foreground">moonwater vendor {tool.ref.id} --out ./vendor</p>
+            </div>
+
+            <div className="space-y-2 rounded-md border bg-background p-3 text-sm sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium text-foreground">Signed OCI Containers &amp; Workflow Modules (Nextflow · Snakemake · WDL)</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <a
+                    href={GHCR_CONTAINER_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                  >
+                    GHCR Images <ExternalLink className="size-3" />
+                  </a>
+                  <a
+                    href={WORKFLOW_MODULES_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                  >
+                    Starter Modules <ExternalLink className="size-3" />
+                  </a>
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Multi-arch (<Mono>amd64</Mono>/<Mono>arm64</Mono>) <Mono>FROM scratch</Mono> static binary (<Mono>ghcr.io/gmanthony/moonwater:1.1.0</Mono>) and Nextflow/Snakemake/WDL image (<Mono>ghcr.io/gmanthony/moonwater:1.1.0-workflow</Mono>) with SLSA build-provenance attestations.
+              </p>
             </div>
           </div>
         </section>

@@ -20,6 +20,7 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 - **Public source & published packages:**
   - Public repository & full Cargo workspace: [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
   - Prebuilt CLI binaries, LMIC offline bundles & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)
+  - Signed OCI containers (`FROM scratch` & `-workflow` for Nextflow/Snakemake/WDL): [GHCR (`ghcr.io/gmanthony/moonwater`)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) & [`examples/workflows/`](../examples/workflows/)
   - JS/TS WASM SDK: [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
   - Typed Python SDK: [`moonwater`](https://pypi.org/project/moonwater/) (`pip install moonwater`)
 - **Agent skill:** Load [`skills/moonwater/SKILL.md`](../skills/moonwater/SKILL.md) for copy-pasteable CLI invocations, error codes, and recipe templates.
@@ -31,6 +32,7 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 | User Goal | Recommended Interface | Why |
 | --- | --- | --- |
 | Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
+| Nextflow, Snakemake, WDL, or HPC Apptainer pipelines | Signed OCI images ([`ghcr.io/gmanthony/moonwater`](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater)) + [`examples/workflows/`](../examples/workflows/) | Multi-arch (`amd64`/`arm64`) `FROM scratch` (zero-shell) and `-workflow` (`alpine` + `bash`) images attested via SLSA build provenance (`gh attestation verify`). |
 | Python data science or pipeline glue | Zero-dep [`moonwater`](https://pypi.org/project/moonwater/) SDK (`pip install moonwater`) | PEP 561 typed subprocess wrapper over the CLI; zero scientific code duplicated in Python. |
 | Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), and CLI-identical ADR-0008 receipts. |
 | Embedding audited Rust primitives in another codebase | `moonwater vendor <tool-id> --out ./vendor` | Emits clean, `#![forbid(unsafe_code)]`, `MIT OR Apache-2.0`, zero-external-dependency Rust crates (`shadcn/ui` style). |
