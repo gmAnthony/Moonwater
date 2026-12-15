@@ -513,8 +513,18 @@ python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`
                   </a>
                 </li>
                 <li>
+                  <a href={githubBlobUrl('validation/differential/ugly_data_gauntlet.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    <InlineCode>validation/differential/ugly_data_gauntlet.py</InlineCode> (28 clinic hazards) <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
                   <a href={githubBlobUrl('examples/proof-point-end-to-end/run_proof_point.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
                     <InlineCode>examples/proof-point-end-to-end/run_proof_point.py</InlineCode> <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={githubBlobUrl('docs/ecosystem-comparison.md')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    Ecosystem Comparison (<InlineCode>biowasm</InlineCode> · <InlineCode>noodles</InlineCode> · <InlineCode>htslib</InlineCode>) <ExternalLink className="size-3.5" />
                   </a>
                 </li>
                 <li>

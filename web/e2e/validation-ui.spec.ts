@@ -50,6 +50,8 @@ test('validation hub shows 4-layer verification stack, standards traceability ma
   await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater"]')).toBeVisible();
   await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/actions/workflows/ci.yml"]')).toBeVisible();
   await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/validation/tier2b/run_conformance.py"]')).toBeVisible();
+  await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/validation/differential/ugly_data_gauntlet.py"]')).toBeVisible();
+  await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/docs/ecosystem-comparison.md"]')).toBeVisible();
   await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/crates/bamio"]')).toBeVisible();
 });
 

@@ -112,14 +112,18 @@ distinct activities visibly separate across code, CLI output, and
 
 Moonwater exists to complement—not needlessly churn—the open-source
 bioinformatics ecosystem. Established projects such as `htslib`/`bcftools`,
-`bedtools`, `seqkit`, `noodles`, `rust-htslib`, and Fulcrum Genomics' `fgumi`,
-`bwa-mem3`, and `Riker` carry years of deep domain maintenance. Where a
-workflow needs a heavy empirical engine, Moonwater provides clean pre-flight
-checks, streaming plumbing, provenance receipts, and differential verification
-around it. Where Moonwater implements an overlapping closed-form tool to keep
-pipelines cohesive, offline, and self-certifying, we characterize it directly
-against the incumbent—or contribute improvements upstream—while documenting
-both exact agreements and deliberate divergences transparently.
+`bedtools`, `seqkit`, `biowasm` (Aioli), `noodles`, `rust-htslib`, and Fulcrum
+Genomics' `fgumi`, `bwa-mem3`, and `Riker` carry years of deep domain
+maintenance. See the [Ecosystem Comparison](ecosystem-comparison.md) for an
+explicit matrix contrasting Moonwater with `biowasm`/Aioli, `noodles`, and
+`samtools`/`bcftools`/`bedtools`. Where a workflow needs a heavy empirical
+engine, Moonwater provides clean pre-flight checks, streaming plumbing,
+provenance receipts, and differential verification around it. Where Moonwater
+implements an overlapping closed-form tool to keep pipelines cohesive, offline,
+and self-certifying, we characterize it directly against the incumbent—or
+contribute improvements upstream—while documenting both exact agreements and
+deliberate divergences transparently. See [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md)
+for the approved `v1.2.0` five-pillar roadmap.
 
 ---
 
