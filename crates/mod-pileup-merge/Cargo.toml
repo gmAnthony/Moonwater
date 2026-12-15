@@ -1,0 +1,9 @@
+[package]
+name = "moonwater-mod-pileup-merge"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-dependency deterministic commutative monoid accumulator for 8-column moonwater.bam-mod-pileup BED3+ base-modification pileups."
+
+[dependencies]

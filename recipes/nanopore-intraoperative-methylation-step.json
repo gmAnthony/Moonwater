@@ -1,0 +1,184 @@
+{
+  "ref": {
+    "id": "moonwater.nanopore-intraoperative-methylation-step",
+    "version": "0.1.0"
+  },
+  "name": "Intraoperative Nanopore methylation streaming tick (batch 5mC+5hmC pileup → monoid merge → probe map → bipolar abstaining MLP)",
+  "summary": "Five-step multi-port DAG recipe for one incremental intraoperative Nanopore sequencing tick (STURGEON / TUCAN / LAMPREY-style, ADR-0018 Phase 1): extracts 5mC+5hmC counts from the latest 1–5 minute BAM batch (moonwater.bam-mod-pileup), accumulates them identically into the prior cumulative pileup via the exact commutative monoid (moonwater.mod-pileup-merge), windows CpG probes by ±25 bp clamped to reference .chrom.sizes (moonwater.bed-slop), maps exact rational methylation fractions onto probe windows (moonwater.bed-map), and runs zero-dependency frozen-model MLP classification with sparse {-1, 0, +1} bipolar encoding, temperature scaling, and an explicit abstention gate (moonwater.mlp-infer). Zero clinical weights shipped; scientificValidation is not-provided.",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "batch_alignments",
+      "toStep": "pileup_batch",
+      "toPort": "alignments"
+    },
+    {
+      "name": "prior_pileup",
+      "toStep": "merge_pileup",
+      "toPort": "left"
+    },
+    {
+      "name": "probes",
+      "toStep": "expand_probes",
+      "toPort": "intervals"
+    },
+    {
+      "name": "genome",
+      "toStep": "expand_probes",
+      "toPort": "genome"
+    },
+    {
+      "name": "model",
+      "toStep": "infer_mlp",
+      "toPort": "model"
+    }
+  ],
+  "steps": [
+    {
+      "id": "pileup_batch",
+      "tool": {
+        "id": "moonwater.bam-mod-pileup",
+        "version": "1.0.0"
+      },
+      "config": {
+        "base": "C",
+        "maxUnmodProbByte": 127,
+        "minMapq": 0,
+        "minModProbByte": 128,
+        "minValidCov": 1,
+        "modCodes": [
+          "m",
+          "h"
+        ],
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    },
+    {
+      "id": "merge_pileup",
+      "tool": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 1
+      }
+    },
+    {
+      "id": "expand_probes",
+      "tool": {
+        "id": "moonwater.bed-slop",
+        "version": "1.0.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "left": 25,
+        "right": 25,
+        "strandAware": false
+      }
+    },
+    {
+      "id": "map_probes",
+      "tool": {
+        "id": "moonwater.bed-map",
+        "version": "1.0.0"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "dropEmpty": false,
+        "emptyValue": ".",
+        "operation": "mean",
+        "valueColumn": 4
+      }
+    },
+    {
+      "id": "infer_mlp",
+      "tool": {
+        "id": "moonwater.mlp-infer",
+        "version": "0.1.0"
+      },
+      "config": {
+        "abstention": {
+          "minConfidence": "0.80",
+          "minCoveredFeatures": 3,
+          "minMargin": "0.15"
+        },
+        "bipolarThreshold": "0.5",
+        "classLabels": [
+          "class_alpha",
+          "class_beta",
+          "class_gamma"
+        ],
+        "duplicateFeaturePolicy": "reject",
+        "featureEncoding": "bipolar_threshold",
+        "featureNameColumn": 4,
+        "featureNames": [
+          "cg000001",
+          "cg000002",
+          "cg000003",
+          "cg_uncovered"
+        ],
+        "format": "bed_values",
+        "layers": [
+          {
+            "bias": "fc1.bias",
+            "type": "linear",
+            "weight": "fc1.weight"
+          },
+          {
+            "bias": "ln1.bias",
+            "eps": "1e-5",
+            "type": "layer_norm",
+            "weight": "ln1.weight"
+          },
+          {
+            "fn": "gelu",
+            "type": "activation"
+          },
+          {
+            "bias": "fc2.bias",
+            "type": "linear",
+            "weight": "fc2.weight"
+          }
+        ],
+        "missingFeaturePolicy": "zero",
+        "outputActivation": "softmax",
+        "sampleId": "intraop_tick_sample",
+        "temperature": "1.0",
+        "valueColumn": 5
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "pileup_batch",
+      "fromPort": "pileup",
+      "toStep": "merge_pileup",
+      "toPort": "right"
+    },
+    {
+      "fromStep": "expand_probes",
+      "fromPort": "slopped",
+      "toStep": "map_probes",
+      "toPort": "targets"
+    },
+    {
+      "fromStep": "merge_pileup",
+      "fromPort": "merged",
+      "toStep": "map_probes",
+      "toPort": "values"
+    },
+    {
+      "fromStep": "map_probes",
+      "fromPort": "mapped",
+      "toStep": "infer_mlp",
+      "toPort": "features"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind batch_alignments -> pileup_batch.alignments (semantic.alignments.bam-v1), prior_pileup -> merge_pileup.left (semantic.intervals.plain-text-bed3), probes -> expand_probes.intervals (semantic.intervals.plain-text-bed3), genome -> expand_probes.genome (semantic.genomics.chrom-sizes), and model -> infer_mlp.model (semantic.inference.safetensors-v1). pileup_batch.pileup -> merge_pileup.right -> map_probes.values and expand_probes.slopped -> map_probes.targets all share semantic.intervals.plain-text-bed3, and under Decision 4A infer_mlp (format=\"bed_values\") resolves features to semantic.intervals.plain-text-bed3 matching map_probes.mapped cleanly. Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+  "scientificValidation": "not-provided"
+}

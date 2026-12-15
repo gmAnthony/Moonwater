@@ -198,6 +198,83 @@ impl DuplicateFeaturePolicy {
     }
 }
 
+/// Input feature encoding mode (ADR-0018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FeatureEncoding {
+    /// Pass observed numeric feature values directly to the first layer.
+    #[default]
+    Raw,
+    /// Map observed values `>= bipolarThreshold` to `+1.0`, `< bipolarThreshold` to `-1.0`,
+    /// and missing/`.` values (under `missingFeaturePolicy == "zero"`) to `0.0`.
+    BipolarThreshold,
+}
+
+impl FeatureEncoding {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            FeatureEncoding::Raw => "raw",
+            FeatureEncoding::BipolarThreshold => "bipolar_threshold",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "raw" => Ok(FeatureEncoding::Raw),
+            "bipolar_threshold" => Ok(FeatureEncoding::BipolarThreshold),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported featureEncoding `{other}`; expected `raw` or `bipolar_threshold`"
+            ))),
+        }
+    }
+}
+
+/// Aggregation policy across submodels when `ensembleModels` is configured (ADR-0018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EnsembleAggregation {
+    /// Average per-submodel probabilities (and average logits for reporting).
+    #[default]
+    MeanProbabilities,
+    /// Average per-submodel logits first, then apply output activation once.
+    MeanLogits,
+}
+
+impl EnsembleAggregation {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            EnsembleAggregation::MeanProbabilities => "mean_probabilities",
+            EnsembleAggregation::MeanLogits => "mean_logits",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "mean_probabilities" => Ok(EnsembleAggregation::MeanProbabilities),
+            "mean_logits" => Ok(EnsembleAggregation::MeanLogits),
+            other => Err(Error::InvalidConfig(format!(
+                "unsupported ensembleAggregation `{other}`; expected `mean_probabilities` or `mean_logits`"
+            ))),
+        }
+    }
+}
+
+/// Optional intraoperative abstention gate configuration (ADR-0018).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AbstentionConfig {
+    pub min_covered_features: usize,
+    pub min_confidence: f64,
+    pub min_margin: f64,
+}
+
+impl Default for AbstentionConfig {
+    fn default() -> Self {
+        Self {
+            min_covered_features: 0,
+            min_confidence: 0.0,
+            min_margin: 0.0,
+        }
+    }
+}
+
 /// Explicit specification of one layer in the frozen MLP stack.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LayerSpec {
@@ -222,12 +299,111 @@ pub enum LayerSpec {
     },
 }
 
+fn validate_layer_stack(stack: &[LayerSpec], prefix: &str) -> Result<(), Error> {
+    if stack.is_empty() {
+        return Err(Error::InvalidConfig(format!(
+            "`{prefix}` must be a non-empty array"
+        )));
+    }
+    let mut has_linear = false;
+    for (idx, layer) in stack.iter().enumerate() {
+        match layer {
+            LayerSpec::Linear { weight, bias } => {
+                has_linear = true;
+                if weight.is_empty() {
+                    return Err(Error::InvalidConfig(format!(
+                        "{prefix}[{idx}].weight must be a non-empty tensor name"
+                    )));
+                }
+                if let Some(b) = bias {
+                    if b.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "{prefix}[{idx}].bias must be non-empty when present"
+                        )));
+                    }
+                }
+            }
+            LayerSpec::LayerNorm { weight, bias, eps } => {
+                if !eps.is_finite() || *eps <= 0.0 {
+                    return Err(Error::InvalidConfig(format!(
+                        "{prefix}[{idx}].eps must be a finite positive number"
+                    )));
+                }
+                if let Some(w) = weight {
+                    if w.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "{prefix}[{idx}].weight must be non-empty when present"
+                        )));
+                    }
+                }
+                if let Some(b) = bias {
+                    if b.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "{prefix}[{idx}].bias must be non-empty when present"
+                        )));
+                    }
+                }
+            }
+            LayerSpec::BatchNorm {
+                weight,
+                bias,
+                running_mean,
+                running_var,
+                eps,
+            } => {
+                if !eps.is_finite() || *eps <= 0.0 {
+                    return Err(Error::InvalidConfig(format!(
+                        "{prefix}[{idx}].eps must be a finite positive number"
+                    )));
+                }
+                if running_mean.is_empty() {
+                    return Err(Error::InvalidConfig(format!(
+                        "{prefix}[{idx}].runningMean must be a non-empty tensor name"
+                    )));
+                }
+                if running_var.is_empty() {
+                    return Err(Error::InvalidConfig(format!(
+                        "{prefix}[{idx}].runningVar must be a non-empty tensor name"
+                    )));
+                }
+                if let Some(w) = weight {
+                    if w.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "{prefix}[{idx}].weight must be non-empty when present"
+                        )));
+                    }
+                }
+                if let Some(b) = bias {
+                    if b.is_empty() {
+                        return Err(Error::InvalidConfig(format!(
+                            "{prefix}[{idx}].bias must be non-empty when present"
+                        )));
+                    }
+                }
+            }
+            LayerSpec::Activation { .. } => {}
+        }
+    }
+    if !has_linear {
+        return Err(Error::InvalidConfig(format!(
+            "`{prefix}` must contain at least one `linear` layer"
+        )));
+    }
+    Ok(())
+}
+
 /// Typed scientific configuration (`schema.moonwater.mlp-infer.v1`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub format: FeatureFormat,
     pub layers: Vec<LayerSpec>,
+    pub ensemble_models: Option<Vec<Vec<LayerSpec>>>,
+    pub ensemble_aggregation: EnsembleAggregation,
     pub output_activation: OutputActivation,
+    pub temperature: f64,
+    pub feature_encoding: FeatureEncoding,
+    pub bipolar_threshold: f64,
+    pub abstention: Option<AbstentionConfig>,
     pub feature_names: Option<Vec<String>>,
     pub class_labels: Option<Vec<String>>,
     pub sample_id: String,
@@ -240,94 +416,53 @@ pub struct Config {
 impl Config {
     /// Validate invariants that do not depend on the loaded `safetensors` model.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.layers.is_empty() {
-            return Err(Error::InvalidConfig(
-                "`layers` must be a non-empty array".to_string(),
-            ));
-        }
-        let mut has_linear = false;
-        for (idx, layer) in self.layers.iter().enumerate() {
-            match layer {
-                LayerSpec::Linear { weight, bias } => {
-                    has_linear = true;
-                    if weight.is_empty() {
-                        return Err(Error::InvalidConfig(format!(
-                            "layers[{idx}].weight must be a non-empty tensor name"
-                        )));
-                    }
-                    if let Some(b) = bias {
-                        if b.is_empty() {
-                            return Err(Error::InvalidConfig(format!(
-                                "layers[{idx}].bias must be non-empty when present"
-                            )));
-                        }
-                    }
+        match (&self.layers.is_empty(), &self.ensemble_models) {
+            (false, Some(_)) => {
+                return Err(Error::InvalidConfig(
+                    "`layers` and `ensembleModels` are mutually exclusive".to_string(),
+                ));
+            }
+            (true, None) => {
+                return Err(Error::InvalidConfig(
+                    "`layers` must be a non-empty array (or provide `ensembleModels`)".to_string(),
+                ));
+            }
+            (false, None) => {
+                validate_layer_stack(&self.layers, "layers")?;
+            }
+            (true, Some(stacks)) => {
+                if stacks.is_empty() {
+                    return Err(Error::InvalidConfig(
+                        "`ensembleModels` must contain at least one model layer stack".to_string(),
+                    ));
                 }
-                LayerSpec::LayerNorm { weight, bias, eps } => {
-                    if !eps.is_finite() || *eps <= 0.0 {
-                        return Err(Error::InvalidConfig(format!(
-                            "layers[{idx}].eps must be a finite positive number"
-                        )));
-                    }
-                    if let Some(w) = weight {
-                        if w.is_empty() {
-                            return Err(Error::InvalidConfig(format!(
-                                "layers[{idx}].weight must be non-empty when present"
-                            )));
-                        }
-                    }
-                    if let Some(b) = bias {
-                        if b.is_empty() {
-                            return Err(Error::InvalidConfig(format!(
-                                "layers[{idx}].bias must be non-empty when present"
-                            )));
-                        }
-                    }
+                for (m_idx, stack) in stacks.iter().enumerate() {
+                    validate_layer_stack(stack, &format!("ensembleModels[{m_idx}]"))?;
                 }
-                LayerSpec::BatchNorm {
-                    weight,
-                    bias,
-                    running_mean,
-                    running_var,
-                    eps,
-                } => {
-                    if !eps.is_finite() || *eps <= 0.0 {
-                        return Err(Error::InvalidConfig(format!(
-                            "layers[{idx}].eps must be a finite positive number"
-                        )));
-                    }
-                    if running_mean.is_empty() {
-                        return Err(Error::InvalidConfig(format!(
-                            "layers[{idx}].runningMean must be a non-empty tensor name"
-                        )));
-                    }
-                    if running_var.is_empty() {
-                        return Err(Error::InvalidConfig(format!(
-                            "layers[{idx}].runningVar must be a non-empty tensor name"
-                        )));
-                    }
-                    if let Some(w) = weight {
-                        if w.is_empty() {
-                            return Err(Error::InvalidConfig(format!(
-                                "layers[{idx}].weight must be non-empty when present"
-                            )));
-                        }
-                    }
-                    if let Some(b) = bias {
-                        if b.is_empty() {
-                            return Err(Error::InvalidConfig(format!(
-                                "layers[{idx}].bias must be non-empty when present"
-                            )));
-                        }
-                    }
-                }
-                LayerSpec::Activation { .. } => {}
             }
         }
-        if !has_linear {
+
+        if !self.temperature.is_finite() || self.temperature <= 0.0 {
             return Err(Error::InvalidConfig(
-                "`layers` must contain at least one `linear` layer".to_string(),
+                "`temperature` must be a finite positive number".to_string(),
             ));
+        }
+        if !self.bipolar_threshold.is_finite() {
+            return Err(Error::InvalidConfig(
+                "`bipolarThreshold` must be a finite number".to_string(),
+            ));
+        }
+        if let Some(ref abs) = self.abstention {
+            if !abs.min_confidence.is_finite() || !(0.0..=1.0).contains(&abs.min_confidence) {
+                return Err(Error::InvalidConfig(
+                    "`abstention.minConfidence` must be a finite number in [0.0, 1.0]".to_string(),
+                ));
+            }
+            if !abs.min_margin.is_finite() || !(0.0..=1.0).contains(&abs.min_margin) {
+                return Err(Error::InvalidConfig(
+                    "`abstention.minMargin` must be a finite number in [0.0, 1.0]".to_string(),
+                ));
+            }
         }
 
         if let Some(ref names) = self.feature_names {
@@ -1582,11 +1717,66 @@ fn parse_layer_spec(val: &JsonVal, idx: usize) -> Result<LayerSpec, Error> {
     }
 }
 
+fn parse_json_f64(val: &JsonVal, field: &str) -> Result<f64, Error> {
+    match val {
+        JsonVal::Number { float, .. } => Ok(*float),
+        JsonVal::String(s) => {
+            if s.is_empty() || s.as_bytes().iter().any(u8::is_ascii_whitespace) {
+                return Err(Error::InvalidConfig(format!(
+                    "`{field}` must be a finite number"
+                )));
+            }
+            s.parse::<f64>()
+                .map_err(|_| Error::InvalidConfig(format!("`{field}` must be a finite number")))
+        }
+        _ => Err(Error::InvalidConfig(format!(
+            "`{field}` must be a number or numeric string"
+        ))),
+    }
+}
+
+fn parse_abstention_config(val: &JsonVal) -> Result<Option<AbstentionConfig>, Error> {
+    match val {
+        JsonVal::Null => Ok(None),
+        JsonVal::Object(entries) => {
+            let mut abs = AbstentionConfig::default();
+            for (k, v) in entries {
+                match k.as_str() {
+                    "minCoveredFeatures" => {
+                        abs.min_covered_features = v.as_usize_exact().ok_or_else(|| {
+                            Error::InvalidConfig(
+                                "`abstention.minCoveredFeatures` must be a non-negative integer"
+                                    .to_string(),
+                            )
+                        })?;
+                    }
+                    "minConfidence" => {
+                        abs.min_confidence = parse_json_f64(v, "abstention.minConfidence")?;
+                    }
+                    "minMargin" => {
+                        abs.min_margin = parse_json_f64(v, "abstention.minMargin")?;
+                    }
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unknown key `{other}` in `abstention` object"
+                        )));
+                    }
+                }
+            }
+            Ok(Some(abs))
+        }
+        _ => Err(Error::InvalidConfig(
+            "`abstention` must be a JSON object or null".to_string(),
+        )),
+    }
+}
+
 /// Parse strict scientific configuration JSON (`schema.moonwater.mlp-infer.v1`).
 pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     if bytes.is_empty() {
         return Err(Error::InvalidConfig(
-            "config JSON must be a non-empty object specifying `layers`".to_string(),
+            "config JSON must be a non-empty object specifying `layers` or `ensembleModels`"
+                .to_string(),
         ));
     }
     let root = parse_strict_json(bytes).map_err(Error::InvalidConfig)?;
@@ -1596,7 +1786,13 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
 
     let mut format = FeatureFormat::Tsv;
     let mut layers: Option<Vec<LayerSpec>> = None;
+    let mut ensemble_models: Option<Vec<Vec<LayerSpec>>> = None;
+    let mut ensemble_aggregation = EnsembleAggregation::MeanProbabilities;
     let mut output_activation = OutputActivation::Softmax;
+    let mut temperature: f64 = 1.0;
+    let mut feature_encoding = FeatureEncoding::Raw;
+    let mut bipolar_threshold: f64 = 0.5;
+    let mut abstention: Option<AbstentionConfig> = None;
     let mut feature_names: Option<Vec<String>> = None;
     let mut class_labels: Option<Vec<String>> = None;
     let mut sample_id = "sample_1".to_string();
@@ -1613,21 +1809,75 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                     .ok_or_else(|| Error::InvalidConfig("`format` must be a string".to_string()))?;
                 format = FeatureFormat::parse(s)?;
             }
-            "layers" => {
-                let arr = val.as_array().ok_or_else(|| {
-                    Error::InvalidConfig("`layers` must be a JSON array".to_string())
-                })?;
-                let mut parsed = Vec::with_capacity(arr.len());
-                for (idx, item) in arr.iter().enumerate() {
-                    parsed.push(parse_layer_spec(item, idx)?);
+            "layers" => match val {
+                JsonVal::Null => {
+                    layers = None;
                 }
-                layers = Some(parsed);
+                JsonVal::Array(arr) => {
+                    let mut parsed = Vec::with_capacity(arr.len());
+                    for (idx, item) in arr.iter().enumerate() {
+                        parsed.push(parse_layer_spec(item, idx)?);
+                    }
+                    layers = Some(parsed);
+                }
+                _ => {
+                    return Err(Error::InvalidConfig(
+                        "`layers` must be a JSON array".to_string(),
+                    ));
+                }
+            },
+            "ensembleModels" => match val {
+                JsonVal::Null => {
+                    ensemble_models = None;
+                }
+                JsonVal::Array(models) => {
+                    let mut parsed_models = Vec::with_capacity(models.len());
+                    for (m_idx, stack_val) in models.iter().enumerate() {
+                        let arr = stack_val.as_array().ok_or_else(|| {
+                            Error::InvalidConfig(format!(
+                                "`ensembleModels[{m_idx}]` must be a JSON array of layer specs"
+                            ))
+                        })?;
+                        let mut parsed = Vec::with_capacity(arr.len());
+                        for (l_idx, item) in arr.iter().enumerate() {
+                            parsed.push(parse_layer_spec(item, l_idx)?);
+                        }
+                        parsed_models.push(parsed);
+                    }
+                    ensemble_models = Some(parsed_models);
+                }
+                _ => {
+                    return Err(Error::InvalidConfig(
+                        "`ensembleModels` must be an array of layer arrays or null".to_string(),
+                    ));
+                }
+            },
+            "ensembleAggregation" => {
+                let s = val.as_str().ok_or_else(|| {
+                    Error::InvalidConfig("`ensembleAggregation` must be a string".to_string())
+                })?;
+                ensemble_aggregation = EnsembleAggregation::parse(s)?;
             }
             "outputActivation" => {
                 let s = val.as_str().ok_or_else(|| {
                     Error::InvalidConfig("`outputActivation` must be a string".to_string())
                 })?;
                 output_activation = OutputActivation::parse(s)?;
+            }
+            "temperature" => {
+                temperature = parse_json_f64(val, "temperature")?;
+            }
+            "featureEncoding" => {
+                let s = val.as_str().ok_or_else(|| {
+                    Error::InvalidConfig("`featureEncoding` must be a string".to_string())
+                })?;
+                feature_encoding = FeatureEncoding::parse(s)?;
+            }
+            "bipolarThreshold" => {
+                bipolar_threshold = parse_json_f64(val, "bipolarThreshold")?;
+            }
+            "abstention" => {
+                abstention = parse_abstention_config(val)?;
             }
             "featureNames" => {
                 feature_names = parse_optional_string_array(val, "featureNames")?;
@@ -1673,13 +1923,31 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
         }
     }
 
-    let layers = layers
-        .ok_or_else(|| Error::InvalidConfig("missing required config key `layers`".to_string()))?;
+    let layers = match (layers, &ensemble_models) {
+        (Some(l), None) => l,
+        (None, Some(_)) => Vec::new(),
+        (Some(_), Some(_)) => {
+            return Err(Error::InvalidConfig(
+                "`layers` and `ensembleModels` are mutually exclusive".to_string(),
+            ));
+        }
+        (None, None) => {
+            return Err(Error::InvalidConfig(
+                "missing required config key `layers` (or `ensembleModels`)".to_string(),
+            ));
+        }
+    };
 
     let config = Config {
         format,
         layers,
+        ensemble_models,
+        ensemble_aggregation,
         output_activation,
+        temperature,
+        feature_encoding,
+        bipolar_threshold,
+        abstention,
         feature_names,
         class_labels,
         sample_id,
@@ -1748,7 +2016,7 @@ enum CompiledLayer {
 struct CompiledModel {
     input_dim: usize,
     output_dim: usize,
-    layers: Vec<CompiledLayer>,
+    submodels: Vec<Vec<CompiledLayer>>,
 }
 
 fn validate_tensor_bytes_finite(
@@ -1998,21 +2266,23 @@ fn require_1d_tensor(
     Ok((dim, decode_tensor_f64(entry, payload)))
 }
 
-fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<CompiledModel, Error> {
-    let (tensors, payload_offset) = parse_safetensors_header(raw, limits)?;
-    let payload = &raw[payload_offset..];
-
+fn compile_layer_stack(
+    stack: &[LayerSpec],
+    prefix: &str,
+    tensors: &HashMap<String, TensorEntry>,
+    payload: &[u8],
+) -> Result<(usize, usize, Vec<CompiledLayer>), Error> {
     let mut input_dim: Option<usize> = None;
     let mut current_dim: Option<usize> = None;
-    let mut compiled_layers = Vec::with_capacity(config.layers.len());
+    let mut compiled_layers = Vec::with_capacity(stack.len());
 
-    for (idx, layer) in config.layers.iter().enumerate() {
+    for (idx, layer) in stack.iter().enumerate() {
         match layer {
             LayerSpec::Linear { weight, bias } => {
-                let w_entry = require_tensor(&tensors, weight)?;
+                let w_entry = require_tensor(tensors, weight)?;
                 if w_entry.shape.len() != 2 || w_entry.shape[0] == 0 || w_entry.shape[1] == 0 {
                     return Err(Error::ShapeMismatch(format!(
-                        "layers[{idx}] linear weight `{weight}` must have 2D positive shape [out, in], got {:?}",
+                        "{prefix}[{idx}] linear weight `{weight}` must have 2D positive shape [out, in], got {:?}",
                         w_entry.shape
                     )));
                 }
@@ -2021,7 +2291,7 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
                 if let Some(cur) = current_dim {
                     if in_features != cur {
                         return Err(Error::ShapeMismatch(format!(
-                            "layers[{idx}] linear weight `{weight}` expects in_features={in_features}, but previous layer outputs dim={cur}"
+                            "{prefix}[{idx}] linear weight `{weight}` expects in_features={in_features}, but previous layer outputs dim={cur}"
                         )));
                     }
                 } else {
@@ -2029,7 +2299,7 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
                 }
                 let weight_vec = decode_tensor_f64(w_entry, payload);
                 let bias_vec = if let Some(b_name) = bias {
-                    let (_, bv) = require_1d_tensor(&tensors, payload, b_name, Some(out_features))?;
+                    let (_, bv) = require_1d_tensor(tensors, payload, b_name, Some(out_features))?;
                     Some(bv)
                 } else {
                     None
@@ -2044,7 +2314,7 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
             }
             LayerSpec::LayerNorm { weight, bias, eps } => {
                 let w_vec = if let Some(w_name) = weight {
-                    let (dim, wv) = require_1d_tensor(&tensors, payload, w_name, current_dim)?;
+                    let (dim, wv) = require_1d_tensor(tensors, payload, w_name, current_dim)?;
                     if current_dim.is_none() {
                         input_dim = Some(dim);
                         current_dim = Some(dim);
@@ -2054,7 +2324,7 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
                     None
                 };
                 let b_vec = if let Some(b_name) = bias {
-                    let (dim, bv) = require_1d_tensor(&tensors, payload, b_name, current_dim)?;
+                    let (dim, bv) = require_1d_tensor(tensors, payload, b_name, current_dim)?;
                     if current_dim.is_none() {
                         input_dim = Some(dim);
                         current_dim = Some(dim);
@@ -2077,26 +2347,26 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
                 eps,
             } => {
                 let (dim, mean_vec) =
-                    require_1d_tensor(&tensors, payload, running_mean, current_dim)?;
+                    require_1d_tensor(tensors, payload, running_mean, current_dim)?;
                 if current_dim.is_none() {
                     input_dim = Some(dim);
                     current_dim = Some(dim);
                 }
-                let (_, var_vec) = require_1d_tensor(&tensors, payload, running_var, Some(dim))?;
+                let (_, var_vec) = require_1d_tensor(tensors, payload, running_var, Some(dim))?;
                 for (i, &v) in var_vec.iter().enumerate() {
                     if v < 0.0 {
                         return Err(Error::InvalidBatchNormVar(format!(
-                            "layers[{idx}] batch_norm `{running_var}` has negative variance {v} at index {i}"
+                            "{prefix}[{idx}] batch_norm `{running_var}` has negative variance {v} at index {i}"
                         )));
                     }
                 }
                 let w_vec = if let Some(w_name) = weight {
-                    Some(require_1d_tensor(&tensors, payload, w_name, Some(dim))?.1)
+                    Some(require_1d_tensor(tensors, payload, w_name, Some(dim))?.1)
                 } else {
                     None
                 };
                 let b_vec = if let Some(b_name) = bias {
-                    Some(require_1d_tensor(&tensors, payload, b_name, Some(dim))?.1)
+                    Some(require_1d_tensor(tensors, payload, b_name, Some(dim))?.1)
                 } else {
                     None
                 };
@@ -2117,9 +2387,66 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
     }
 
     let input_dim = input_dim.ok_or_else(|| {
-        Error::InvalidConfig("model stack failed to establish input dimension".to_string())
+        Error::InvalidConfig(format!(
+            "`{prefix}` stack failed to establish input dimension"
+        ))
     })?;
     let output_dim = current_dim.ok_or_else(|| {
+        Error::InvalidConfig(format!(
+            "`{prefix}` stack failed to establish output dimension"
+        ))
+    })?;
+    Ok((input_dim, output_dim, compiled_layers))
+}
+
+fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<CompiledModel, Error> {
+    let (tensors, payload_offset) = parse_safetensors_header(raw, limits)?;
+    let payload = &raw[payload_offset..];
+
+    let mut submodels: Vec<Vec<CompiledLayer>> = Vec::new();
+    let mut input_dim: Option<usize> = None;
+    let mut output_dim: Option<usize> = None;
+
+    if let Some(ref stacks) = config.ensemble_models {
+        for (m_idx, stack) in stacks.iter().enumerate() {
+            let (in_d, out_d, compiled) = compile_layer_stack(
+                stack,
+                &format!("ensembleModels[{m_idx}]"),
+                &tensors,
+                payload,
+            )?;
+            if let Some(exp_in) = input_dim {
+                if in_d != exp_in {
+                    return Err(Error::ShapeMismatch(format!(
+                        "ensembleModels[{m_idx}] inputDim={in_d} does not match ensembleModels[0] inputDim={exp_in}"
+                    )));
+                }
+            } else {
+                input_dim = Some(in_d);
+            }
+            if let Some(exp_out) = output_dim {
+                if out_d != exp_out {
+                    return Err(Error::ShapeMismatch(format!(
+                        "ensembleModels[{m_idx}] outputDim={out_d} does not match ensembleModels[0] outputDim={exp_out}"
+                    )));
+                }
+            } else {
+                output_dim = Some(out_d);
+            }
+            submodels.push(compiled);
+        }
+    } else {
+        let (in_d, out_d, compiled) =
+            compile_layer_stack(&config.layers, "layers", &tensors, payload)?;
+        input_dim = Some(in_d);
+        output_dim = Some(out_d);
+        submodels.push(compiled);
+    }
+
+    let input_dim = input_dim.ok_or_else(|| {
+        Error::InvalidConfig("model stack failed to establish input dimension".to_string())
+    })?;
+    let output_dim = output_dim.ok_or_else(|| {
         Error::InvalidConfig("model stack failed to establish output dimension".to_string())
     })?;
 
@@ -2143,127 +2470,139 @@ fn compile_model(raw: &[u8], config: &Config, limits: &Limits) -> Result<Compile
     Ok(CompiledModel {
         input_dim,
         output_dim,
-        layers: compiled_layers,
+        submodels,
     })
 }
 
-impl CompiledModel {
-    fn forward(&self, input: &[f64], record_idx: u64) -> Result<Vec<f64>, Error> {
-        let mut cur = input.to_vec();
-        let mut next = Vec::new();
-        for layer in &self.layers {
-            match layer {
-                CompiledLayer::Linear {
-                    in_features,
-                    out_features,
-                    weight,
-                    bias,
-                } => {
-                    next.clear();
-                    next.reserve(*out_features);
-                    for o in 0..*out_features {
-                        let row = &weight[o * *in_features..(o + 1) * *in_features];
-                        let mut acc = 0.0_f64;
-                        for i in 0..*in_features {
-                            acc += row[i] * cur[i];
-                        }
-                        if let Some(ref b) = bias {
-                            acc += b[o];
-                        }
-                        if !acc.is_finite() {
-                            return Err(Error::NonFiniteOutput {
-                                record: record_idx,
-                                message: format!(
-                                    "non-finite activation produced during linear layer at sample record {record_idx}"
-                                ),
-                            });
-                        }
-                        next.push(acc);
+fn forward_stack(
+    layers: &[CompiledLayer],
+    input: &[f64],
+    record_idx: u64,
+) -> Result<Vec<f64>, Error> {
+    let mut cur = input.to_vec();
+    let mut next = Vec::new();
+    for layer in layers {
+        match layer {
+            CompiledLayer::Linear {
+                in_features,
+                out_features,
+                weight,
+                bias,
+            } => {
+                next.clear();
+                next.reserve(*out_features);
+                for o in 0..*out_features {
+                    let row = &weight[o * *in_features..(o + 1) * *in_features];
+                    let mut acc = 0.0_f64;
+                    for i in 0..*in_features {
+                        acc += row[i] * cur[i];
                     }
-                    std::mem::swap(&mut cur, &mut next);
+                    if let Some(ref b) = bias {
+                        acc += b[o];
+                    }
+                    if !acc.is_finite() {
+                        return Err(Error::NonFiniteOutput {
+                            record: record_idx,
+                            message: format!(
+                                "non-finite activation produced during linear layer at sample record {record_idx}"
+                            ),
+                        });
+                    }
+                    next.push(acc);
                 }
-                CompiledLayer::LayerNorm { weight, bias, eps } => {
-                    let d = cur.len() as f64;
-                    let mut sum = 0.0_f64;
-                    for &v in &cur {
-                        sum += v;
-                    }
-                    let mean = sum / d;
-                    let mut var_sum = 0.0_f64;
-                    for &v in &cur {
-                        let diff = v - mean;
-                        var_sum += diff * diff;
-                    }
-                    let inv_std = 1.0_f64 / (var_sum / d + *eps).sqrt();
-                    for (i, v) in cur.iter_mut().enumerate() {
-                        let mut y = (*v - mean) * inv_std;
-                        if let Some(ref w) = weight {
-                            y *= w[i];
-                        }
-                        if let Some(ref b) = bias {
-                            y += b[i];
-                        }
-                        if !y.is_finite() {
-                            return Err(Error::NonFiniteOutput {
-                                record: record_idx,
-                                message: format!(
-                                    "non-finite value produced during layer_norm at sample record {record_idx}"
-                                ),
-                            });
-                        }
-                        *v = y;
-                    }
+                std::mem::swap(&mut cur, &mut next);
+            }
+            CompiledLayer::LayerNorm { weight, bias, eps } => {
+                let d = cur.len() as f64;
+                let mut sum = 0.0_f64;
+                for &v in &cur {
+                    sum += v;
                 }
-                CompiledLayer::BatchNorm {
-                    weight,
-                    bias,
-                    running_mean,
-                    running_var,
-                    eps,
-                } => {
-                    for (i, v) in cur.iter_mut().enumerate() {
-                        let mut y = (*v - running_mean[i]) / (running_var[i] + *eps).sqrt();
-                        if let Some(ref w) = weight {
-                            y *= w[i];
-                        }
-                        if let Some(ref b) = bias {
-                            y += b[i];
-                        }
-                        if !y.is_finite() {
-                            return Err(Error::NonFiniteOutput {
-                                record: record_idx,
-                                message: format!(
-                                    "non-finite value produced during batch_norm at sample record {record_idx}"
-                                ),
-                            });
-                        }
-                        *v = y;
-                    }
+                let mean = sum / d;
+                let mut var_sum = 0.0_f64;
+                for &v in &cur {
+                    let diff = v - mean;
+                    var_sum += diff * diff;
                 }
-                CompiledLayer::Activation { function } => {
-                    for v in &mut cur {
-                        let y = apply_activation(*v, *function);
-                        if !y.is_finite() {
-                            return Err(Error::NonFiniteOutput {
-                                record: record_idx,
-                                message: format!(
-                                    "non-finite value produced during `{}` activation at sample record {record_idx}",
-                                    function.as_str()
-                                ),
-                            });
-                        }
-                        *v = y;
+                let inv_std = 1.0_f64 / (var_sum / d + *eps).sqrt();
+                for (i, v) in cur.iter_mut().enumerate() {
+                    let mut y = (*v - mean) * inv_std;
+                    if let Some(ref w) = weight {
+                        y *= w[i];
                     }
+                    if let Some(ref b) = bias {
+                        y += b[i];
+                    }
+                    if !y.is_finite() {
+                        return Err(Error::NonFiniteOutput {
+                            record: record_idx,
+                            message: format!(
+                                "non-finite value produced during layer_norm at sample record {record_idx}"
+                            ),
+                        });
+                    }
+                    *v = y;
+                }
+            }
+            CompiledLayer::BatchNorm {
+                weight,
+                bias,
+                running_mean,
+                running_var,
+                eps,
+            } => {
+                for (i, v) in cur.iter_mut().enumerate() {
+                    let mut y = (*v - running_mean[i]) / (running_var[i] + *eps).sqrt();
+                    if let Some(ref w) = weight {
+                        y *= w[i];
+                    }
+                    if let Some(ref b) = bias {
+                        y += b[i];
+                    }
+                    if !y.is_finite() {
+                        return Err(Error::NonFiniteOutput {
+                            record: record_idx,
+                            message: format!(
+                                "non-finite value produced during batch_norm at sample record {record_idx}"
+                            ),
+                        });
+                    }
+                    *v = y;
+                }
+            }
+            CompiledLayer::Activation { function } => {
+                for v in &mut cur {
+                    let y = apply_activation(*v, *function);
+                    if !y.is_finite() {
+                        return Err(Error::NonFiniteOutput {
+                            record: record_idx,
+                            message: format!(
+                                "non-finite value produced during `{}` activation at sample record {record_idx}",
+                                function.as_str()
+                            ),
+                        });
+                    }
+                    *v = y;
                 }
             }
         }
-        Ok(cur)
     }
+    Ok(cur)
 }
 
 // ============================================================================
 // Output types & canonical JSON serialization
 // ============================================================================
+
+/// Deterministic intraoperative abstention evaluation emitted when `config.abstention` is set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AbstentionSummary {
+    pub covered_feature_count: usize,
+    pub confidence: f64,
+    pub top_margin: f64,
+    pub abstained: bool,
+    pub reasons: Vec<&'static str>,
+}
 
 /// Deterministic prediction emitted for a single sample.
 #[derive(Debug, Clone, PartialEq)]
@@ -2273,6 +2612,7 @@ pub struct SamplePrediction {
     pub probabilities: Option<Vec<f64>>,
     pub predicted_index: usize,
     pub predicted_label: Option<String>,
+    pub abstention: Option<AbstentionSummary>,
 }
 
 /// Complete inference report (`moonwater.mlp-infer.predictions` v1).
@@ -2351,7 +2691,29 @@ impl InferenceReport {
             if i > 0 {
                 out.push(',');
             }
-            out.push_str("{\"logits\":");
+            out.push('{');
+            if let Some(ref abs) = pred.abstention {
+                let _ = write!(
+                    out,
+                    "\"abstained\":{},\"abstentionReasons\":[",
+                    abs.abstained
+                );
+                for (r_idx, reason) in abs.reasons.iter().enumerate() {
+                    if r_idx > 0 {
+                        out.push(',');
+                    }
+                    push_json_string(&mut out, reason);
+                }
+                out.push_str("],\"confidence\":\"");
+                out.push_str(&format_f64_6(abs.confidence));
+                let _ = write!(
+                    out,
+                    "\",\"coveredFeatureCount\":{},\"logits\":",
+                    abs.covered_feature_count
+                );
+            } else {
+                out.push_str("\"logits\":");
+            }
             push_f64_str_array(&mut out, &pred.logits);
             let _ = write!(out, ",\"predictedIndex\":{}", pred.predicted_index);
             out.push_str(",\"predictedLabel\":");
@@ -2366,6 +2728,11 @@ impl InferenceReport {
             }
             out.push_str(",\"sampleId\":");
             push_json_string(&mut out, &pred.sample_id);
+            if let Some(ref abs) = pred.abstention {
+                out.push_str(",\"topMargin\":\"");
+                out.push_str(&format_f64_6(abs.top_margin));
+                out.push('"');
+            }
             out.push('}');
         }
         out.push(']');
@@ -2382,21 +2749,35 @@ impl InferenceReport {
     }
 }
 
-fn predict_sample(
-    model: &CompiledModel,
-    config: &Config,
-    sample_id: String,
-    features: &[f64],
+fn apply_output_activation(
+    logits: &[f64],
+    output_activation: OutputActivation,
+    temperature: f64,
     record_idx: u64,
-) -> Result<SamplePrediction, Error> {
-    let logits = model.forward(features, record_idx)?;
-    let probabilities = match config.output_activation {
-        OutputActivation::None => None,
+) -> Result<Option<Vec<f64>>, Error> {
+    let scale = |l: f64| -> f64 {
+        if temperature == 1.0 {
+            l
+        } else {
+            l / temperature
+        }
+    };
+    match output_activation {
+        OutputActivation::None => Ok(None),
         OutputActivation::Softmax => {
-            let max_l = logits.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let mut exps = Vec::with_capacity(logits.len());
+            let scaled: Vec<f64> = logits.iter().map(|&l| scale(l)).collect();
+            if scaled.iter().any(|v| !v.is_finite()) {
+                return Err(Error::NonFiniteOutput {
+                    record: record_idx,
+                    message: format!(
+                        "non-finite temperature-scaled logit at sample record {record_idx}"
+                    ),
+                });
+            }
+            let max_l = scaled.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mut exps = Vec::with_capacity(scaled.len());
             let mut sum = 0.0_f64;
-            for &l in &logits {
+            for &l in &scaled {
                 let e = (l - max_l).exp();
                 exps.push(e);
                 sum += e;
@@ -2410,10 +2791,10 @@ fn predict_sample(
                     ),
                 });
             }
-            Some(probs)
+            Ok(Some(probs))
         }
         OutputActivation::Sigmoid => {
-            let probs: Vec<f64> = logits.iter().map(|&l| sigmoid_f64(l)).collect();
+            let probs: Vec<f64> = logits.iter().map(|&l| sigmoid_f64(scale(l))).collect();
             if probs.iter().any(|p| !p.is_finite()) {
                 return Err(Error::NonFiniteOutput {
                     record: record_idx,
@@ -2422,14 +2803,85 @@ fn predict_sample(
                     ),
                 });
             }
-            Some(probs)
+            Ok(Some(probs))
         }
+    }
+}
+
+fn predict_sample(
+    model: &CompiledModel,
+    config: &Config,
+    sample_id: String,
+    features: &[f64],
+    covered_feature_count: usize,
+    record_idx: u64,
+) -> Result<SamplePrediction, Error> {
+    let (logits, probabilities) = if model.submodels.len() == 1 {
+        let logits = forward_stack(&model.submodels[0], features, record_idx)?;
+        let probs = apply_output_activation(
+            &logits,
+            config.output_activation,
+            config.temperature,
+            record_idx,
+        )?;
+        (logits, probs)
+    } else {
+        let m = model.submodels.len() as f64;
+        let out_d = model.output_dim;
+        let mut sum_logits = vec![0.0_f64; out_d];
+        let mut sum_probs = if config.ensemble_aggregation == EnsembleAggregation::MeanProbabilities
+            && config.output_activation != OutputActivation::None
+        {
+            Some(vec![0.0_f64; out_d])
+        } else {
+            None
+        };
+
+        for stack in &model.submodels {
+            let l_k = forward_stack(stack, features, record_idx)?;
+            for i in 0..out_d {
+                sum_logits[i] += l_k[i];
+            }
+            if let Some(ref mut acc_p) = sum_probs {
+                if let Some(p_k) = apply_output_activation(
+                    &l_k,
+                    config.output_activation,
+                    config.temperature,
+                    record_idx,
+                )? {
+                    for i in 0..out_d {
+                        acc_p[i] += p_k[i];
+                    }
+                }
+            }
+        }
+        let mean_logits: Vec<f64> = sum_logits.into_iter().map(|s| s / m).collect();
+        let probs = match sum_probs {
+            Some(acc_p) => Some(acc_p.into_iter().map(|s| s / m).collect()),
+            None => apply_output_activation(
+                &mean_logits,
+                config.output_activation,
+                config.temperature,
+                record_idx,
+            )?,
+        };
+        (mean_logits, probs)
+    };
+
+    // Ranking vector: probabilities when averaging probabilities in an ensemble, else logits
+    // (preserving exact single-model argmax tie-breaking).
+    let rank_scores: &[f64] = if model.submodels.len() > 1
+        && config.ensemble_aggregation == EnsembleAggregation::MeanProbabilities
+    {
+        probabilities.as_deref().unwrap_or(&logits)
+    } else {
+        &logits
     };
 
     // Deterministic argmax breaking ties by lowest index.
     let mut best_idx = 0usize;
-    let mut best_val = logits[0];
-    for (idx, &v) in logits.iter().enumerate().skip(1) {
+    let mut best_val = rank_scores[0];
+    for (idx, &v) in rank_scores.iter().enumerate().skip(1) {
         if v > best_val {
             best_val = v;
             best_idx = idx;
@@ -2440,12 +2892,51 @@ fn predict_sample(
         .as_ref()
         .map(|labels| labels[best_idx].clone());
 
+    let abstention = config.abstention.map(|gate| {
+        let conf_scores: &[f64] = probabilities.as_deref().unwrap_or(&logits);
+        let mut top1 = f64::NEG_INFINITY;
+        let mut top2 = f64::NEG_INFINITY;
+        for &v in conf_scores {
+            if v >= top1 {
+                top2 = top1;
+                top1 = v;
+            } else if v > top2 {
+                top2 = v;
+            }
+        }
+        let confidence = top1;
+        let top_margin = if conf_scores.len() >= 2 {
+            top1 - top2
+        } else {
+            0.0
+        };
+        let mut reasons: Vec<&'static str> = Vec::new();
+        if covered_feature_count < gate.min_covered_features {
+            reasons.push("insufficient_covered_features");
+        }
+        if confidence < gate.min_confidence {
+            reasons.push("low_confidence");
+        }
+        if top_margin < gate.min_margin {
+            reasons.push("low_margin");
+        }
+        let abstained = !reasons.is_empty();
+        AbstentionSummary {
+            covered_feature_count,
+            confidence,
+            top_margin,
+            abstained,
+            reasons,
+        }
+    });
+
     Ok(SamplePrediction {
         sample_id,
         logits,
         probabilities,
         predicted_index: best_idx,
         predicted_label,
+        abstention,
     })
 }
 
@@ -2536,6 +3027,7 @@ enum FeatureState {
         name_to_idx: HashMap<String, usize>,
         values: Vec<f64>,
         seen: Vec<bool>,
+        covered: Vec<bool>,
         bed_records: u64,
     },
 }
@@ -2649,6 +3141,7 @@ impl MlpInferStream {
                     name_to_idx,
                     values: vec![0.0; compiled.input_dim],
                     seen: vec![false; compiled.input_dim],
+                    covered: vec![false; compiled.input_dim],
                     bed_records: 0,
                 }
             }
@@ -2758,7 +3251,12 @@ impl MlpInferStream {
                     ));
                 }
             }
-            FeatureState::BedValues { values, seen, .. } => {
+            FeatureState::BedValues {
+                values,
+                seen,
+                covered,
+                ..
+            } => {
                 let names = self
                     .config
                     .feature_names
@@ -2778,15 +3276,18 @@ impl MlpInferStream {
                             }
                             MissingFeaturePolicy::Zero => {
                                 values[idx] = 0.0;
+                                covered[idx] = false;
                             }
                         }
                     }
                 }
+                let covered_count = covered.iter().filter(|&&c| c).count();
                 let pred = predict_sample(
                     model,
                     &self.config,
                     self.config.sample_id.clone(),
                     values,
+                    covered_count,
                     0,
                 )?;
                 self.predictions.push(pred);
@@ -3008,16 +3509,33 @@ impl MlpInferStream {
                 }
                 scratch.clear();
                 for &col_idx in selected_cols.iter() {
-                    let val = parse_finite_f64(
+                    let raw_v = parse_finite_f64(
                         cols[col_idx],
                         line_num,
                         Some(rec_idx),
                         &format!("column {}", col_idx + 1),
                     )?;
-                    scratch.push(val);
+                    let encoded = match self.config.feature_encoding {
+                        FeatureEncoding::Raw => raw_v,
+                        FeatureEncoding::BipolarThreshold => {
+                            if raw_v >= self.config.bipolar_threshold {
+                                1.0
+                            } else {
+                                -1.0
+                            }
+                        }
+                    };
+                    scratch.push(encoded);
                 }
-                let pred =
-                    predict_sample(model, &self.config, cols[0].to_string(), scratch, rec_idx)?;
+                let covered_count = scratch.len();
+                let pred = predict_sample(
+                    model,
+                    &self.config,
+                    cols[0].to_string(),
+                    scratch,
+                    covered_count,
+                    rec_idx,
+                )?;
                 self.predictions.push(pred);
                 *sample_records += 1;
                 Ok(())
@@ -3026,6 +3544,7 @@ impl MlpInferStream {
                 name_to_idx,
                 values,
                 seen,
+                covered,
                 bed_records,
             } => {
                 if line.is_empty() || is_ucsc_bed_header(line) {
@@ -3094,7 +3613,7 @@ impl MlpInferStream {
                             ),
                         });
                     }
-                    let val = if raw_val == "." {
+                    let (val, is_observed) = if raw_val == "." {
                         match self.config.missing_feature_policy {
                             MissingFeaturePolicy::Reject => {
                                 return Err(Error::MissingFeatureValue {
@@ -3105,18 +3624,30 @@ impl MlpInferStream {
                                     ),
                                 });
                             }
-                            MissingFeaturePolicy::Zero => 0.0,
+                            MissingFeaturePolicy::Zero => (0.0, false),
                         }
                     } else {
-                        parse_finite_f64(
+                        let parsed = parse_finite_f64(
                             raw_val,
                             line_num,
                             Some(rec_idx),
                             &format!("feature `{feat_name}`"),
-                        )?
+                        )?;
+                        let encoded = match self.config.feature_encoding {
+                            FeatureEncoding::Raw => parsed,
+                            FeatureEncoding::BipolarThreshold => {
+                                if parsed >= self.config.bipolar_threshold {
+                                    1.0
+                                } else {
+                                    -1.0
+                                }
+                            }
+                        };
+                        (encoded, true)
                     };
                     values[idx] = val;
                     seen[idx] = true;
+                    covered[idx] = is_observed;
                 }
 
                 *bed_records += 1;
@@ -3409,5 +3940,166 @@ mod tests {
         let err = saw_err.expect("gzip must fail");
         assert_eq!(err.exit_code(), 2);
         assert_eq!(err.kind_name(), "compressed_input");
+    }
+
+    #[test]
+    fn bipolar_threshold_separates_unmethylated_missing_and_methylated() {
+        // Weight matrix maps feature vector x directly to logits:
+        // logit0 = x[0] + x[1] + x[2], logit1 = -x[0] - x[1] - x[2]
+        let model = build_safetensors_f32(&[("w", &[2, 3], &[1.0, 1.0, 1.0, -1.0, -1.0, -1.0])]);
+        let cfg = parse_config(
+            br#"{
+                "format": "bed_values",
+                "layers": [{"type": "linear", "weight": "w"}],
+                "featureNames": ["cg_meth", "cg_unmeth", "cg_missing"],
+                "missingFeaturePolicy": "zero",
+                "featureEncoding": "bipolar_threshold",
+                "bipolarThreshold": "0.5",
+                "abstention": {"minCoveredFeatures": 2, "minConfidence": 0.5, "minMargin": 0.0}
+            }"#,
+        )
+        .unwrap();
+        // cg_meth=0.8 -> +1.0, cg_unmeth=0.1 -> -1.0, cg_missing=. -> 0.0 (not covered!)
+        // sum = +1 + (-1) + 0 = 0.0 => logits [0.0, 0.0], probs [0.5, 0.5], covered=2
+        let bed = b"chr1\t0\t1\tcg_meth\t0.8\nchr1\t10\t11\tcg_unmeth\t0.1\nchr1\t20\t21\tcg_missing\t.\n";
+        let mut out = Vec::new();
+        let report = infer(
+            model.as_slice(),
+            bed.as_slice(),
+            &mut out,
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(report.predictions[0].logits, vec![0.0, 0.0]);
+        let abs = report.predictions[0].abstention.as_ref().unwrap();
+        assert_eq!(abs.covered_feature_count, 2);
+        assert!(!abs.abstained);
+
+        // Now enforce stricter abstention gates (minCoveredFeatures=3, minConfidence=0.8, minMargin=0.2)
+        let strict_cfg = parse_config(
+            br#"{
+                "format": "bed_values",
+                "layers": [{"type": "linear", "weight": "w"}],
+                "featureNames": ["cg_meth", "cg_unmeth", "cg_missing"],
+                "missingFeaturePolicy": "zero",
+                "featureEncoding": "bipolar_threshold",
+                "bipolarThreshold": 0.5,
+                "abstention": {"minCoveredFeatures": 3, "minConfidence": 0.8, "minMargin": 0.2}
+            }"#,
+        )
+        .unwrap();
+        let mut out2 = Vec::new();
+        let rep2 = infer(
+            model.as_slice(),
+            bed.as_slice(),
+            &mut out2,
+            &strict_cfg,
+            &Limits::default(),
+        )
+        .unwrap();
+        let abs2 = rep2.predictions[0].abstention.as_ref().unwrap();
+        assert!(abs2.abstained);
+        assert_eq!(
+            abs2.reasons,
+            vec![
+                "insufficient_covered_features",
+                "low_confidence",
+                "low_margin"
+            ]
+        );
+        let json_str = std::str::from_utf8(&out2).unwrap();
+        assert!(json_str.contains("\"abstained\":true"));
+        assert!(json_str.contains("\"coveredFeatureCount\":2"));
+        assert!(json_str.contains("\"topMargin\":\"0.000000\""));
+    }
+
+    #[test]
+    fn ensemble_models_and_temperature_calibration_work() {
+        // Two 1-layer submodels packed in one safetensors artifact
+        let model = build_safetensors_f32(&[
+            ("m0.w", &[2, 2], &[2.0, 0.0, 0.0, 2.0]),
+            ("m1.w", &[2, 2], &[4.0, 0.0, 0.0, 0.0]),
+        ]);
+        let tsv = b"sample_id\tf1\tf2\ns1\t1.0\t1.0\n";
+
+        // Submodel 0 logits: [2, 2] -> softmax(T=2) = [0.5, 0.5]
+        // Submodel 1 logits: [4, 0] -> softmax(T=2) = softmax([2, 0]) = [e^2/(e^2+1), 1/(e^2+1)]
+        let cfg_mean_prob = parse_config(
+            br#"{
+                "format": "tsv",
+                "ensembleModels": [
+                    [{"type": "linear", "weight": "m0.w"}],
+                    [{"type": "linear", "weight": "m1.w"}]
+                ],
+                "ensembleAggregation": "mean_probabilities",
+                "outputActivation": "softmax",
+                "temperature": 2.0,
+                "classLabels": ["tumor_a", "tumor_b"]
+            }"#,
+        )
+        .unwrap();
+        let mut out_p = Vec::new();
+        let rep_p = infer(
+            model.as_slice(),
+            tsv.as_slice(),
+            &mut out_p,
+            &cfg_mean_prob,
+            &Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(rep_p.predictions[0].logits, vec![3.0, 1.0]);
+        let e2 = 2.0_f64.exp();
+        let p1_0 = e2 / (e2 + 1.0);
+        let exp_p0 = 0.5 * (0.5 + p1_0);
+        assert!((rep_p.predictions[0].probabilities.as_ref().unwrap()[0] - exp_p0).abs() < 1e-12);
+        assert_eq!(
+            rep_p.predictions[0].predicted_label.as_deref(),
+            Some("tumor_a")
+        );
+
+        // Under mean_logits: mean logits = [3, 1], softmax([3/2, 1/2]) = softmax([1.5, 0.5]) = [e/(e+1), 1/(e+1)]
+        let cfg_mean_logit = parse_config(
+            br#"{
+                "format": "tsv",
+                "ensembleModels": [
+                    [{"type": "linear", "weight": "m0.w"}],
+                    [{"type": "linear", "weight": "m1.w"}]
+                ],
+                "ensembleAggregation": "mean_logits",
+                "outputActivation": "softmax",
+                "temperature": 2.0
+            }"#,
+        )
+        .unwrap();
+        let mut out_l = Vec::new();
+        let rep_l = infer(
+            model.as_slice(),
+            tsv.as_slice(),
+            &mut out_l,
+            &cfg_mean_logit,
+            &Limits::default(),
+        )
+        .unwrap();
+        let e1 = 1.0_f64.exp();
+        let exp_l0 = e1 / (e1 + 1.0);
+        assert!((rep_l.predictions[0].probabilities.as_ref().unwrap()[0] - exp_l0).abs() < 1e-12);
+
+        // Mutually exclusive layers + ensembleModels rejected with exit 3
+        let both_err = parse_config(
+            br#"{
+                "layers": [{"type": "linear", "weight": "m0.w"}],
+                "ensembleModels": [[{"type": "linear", "weight": "m0.w"}]]
+            }"#,
+        )
+        .unwrap_err();
+        assert_eq!(both_err.exit_code(), 3);
+
+        // Non-positive temperature rejected with exit 3
+        let temp_err = parse_config(
+            br#"{"layers": [{"type": "linear", "weight": "m0.w"}], "temperature": 0.0}"#,
+        )
+        .unwrap_err();
+        assert_eq!(temp_err.exit_code(), 3);
     }
 }

@@ -1,6 +1,6 @@
 # Project Moonwater
 
-> Clean, zero-dependency, `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools and streaming WebAssembly modules. 35 sealed microtools across 9 domains (22 supporting `moonwater-stream-v1` chunked `File.slice()` streaming with 0 host imports) and 13 curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: 32 `released`, 3 `experimental`; `scientificValidation: "not-provided"`.
+> Clean, zero-dependency, `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools and streaming WebAssembly modules. 36 sealed microtools across 9 domains (23 supporting `moonwater-stream-v1` chunked `File.slice()` streaming with 0 host imports) and 14 curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: 32 `released`, 4 `experimental`; `scientificValidation: "not-provided"`.
 
 ## Public Source Repository, Packages & Verification Artifacts
 
@@ -32,7 +32,7 @@
 - Embeddable zero-dep JS/TS SDK (`@moonwater/wasm`, browser + Node 22+): `import { runMoonwaterTool, runMoonwaterRecipe } from "@moonwater/wasm"` — pass raw `File`/`Blob` handles for zero-upload `File.slice()` streaming and ADR-0008 receipts.
 - Rust source vendoring (`shadcn/ui` style): `moonwater vendor <tool-id> --out ./vendor`
 
-## Microtools (35 across 9 domains)
+## Microtools (36 across 9 domains)
 
 ### Domain: alignments
 
@@ -41,6 +41,7 @@
 - [moonwater.bam-filter@0.1.0](/tools/moonwater.bam-filter/versions/0.1.0): Deterministic streaming SAMv1 §4.2 BAM record filter by SAM bitwise flags, MAPQ, read length, 0-based half-open genomic regions, and auxiliary tag strip/keep policies into valid deterministic BGZF BAM. | ABI: `moonwater-abi-v1 + moonwater-stream-v1 [alignments]` | Inputs: alignments (semantic.alignments.bam-v1) | Outputs: filtered (bytes) · WASM: `/catalog/assets/moonwater.bam-filter/0.1.0/moonwater_bam_filter_wasm.wasm` (337287 B)
 - [moonwater.bam-mod-pileup@1.0.0](/tools/moonwater.bam-mod-pileup/versions/1.0.0): Exact streaming SAMv1 §1.7 MM/ML BAM base-modification pileup (5mC, combined 5mC+5hmC, 6mA) projecting per-read calls through CIGAR alignments into 8-column BED3+ TSV composable with moonwater.bed-map. | ABI: `moonwater-abi-v1 + moonwater-stream-v1 [alignments]` | Inputs: alignments (semantic.alignments.bam-v1) | Outputs: pileup (bytes) · WASM: `/catalog/assets/moonwater.bam-mod-pileup/1.0.0/moonwater_bam_mod_pileup_wasm.wasm` (256600 B)
 - [moonwater.bam-stats@1.0.0](/tools/moonwater.bam-stats/versions/1.0.0): Exact streaming read-only SAMv1 §4.2 BAM alignment summary (samtools flagstat, idxstats, header metadata, read lengths, MAPQ, and CIGAR op totals) reusing ADR-0004 flate2 with zero new external crates. | ABI: `moonwater-abi-v1 + moonwater-stream-v1 [alignments]` | Inputs: alignments (semantic.alignments.bam-v1) | Outputs: stats (moonwater.bam-stats.summary) · WASM: `/catalog/assets/moonwater.bam-stats/1.0.0/moonwater_bam_stats_wasm.wasm` (219805 B)
+- [moonwater.mod-pileup-merge@0.1.0](/tools/moonwater.mod-pileup-merge/versions/0.1.0): Zero-dependency deterministic commutative monoid accumulator merging two 8-column moonwater.bam-mod-pileup BED3+ base-modification pileups by exact (modCount, unmodCount) summation for incremental intraoperative Nanopore streaming. | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [left -> right]` | Inputs: left (semantic.intervals.plain-text-bed3), right (semantic.intervals.plain-text-bed3) | Outputs: merged (bytes) · WASM: `/catalog/assets/moonwater.mod-pileup-merge/0.1.0/moonwater_mod_pileup_merge_wasm.wasm` (181212 B)
 
 ### Domain: annotations
 
@@ -53,7 +54,7 @@
 
 ### Domain: inference
 
-- [moonwater.mlp-infer@0.1.0](/tools/moonwater.mlp-infer/versions/0.1.0): Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped). | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [model -> features]` | Inputs: model (semantic.inference.safetensors-v1), features (semantic.inference.feature-table-v1) | Outputs: predictions (moonwater.mlp-infer.predictions) · WASM: `/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm` (236536 B)
+- [moonwater.mlp-infer@0.1.0](/tools/moonwater.mlp-infer/versions/0.1.0): Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped). | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [model -> features]` | Inputs: model (semantic.inference.safetensors-v1), features (semantic.inference.feature-table-v1) | Outputs: predictions (moonwater.mlp-infer.predictions) · WASM: `/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm` (251160 B)
 
 ### Domain: intervals
 
@@ -96,7 +97,7 @@
 - [moonwater.vcf-normalize@1.0.0](/tools/moonwater.vcf-normalize/versions/1.0.0): Exact Tan, Abecasis & Kang (2015) joint VCF 4.x variant parsimony and left-alignment against an explicit FASTA reference with REF-mismatch and contig-naming guardrails. | ABI: `moonwater-abi-v2` | Inputs: reference (semantic.sequence.plain-text-fasta), variants (semantic.variants.plain-text-vcf4) | Outputs: normalized (bytes) · WASM: `/catalog/assets/moonwater.vcf-normalize/1.0.0/moonwater_vcf_normalize_wasm.wasm` (131931 B)
 - [moonwater.vcf-stats@1.0.0](/tools/moonwater.vcf-stats/versions/1.0.0): Exact streaming genome-wide and per-chromosome VCF 4.x variant statistics (SNPs, Ts/Tv, indels, MNPs, multiallelics, PASS, samples) as canonical JSON. | ABI: `moonwater-abi-v1 + moonwater-stream-v1 [variants]` | Inputs: variants (semantic.variants.plain-text-vcf4) | Outputs: stats (moonwater.vcf-stats.summary) · WASM: `/catalog/assets/moonwater.vcf-stats/1.0.0/moonwater_vcf_stats_wasm.wasm` (131098 B)
 
-## Curated Recipes (13, `scientificValidation: "not-provided"`)
+## Curated Recipes (14, `scientificValidation: "not-provided"`)
 
 - [moonwater.bed-merge-and-stats@1.0.0](/recipes/moonwater.bed-merge-and-stats/versions/1.0.0): Merge intervals and summarize | External inputs: `input` | Steps: `merge:moonwater.bed-merge -> stats:moonwater.bed-stats`
 - [moonwater.clinical-panel-bam-vcf-qc@1.0.0](/recipes/moonwater.clinical-panel-bam-vcf-qc/versions/1.0.0): Clinical panel BAM + VCF QC bundle (panel merge → BAM depth + VCF normalize/filter/intersect/stats) | External inputs: `alignments, panel, variants, reference` | Steps: `merge_panel:moonwater.bed-merge -> panel_depth:moonwater.bam-depth -> norm_vcf:moonwater.vcf-normalize -> filter_vcf:moonwater.vcf-filter -> intersect:moonwater.vcf-bed-intersect -> variant_qc:moonwater.vcf-stats`
@@ -107,6 +108,7 @@
 - [moonwater.filter-revcomp-stats@1.0.0](/recipes/moonwater.filter-revcomp-stats/versions/1.0.0): Filter, reverse-complement, and summarize | External inputs: `input` | Steps: `filter:moonwater.seq-filter -> revcomp:moonwater.seq-revcomp -> stats:moonwater.seq-stats`
 - [moonwater.gff-exon-panel-vcf-stats@1.0.0](/recipes/moonwater.gff-exon-panel-vcf-stats/versions/1.0.0): GFF3 exon panel VCF statistics (exons → merge → intersect → stats) | External inputs: `annotations, variants` | Steps: `exons:moonwater.gff-to-bed -> merge_exons:moonwater.bed-merge -> intersect:moonwater.vcf-bed-intersect -> stats:moonwater.vcf-stats`
 - [moonwater.harmonized-window-gc-profile@1.0.0](/recipes/moonwater.harmonized-window-gc-profile/versions/1.0.0): Harmonized window GC profile (contig rename → 100 kb windows → exclude repeats → exact nucleotide composition) | External inputs: `genome, aliases, repeats, reference` | Steps: `harmonize_genome:moonwater.chrom-rename -> make_windows:moonwater.bed-windows -> mask_repeats:moonwater.bed-intersect -> window_gc:moonwater.bed-nuc`
+- [moonwater.nanopore-intraoperative-methylation-step@0.1.0](/recipes/moonwater.nanopore-intraoperative-methylation-step/versions/0.1.0): Intraoperative Nanopore methylation streaming tick (batch 5mC+5hmC pileup → monoid merge → probe map → bipolar abstaining MLP) | External inputs: `batch_alignments, prior_pileup, probes, genome, model` | Steps: `pileup_batch:moonwater.bam-mod-pileup -> merge_pileup:moonwater.mod-pileup-merge -> expand_probes:moonwater.bed-slop -> map_probes:moonwater.bed-map -> infer_mlp:moonwater.mlp-infer`
 - [moonwater.nanopore-methylation-probe-prep@1.0.0](/recipes/moonwater.nanopore-methylation-probe-prep/versions/1.0.0): Nanopore methylation probe prep (5mC+5hmC pileup + ±25 bp slop → map → sample) | External inputs: `alignments, probes, genome` | Steps: `pileup:moonwater.bam-mod-pileup -> expand_probes:moonwater.bed-slop -> map_probes:moonwater.bed-map -> sample_probes:moonwater.bed-sample`
 - [moonwater.nanopore-methylation-to-mlp-infer@0.1.0](/recipes/moonwater.nanopore-methylation-to-mlp-infer/versions/0.1.0): Nanopore methylation to frozen-model MLP inference (5mC+5hmC pileup + ±25 bp slop → map → sample → MLP) | External inputs: `alignments, probes, genome, model` | Steps: `pileup:moonwater.bam-mod-pileup -> expand_probes:moonwater.bed-slop -> map_probes:moonwater.bed-map -> sample_probes:moonwater.bed-sample -> infer_mlp:moonwater.mlp-infer`
 - [moonwater.nanopore-multimodal-bam-prep@1.0.0](/recipes/moonwater.nanopore-multimodal-bam-prep/versions/1.0.0): Nanopore multimodal BAM prep (single-pass BAM QC + repeat-masked 100 kb depth + SNP allele counts) | External inputs: `alignments, genome, repeats, sites` | Steps: `bam_qc:moonwater.bam-stats -> make_bins:moonwater.bed-windows -> mask_repeats:moonwater.bed-intersect -> binned_depth:moonwater.bam-depth -> allele_counts:moonwater.bam-allele-counts`

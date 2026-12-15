@@ -1835,8 +1835,13 @@
       "documentationRef": "doc.moonwater.mlp-infer.0.1.0",
       "configSchemaRef": "schema.moonwater.mlp-infer.v1",
       "resolvedDefaults": {
+        "abstention": null,
+        "bipolarThreshold": "0.5",
         "classLabels": null,
         "duplicateFeaturePolicy": "reject",
+        "ensembleAggregation": "mean_probabilities",
+        "ensembleModels": null,
+        "featureEncoding": "raw",
         "featureNameColumn": 4,
         "featureNames": null,
         "format": "tsv",
@@ -1865,13 +1870,14 @@
         "missingFeaturePolicy": "reject",
         "outputActivation": "softmax",
         "sampleId": "sample_1",
+        "temperature": "1.0",
         "valueColumn": 5
       },
       "sourceFiles": [
         {
           "path": "assets/moonwater.mlp-infer/0.1.0/lib.rs",
-          "sha256": "a04b69900b53fbdde47bff4c64bfdc625db1a2fcd2f98b92d6c9e580bfe928ec",
-          "bytes": 123525,
+          "sha256": "213a439dfd8cbc0da1779237aeeae9d85b0c5fa7baa1fd0b50ae64c0c5e5a4e0",
+          "bytes": 148480,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -1895,6 +1901,91 @@
       ],
       "artifactIds": [
         "art-mlp-infer-wasm"
+      ]
+    },
+    {
+      "ref": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "name": "Modification pileup monoid merge",
+      "summary": "Zero-dependency deterministic commutative monoid accumulator merging two 8-column moonwater.bam-mod-pileup BED3+ base-modification pileups by exact (modCount, unmodCount) summation for incremental intraoperative Nanopore streaming.",
+      "domain": "alignments",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "methylation",
+        "nanopore",
+        "pileup",
+        "monoid",
+        "intraoperative",
+        "oncology",
+        "bed",
+        "multi-input",
+        "streaming",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "left",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        },
+        {
+          "name": "right",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "merged",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "documentationRef": "doc.moonwater.mod-pileup-merge.0.1.0",
+      "configSchemaRef": "schema.moonwater.mod-pileup-merge.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 1
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/lib.rs",
+          "sha256": "888b7ea30b69faec267ea60ebe7d1991854b0365a940e1234a27c3df2dfbc764",
+          "bytes": 55978,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-mod-pileup-merge-default",
+        "ex-mod-pileup-merge-mincov3",
+        "ex-mod-pileup-merge-chrom-mismatch"
+      ],
+      "evidenceIds": [
+        "ev-mod-pileup-merge-default",
+        "ev-mod-pileup-merge-mincov3"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-mod-pileup-merge-wasm"
       ]
     },
     {
@@ -3594,13 +3685,32 @@
       "interface": "moonwater-abi-v2",
       "asset": {
         "path": "assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm",
-        "sha256": "9c85a0a04a90b718490a2211aaf6fdbf9cd02ca10020ae540a371447e08b36c2",
-        "bytes": 236536,
+        "sha256": "9bed243570a140fe7081510e9eeb903db5c1ae2265138d5e80d34423900dd97f",
+        "bytes": 251160,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
       "buildManifestRef": "manifest.mlp-infer-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
+      "id": "art-mod-pileup-merge-wasm",
+      "subject": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.mod-pileup-merge/0.1.0/moonwater_mod_pileup_merge_wasm.wasm",
+        "sha256": "56fdad95a8f8214b9ec0ac111f035d2fb633069ca2865710b562518456e1595e",
+        "bytes": 181212,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.mod-pileup-merge-wasm.0.1.0",
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
@@ -7485,6 +7595,126 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-mlp-infer-wasm"
+    },
+    {
+      "id": "ex-mod-pileup-merge-default",
+      "subject": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "label": "Merge two sequential Nanopore modification pileup batches (default commutative monoid)",
+      "inputs": {
+        "left": {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-1.bed",
+          "sha256": "01a368ee99fd42bf64c989ea35e1d7f2019018f66bab6287b2339fee10f099a7",
+          "bytes": 88,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "right": {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-2.bed",
+          "sha256": "c52a458da10f88a2171c76979e56d8ea9a2806135bea9928ea28a0ed241f5817",
+          "bytes": 90,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 1
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.mod-pileup-merge/0.1.0/expected-merged.bed",
+        "sha256": "5fbf7782e5b65a3da81552e18229a47bf5b380b254a4c3b27911af8d38468313",
+        "bytes": 148,
+        "mediaType": "text/tab-separated-values",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-mod-pileup-merge-wasm"
+    },
+    {
+      "id": "ex-mod-pileup-merge-mincov3",
+      "subject": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "label": "Merge two batches and gate surviving sites at minValidCov=3",
+      "inputs": {
+        "left": {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-1-mincov3.bed",
+          "sha256": "01a368ee99fd42bf64c989ea35e1d7f2019018f66bab6287b2339fee10f099a7",
+          "bytes": 88,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "right": {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-2-mincov3.bed",
+          "sha256": "c52a458da10f88a2171c76979e56d8ea9a2806135bea9928ea28a0ed241f5817",
+          "bytes": 90,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 3
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.mod-pileup-merge/0.1.0/expected-mincov3.bed",
+        "sha256": "247e84d5a58d4af96f49a87aee39aa31dbe682f89568ac67ffb9662d29b81e9a",
+        "bytes": 60,
+        "mediaType": "text/tab-separated-values",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-mod-pileup-merge-wasm"
+    },
+    {
+      "id": "ex-mod-pileup-merge-chrom-mismatch",
+      "subject": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "label": "UCSC vs Ensembl contig naming mismatch (rejected fail-closed)",
+      "inputs": {
+        "left": {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-1-mismatch.bed",
+          "sha256": "01a368ee99fd42bf64c989ea35e1d7f2019018f66bab6287b2339fee10f099a7",
+          "bytes": 88,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "right": {
+          "path": "assets/moonwater.mod-pileup-merge/0.1.0/mismatch-ensembl.bed",
+          "sha256": "40c08b5fadc93cc7d80a9bde30704cacf356ea5973f32b7801cf043dac3d78a3",
+          "bytes": 27,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "chromOrder": "lexicographic",
+        "duplicateSitePolicy": "reject",
+        "minValidCov": 1
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-mod-pileup-merge-wasm"
     },
     {
       "id": "ex-redact-fastq-keep",
@@ -11706,7 +11936,7 @@
         "id": "moonwater.mlp-infer",
         "version": "0.1.0"
       },
-      "artifactSha256": "9c85a0a04a90b718490a2211aaf6fdbf9cd02ca10020ae540a371447e08b36c2",
+      "artifactSha256": "9bed243570a140fe7081510e9eeb903db5c1ae2265138d5e80d34423900dd97f",
       "configSha256": "b4110fd0a07365907943f335d7b9b5f8bdd82491350cd6a3564a24a595ab2243",
       "fixtureSha256": "5033440ec40d05bb48afbb648c33d03ebbd0a858a06e3a721bb79f5081ff8350",
       "expectedSha256": "bc7cd931b340e77b58bb6e3787ed7d8f52cb19eb27f8a99a4ffeb06f178b8525",
@@ -11739,7 +11969,7 @@
         "id": "moonwater.mlp-infer",
         "version": "0.1.0"
       },
-      "artifactSha256": "9c85a0a04a90b718490a2211aaf6fdbf9cd02ca10020ae540a371447e08b36c2",
+      "artifactSha256": "9bed243570a140fe7081510e9eeb903db5c1ae2265138d5e80d34423900dd97f",
       "configSha256": "d92fb88ee53bc6cdcc49378765d57b4238588dc88cbf6a1cf82582159ac184fc",
       "fixtureSha256": "53c38cd5516807b91ecf0dd16ce1548c920b5e2d707b2004c35345672d211ed7",
       "expectedSha256": "ac43d24168914122e4929bda38f08a087f2a5cba28f2bfe95c8e39cfde405f2b",
@@ -11772,7 +12002,7 @@
         "id": "moonwater.mlp-infer",
         "version": "0.1.0"
       },
-      "artifactSha256": "9c85a0a04a90b718490a2211aaf6fdbf9cd02ca10020ae540a371447e08b36c2",
+      "artifactSha256": "9bed243570a140fe7081510e9eeb903db5c1ae2265138d5e80d34423900dd97f",
       "configSha256": "1434c042c4a96d5c82d356f3a600640967ec5c73747d09864b58ef01bd6d1435",
       "fixtureSha256": "87c2c3c8d9b7277dc55d57c63acaee2f5fb5751f71360278ce3ce0ced1e0b5e6",
       "expectedSha256": "e17abdeb728e294c0efc218af0c6d9bd31274f185b68cd4986b083d1f1309211",
@@ -11794,6 +12024,72 @@
         "path": "assets/moonwater.mlp-infer/0.1.0/evidence-bn-f64.json",
         "sha256": "b6c7cf368bdfffe214b6e3eddb94ce17893f3807850c4ae8f9ef43f9b37dcf25",
         "bytes": 227,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-mod-pileup-merge-default",
+      "subject": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "56fdad95a8f8214b9ec0ac111f035d2fb633069ca2865710b562518456e1595e",
+      "configSha256": "e1ff02f8fb4015cd4b896b90f909c8dd66c58ba9ea92806a732b9f7e729e4667",
+      "fixtureSha256": "ebd41d7c155b4276c771bb3ccaeb42633dfc87d3c0296f011e93d9d818a3bc46",
+      "expectedSha256": "5fbf7782e5b65a3da81552e18229a47bf5b380b254a4c3b27911af8d38468313",
+      "reference": {
+        "name": "moonwater-mod-pileup-merge-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.mod-pileup-merge-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.mod-pileup-merge-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.mod-pileup-merge/0.1.0/evidence-default.json",
+        "sha256": "3f86ba0da3310eb4dfde9dd9b0294fc8af02cd137fb39fccc9e3fa8c3f1027f2",
+        "bytes": 251,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-mod-pileup-merge-mincov3",
+      "subject": {
+        "id": "moonwater.mod-pileup-merge",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "56fdad95a8f8214b9ec0ac111f035d2fb633069ca2865710b562518456e1595e",
+      "configSha256": "bd7cbce55c294af489fbc067325f98821ce0e8c68bfb47ba8bc6d49b28f81717",
+      "fixtureSha256": "ebd41d7c155b4276c771bb3ccaeb42633dfc87d3c0296f011e93d9d818a3bc46",
+      "expectedSha256": "247e84d5a58d4af96f49a87aee39aa31dbe682f89568ac67ffb9662d29b81e9a",
+      "reference": {
+        "name": "moonwater-mod-pileup-merge-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.mod-pileup-merge-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.mod-pileup-merge-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-08T14:40:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.mod-pileup-merge/0.1.0/evidence-mincov3.json",
+        "sha256": "e756417ae2d831364cdac82063c7210bd6083295ac48fea0cbe22def988eba12",
+        "bytes": 178,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

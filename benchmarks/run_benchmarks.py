@@ -4301,6 +4301,7 @@ CATALOG_TOOL_PREFIXES = (
     "moonwater.gff-",
     "moonwater.gzip-",
     "moonwater.mlp-",
+    "moonwater.mod-",
     "moonwater.redact",
     "moonwater.seq-",
     "moonwater.vcf-",

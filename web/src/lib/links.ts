@@ -85,6 +85,7 @@ const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.gff-to-bed': ['moonwater-gffio'],
   'moonwater.gzip-decompress': [],
   'moonwater.mlp-infer': [],
+  'moonwater.mod-pileup-merge': [],
   'moonwater.redact': ['moonwater-seqio', 'moonwater-bedio', 'moonwater-vcfio'],
   'moonwater.seq-detect': [],
   'moonwater.seq-filter': ['moonwater-seqio'],

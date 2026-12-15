@@ -57,8 +57,13 @@
     "documentationRef": "doc.moonwater.mlp-infer.0.1.0",
     "configSchemaRef": "schema.moonwater.mlp-infer.v1",
     "resolvedDefaults": {
+      "abstention": null,
+      "bipolarThreshold": "0.5",
       "classLabels": null,
       "duplicateFeaturePolicy": "reject",
+      "ensembleAggregation": "mean_probabilities",
+      "ensembleModels": null,
+      "featureEncoding": "raw",
       "featureNameColumn": 4,
       "featureNames": null,
       "format": "tsv",
@@ -87,6 +92,7 @@
       "missingFeaturePolicy": "reject",
       "outputActivation": "softmax",
       "sampleId": "sample_1",
+      "temperature": "1.0",
       "valueColumn": 5
     }
   },
@@ -197,6 +203,22 @@
         ]
       },
       {
+        "name": "ensembleModels",
+        "kind": "unsupported",
+        "construct": "nullable-ensemble-layer-stacks",
+        "note": "Optional non-empty array of submodel layer stacks packed in the same safetensors artifact (mutually exclusive with `layers`, ADR-0018).",
+        "default": null
+      },
+      {
+        "name": "ensembleAggregation",
+        "kind": "enum",
+        "values": [
+          "mean_probabilities",
+          "mean_logits"
+        ],
+        "default": "mean_probabilities"
+      },
+      {
         "name": "outputActivation",
         "kind": "enum",
         "values": [
@@ -205,6 +227,36 @@
           "sigmoid"
         ],
         "default": "softmax"
+      },
+      {
+        "name": "temperature",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "1.0"
+      },
+      {
+        "name": "featureEncoding",
+        "kind": "enum",
+        "values": [
+          "raw",
+          "bipolar_threshold"
+        ],
+        "default": "raw"
+      },
+      {
+        "name": "bipolarThreshold",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "default": "0.5"
+      },
+      {
+        "name": "abstention",
+        "kind": "unsupported",
+        "construct": "nullable-abstention-gate",
+        "note": "Optional abstention gate `{minCoveredFeatures, minConfidence, minMargin}` emitting `abstained`, `abstentionReasons`, `confidence`, `coveredFeatureCount`, and `topMargin` on predictions (ADR-0018).",
+        "default": null
       },
       {
         "name": "featureNames",

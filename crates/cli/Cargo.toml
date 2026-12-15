@@ -41,6 +41,7 @@ moonwater-gff-to-bed = { path = "../gff-to-bed" }
 moonwater-gffio = { path = "../gffio" }
 moonwater-gzip-decompress = { path = "../gzip-decompress" }
 moonwater-mlp-infer = { path = "../mlp-infer" }
+moonwater-mod-pileup-merge = { path = "../mod-pileup-merge" }
 moonwater-redact = { path = "../redact" }
 moonwater-seq-detect = { path = "../seq-detect" }
 moonwater-seq-filter = { path = "../seq-filter" }

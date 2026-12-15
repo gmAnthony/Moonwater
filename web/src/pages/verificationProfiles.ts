@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 35,
+  totalTools: 36,
   releasedTools: 32,
-  experimentalTools: 3,
-  streamingTools: 22,
+  experimentalTools: 4,
+  streamingTools: 23,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -315,6 +315,12 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: false,
     },
     oracle: 'Independent Python f64 numerical oracle + NIST FIPS 180-4 / SHAVS SHA-256 tests',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.mod-pileup-merge': {
+    standards: ['UCSC BED3+ (bam-mod-pileup 8-col)', 'Exact Commutative Monoid (ADR-0018)'],
+    oracle: 'Independent Python Decimal ROUND_HALF_EVEN monoid oracle + 9-batch intraoperative streaming benchmark',
     streamingInvariant: true,
     zeroHostImports: true,
   },
