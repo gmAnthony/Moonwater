@@ -219,10 +219,11 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('https://github.com/gmAnthony/Moonwater/tree/main/examples/workflows');
   expect(body).toContain('validation/tier2b/run_conformance.py');
   expect(body).toContain('33 sealed microtools across 9 domains');
-  expect(body).toContain('18 supporting `moonwater-stream-v1`');
+  expect(body).toContain('20 supporting `moonwater-stream-v1`');
   expect(body).toContain('32 `released`, 1 `experimental`');
   expect(body).toContain('moonwater.seq-stats@1.0.0');
   expect(body).toContain('moonwater.mlp-infer@0.1.0');
   expect(body).toContain('moonwater-stream-v1 [model -> features]');
+  expect(body).toContain('moonwater-stream-v1 [r1 -> r2]');
   expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@0.1.0');
 });

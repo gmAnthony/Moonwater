@@ -40,7 +40,8 @@ use std::fmt::{self, Write as _};
 use std::io::BufRead;
 
 use moonwater_seqio::{
-    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, FastqRecord, ReaderLimits,
+    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, FastqRecord,
+    Format as PushFormat, PushSeqDecoder, PushSeqError, ReaderLimits, Record as PushRecord,
 };
 
 /// Input port identifier for `moonwater.fastq-pair-check`.
@@ -601,6 +602,360 @@ pub fn check_fastq_pairs<R1: BufRead, R2: BufRead>(
     })
 }
 
+fn map_push_seq_error(port: Port, err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(source) => Error::SeqIo { port, source },
+        PushSeqError::Callback(err) => err,
+    }
+}
+
+/// Push-based incremental two-port paired-end FASTQ auditor (`moonwater-stream-v1`).
+///
+/// Ingests `r1` completely first, discarding sequence and quality bytes while retaining
+/// only compact UTF-8 primary read IDs, then streams `r2` and audits pair synchronization
+/// against the retained `r1` IDs. Produces canonical [`PairAuditReport`] JSON bit-for-bit
+/// identical to [`check_fastq_pairs`] across arbitrary chunk boundaries.
+pub struct FastqPairCheckStream {
+    config: Config,
+    max_records: usize,
+    seq_limits: ReaderLimits,
+    r1_decoder: Option<PushSeqDecoder>,
+    r2_decoder: Option<PushSeqDecoder>,
+    r1_id_bytes: Vec<u8>,
+    r1_id_ends: Vec<usize>,
+    r1_records: u64,
+    r2_records: u64,
+    r1_bases: u64,
+    r2_bases: u64,
+    matched_pairs: u64,
+    mismatch_count: u64,
+    first_mismatch: Option<PairMismatch>,
+}
+
+impl FastqPairCheckStream {
+    /// Construct a new push-streaming paired-end FASTQ audit session (`r1` -> `r2`).
+    pub fn new(config: Config, limits: &Limits) -> Self {
+        let seq_limits = ReaderLimits::new(limits.max_record_bytes);
+        Self {
+            config,
+            max_records: limits.max_records,
+            seq_limits,
+            r1_decoder: Some(PushSeqDecoder::with_limits(PushFormat::Fastq, seq_limits)),
+            r2_decoder: None,
+            r1_id_bytes: Vec::new(),
+            r1_id_ends: Vec::new(),
+            r1_records: 0,
+            r2_records: 0,
+            r1_bases: 0,
+            r2_bases: 0,
+            matched_pairs: 0,
+            mismatch_count: 0,
+            first_mismatch: None,
+        }
+    }
+
+    fn r1_id_at<'a>(r1_id_bytes: &'a [u8], r1_id_ends: &[usize], idx: usize) -> &'a str {
+        let start = if idx == 0 { 0 } else { r1_id_ends[idx - 1] };
+        let end = r1_id_ends[idx];
+        std::str::from_utf8(&r1_id_bytes[start..end])
+            .expect("r1_id_bytes only stores validated UTF-8 read IDs")
+    }
+
+    fn observe_r1_record(
+        rec: &PushRecord,
+        max_records: usize,
+        r1_id_bytes: &mut Vec<u8>,
+        r1_id_ends: &mut Vec<usize>,
+        r1_records: &mut u64,
+        r1_bases: &mut u64,
+    ) -> Result<(), Error> {
+        let PushRecord::Fastq(fq) = rec else {
+            return Ok(());
+        };
+        if *r1_records >= max_records as u64 {
+            return Err(Error::TooManyRecords {
+                port: Port::R1,
+                limit: max_records,
+            });
+        }
+        let r1_id = validate_read_id(fq, Port::R1, *r1_records)?;
+        *r1_records = r1_records.checked_add(1).ok_or(Error::Overflow)?;
+        *r1_bases = r1_bases
+            .checked_add(fq.seq.len() as u64)
+            .ok_or(Error::Overflow)?;
+        r1_id_bytes
+            .try_reserve(r1_id.len())
+            .map_err(|_| Error::TooManyRecords {
+                port: Port::R1,
+                limit: max_records,
+            })?;
+        r1_id_ends
+            .try_reserve(1)
+            .map_err(|_| Error::TooManyRecords {
+                port: Port::R1,
+                limit: max_records,
+            })?;
+        r1_id_bytes.extend_from_slice(r1_id.as_bytes());
+        r1_id_ends.push(r1_id_bytes.len());
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn observe_r2_record(
+        rec: &PushRecord,
+        config: &Config,
+        max_records: usize,
+        r1_id_bytes: &[u8],
+        r1_id_ends: &[usize],
+        r1_records: u64,
+        r2_records: &mut u64,
+        r2_bases: &mut u64,
+        matched_pairs: &mut u64,
+        mismatch_count: &mut u64,
+        first_mismatch: &mut Option<PairMismatch>,
+    ) -> Result<(), Error> {
+        let PushRecord::Fastq(fq) = rec else {
+            return Ok(());
+        };
+        if *r2_records >= max_records as u64 {
+            return Err(Error::TooManyRecords {
+                port: Port::R2,
+                limit: max_records,
+            });
+        }
+        let record_index = *r2_records;
+        let r2_id = validate_read_id(fq, Port::R2, record_index)?;
+        *r2_records = r2_records.checked_add(1).ok_or(Error::Overflow)?;
+        *r2_bases = r2_bases
+            .checked_add(fq.seq.len() as u64)
+            .ok_or(Error::Overflow)?;
+
+        if record_index < r1_records {
+            let r1_id = Self::r1_id_at(r1_id_bytes, r1_id_ends, record_index as usize);
+            if let Some(kind) = compare_pair_ids(r1_id, r2_id, config.id_matching) {
+                if config.mismatch_policy == MismatchPolicy::Reject {
+                    return Err(Error::PairMismatch(PairMismatch {
+                        kind,
+                        record: record_index,
+                        r1_id: Some(r1_id.to_string()),
+                        r2_id: Some(r2_id.to_string()),
+                    }));
+                }
+                *mismatch_count = mismatch_count.checked_add(1).ok_or(Error::Overflow)?;
+                if first_mismatch.is_none() {
+                    *first_mismatch = Some(PairMismatch {
+                        kind,
+                        record: record_index,
+                        r1_id: Some(r1_id.to_string()),
+                        r2_id: Some(r2_id.to_string()),
+                    });
+                }
+            } else {
+                *matched_pairs = matched_pairs.checked_add(1).ok_or(Error::Overflow)?;
+            }
+        } else {
+            if config.mismatch_policy == MismatchPolicy::Reject {
+                return Err(Error::PairMismatch(PairMismatch {
+                    kind: MismatchKind::R2ExtraRecords,
+                    record: record_index,
+                    r1_id: None,
+                    r2_id: Some(r2_id.to_string()),
+                }));
+            }
+            *mismatch_count = mismatch_count.checked_add(1).ok_or(Error::Overflow)?;
+            if first_mismatch.is_none() {
+                *first_mismatch = Some(PairMismatch {
+                    kind: MismatchKind::R2ExtraRecords,
+                    record: record_index,
+                    r1_id: None,
+                    r2_id: Some(r2_id.to_string()),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Push the next chunk of `r1` FASTQ bytes.
+    pub fn push_r1(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let Some(decoder) = self.r1_decoder.as_mut() else {
+            return Err(Error::InvalidConfig(
+                "streaming port `r1` already ended".to_string(),
+            ));
+        };
+        let max_records = self.max_records;
+        let r1_id_bytes = &mut self.r1_id_bytes;
+        let r1_id_ends = &mut self.r1_id_ends;
+        let r1_records = &mut self.r1_records;
+        let r1_bases = &mut self.r1_bases;
+        decoder
+            .push(chunk, &mut |rec| {
+                Self::observe_r1_record(
+                    rec,
+                    max_records,
+                    r1_id_bytes,
+                    r1_id_ends,
+                    r1_records,
+                    r1_bases,
+                )
+            })
+            .map_err(|e| map_push_seq_error(Port::R1, e))
+    }
+
+    /// Signal EOF on `r1` and prepare `r2` ingestion.
+    pub fn end_r1(&mut self) -> Result<(), Error> {
+        let Some(mut decoder) = self.r1_decoder.take() else {
+            return Err(Error::InvalidConfig(
+                "streaming port `r1` already ended".to_string(),
+            ));
+        };
+        let max_records = self.max_records;
+        let r1_id_bytes = &mut self.r1_id_bytes;
+        let r1_id_ends = &mut self.r1_id_ends;
+        let r1_records = &mut self.r1_records;
+        let r1_bases = &mut self.r1_bases;
+        decoder
+            .finish(&mut |rec| {
+                Self::observe_r1_record(
+                    rec,
+                    max_records,
+                    r1_id_bytes,
+                    r1_id_ends,
+                    r1_records,
+                    r1_bases,
+                )
+            })
+            .map_err(|e| map_push_seq_error(Port::R1, e))?;
+        self.r2_decoder = Some(PushSeqDecoder::with_limits(
+            PushFormat::Fastq,
+            self.seq_limits,
+        ));
+        Ok(())
+    }
+
+    /// Push the next chunk of `r2` FASTQ bytes.
+    pub fn push_r2(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let Some(decoder) = self.r2_decoder.as_mut() else {
+            return Err(Error::InvalidConfig(
+                "streaming port `r2` requires `r1` to end first (or `r2` already ended)"
+                    .to_string(),
+            ));
+        };
+        let config = &self.config;
+        let max_records = self.max_records;
+        let r1_id_bytes = &self.r1_id_bytes;
+        let r1_id_ends = &self.r1_id_ends;
+        let r1_records = self.r1_records;
+        let r2_records = &mut self.r2_records;
+        let r2_bases = &mut self.r2_bases;
+        let matched_pairs = &mut self.matched_pairs;
+        let mismatch_count = &mut self.mismatch_count;
+        let first_mismatch = &mut self.first_mismatch;
+        decoder
+            .push(chunk, &mut |rec| {
+                Self::observe_r2_record(
+                    rec,
+                    config,
+                    max_records,
+                    r1_id_bytes,
+                    r1_id_ends,
+                    r1_records,
+                    r2_records,
+                    r2_bases,
+                    matched_pairs,
+                    mismatch_count,
+                    first_mismatch,
+                )
+            })
+            .map_err(|e| map_push_seq_error(Port::R2, e))
+    }
+
+    /// Signal EOF on `r2`, flushing any trailing pending `r2` record.
+    pub fn end_r2(&mut self) -> Result<(), Error> {
+        let Some(mut decoder) = self.r2_decoder.take() else {
+            return Err(Error::InvalidConfig(
+                "streaming port `r2` not active or already ended".to_string(),
+            ));
+        };
+        let config = &self.config;
+        let max_records = self.max_records;
+        let r1_id_bytes = &self.r1_id_bytes;
+        let r1_id_ends = &self.r1_id_ends;
+        let r1_records = self.r1_records;
+        let r2_records = &mut self.r2_records;
+        let r2_bases = &mut self.r2_bases;
+        let matched_pairs = &mut self.matched_pairs;
+        let mismatch_count = &mut self.mismatch_count;
+        let first_mismatch = &mut self.first_mismatch;
+        decoder
+            .finish(&mut |rec| {
+                Self::observe_r2_record(
+                    rec,
+                    config,
+                    max_records,
+                    r1_id_bytes,
+                    r1_id_ends,
+                    r1_records,
+                    r2_records,
+                    r2_bases,
+                    matched_pairs,
+                    mismatch_count,
+                    first_mismatch,
+                )
+            })
+            .map_err(|e| map_push_seq_error(Port::R2, e))
+    }
+
+    /// Finalize the pair audit after both `r1` and `r2` have ended and return [`PairAuditReport`].
+    pub fn finish(mut self) -> Result<PairAuditReport, Error> {
+        if self.r1_decoder.is_some() {
+            self.end_r1()?;
+        }
+        if self.r2_decoder.is_some() {
+            self.end_r2()?;
+        }
+        if self.r2_records < self.r1_records {
+            let first_extra = self.r2_records;
+            let r1_id = Self::r1_id_at(&self.r1_id_bytes, &self.r1_id_ends, first_extra as usize)
+                .to_string();
+            if self.config.mismatch_policy == MismatchPolicy::Reject {
+                return Err(Error::PairMismatch(PairMismatch {
+                    kind: MismatchKind::R1ExtraRecords,
+                    record: first_extra,
+                    r1_id: Some(r1_id),
+                    r2_id: None,
+                }));
+            }
+            let extra = self.r1_records - self.r2_records;
+            self.mismatch_count = self
+                .mismatch_count
+                .checked_add(extra)
+                .ok_or(Error::Overflow)?;
+            if self.first_mismatch.is_none() {
+                self.first_mismatch = Some(PairMismatch {
+                    kind: MismatchKind::R1ExtraRecords,
+                    record: first_extra,
+                    r1_id: Some(r1_id),
+                    r2_id: None,
+                });
+            }
+        }
+
+        let synchronized = self.mismatch_count == 0;
+        Ok(PairAuditReport {
+            id_matching: self.config.id_matching,
+            mismatch_policy: self.config.mismatch_policy,
+            r1_records: self.r1_records,
+            r2_records: self.r2_records,
+            r1_bases: self.r1_bases,
+            r2_bases: self.r2_bases,
+            matched_pairs: self.matched_pairs,
+            mismatch_count: self.mismatch_count,
+            synchronized,
+            first_mismatch: self.first_mismatch,
+        })
+    }
+}
+
 /// Parse scientific configuration JSON for `moonwater.fastq-pair-check` v0.1.0.
 ///
 /// Requires an exact JSON object containing `"idMatching"` (`"illumina"` or `"exact"`)
@@ -763,5 +1118,118 @@ impl<'a> JsonParser<'a> {
         Err(Error::InvalidConfig(
             "unterminated string in config".to_string(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    fn run_stream_chunked(
+        r1: &[u8],
+        r2: &[u8],
+        config: Config,
+        limits: &Limits,
+        chunk_size: usize,
+    ) -> Result<PairAuditReport, Error> {
+        let mut stream = FastqPairCheckStream::new(config, limits);
+        for chunk in r1.chunks(chunk_size) {
+            stream.push_r1(chunk)?;
+        }
+        stream.end_r1()?;
+        for chunk in r2.chunks(chunk_size) {
+            stream.push_r2(chunk)?;
+        }
+        stream.end_r2()?;
+        stream.finish()
+    }
+
+    #[test]
+    fn fastq_pair_check_stream_matches_lockstep_across_chunk_sizes() {
+        let limits = Limits::default();
+        let cases: &[(&str, Config, &[u8], &[u8])] = &[
+            (
+                "sync_illumina_crlf",
+                Config::new(IdMatching::Illumina, MismatchPolicy::Report),
+                b"@r1/1\r\nACGT\r\n+\r\nIIII\r\n@r2 1:N:0:ATCG\nTTAA\n+\nHHHH",
+                b"@r1/2\nTGCA\n+\nIIII\n@r2 2:N:0:ATCG\r\nGGCC\r\n+\r\nHHHH\r\n",
+            ),
+            (
+                "r1_extra_records_report",
+                Config::new(IdMatching::Illumina, MismatchPolicy::Report),
+                b"@r1/1\nACGT\n+\nIIII\n@r2/1\nTGCA\n+\nHHHH\n@r3/1\nAAAA\n+\nIIII\n",
+                b"@r1/2\nTGCA\n+\nIIII\n",
+            ),
+            (
+                "r2_extra_records_report",
+                Config::new(IdMatching::Exact, MismatchPolicy::Report),
+                b"@r1\nACGT\n+\nIIII\n",
+                b"@r1\nTGCA\n+\nIIII\n@r2\nGGGG\n+\nHHHH\n",
+            ),
+            (
+                "swapped_mates_report",
+                Config::new(IdMatching::Illumina, MismatchPolicy::Report),
+                b"@r1/2\nACGT\n+\nIIII\n@r2/1\nTGCA\n+\nHHHH\n",
+                b"@r1/1\nTGCA\n+\nIIII\n@r9/2\nGGGG\n+\nHHHH\n",
+            ),
+            (
+                "empty_pair",
+                Config::new(IdMatching::Illumina, MismatchPolicy::Reject),
+                b"",
+                b"",
+            ),
+        ];
+
+        for &(label, config, r1, r2) in cases {
+            let expected = check_fastq_pairs(r1, r2, &config, &limits)
+                .unwrap_or_else(|e| panic!("{label}: lockstep failed: {e}"));
+            for chunk_size in [1usize, 3, 7, 19, 64] {
+                let actual = run_stream_chunked(r1, r2, config, &limits, chunk_size)
+                    .unwrap_or_else(|e| panic!("{label} chunk={chunk_size}: stream failed: {e}"));
+                assert_eq!(
+                    actual.to_canonical_json(),
+                    expected.to_canonical_json(),
+                    "{label} diverged at chunk_size={chunk_size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fastq_pair_check_stream_reject_policy_matches_lockstep_errors() {
+        let limits = Limits::default();
+        let reject_cfg = Config::new(IdMatching::Illumina, MismatchPolicy::Reject);
+
+        let err_cases: &[(&[u8], &[u8], MismatchKind, u64)] = &[
+            (
+                b"@r1/1\nACGT\n+\nIIII\n@r2/1\nTGCA\n+\nHHHH\n",
+                b"@r1/2\nTGCA\n+\nIIII\n@r9/2\nGGGG\n+\nHHHH\n",
+                MismatchKind::IdMismatch,
+                1,
+            ),
+            (
+                b"@r1/1\nACGT\n+\nIIII\n@r2/1\nTGCA\n+\nHHHH\n",
+                b"@r1/2\nTGCA\n+\nIIII\n",
+                MismatchKind::R1ExtraRecords,
+                1,
+            ),
+            (
+                b"@r1/1\nACGT\n+\nIIII\n",
+                b"@r1/2\nTGCA\n+\nIIII\n@r2/2\nGGGG\n+\nHHHH\n",
+                MismatchKind::R2ExtraRecords,
+                1,
+            ),
+        ];
+
+        for &(r1, r2, expected_kind, expected_record) in err_cases {
+            let err = run_stream_chunked(r1, r2, reject_cfg, &limits, 5).unwrap_err();
+            match err {
+                Error::PairMismatch(m) => {
+                    assert_eq!(m.kind, expected_kind);
+                    assert_eq!(m.record, expected_record);
+                }
+                other => panic!("expected PairMismatch, got {other:?}"),
+            }
+        }
     }
 }

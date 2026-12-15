@@ -58,6 +58,7 @@ import {
   hasGzipExtension,
   hasGzipMagic,
   isBinaryUpload,
+  portSupportsOptInGzip,
 } from '../workbench/gzipBoundary.ts';
 import { capTimeout, sitePolicy } from '../workbench/policy.ts';
 import {
@@ -125,6 +126,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   const [localInputs, setLocalInputs] = useState<Record<string, UploadedToolInput>>({});
   const [localInputErrors, setLocalInputErrors] = useState<Record<string, string>>({});
   const [decompressGzip, setDecompressGzip] = useState(false);
+  const [decompressGzipPorts, setDecompressGzipPorts] = useState<Record<string, boolean>>({});
   if ((selected?.id ?? '') !== configExample) {
     setConfigExample(selected?.id ?? '');
     setConfig(baseConfig);
@@ -134,6 +136,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setLocalInputs({});
     setLocalInputErrors({});
     setDecompressGzip(false);
+    setDecompressGzipPorts({});
   }
   useEffect(() => {
     dismiss();
@@ -144,7 +147,19 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
   const artifact = artifactFor(catalog, selected?.executableArtifactId);
   const runnable = Boolean(selected && exampleIsRunnable(selected, artifact));
   const gzipArtifact = findGzipDecompressArtifact(catalog);
-  const canOptInGzip = Boolean(!isMultiInput && runnable && gzipArtifact && tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID);
+  const singlePortSupportsGzip = portSupportsOptInGzip(tool.inputs[0]?.semanticContractRef);
+  const canOptInGzip = Boolean(
+    runnable
+    && gzipArtifact
+    && tool.ref.id !== GZIP_DECOMPRESS_TOOL_ID
+    && (isMultiInput || singlePortSupportsGzip),
+  );
+  const selectedDecompressPorts = isMultiInput
+    ? Object.entries(decompressGzipPorts)
+        .filter(([, checked]) => checked)
+        .map(([portName]) => portName)
+        .sort()
+    : [];
   const downloadable = catalog.snapshot.artifacts.find((item) => tool.artifactIds.includes(item.id) && item.asset.redistribution === 'allowed');
   const errors = schema ? configErrors(schema, config) : ['Configuration schema is missing.'];
   const uploadedPortNames = Object.keys(localInputs).sort();
@@ -160,7 +175,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
             kind: 'not-applicable' as const,
             summary: `Local file "${localInput.filename}" is loaded; published fixture comparison applies only to the unmodified catalog fixture.`,
           }
-        : decompressGzip && canOptInGzip
+        : (isMultiInput ? selectedDecompressPorts.length > 0 : decompressGzip) && canOptInGzip
           ? {
               kind: 'not-applicable' as const,
               summary: 'Opt-in gzip decompression is enabled; published fixture comparison applies only to the unmodified catalog fixture.',
@@ -276,6 +291,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     setLocalInputs({});
     setLocalInputErrors({});
     setDecompressGzip(false);
+    setDecompressGzipPorts({});
     dismiss();
   }
 
@@ -394,6 +410,10 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   canOptInGzip={canOptInGzip}
                   decompressGzip={decompressGzip}
                   onDecompressGzipChange={setDecompressGzip}
+                  decompressGzipPorts={decompressGzipPorts}
+                  onDecompressGzipPortChange={(portName, checked) => {
+                    setDecompressGzipPorts((prev) => ({ ...prev, [portName]: checked }));
+                  }}
                 />
               ) : null}
               {tab === 'validation' ? <ValidationPanel tool={tool} /> : null}
@@ -435,6 +455,7 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                             ]),
                           )
                         : undefined;
+                      const wantsGzip = canOptInGzip && (isMultiInput ? selectedDecompressPorts.length > 0 : decompressGzip);
                       void workbench.run({
                         snapshotId: catalog.snapshot.snapshotId,
                         tool: tool.ref,
@@ -452,7 +473,8 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                         expectation,
                         policy,
                         timeoutMs: budget,
-                        gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
+                        gzipDecompressArtifact: wantsGzip ? gzipArtifact : undefined,
+                        decompressPorts: wantsGzip && isMultiInput ? selectedDecompressPorts : undefined,
                       });
                     }}
                   >
@@ -838,6 +860,8 @@ function ExamplesPanel(props: {
   canOptInGzip: boolean;
   decompressGzip: boolean;
   onDecompressGzipChange: (checked: boolean) => void;
+  decompressGzipPorts: Record<string, boolean>;
+  onDecompressGzipPortChange: (portName: string, checked: boolean) => void;
 }) {
   const preview = useAssetText(props.selected?.input);
   const state = useCatalog();
@@ -882,11 +906,15 @@ function ExamplesPanel(props: {
             {orderedPortNames.map((portName) => {
               const portDef = props.tool.inputs.find((port) => port.name === portName);
               const asset = multiInputs[portName];
+              const canOptInPortGzip = Boolean(
+                props.canOptInGzip && portSupportsOptInGzip(portDef?.semanticContractRef),
+              );
               return (
                 <PortInputCard
                   key={portName}
                   portName={portName}
                   portDef={portDef}
+                  toolId={props.tool.ref.id}
                   asset={asset}
                   runnable={props.runnable}
                   busy={props.busy}
@@ -894,6 +922,9 @@ function ExamplesPanel(props: {
                   localInputError={props.localInputErrors[portName] ?? null}
                   onUploadFile={(file) => props.onUploadPortFile(portName, file)}
                   onClearLocalInput={() => props.onClearLocalPortInput(portName)}
+                  canOptInGzip={canOptInPortGzip}
+                  decompressGzip={Boolean(props.decompressGzipPorts[portName])}
+                  onDecompressGzipChange={(checked) => props.onDecompressGzipPortChange(portName, checked)}
                 />
               );
             })}
@@ -1396,6 +1427,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
 function PortInputCard(props: {
   portName: string;
   portDef: Port | undefined;
+  toolId: string;
   asset: Asset;
   runnable: boolean;
   busy: boolean;
@@ -1403,9 +1435,18 @@ function PortInputCard(props: {
   localInputError: string | null;
   onUploadFile: (file: File | undefined) => Promise<void>;
   onClearLocalInput: () => void;
+  canOptInGzip: boolean;
+  decompressGzip: boolean;
+  onDecompressGzipChange: (checked: boolean) => void;
 }) {
   const preview = useAssetText(props.asset);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const showPortGzipHint = Boolean(
+    props.canOptInGzip
+    && !props.decompressGzip
+    && props.localInput
+    && (hasGzipExtension(props.localInput.filename) || props.localInput.isGzipMagic),
+  );
   return (
     <div data-testid={`tool-input-port-${props.portName}`} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1499,6 +1540,31 @@ function PortInputCard(props: {
           </>
         )}
       </div>
+
+      {props.canOptInGzip ? (
+        <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-2.5">
+          <Checkbox
+            id={`port-decompress-gzip-${props.portName}`}
+            checked={props.decompressGzip}
+            disabled={props.busy}
+            onCheckedChange={(checked) => props.onDecompressGzipChange(checked === true)}
+          />
+          <div className="space-y-0.5 text-xs leading-snug">
+            <label htmlFor={`port-decompress-gzip-${props.portName}`} className="cursor-pointer font-medium">
+              Port <Mono>{props.portName}</Mono> is gzip / BGZF (stream-decompress with <Mono>moonwater.gzip-decompress</Mono>)
+            </label>
+            <p className="text-muted-foreground">
+              Explicit opt-in per port. Streams through <Mono>moonwater.gzip-decompress</Mono> into <Mono>{props.toolId}</Mono> locally with zero uploads.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {showPortGzipHint && props.localInput ? (
+        <p data-testid={`port-gzip-hint-${props.portName}`} className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          Port <Mono>{props.portName}</Mono> appears to be gzip/BGZF-compressed (<Mono>{props.localInput.filename}</Mono>). Moonwater never auto-decompresses silently — check the option above to stream-decompress it.
+        </p>
+      ) : null}
     </div>
   );
 }

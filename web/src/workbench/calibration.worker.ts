@@ -64,6 +64,8 @@ type WorkerRequest = {
   runId: number;
   adapterId?: string;
   moduleBytes?: ArrayBuffer;
+  gzipModuleBytes?: ArrayBuffer;
+  decompressPorts?: string[];
   inputBytes?: ArrayBuffer;
   inputs?: Record<string, ArrayBuffer>;
   streamInputs?: Record<string, StreamInputSource>;
@@ -198,6 +200,8 @@ async function handle(message: WorkerRequest) {
         config: message.config,
         meta: message.meta,
         chunkBytes: message.chunkBytes,
+        gzipDecompressModuleBytes: message.gzipModuleBytes,
+        decompressPorts: message.decompressPorts,
         onProgress: (event) => {
           const nowMs = performance.now();
           const flush =
@@ -233,6 +237,7 @@ async function handle(message: WorkerRequest) {
         outputDigest: result.outputDigest,
         portOrder: result.portOrder,
         chunkBytes: result.chunkBytes,
+        decompression: result.decompression,
       }, transfer);
       return;
     }

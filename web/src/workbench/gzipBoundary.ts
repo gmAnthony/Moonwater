@@ -16,7 +16,22 @@ export type GzipDecompressionSummary = {
   outputBytes: number;
   elapsedMs: number;
   decompressedSha256: string;
+  /** Optional list of decompressed input port names (multi-input tools). */
+  ports?: string[];
 };
+
+/**
+ * Return `true` when an input port accepts explicit opt-in gzip/BGZF decompression.
+ * Excludes ports that are natively BGZF-compressed (BAM), already gzip-stream input,
+ * or binary model weights (safetensors).
+ */
+export function portSupportsOptInGzip(semanticContractRef?: string): boolean {
+  return (
+    semanticContractRef !== 'semantic.alignments.bam-v1'
+    && semanticContractRef !== 'semantic.io.gzip-stream'
+    && semanticContractRef !== 'semantic.inference.safetensors-v1'
+  );
+}
 
 /**
  * Resolve the single redistributable `moonwater-abi-v1` browser WASM artifact
@@ -65,7 +80,10 @@ export function isBinaryUpload(filename: string, bytes: Uint8Array): boolean {
 }
 
 export function formatGzipDecompressionNotice(summary: GzipDecompressionSummary): string {
-  return `Decompressed via ${GZIP_DECOMPRESS_TOOL_ID} (${formatBytes(summary.inputBytes)} → ${formatBytes(summary.outputBytes)} in ${formatMs(summary.elapsedMs)})`;
+  const portLabel = summary.ports && summary.ports.length > 0
+    ? ` port${summary.ports.length === 1 ? '' : 's'} ${summary.ports.join(', ')}`
+    : '';
+  return `Decompressed${portLabel} via ${GZIP_DECOMPRESS_TOOL_ID} (${formatBytes(summary.inputBytes)} → ${formatBytes(summary.outputBytes)} in ${formatMs(summary.elapsedMs)})`;
 }
 
 export type SingleToolChainResult = {

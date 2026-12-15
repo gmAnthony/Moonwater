@@ -287,4 +287,67 @@ describe('ADR-0008 tool provenance receipts', () => {
       `{"decompress":null,"inputs":{"panel":{"bytes":64,"sha256":"${HEX_B}"},"variants":{"bytes":256,"sha256":"${HEX_A}"}},"kind":"recipe","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":128,"sha256":"${HEX_A}"},"recipe":{"id":"moonwater.clinical-panel-vcf-qc","sha256":"${HEX_C}","version":"1.0.0"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}"}\n`,
     );
   });
+
+  it('builds, parses, and verifies per-port decompress maps in multi-input tool receipts', () => {
+    const json = buildToolReceipt({
+      tool: { id: 'moonwater.fastq-pair-check', version: '1.0.0' },
+      config: { idMatching: 'illumina', mismatchPolicy: 'report' },
+      decompress: { r2: 'gzip', r1: 'gzip' },
+      inputs: {
+        r2: { bytes: 120, sha256: HEX_B },
+        r1: { bytes: 118, sha256: HEX_A },
+      },
+      output: { bytes: 180, sha256: HEX_C },
+    });
+    expect(json).toBe(
+      `{"config":{"idMatching":"illumina","mismatchPolicy":"report"},"decompress":{"r1":"gzip","r2":"gzip"},"inputs":{"r1":{"bytes":118,"sha256":"${HEX_A}"},"r2":{"bytes":120,"sha256":"${HEX_B}"}},"kind":"tool","moonwaterVersion":"${MOONWATER_VERSION}","output":{"bytes":180,"sha256":"${HEX_C}"},"schemaVersion":"${RECEIPT_SCHEMA_VERSION}","tool":{"id":"moonwater.fastq-pair-check","version":"1.0.0"}}\n`,
+    );
+
+    const parsed = parseReceiptJson(json);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.receipt.decompress).toEqual({ r1: 'gzip', r2: 'gzip' });
+      const ok = compareReceiptVerification(
+        parsed.receipt,
+        {
+          r1: { bytes: 118, sha256: HEX_A },
+          r2: { bytes: 120, sha256: HEX_B },
+        },
+        { bytes: 180, sha256: HEX_C },
+        null,
+        { decompress: { r1: 'gzip', r2: 'gzip' } },
+      );
+      expect(ok.verified).toBe(true);
+
+      const bad = compareReceiptVerification(
+        parsed.receipt,
+        {
+          r1: { bytes: 118, sha256: HEX_A },
+          r2: { bytes: 120, sha256: HEX_B },
+        },
+        { bytes: 180, sha256: HEX_C },
+        null,
+        { decompress: { r1: 'gzip' } },
+      );
+      expect(bad.verified).toBe(false);
+      expect(bad.mismatches.some((m) => m.includes('decompress mismatch'))).toBe(true);
+    }
+
+    // Reject empty map, unknown port in map, or unsupported codec in map.
+    expect(
+      parseReceiptJson(
+        `{"config":{},"decompress":{},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseReceiptJson(
+        `{"config":{},"decompress":{"missing":"gzip"},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseReceiptJson(
+        `{"config":{},"decompress":{"r1":"zstd"},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
+      ).ok,
+    ).toBe(false);
+  });
 });

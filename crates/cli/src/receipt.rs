@@ -60,13 +60,54 @@ pub enum ReceiptKind {
     },
 }
 
+/// Explicit opt-in decompression policy recorded in ADR-0008 receipts (`schemaVersion: "1"`).
+///
+/// Backwards compatible with `"gzip"` and `null`, and extended with per-port
+/// maps (`{"r1":"gzip","r2":"gzip"}`) for multi-input tools and recipes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReceiptDecompress {
+    None,
+    Global(String),
+    Ports(BTreeMap<String, String>),
+}
+
+impl ReceiptDecompress {
+    #[must_use]
+    pub fn from_option(codec: Option<&str>) -> Self {
+        match codec {
+            Some(c) => Self::Global(c.to_string()),
+            None => Self::None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    #[must_use]
+    pub fn to_json_value(&self) -> JsonValue {
+        match self {
+            Self::None => JsonValue::Null,
+            Self::Global(codec) => JsonValue::String(codec.clone()),
+            Self::Ports(ports) => {
+                let mut obj = BTreeMap::new();
+                for (port, codec) in ports {
+                    obj.insert(port.clone(), JsonValue::String(codec.clone()));
+                }
+                JsonValue::Object(obj)
+            }
+        }
+    }
+}
+
 /// Self-certifying execution provenance receipt (`schemaVersion: "1"`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     pub schema_version: String,
     pub moonwater_version: String,
     pub kind: ReceiptKind,
-    pub decompress: Option<String>,
+    pub decompress: ReceiptDecompress,
     pub inputs: BTreeMap<String, StreamDigest>,
     pub output: StreamDigest,
 }
@@ -82,6 +123,27 @@ impl Receipt {
         inputs: BTreeMap<String, StreamDigest>,
         output: StreamDigest,
     ) -> Self {
+        Self::for_tool_with_decompress(
+            tool_id,
+            tool_version,
+            config,
+            ReceiptDecompress::from_option(decompress),
+            inputs,
+            output,
+        )
+    }
+
+    /// Construct a `schemaVersion: "1"` receipt for a microtool execution with
+    /// explicit global or per-port decompression policy.
+    #[must_use]
+    pub fn for_tool_with_decompress(
+        tool_id: impl Into<String>,
+        tool_version: impl Into<String>,
+        config: JsonValue,
+        decompress: ReceiptDecompress,
+        inputs: BTreeMap<String, StreamDigest>,
+        output: StreamDigest,
+    ) -> Self {
         Self {
             schema_version: RECEIPT_SCHEMA_VERSION.to_string(),
             moonwater_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -90,7 +152,7 @@ impl Receipt {
                 tool_version: tool_version.into(),
                 config,
             },
-            decompress: decompress.map(ToOwned::to_owned),
+            decompress,
             inputs,
             output,
         }
@@ -128,6 +190,27 @@ impl Receipt {
         inputs: BTreeMap<String, StreamDigest>,
         output: StreamDigest,
     ) -> Self {
+        Self::for_recipe_multi_with_decompress(
+            recipe_id,
+            recipe_version,
+            recipe_sha256,
+            ReceiptDecompress::from_option(decompress),
+            inputs,
+            output,
+        )
+    }
+
+    /// Construct a `schemaVersion: "1"` receipt for a multi-input recipe execution
+    /// with explicit global or per-port decompression policy.
+    #[must_use]
+    pub fn for_recipe_multi_with_decompress(
+        recipe_id: impl Into<String>,
+        recipe_version: impl Into<String>,
+        recipe_sha256: impl Into<String>,
+        decompress: ReceiptDecompress,
+        inputs: BTreeMap<String, StreamDigest>,
+        output: StreamDigest,
+    ) -> Self {
         Self {
             schema_version: RECEIPT_SCHEMA_VERSION.to_string(),
             moonwater_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -136,7 +219,7 @@ impl Receipt {
                 recipe_version: recipe_version.into(),
                 recipe_sha256: recipe_sha256.into(),
             },
-            decompress: decompress.map(ToOwned::to_owned),
+            decompress,
             inputs,
             output,
         }
@@ -145,13 +228,7 @@ impl Receipt {
     /// Convert the receipt to a canonical [`JsonValue`] tree.
     pub fn to_json_value(&self) -> Result<JsonValue, CliError> {
         let mut root = BTreeMap::new();
-        root.insert(
-            "decompress".to_string(),
-            match &self.decompress {
-                Some(codec) => JsonValue::String(codec.clone()),
-                None => JsonValue::Null,
-            },
-        );
+        root.insert("decompress".to_string(), self.decompress.to_json_value());
 
         let mut inputs_obj = BTreeMap::new();
         for (port, digest) in &self.inputs {
@@ -243,22 +320,6 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, CliError> {
 
     let moonwater_version = require_non_empty_str(root, "moonwaterVersion")?;
 
-    let decompress = match root.get("decompress") {
-        Some(JsonValue::Null) => None,
-        Some(JsonValue::String(codec)) if codec == "gzip" => Some(codec.clone()),
-        Some(JsonValue::String(other)) => {
-            return Err(invalid_receipt(format!(
-                "unsupported receipt decompress codec `{other}` (expected `gzip` or `null`)"
-            )));
-        }
-        Some(_) => {
-            return Err(invalid_receipt(
-                "receipt `decompress` must be `\"gzip\"` or `null`",
-            ));
-        }
-        None => return Err(invalid_receipt("receipt missing `decompress`")),
-    };
-
     let output_val = root
         .get("output")
         .ok_or_else(|| invalid_receipt("receipt missing `output`"))?;
@@ -283,6 +344,60 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, CliError> {
         let digest = parse_stream_digest(val, &format!("inputs.{port}"))?;
         inputs.insert(port.clone(), digest);
     }
+
+    let decompress = match root.get("decompress") {
+        Some(JsonValue::Null) => ReceiptDecompress::None,
+        Some(JsonValue::String(codec)) if codec == "gzip" => {
+            ReceiptDecompress::Global(codec.clone())
+        }
+        Some(JsonValue::String(other)) => {
+            return Err(invalid_receipt(format!(
+                "unsupported receipt decompress codec `{other}` (expected `gzip`, port map, or `null`)"
+            )));
+        }
+        Some(JsonValue::Object(map)) => {
+            if map.is_empty() {
+                return Err(invalid_receipt(
+                    "receipt `decompress` port map must be non-empty (use `null` when no ports are decompressed)",
+                ));
+            }
+            let mut ports = BTreeMap::new();
+            for (port, val) in map {
+                if port.is_empty() {
+                    return Err(invalid_receipt(
+                        "receipt `decompress` port name must be non-empty",
+                    ));
+                }
+                if !inputs.contains_key(port) {
+                    return Err(invalid_receipt(format!(
+                        "receipt `decompress` references unknown input port `{port}`"
+                    )));
+                }
+                match val {
+                    JsonValue::String(codec) if codec == "gzip" => {
+                        ports.insert(port.clone(), codec.clone());
+                    }
+                    JsonValue::String(other) => {
+                        return Err(invalid_receipt(format!(
+                            "unsupported receipt decompress codec `{other}` for port `{port}` (expected `gzip`)"
+                        )));
+                    }
+                    _ => {
+                        return Err(invalid_receipt(format!(
+                            "receipt `decompress.{port}` must be `\"gzip\"`"
+                        )));
+                    }
+                }
+            }
+            ReceiptDecompress::Ports(ports)
+        }
+        Some(_) => {
+            return Err(invalid_receipt(
+                "receipt `decompress` must be `\"gzip\"`, a port-to-`\"gzip\"` object, or `null`",
+            ));
+        }
+        None => return Err(invalid_receipt("receipt missing `decompress`")),
+    };
 
     let kind_str = require_non_empty_str(root, "kind")?;
     let kind = match kind_str {

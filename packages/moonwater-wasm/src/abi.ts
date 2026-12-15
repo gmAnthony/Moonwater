@@ -67,7 +67,18 @@ export type RunMoonwaterToolOptions = {
   chunkBytes?: number;
   inlineOutputLimitBytes?: number;
   previewLimitBytes?: number;
+  /**
+   * Explicit opt-in decompression policy (`'gzip'` or `{ [portName]: 'gzip' }`).
+   * When paired with `gzipDecompressModule`, performs O(1)-RAM lockstep streaming
+   * decompression via `moonwater.gzip-decompress` per selected port while hashing
+   * raw pre-decompression input bytes for ADR-0008 receipts.
+   */
   decompress?: ReceiptDecompressCodec;
+  /**
+   * Verified `moonwater.gzip-decompress` WASM module (`0` host imports,
+   * `moonwater-stream-v1`) used to stream-decompress ports declared in `decompress`.
+   */
+  gzipDecompressModule?: MoonwaterModuleInput;
   moonwaterVersion?: string;
   onProgress?: (event: StreamProgressEvent) => void;
 };
@@ -817,12 +828,127 @@ export async function createMoonwaterStreamSession(
   return session;
 }
 
+function resolveDecompressPortSet(
+  decompress: ReceiptDecompressCodec | undefined,
+  portNames: string[],
+): { ports: Set<string>; normalized: ReceiptDecompressCodec } {
+  if (decompress === undefined || decompress === null) {
+    return { ports: new Set(), normalized: null };
+  }
+  if (decompress === 'gzip') {
+    return { ports: new Set(portNames), normalized: 'gzip' };
+  }
+  if (isPlainObject(decompress)) {
+    const keys = Object.keys(decompress).sort();
+    if (keys.length === 0) {
+      throw new MoonwaterWasmError({
+        kind: 'config',
+        status: 3,
+        message: 'Option `decompress` port map must be non-empty (pass `null` or omit when no ports are decompressed).',
+      });
+    }
+    const allowed = new Set(portNames);
+    const ports = new Set<string>();
+    const normalized: Record<string, 'gzip'> = {};
+    for (const port of keys) {
+      if (!allowed.has(port)) {
+        throw new MoonwaterWasmError({
+          kind: 'config',
+          status: 3,
+          message: `Option \`decompress\` references unknown input port "${port}" (expected one of [${portNames.join(', ')}]).`,
+        });
+      }
+      const codec = decompress[port];
+      if (codec !== 'gzip') {
+        throw new MoonwaterWasmError({
+          kind: 'config',
+          status: 3,
+          message: `Unsupported decompress codec "${String(codec)}" for port "${port}" (expected "gzip").`,
+        });
+      }
+      ports.add(port);
+      normalized[port] = 'gzip';
+    }
+    return { ports, normalized };
+  }
+  throw new MoonwaterWasmError({
+    kind: 'config',
+    status: 3,
+    message: 'Option `decompress` must be `"gzip"`, a port-to-`"gzip"` map, or `null`.',
+  });
+}
+
+async function compileStreamingGzipModule(
+  moduleInput: MoonwaterModuleInput,
+): Promise<WebAssembly.Module> {
+  const { compiled } = await compileMoonwaterModule(moduleInput);
+  const probe = await instantiateZeroImportModule(compiled);
+  if (!hasStreamingExports(probe.exports)) {
+    throw new MoonwaterWasmError({
+      kind: 'preparation',
+      message: 'Option `gzipDecompressModule` must export moonwater-stream-v1 (use moonwater.gzip-decompress).',
+    });
+  }
+  return compiled;
+}
+
+async function decompressSourceToBytes(
+  gzCompiled: WebAssembly.Module,
+  source: StreamInputSource,
+  meta: StreamExecutionMeta,
+  chunkBytes: number,
+): Promise<{ decompressed: Uint8Array<ArrayBuffer>; rawDigest: ReceiptDigest }> {
+  const gzInstance = await instantiateZeroImportModule(gzCompiled);
+  const gzExports = gzInstance.exports as MoonwaterStreamV1Exports;
+  const isBlob = !(source instanceof Uint8Array);
+  const totalBytes = isBlob ? source.size : source.byteLength;
+  const initialChunkCap = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
+  const gzSession = initStreamSession(gzExports, {}, meta, initialChunkCap, ['compressed']);
+  const rawHasher = new IncrementalSha256();
+  const outChunks: Uint8Array<ArrayBuffer>[] = [];
+  let outTotal = 0;
+
+  const collect = (view: Uint8Array) => {
+    if (view.byteLength === 0) return;
+    const owned = new Uint8Array(view);
+    outChunks.push(owned);
+    outTotal += owned.byteLength;
+  };
+
+  try {
+    for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+      const end = Math.min(totalBytes, offset + chunkBytes);
+      const chunk = isBlob
+        ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+        : source.subarray(offset, end);
+      rawHasher.update(chunk);
+      gzSession.push('compressed', chunk, collect);
+    }
+    gzSession.endPort('compressed', collect);
+    gzSession.finish(collect);
+  } finally {
+    gzSession.dispose();
+  }
+
+  return {
+    decompressed: concatChunks(outChunks, outTotal),
+    rawDigest: {
+      bytes: rawHasher.totalBytes(),
+      sha256: rawHasher.digestHex(),
+    },
+  };
+}
+
 /**
  * Execute a Moonwater WASM microtool in browser or Node 22+.
  *
  * Automatically uses `moonwater-stream-v1` when exported (streaming `Blob.slice()` /
  * `Uint8Array.subarray()` with O(1) RAM incremental SHA-256), or falls back cleanly
  * to `moonwater-abi-v1` / `moonwater-abi-v2` for non-streaming modules.
+ *
+ * When `gzipDecompressModule` and `decompress` are provided, selected ports are
+ * decompressed in lockstep O(1) RAM via `moonwater.gzip-decompress` while hashing
+ * the raw pre-decompression input bytes for ADR-0008 receipts.
  */
 export async function runMoonwaterTool(
   options: RunMoonwaterToolOptions,
@@ -923,6 +1049,13 @@ export async function runMoonwaterTool(
       }
     }
 
+    const { ports: decompressPortSet, normalized: normalizedDecompress } =
+      resolveDecompressPortSet(options.decompress, portOrder);
+    const gzCompiled =
+      options.gzipDecompressModule !== undefined && decompressPortSet.size > 0
+        ? await compileStreamingGzipModule(options.gzipDecompressModule)
+        : null;
+
     const resolvedMeta: StreamExecutionMeta = {
       maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
       ...options.meta,
@@ -972,8 +1105,37 @@ export async function runMoonwaterTool(
         const isBlob = !(source instanceof Uint8Array);
         const totalBytes = isBlob ? source.size : source.byteLength;
         const portHasher = new IncrementalSha256();
+        const shouldDecompress = gzCompiled !== null && decompressPortSet.has(port);
 
-        if (totalBytes === 0) {
+        if (shouldDecompress && gzCompiled !== null) {
+          const gzInstance = await instantiateZeroImportModule(gzCompiled);
+          const gzExports = gzInstance.exports as MoonwaterStreamV1Exports;
+          const gzChunkCap = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
+          const gzSession = initStreamSession(gzExports, {}, resolvedMeta, gzChunkCap, ['compressed']);
+          const forwardDecompressed = (decompressedView: Uint8Array) => {
+            if (decompressedView.byteLength === 0) return;
+            session.push(port, decompressedView, onEmit);
+          };
+          try {
+            if (totalBytes === 0) {
+              options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
+            } else {
+              for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+                const end = Math.min(totalBytes, offset + chunkBytes);
+                const chunk = isBlob
+                  ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+                  : source.subarray(offset, end);
+                portHasher.update(chunk);
+                gzSession.push('compressed', chunk, forwardDecompressed);
+                options.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
+              }
+            }
+            gzSession.endPort('compressed', forwardDecompressed);
+            gzSession.finish(forwardDecompressed);
+          } finally {
+            gzSession.dispose();
+          }
+        } else if (totalBytes === 0) {
           options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
         } else {
           for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
@@ -1014,7 +1176,7 @@ export async function runMoonwaterTool(
       ? buildToolReceipt({
           tool: options.tool,
           config,
-          decompress: options.decompress ?? null,
+          decompress: normalizedDecompress,
           inputs: inputDigests,
           output: outputDigest,
           moonwaterVersion: options.moonwaterVersion,
@@ -1049,8 +1211,16 @@ export async function runMoonwaterTool(
     });
   }
 
+  const profile = resolveBrowserExecutionProfile();
+  const fallbackChunkBytes = options.chunkBytes ?? profile.chunkBytes;
+  const fallbackMeta: StreamExecutionMeta = {
+    maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+    ...options.meta,
+  };
+
   let payloadBytes: Uint8Array<ArrayBuffer>;
   const inputDigests: Record<string, ReceiptDigest> = {};
+  let normalizedDecompress: ReceiptDecompressCodec = null;
 
   if (abiVersion === 1) {
     let portName: string;
@@ -1069,11 +1239,25 @@ export async function runMoonwaterTool(
       }
       [portName, source] = entries[0];
     }
-    payloadBytes = await materializeSource(source);
-    inputDigests[portName] = {
-      bytes: payloadBytes.byteLength,
-      sha256: sha256Hex(payloadBytes),
-    };
+    const resolved = resolveDecompressPortSet(options.decompress, [portName]);
+    normalizedDecompress = resolved.normalized;
+    if (options.gzipDecompressModule !== undefined && resolved.ports.has(portName)) {
+      const gzCompiled = await compileStreamingGzipModule(options.gzipDecompressModule);
+      const { decompressed, rawDigest } = await decompressSourceToBytes(
+        gzCompiled,
+        source,
+        fallbackMeta,
+        fallbackChunkBytes,
+      );
+      payloadBytes = decompressed;
+      inputDigests[portName] = rawDigest;
+    } else {
+      payloadBytes = await materializeSource(source);
+      inputDigests[portName] = {
+        bytes: payloadBytes.byteLength,
+        sha256: sha256Hex(payloadBytes),
+      };
+    }
   } else {
     if (options.inputs === undefined) {
       throw new MoonwaterWasmError({
@@ -1090,14 +1274,31 @@ export async function runMoonwaterTool(
         message: 'Multi-input moonwater-abi-v2 module requires at least one named input port.',
       });
     }
+    const resolved = resolveDecompressPortSet(options.decompress, portNames);
+    normalizedDecompress = resolved.normalized;
+    const gzCompiled =
+      options.gzipDecompressModule !== undefined && resolved.ports.size > 0
+        ? await compileStreamingGzipModule(options.gzipDecompressModule)
+        : null;
     const materialized: Record<string, Uint8Array<ArrayBuffer>> = {};
     for (const portName of portNames) {
-      const bytes = await materializeSource(options.inputs[portName]);
-      materialized[portName] = bytes;
-      inputDigests[portName] = {
-        bytes: bytes.byteLength,
-        sha256: sha256Hex(bytes),
-      };
+      if (gzCompiled !== null && resolved.ports.has(portName)) {
+        const { decompressed, rawDigest } = await decompressSourceToBytes(
+          gzCompiled,
+          options.inputs[portName],
+          fallbackMeta,
+          fallbackChunkBytes,
+        );
+        materialized[portName] = decompressed;
+        inputDigests[portName] = rawDigest;
+      } else {
+        const bytes = await materializeSource(options.inputs[portName]);
+        materialized[portName] = bytes;
+        inputDigests[portName] = {
+          bytes: bytes.byteLength,
+          sha256: sha256Hex(bytes),
+        };
+      }
     }
     payloadBytes = encodeMultiInputs(materialized);
   }
@@ -1164,7 +1365,7 @@ export async function runMoonwaterTool(
     ? buildToolReceipt({
         tool: options.tool,
         config,
-        decompress: options.decompress ?? null,
+        decompress: normalizedDecompress,
         inputs: inputDigests,
         output: outputDigest,
         moonwaterVersion: options.moonwaterVersion,

@@ -370,9 +370,189 @@ fn opt_in_decompress_enforces_max_output_bytes_and_never_leaks_partial_output() 
         .unwrap()
         .contains("\"totalBases\":16"));
 
-    // Usage documents --decompress
+    // Usage documents --decompress and --decompress-port
     let help_out = moonwater_bin().arg("--help").output().unwrap();
     assert!(help_out.status.success());
     let help_text = std::str::from_utf8(&help_out.stdout).unwrap();
     assert!(help_text.contains("--decompress <CODEC>"));
+    assert!(help_text.contains("--decompress-port <NAME>=gzip"));
+}
+
+#[test]
+fn run_multi_input_with_decompress_port_and_verify_receipt_round_trip() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("moonwater-decompress-port-{unique}"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let r1_plain = repo_root().join("crates/fastq-pair-check/fixtures/sync-r1.fq");
+    let r2_plain = repo_root().join("crates/fastq-pair-check/fixtures/sync-r2.fq");
+    let r1_gz = dir.join("r1.fq.gz");
+    let r2_gz = dir.join("r2.fq.gz");
+
+    // Compress both mates with Moonwater's own bgzf-compress (valid BGZF/gzip).
+    for (src, dst) in [(&r1_plain, &r1_gz), (&r2_plain, &r2_gz)] {
+        let comp = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.bgzf-compress",
+                "--config",
+                "{}",
+                "--input",
+            ])
+            .arg(src)
+            .arg("--output")
+            .arg(dst)
+            .output()
+            .unwrap();
+        assert!(
+            comp.status.success(),
+            "bgzf-compress failed: {}",
+            String::from_utf8_lossy(&comp.stderr)
+        );
+    }
+
+    // Plain baseline output.
+    let plain_out = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", r1_plain.display()),
+            "--input-port",
+            &format!("r2={}", r2_plain.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(plain_out.status.success());
+
+    // Compressed run with explicit per-port --decompress-port + receipt.
+    let receipt_path = dir.join("pair-check.receipt.json");
+    let out_path = dir.join("pair-check.json");
+    let gz_out = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", r1_gz.display()),
+            "--input-port",
+            &format!("r2={}", r2_gz.display()),
+            "--decompress-port",
+            "r1=gzip",
+            "--decompress-port",
+            "r2=gzip",
+            "--output",
+        ])
+        .arg(&out_path)
+        .arg("--receipt")
+        .arg(&receipt_path)
+        .output()
+        .unwrap();
+    assert!(
+        gz_out.status.success(),
+        "--decompress-port run failed: {}",
+        String::from_utf8_lossy(&gz_out.stderr)
+    );
+    assert_eq!(std::fs::read(&out_path).unwrap(), plain_out.stdout);
+
+    let receipt_text = std::fs::read_to_string(&receipt_path).unwrap();
+    assert!(
+        receipt_text.contains(r#""decompress":{"r1":"gzip","r2":"gzip"}"#),
+        "unexpected receipt JSON: {receipt_text}"
+    );
+
+    // Offline verify-receipt passes with the compressed files and output file.
+    let verify = moonwater_bin()
+        .arg("verify-receipt")
+        .arg(&receipt_path)
+        .args([
+            "--input-port",
+            &format!("r1={}", r1_gz.display()),
+            "--input-port",
+            &format!("r2={}", r2_gz.display()),
+            "--output",
+        ])
+        .arg(&out_path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "verify-receipt failed: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    assert!(std::str::from_utf8(&verify.stdout)
+        .unwrap()
+        .contains("\"verified\":true"));
+
+    // Mixed compressed/plain: decompress only r1 while passing plain r2 -> succeeds!
+    let mixed = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", r1_gz.display()),
+            "--input-port",
+            &format!("r2={}", r2_plain.display()),
+            "--decompress-port",
+            "r1=gzip",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        mixed.status.success(),
+        "mixed compressed/plain run failed: {}",
+        String::from_utf8_lossy(&mixed.stderr)
+    );
+    assert_eq!(mixed.stdout, plain_out.stdout);
+
+    // Passing --decompress-port on a plain-text port fails closed with exit 2 (invalid_gzip).
+    let plain_with_flag = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.fastq-pair-check",
+            "--config",
+            r#"{"idMatching":"illumina","mismatchPolicy":"report"}"#,
+            "--input-port",
+            &format!("r1={}", r1_plain.display()),
+            "--input-port",
+            &format!("r2={}", r2_plain.display()),
+            "--decompress-port",
+            "r1=gzip",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(plain_with_flag.status.code(), Some(2));
+    assert_eq!(
+        parse_error_json(&plain_with_flag.stderr).get("kind"),
+        Some(&JsonValue::String("invalid_gzip".to_string()))
+    );
+
+    // Passing --decompress-port alignments=gzip on bam-depth fails closed with exit 3 (config).
+    let bad_bam_port = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bam-depth",
+            "--config",
+            r#"{"chromMismatchPolicy":"reject","depthThresholds":[1],"minMapq":0,"primaryOnly":true,"requireBgzfEof":false}"#,
+            "--input-port",
+            &format!("alignments={}", r1_gz.display()),
+            "--input-port",
+            &format!("regions={}", r2_plain.display()),
+            "--decompress-port",
+            "alignments=gzip",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_bam_port.status.code(), Some(3));
+
+    std::fs::remove_dir_all(&dir).ok();
 }

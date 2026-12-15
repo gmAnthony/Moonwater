@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 import {
   MoonwaterWasmError,
@@ -10,6 +11,7 @@ import {
   canonicalJson,
   encodeMultiInputs,
   inspectMoonwaterModule,
+  parseReceiptJson,
   runMoonwaterTool,
   sha256Hex,
 } from '../dist/index.js';
@@ -243,10 +245,10 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         );
       }
     }
-    assert.equal(streamingCount, 18, 'expected exactly 18 moonwater-stream-v1 streaming WASM tools');
+    assert.equal(streamingCount, 20, 'expected exactly 20 moonwater-stream-v1 streaming WASM tools');
   });
 
-  it('proves extreme chunk-boundary invariance (1 B, 7 B, 67 B, default vs single-shot mw_execute) for all 18 streaming WASMs', async () => {
+  it('proves extreme chunk-boundary invariance (1 B, 7 B, 67 B, default vs single-shot mw_execute) for all 20 streaming WASMs', async () => {
     const encoder = new TextEncoder();
     const streamingArtifacts = [];
 
@@ -257,7 +259,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         streamingArtifacts.push({ artifact, wasmBytes, info });
       }
     }
-    assert.equal(streamingArtifacts.length, 18);
+    assert.equal(streamingArtifacts.length, 20);
 
     const chunkSizes = [1, 7, 67, undefined];
 
@@ -326,7 +328,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
     }
   });
 
-  it('enforces adversarial zero-trap guarantee across all 18 streaming WASMs and recovers cleanly', async () => {
+  it('enforces adversarial zero-trap guarantee across all 20 streaming WASMs and recovers cleanly', async () => {
     const rng = new SplitMix64(0x2026_1214_57EE_A111n);
     const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80, 0x81, 0xc0, 0xaf, 0xed, 0xa0, 0x80, 0x00]);
     const streamingArtifacts = [];
@@ -338,7 +340,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         streamingArtifacts.push({ artifact, wasmBytes, info });
       }
     }
-    assert.equal(streamingArtifacts.length, 18);
+    assert.equal(streamingArtifacts.length, 20);
 
     for (const { artifact, wasmBytes, info } of streamingArtifacts) {
       const toolKey = `${artifact.subject.id}@${artifact.subject.version}`;
@@ -447,5 +449,112 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         `${toolKey} failed clean recovery run after adversarial suite`,
       );
     }
+  });
+
+  it('streams per-port lockstep gzip/BGZF decompression on fastq-pair-check, vcf-bed-intersect, and redact with ADR-0008 receipts', async () => {
+    const artifactFor = (toolId) => {
+      const art = wasmArtifacts.find((a) => a.subject.id === toolId);
+      assert.ok(art, `missing wasm artifact for ${toolId}`);
+      return art;
+    };
+    const gzModule = await WebAssembly.compile(readCatalogAsset(artifactFor('moonwater.gzip-decompress').asset.path));
+
+    // 1. Multi-input fastq-pair-check with BOTH r1.fastq.gz + r2.fastq.gz streamed via Blob handles
+    const pairArt = artifactFor('moonwater.fastq-pair-check');
+    const pairEx = examplesByTool.get(`${pairArt.subject.id}@${pairArt.subject.version}`);
+    const pairMod = await WebAssembly.compile(readCatalogAsset(pairArt.asset.path));
+    const r1Plain = readCatalogAsset(pairEx.inputs.r1.path);
+    const r2Plain = readCatalogAsset(pairEx.inputs.r2.path);
+    const r1Gz = new Uint8Array(gzipSync(r1Plain));
+    const r2Gz = new Uint8Array(gzipSync(r2Plain));
+    const pairExpected = readCatalogAsset(pairEx.expected.path);
+
+    const pairRes = await runMoonwaterTool({
+      module: pairMod,
+      tool: pairArt.subject,
+      inputs: {
+        r1: new Blob([r1Gz]),
+        r2: new Blob([r2Gz]),
+      },
+      config: pairEx.config,
+      chunkBytes: 17,
+      decompress: { r1: 'gzip', r2: 'gzip' },
+      gzipDecompressModule: gzModule,
+    });
+    assert.equal(pairRes.streamed, true);
+    assert.deepEqual(pairRes.outputBytes, pairExpected);
+    assert.equal(pairRes.inputDigests.r1.bytes, r1Gz.byteLength);
+    assert.equal(pairRes.inputDigests.r1.sha256, sha256Hex(r1Gz));
+    assert.equal(pairRes.inputDigests.r2.bytes, r2Gz.byteLength);
+    assert.equal(pairRes.inputDigests.r2.sha256, sha256Hex(r2Gz));
+    const parsedPairReceipt = parseReceiptJson(pairRes.receiptJson);
+    assert.equal(parsedPairReceipt.ok, true);
+    assert.deepEqual(parsedPairReceipt.receipt.decompress, { r1: 'gzip', r2: 'gzip' });
+
+    // 2. Mixed compressed/plain multi-input vcf-bed-intersect (variants.vcf.gz + plain regions.bed)
+    const vbiArt = artifactFor('moonwater.vcf-bed-intersect');
+    const vbiEx = examplesByTool.get(`${vbiArt.subject.id}@${vbiArt.subject.version}`);
+    const vbiMod = await WebAssembly.compile(readCatalogAsset(vbiArt.asset.path));
+    const variantsPlain = readCatalogAsset(vbiEx.inputs.variants.path);
+    const regionsPlain = readCatalogAsset(vbiEx.inputs.regions.path);
+    const variantsGz = new Uint8Array(gzipSync(variantsPlain));
+    const vbiExpected = readCatalogAsset(vbiEx.expected.path);
+
+    const vbiRes = await runMoonwaterTool({
+      module: vbiMod,
+      tool: vbiArt.subject,
+      inputs: {
+        variants: new Blob([variantsGz]),
+        regions: regionsPlain,
+      },
+      config: vbiEx.config,
+      chunkBytes: 19,
+      decompress: { variants: 'gzip' },
+      gzipDecompressModule: gzModule,
+    });
+    assert.equal(vbiRes.streamed, true);
+    assert.deepEqual(vbiRes.outputBytes, vbiExpected);
+    assert.equal(vbiRes.inputDigests.variants.sha256, sha256Hex(variantsGz));
+    assert.equal(vbiRes.inputDigests.regions.sha256, sha256Hex(regionsPlain));
+    const parsedVbiReceipt = parseReceiptJson(vbiRes.receiptJson);
+    assert.equal(parsedVbiReceipt.ok, true);
+    assert.deepEqual(parsedVbiReceipt.receipt.decompress, { variants: 'gzip' });
+
+    // 3. Single-input streaming moonwater.redact on .fastq.gz
+    const redactArt = artifactFor('moonwater.redact');
+    const redactEx = examplesByTool.get(`${redactArt.subject.id}@${redactArt.subject.version}`);
+    const redactMod = await WebAssembly.compile(readCatalogAsset(redactArt.asset.path));
+    const redactPlain = readCatalogAsset(redactEx.input.path);
+    const redactGz = new Uint8Array(gzipSync(redactPlain));
+    const redactExpected = readCatalogAsset(redactEx.expected.path);
+
+    const redactRes = await runMoonwaterTool({
+      module: redactMod,
+      tool: redactArt.subject,
+      input: new Blob([redactGz]),
+      config: redactEx.config,
+      chunkBytes: 13,
+      decompress: 'gzip',
+      gzipDecompressModule: gzModule,
+    });
+    assert.equal(redactRes.streamed, true);
+    assert.deepEqual(redactRes.outputBytes, redactExpected);
+    assert.equal(redactRes.inputDigests.input.sha256, sha256Hex(redactGz));
+    const parsedRedactReceipt = parseReceiptJson(redactRes.receiptJson);
+    assert.equal(parsedRedactReceipt.ok, true);
+    assert.equal(parsedRedactReceipt.receipt.decompress, 'gzip');
+
+    // 4. Fail-closed config error when decompress references an unknown port
+    await assert.rejects(
+      () =>
+        runMoonwaterTool({
+          module: pairMod,
+          inputs: { r1: r1Gz, r2: r2Gz },
+          config: pairEx.config,
+          decompress: { bogus: 'gzip' },
+          gzipDecompressModule: gzModule,
+        }),
+      (err) => err instanceof MoonwaterWasmError && err.kind === 'config' && err.status === 3,
+    );
   });
 });

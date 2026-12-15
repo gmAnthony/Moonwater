@@ -29,7 +29,7 @@ export const VERIFICATION_COUNTS = {
   totalTools: 33,
   releasedTools: 32,
   experimentalTools: 1,
-  streamingTools: 18,
+  streamingTools: 20,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -254,7 +254,7 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   'moonwater.fastq-pair-check': {
     standards: ['Cock et al. (2010) FASTQ'],
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
-    streamingInvariant: false,
+    streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.gff-stats': {
@@ -304,7 +304,7 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: false,
     },
     oracle: 'Independent Python reference verifier + sentinel-scrubbing tests',
-    streamingInvariant: false,
+    streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.seq-detect': {

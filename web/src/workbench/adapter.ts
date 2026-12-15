@@ -36,7 +36,17 @@ export type ExecuteStreamParams = {
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
   inlineOutputLimitBytes?: number;
+  gzipDecompressModuleBytes?: ArrayBuffer;
+  decompressPorts?: string[];
   onProgress?: (event: StreamProgressEvent) => void;
+};
+
+export type StreamDecompressionMetrics = {
+  inputBytes: number;
+  outputBytes: number;
+  elapsedMs: number;
+  decompressedSha256: string;
+  ports: string[];
 };
 
 export type StreamAdapterResult = {
@@ -49,6 +59,7 @@ export type StreamAdapterResult = {
   outputDigest: StreamDigest;
   portOrder: string[];
   chunkBytes: number;
+  decompression?: StreamDecompressionMetrics;
 };
 
 export type BrowserStreamSession = {
@@ -551,6 +562,42 @@ export async function executeStream(
     }
   };
 
+  const requestedDecompressPorts = (params.decompressPorts ?? []).filter((p) => p.length > 0);
+  const decompressPortSet = new Set<string>(requestedDecompressPorts);
+  for (const port of decompressPortSet) {
+    if (!portOrder.includes(port)) {
+      throw new WorkbenchError(
+        'config',
+        `Opt-in gzip decompression references unknown port "${port}" (expected one of [${portOrder.join(', ')}]).`,
+      );
+    }
+  }
+
+  let gzCompiled: WebAssembly.Module | null = null;
+  if (decompressPortSet.size > 0) {
+    if (!params.gzipDecompressModuleBytes) {
+      throw new WorkbenchError(
+        'preparation',
+        'Opt-in gzip decompression module bytes were not provided. Execution was not started.',
+      );
+    }
+    try {
+      gzCompiled = await WebAssembly.compile(params.gzipDecompressModuleBytes.slice(0));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'The gzip module bytes were rejected.';
+      throw new WorkbenchError(
+        'preparation',
+        `Gzip decompression module failed to compile. Execution was not started. ${detail}`,
+      );
+    }
+    if (WebAssembly.Module.imports(gzCompiled).length > 0) {
+      throw new WorkbenchError(
+        'preparation',
+        'Gzip decompression module declares host imports, which Moonwater forbids.',
+      );
+    }
+  }
+
   let maxInputBytes = 0;
   for (const port of portOrder) {
     const src = params.inputs[port];
@@ -568,6 +615,12 @@ export async function executeStream(
   );
 
   const inputDigests: Record<string, StreamDigest> = {};
+  let gzInputBytesTotal = 0;
+  let gzOutputBytesTotal = 0;
+  let gzElapsedMsTotal = 0;
+  const gzDecompressedHasher = new IncrementalSha256();
+  const gzDecompressedPorts: string[] = [];
+
   try {
     for (const port of portOrder) {
       const source = params.inputs[port];
@@ -575,7 +628,48 @@ export async function executeStream(
       const totalBytes = isBlob ? source.size : source.byteLength;
       const portHasher = new IncrementalSha256();
 
-      if (totalBytes === 0) {
+      if (gzCompiled && decompressPortSet.has(port)) {
+        const gzSession = await tryCreateBrowserStreamSession(gzCompiled, {
+          config: {},
+          meta: resolvedMeta,
+          chunkCapacityBytes: totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0,
+        });
+        if (!gzSession) {
+          throw new WorkbenchError(
+            'preparation',
+            'Gzip decompression module does not support moonwater-stream-v1. Execution was not started.',
+          );
+        }
+        const gzStart = performance.now();
+        const forwardDecompressed = (decompressedView: Uint8Array) => {
+          if (decompressedView.byteLength === 0) return;
+          gzOutputBytesTotal += decompressedView.byteLength;
+          gzDecompressedHasher.update(decompressedView);
+          session.push(port, decompressedView, collectOutputView);
+        };
+        try {
+          if (totalBytes === 0) {
+            params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
+          } else {
+            for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+              const end = Math.min(totalBytes, offset + chunkBytes);
+              const chunk = isBlob
+                ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+                : source.subarray(offset, end);
+              portHasher.update(chunk);
+              gzInputBytesTotal += chunk.byteLength;
+              gzSession.push('compressed', chunk, forwardDecompressed);
+              params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
+            }
+          }
+          gzSession.endPort('compressed', forwardDecompressed);
+          gzSession.finish(forwardDecompressed);
+        } finally {
+          gzSession.dispose();
+        }
+        gzElapsedMsTotal += Math.max(0, performance.now() - gzStart);
+        gzDecompressedPorts.push(port);
+      } else if (totalBytes === 0) {
         params.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
       } else {
         for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
@@ -609,6 +703,16 @@ export async function executeStream(
   const previewBytes = concatChunks(previewChunks, previewCollectedBytes);
   const previewText = new TextDecoder().decode(previewBytes);
   const preview = outputTotalBytes <= previewBudget ? parsePreview(previewText) : previewText;
+  const decompression: StreamDecompressionMetrics | undefined =
+    gzDecompressedPorts.length > 0
+      ? {
+          inputBytes: gzInputBytesTotal,
+          outputBytes: gzOutputBytesTotal,
+          elapsedMs: gzElapsedMsTotal,
+          decompressedSha256: gzDecompressedHasher.digestHex(),
+          ports: gzDecompressedPorts,
+        }
+      : undefined;
 
   return {
     outputBytes,
@@ -623,6 +727,7 @@ export async function executeStream(
     },
     portOrder,
     chunkBytes,
+    ...(decompression ? { decompression } : {}),
   };
 }
 
