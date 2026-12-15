@@ -5,16 +5,19 @@ import differentialSource from '../../../docs/differential-characterization.md?r
 import forAgentsSource from '../../../docs/for-agents.md?raw';
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
-import { InlineCode, PageHeader } from '../components/design.tsx';
+import { ArrowRight, CheckCircle2, FileCheck2, FlaskConical, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { CodeBlock, InlineCode, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { FormalProofTabs } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { extractHeadings } from '../components/markdown-helpers.ts';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
 import { testedBrowsers } from '../workbench/policy.ts';
 import { DECISIONS, findDecision } from './decisions.ts';
+import { STANDARDS_TRACEABILITY, VERIFICATION_COUNTS } from './verificationProfiles.ts';
 
 function Prose({ children }: { children: ReactNode }) {
   return <div className="max-w-3xl space-y-4 text-[0.9375rem] leading-7 text-foreground/90">{children}</div>;
@@ -220,66 +223,262 @@ export function FormalVerificationAboutPage() {
 
 export function ValidationAboutPage() {
   return (
-    <article className="space-y-8">
-      <PageHeader title="Validation" description="These dimensions stay separate. A green-looking word in one row does not promote the others." />
-      <div className="max-w-3xl rounded-lg border bg-muted/30 p-4 text-sm leading-6 text-foreground/90">
+    <article className="space-y-10">
+      <PageHeader
+        title="Validation & Standards"
+        description="What Project Moonwater verifies across specifications, formal proofs, differential suites, and NIST cryptographic vectors—and where laboratory-owned clinical validation begins."
+      />
+
+      <div className="max-w-4xl rounded-lg border bg-muted/30 p-4 text-sm leading-6 text-foreground/90">
         <p className="font-medium text-foreground">Benchmarked ≠ Component-Verified ≠ Clinically Validated</p>
         <p className="mt-1 text-muted-foreground">
-          Benchmarks measure speed and memory on a workload. Component verification checks whether a microtool obeys its
-          written contract across inputs, thread counts, and native/WASM targets. Clinical or scientific validation is
+          Benchmarks measure speed and memory on a workload. Component verification checks whether each microtool obeys
+          its written contract across inputs, thread counts, and native/WASM targets. Clinical or scientific validation is
           fitness for a specific assay or medical decision on real samples—and always belongs to the laboratory or study.
           Read more in the <Link to="/about/roadmap" className="text-foreground underline underline-offset-4">Roadmap</Link>,{' '}
           <Link to="/about/decisions" className="text-foreground underline underline-offset-4">Decisions</Link>, and{' '}
           <Link to="/about/constitution" className="text-foreground underline underline-offset-4">Constitution</Link>.
         </p>
       </div>
-      <div className="max-w-3xl rounded-lg border">
-        <Table>
-          <caption className="sr-only">Evidence dimensions</caption>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent"><TableHead>Dimension</TableHead><TableHead>What it can say</TableHead></TableRow>
-          </TableHeader>
-          <TableBody>
-            {[
-              ['Tool maturity', 'planned, experimental, released, or deprecated'],
-              ['Evidence provenance', 'illustrative, publisher-recorded, or browser-observed'],
-              ['Component conformance', 'not tested, passed, failed, or passed with documented divergences'],
-              ['Composition contracts', 'not checked, compatible, incompatible, or unknown'],
-              ['Compiled equivalence', 'not tested, passed, or failed for one artifact'],
-              ['Scientific validation', 'not provided, or provided with an explicit scope'],
-            ].map(([dimension, meaning]) => (
-              <TableRow key={dimension}>
-                <TableCell className="font-medium">{dimension}</TableCell>
-                <TableCell className="text-muted-foreground">{meaning}</TableCell>
+
+      <section aria-labelledby="validation-layers-heading" className="max-w-4xl space-y-4">
+        <div className="space-y-1">
+          <SectionHeading id="validation-layers-heading">Four-Layer Verification Stack</SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            Layers 1 through 2b are shipped, reproducible, and automated by Project Moonwater. Layer 3 is strictly owned
+            by the laboratory or clinical study.
+          </p>
+        </div>
+
+        <div data-testid="validation-layers" className="grid gap-4 md:grid-cols-2">
+          <Card className="gap-3 shadow-none">
+            <CardHeader className="pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs text-muted-foreground">Layer 1 · Specifications</span>
+                <StatusBadge kind="pass">Shipped</StatusBadge>
+              </div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FileCheck2 className="size-4 text-muted-foreground" />
+                Format &amp; Algorithm Contracts
+              </CardTitle>
+              <CardDescription>
+                {VERIFICATION_COUNTS.releasedTools} frozen v1.0.0 microtools + {VERIFICATION_COUNTS.experimentalTools}{' '}
+                experimental microtool, each pinned to an explicit specification.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                Implements published bioinformatics and wire standards: GA4GH <InlineCode>hts-specs</InlineCode> (SAMv1,
+                VCF 4.x, BGZF, SAMtags <InlineCode>MM</InlineCode>/<InlineCode>ML</InlineCode>), IETF RFC 1951/1952,
+                UCSC BED3+, Sequence Ontology GFF3/GTF2, Tan et al. (2015) Algorithm 1, and Mott quality trimming.
+              </p>
+              <p>
+                Every scientific core crate enforces zero external dependencies, <InlineCode>#![forbid(unsafe_code)]</InlineCode>,
+                and deterministic native/WASI/browser WASM parity (0 host imports).
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 shadow-none">
+            <CardHeader className="pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs text-muted-foreground">Layer 2a · Proofs &amp; Crypto</span>
+                <StatusBadge kind="pass">Verified</StatusBadge>
+              </div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ShieldCheck className="size-4 text-muted-foreground" />
+                Formal Proofs &amp; NIST FIPS 180-4
+              </CardTitle>
+              <CardDescription>
+                {VERIFICATION_COUNTS.leanTheorems} machine-checked Lean 4 theorems (zero <InlineCode>sorry</InlineCode>)
+                plus NIST FIPS 180-4 &amp; SHAVS §6.4 SHA-256 verification.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+              <p>
+                Proves half-open interval algebra, Tan et al. VCF normalization haplotype preservation &amp; parsimony,
+                ADR-0006 parallel reduction, and DAG staging across all valid inputs. Provenance receipt SHA-256 passes
+                official NIST FIPS 180-4 vectors and 100,000-step SHAVS §6.4 Monte Carlo checkpoints across Rust CLI,{' '}
+                <InlineCode>mlp-infer</InlineCode>, and <InlineCode>@moonwater/wasm</InlineCode>.
+              </p>
+              <div>
+                <Link
+                  to="/about/validation/formal"
+                  className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
+                >
+                  Formal Verification Pilot (Lean 4)
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 shadow-none">
+            <CardHeader className="pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs text-muted-foreground">Layer 2b · Empirical &amp; IQ/OQ</span>
+                <StatusBadge kind="pass">Automated</StatusBadge>
+              </div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FlaskConical className="size-4 text-muted-foreground" />
+                Differential, Fuzzing &amp; Streaming Parity
+              </CardTitle>
+              <CardDescription>
+                {VERIFICATION_COUNTS.differentialStressChecks}/{VERIFICATION_COUNTS.differentialStressChecks} stress
+                checks, {VERIFICATION_COUNTS.differentialFuzzChecks}/{VERIFICATION_COUNTS.differentialFuzzChecks}{' '}
+                differential fuzz checks, {VERIFICATION_COUNTS.streamingTools}-tool streaming invariance.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+              <p>
+                Characterized live against <InlineCode>seqkit</InlineCode>, <InlineCode>bedtools</InlineCode>,{' '}
+                <InlineCode>bcftools</InlineCode>, <InlineCode>samtools</InlineCode>, <InlineCode>bgzip</InlineCode>, and{' '}
+                <InlineCode>gzip</InlineCode>—recording both exact agreements and explicit contract divergences—plus{' '}
+                {VERIFICATION_COUNTS.mlpEquivalenceSuites}/{VERIFICATION_COUNTS.mlpEquivalenceSuites} high-dimensional{' '}
+                <InlineCode>mlp-infer</InlineCode> equivalence suites and 1 B–64 KiB streaming chunk-boundary invariance.
+              </p>
+              <div>
+                <Link
+                  to="/about/validation/differential"
+                  className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4"
+                >
+                  Differential Characterization Report
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 border-dashed bg-muted/20 shadow-none">
+            <CardHeader className="pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs text-muted-foreground">Layer 3 · Clinical &amp; Biological PQ</span>
+                <StatusBadge kind="warn">Not provided</StatusBadge>
+              </div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ShieldAlert className="size-4 text-muted-foreground" />
+                Owned by the Laboratory / Study
+              </CardTitle>
+              <CardDescription>
+                <InlineCode>scientificValidation: &quot;not-provided&quot;</InlineCode> across all catalog records.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                Passing component goldens, Lean 4 proofs, or differential checks against community tools does{' '}
+                <strong className="font-medium text-foreground">not</strong> establish biological accuracy or clinical
+                suitability for a specific assay, sequencer chemistry, or patient cohort.
+              </p>
+              <p>
+                Labs perform Performance Qualification (PQ) locally on NIST GIAB (HG001–HG007), SEQC2, or internal
+                clinical controls using <InlineCode>moonwater.vcf-concordance</InlineCode> and the reproducible harness
+                in <InlineCode>examples/proof-point-end-to-end/</InlineCode> (<InlineCode>--giab-dir</InlineCode>).
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      </section>
+
+      <section aria-labelledby="standards-traceability-heading" className="max-w-4xl space-y-4">
+        <div className="space-y-1">
+          <SectionHeading id="standards-traceability-heading">Standards Traceability Matrix</SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            How Moonwater&apos;s contracts, tests, and audit artifacts map to external bioinformatics, cryptographic,
+            and clinical quality standards.
+          </p>
+        </div>
+        <div data-testid="standards-traceability-table" className="rounded-lg border">
+          <Table>
+            <caption className="sr-only">Standards traceability matrix</caption>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>Standard</TableHead>
+                <TableHead>Body</TableHead>
+                <TableHead>Moonwater scope</TableHead>
+                <TableHead>Verification method</TableHead>
+                <TableHead>Status</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+            </TableHeader>
+            <TableBody>
+              {STANDARDS_TRACEABILITY.map((row) => (
+                <TableRow key={row.standard}>
+                  <TableCell className="max-w-52 whitespace-normal font-medium">
+                    {row.href ? (
+                      <Link to={row.href} className="underline decoration-border underline-offset-4 hover:decoration-foreground">
+                        {row.standard}
+                      </Link>
+                    ) : (
+                      row.standard
+                    )}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <Badge variant="outline" className="font-mono text-xs font-normal">{row.body}</Badge>
+                  </TableCell>
+                  <TableCell className="max-w-60 whitespace-normal text-sm text-muted-foreground">{row.scope}</TableCell>
+                  <TableCell className="max-w-72 whitespace-normal text-sm text-muted-foreground">{row.verificationMethod}</TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <StatusBadge kind={row.statusKind}>{row.statusLabel}</StatusBadge>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </section>
+
+      <section aria-labelledby="lab-iq-oq-heading" className="max-w-4xl space-y-3">
+        <div className="space-y-1">
+          <SectionHeading id="lab-iq-oq-heading" className="flex items-center gap-2">
+            <CheckCircle2 className="size-4 text-muted-foreground" />
+            Run Your Own Lab IQ/OQ Verification Report
+          </SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            Regenerate a deterministic, host-specific Installation &amp; Operational Qualification (IQ/OQ) report
+            covering all {VERIFICATION_COUNTS.totalTools} tools, 101 goldens, 13 recipes, 0-host-import WASM checks,
+            and zero-dependency crate audits (AMP/CAP Roy et al. 2018 &amp; ISO 20397-2):
+          </p>
+        </div>
+        <CodeBlock>{`# 1. Generate a signed Markdown IQ/OQ report on your workstation
+python3 validation/tier2b/run_conformance.py --report-md moonwater-iq-oq.md
+
+# 2. Optional: run live differential characterization + randomized fuzzing (510 checks)
+python3 validation/differential/run_differential.py --require-all-refs
+python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`}</CodeBlock>
+      </section>
+
+      <section aria-labelledby="evidence-dimensions-heading" className="max-w-4xl space-y-4">
+        <div className="space-y-1">
+          <SectionHeading id="evidence-dimensions-heading">Catalog Evidence Dimensions</SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            These dimensions stay separate in every catalog snapshot. A passing badge in one row never promotes another.
+          </p>
+        </div>
+        <div className="rounded-lg border">
+          <Table>
+            <caption className="sr-only">Evidence dimensions</caption>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent"><TableHead>Dimension</TableHead><TableHead>What it can say</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>
+              {[
+                ['Tool maturity', 'planned, experimental, released, or deprecated'],
+                ['Evidence provenance', 'illustrative, publisher-recorded, or browser-observed'],
+                ['Component conformance', 'not tested, passed, failed, or passed with documented divergences'],
+                ['Composition contracts', 'not checked, compatible, incompatible, or unknown'],
+                ['Compiled equivalence', 'not tested, passed, or failed for one artifact'],
+                ['Scientific validation', 'not provided, or provided with an explicit scope'],
+              ].map(([dimension, meaning]) => (
+                <TableRow key={dimension}>
+                  <TableCell className="font-medium">{dimension}</TableCell>
+                  <TableCell className="text-muted-foreground">{meaning}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </section>
+
       <Prose>
-        <p>
-          For live side-by-side comparisons against established community tools (<InlineCode>seqkit</InlineCode>,{' '}
-          <InlineCode>bedtools</InlineCode>, and <InlineCode>bcftools</InlineCode>)—including every exact agreement,
-          every documented deliberate divergence, and known scope boundaries—read the{' '}
-          <Link
-            to="/about/validation/differential"
-            className="text-foreground underline underline-offset-4"
-          >
-            Differential Characterization Report
-          </Link>{' '}
-          (Tier 2 component verification, not clinical validation).
-        </p>
-        <p>
-          For machine-checked mathematical proofs of Moonwater&apos;s core algorithm specifications across all valid
-          inputs (half-open interval algebra, Tan et al. VCF normalization, and ADR-0006 parallel reduction), read the{' '}
-          <Link
-            to="/about/validation/formal"
-            className="text-foreground underline underline-offset-4"
-          >
-            Formal Verification Pilot (Lean 4)
-          </Link>{' '}
-          (Tier 2a specification proofs, not yet Rust implementation extraction and not clinical validation).
-        </p>
         <p>An illustrative record, when one is published, exercises the catalog and is not a laboratory result. A browser run is browser-observed and does not replace publisher evidence. Passing the cases in a suite does not prove universal correctness or clinical suitability.</p>
         <p>Unknown comparison-policy versions are unavailable, not successful. Editing a demo parameter drops the published expected output unless another published example uses that exact configuration.</p>
         <p>Tested browsers: {testedBrowsers.join(', ')}. Other browsers are not claimed.</p>

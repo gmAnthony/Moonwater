@@ -1,0 +1,465 @@
+import { formalProofForTool } from './formalProofs.ts';
+
+export type DifferentialCoverage = {
+  readonly reference: string;
+  readonly summary: string;
+  readonly fuzzed: boolean;
+  readonly reportAnchor?: string;
+};
+
+export type ToolVerificationProfile = {
+  readonly standards: readonly string[];
+  readonly differential?: DifferentialCoverage;
+  readonly oracle: string;
+  readonly streamingInvariant: boolean;
+  readonly zeroHostImports: boolean;
+};
+
+export type StandardTraceabilityRow = {
+  readonly standard: string;
+  readonly body: string;
+  readonly scope: string;
+  readonly verificationMethod: string;
+  readonly statusLabel: string;
+  readonly statusKind: 'pass' | 'quiet' | 'warn';
+  readonly href?: string;
+};
+
+export const VERIFICATION_COUNTS = {
+  totalTools: 33,
+  releasedTools: 32,
+  experimentalTools: 1,
+  streamingTools: 18,
+  differentialStressChecks: 63,
+  differentialFuzzChecks: 510,
+  differentialFuzzedTools: 17,
+  leanTheorems: 20,
+  mlpEquivalenceSuites: 4,
+} as const;
+
+export const STANDARDS_TRACEABILITY: readonly StandardTraceabilityRow[] = [
+  {
+    standard: 'hts-specs (SAMv1, VCF 4.x, BGZF, SAMtags MM/ML)',
+    body: 'GA4GH',
+    scope: 'BAM stats/depth/allele-counts/mod-pileup, VCF stats/filter/intersect/normalize/concordance, BGZF framing',
+    verificationMethod: 'Component goldens, 63/63 live differential checks vs samtools 1.19.2 / bcftools 1.19 / bgzip 1.19, and randomized differential fuzzing',
+    statusLabel: 'Tier 2 verified',
+    statusKind: 'pass',
+    href: '/about/validation/differential',
+  },
+  {
+    standard: 'FIPS 180-4 & SHAVS §6.4 (SHA-256)',
+    body: 'NIST',
+    scope: 'Zero-dependency SHA-256 digests in moonwater-cli, @moonwater/wasm receipts (ADR-0008), and mlp-infer modelSha256',
+    verificationMethod: 'All 5 official NIST FIPS 180-4 example vectors, 1–128 B padding boundaries, and 100×1,000 SHAVS §6.4 Monte Carlo checkpoints on native, WASI, and Node/JS',
+    statusLabel: 'Tier 2a verified',
+    statusKind: 'pass',
+  },
+  {
+    standard: 'RFC 1951 & RFC 1952 (DEFLATE / GZIP)',
+    body: 'IETF',
+    scope: 'Pure-Rust gzip-decompress and deterministic bgzf-compress (MTIME=0, OS=255, zero filename metadata)',
+    verificationMethod: 'Byte-identical round-trip interop & fuzzing vs bgzip 1.19 and gzip 1.12 plus corrupt-CRC / truncated-stream rejection',
+    statusLabel: 'Tier 2 verified',
+    statusKind: 'pass',
+    href: '/about/validation/differential',
+  },
+  {
+    standard: 'UCSC BED3+/BED6 & Sequence Ontology GFF3 / GTF2',
+    body: 'UCSC / SO',
+    scope: 'Half-open [start, end) interval algebra (merge, intersect, complement, slop, map, windows, nuc, sample) and 1-based GFF/GTF conversion',
+    verificationMethod: 'Lean 4 proofs (IntervalAlgebra.lean, 0 sorry) + live differential & fuzzing vs bedtools v2.31.1',
+    statusLabel: 'Tier 2a/2b verified',
+    statusKind: 'pass',
+    href: '/about/validation/formal',
+  },
+  {
+    standard: 'Tan, Abecasis & Kang (2015) Algorithm 1',
+    body: 'Bioinformatics',
+    scope: 'Parsimonious, left-aligned VCF variant normalization (moonwater.vcf-normalize)',
+    verificationMethod: 'Lean 4 haplotype-preservation & parsimony proofs (VcfNormalize.lean) + live differential & fuzzing vs bcftools norm 1.19',
+    statusLabel: 'Tier 2a/2b verified',
+    statusKind: 'pass',
+    href: '/about/validation/formal',
+  },
+  {
+    standard: 'AMP / CAP NGS Pipeline Guidelines (Roy et al., 2018) & ISO 20397-2',
+    body: 'AMP / CAP / ISO',
+    scope: 'Installation & Operational Qualification (IQ/OQ), pinned versions, deterministic SHA-256 receipts, PHI-safe diagnostics',
+    verificationMethod: 'Executable Lab IQ/OQ conformance harness (validation/tier2b/run_conformance.py --report-md) + offline ADR-0008 receipt checks',
+    statusLabel: 'Lab IQ/OQ kit',
+    statusKind: 'quiet',
+  },
+  {
+    standard: 'Genome in a Bottle (GIAB HG001–HG007) & SEQC2',
+    body: 'NIST / FDA',
+    scope: 'Biological truth-set accuracy, assay sensitivity/PPV, and clinical Performance Qualification (PQ)',
+    verificationMethod: 'Run locally by the laboratory using moonwater.vcf-concordance and examples/proof-point-end-to-end/ (--giab-dir)',
+    statusLabel: 'Lab-owned (Tier 3)',
+    statusKind: 'warn',
+  },
+];
+
+const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
+  'moonwater.bam-allele-counts': {
+    standards: ['GA4GH SAMv1 §4.2 (BAM)', 'GA4GH VCF 4.x'],
+    differential: {
+      reference: 'samtools mpileup 1.19.2',
+      summary: 'Exact allele/strand/indel depth parity & randomized differential fuzzing vs samtools 1.19.2',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-depth': {
+    standards: ['GA4GH SAMv1 §4.2 (BAM)', 'UCSC BED3+'],
+    differential: {
+      reference: 'samtools depth 1.19.2',
+      summary: 'Exact target depth/CIGAR D-span parity & randomized differential fuzzing vs samtools depth 1.19.2',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-mod-pileup': {
+    standards: ['GA4GH SAMv1 §4.2 (BAM)', 'GA4GH SAMtags MM/ML'],
+    oracle: 'Independent Python SAMtags MM/ML oracle + 1,024-probe end-to-end proof point',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-stats': {
+    standards: ['GA4GH SAMv1 §1.4 & §4.2 (BAM)'],
+    differential: {
+      reference: 'samtools flagstat / idxstats 1.19.2',
+      summary: 'Exact 32/32 flagstat & idxstats counter parity + randomized fuzzing vs samtools 1.19.2',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-complement': {
+    standards: ['UCSC BED3+', 'Half-open [start, end)'],
+    differential: {
+      reference: 'bedtools complement v2.31.1',
+      summary: 'Exact genome-order complement parity & randomized fuzzing vs bedtools v2.31.1',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + Lean 4 IntervalAlgebra.lean specification proofs',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-intersect': {
+    standards: ['UCSC BED3+', 'Half-open [start, end)'],
+    differential: {
+      reference: 'bedtools intersect v2.31.1',
+      summary: 'Exact keep-a/exclude-a/symmetric intersect parity & randomized fuzzing vs bedtools v2.31.1',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-map': {
+    standards: ['UCSC BED3+', 'Exact base-10 / rational arithmetic'],
+    differential: {
+      reference: 'bedtools map v2.31.1',
+      summary: 'Exact 30/30 cell aggregate parity (count, sum, mean, median, min, max) vs bedtools map v2.31.1',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-merge': {
+    standards: ['UCSC BED3+', 'Half-open [start, end)'],
+    differential: {
+      reference: 'bedtools merge v2.31.1',
+      summary: 'Exact byte-for-byte merge parity & randomized fuzzing vs bedtools v2.31.1',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + Lean 4 IntervalAlgebra.lean specification proofs',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-nuc': {
+    standards: ['UCSC BED3+', 'NCBI FASTA'],
+    differential: {
+      reference: 'bedtools nuc v2.31.1',
+      summary: 'Exact 54/54 shared nucleotide-composition cell parity vs bedtools nuc v2.31.1',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-sample': {
+    standards: ['UCSC BED3+', 'Deterministic SplitMix64'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-slop': {
+    standards: ['UCSC BED3+ / BED6', 'Half-open [start, end)'],
+    differential: {
+      reference: 'bedtools slop v2.31.1',
+      summary: 'Exact clamped/strand-aware slop parity & randomized fuzzing vs bedtools v2.31.1',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + Lean 4 IntervalAlgebra.lean specification proofs',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-stats': {
+    standards: ['UCSC BED3+', 'Half-open [start, end)'],
+    differential: {
+      reference: 'bedtools merge v2.31.1',
+      summary: 'Exact genome-wide & per-contig union-coverage parity vs bedtools merge v2.31.1',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-windows': {
+    standards: ['UCSC BED3+', '.chrom.sizes / FASTA .fai'],
+    differential: {
+      reference: 'bedtools makewindows v2.31.1',
+      summary: 'Exact byte-for-byte tiling/named/gapped window parity vs bedtools makewindows v2.31.1',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bgzf-compress': {
+    standards: ['GA4GH SAMv1 §4.1 (BGZF)', 'IETF RFC 1951 / 1952'],
+    differential: {
+      reference: 'bgzip 1.19 & gzip 1.12',
+      summary: 'Exact round-trip validation (`bgzip -t/-dc`, `gzip -dc`) & randomized fuzzing vs bgzip 1.19',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + deterministic header/EOF checks',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.chrom-rename': {
+    standards: ['UCSC BED / VCF / GFF3', 'Contig alias map'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.fastq-pair-check': {
+    standards: ['Cock et al. (2010) FASTQ'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.gff-stats': {
+    standards: ['Sequence Ontology GFF3', 'Ensembl GTF2'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.gff-to-bed': {
+    standards: ['Sequence Ontology GFF3', 'UCSC BED3 / BED6'],
+    differential: {
+      reference: 'bedtools merge v2.31.1',
+      summary: 'Exact 1-based-to-0-based BED6 interoperability verified against bedtools merge v2.31.1',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.gzip-decompress': {
+    standards: ['IETF RFC 1951 / 1952', 'GA4GH SAMv1 §4.1 (BGZF)'],
+    differential: {
+      reference: 'bgzip 1.19 & gzip 1.12',
+      summary: 'Exact multi-member GZIP/BGZF decompression & randomized fuzzing vs bgzip 1.19',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + corrupt-CRC / truncation rejection tests',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.mlp-infer': {
+    standards: ['Safetensors F32 / F64', 'NIST FIPS 180-4 (modelSha256)'],
+    differential: {
+      reference: 'High-dim IEEE-754 f64 oracle (4/4 suites, 71 samples)',
+      summary: '4/4 high-dim MLP equivalence suites (max |Δlogit| ≤ 4.99e-7, 0 argmax flips, 100% CLI==WASM parity)',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python f64 numerical oracle + NIST FIPS 180-4 / SHAVS SHA-256 tests',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.redact': {
+    standards: ['FASTA / FASTQ / BED / VCF 4.x', 'Non-cryptographic scrambler'],
+    differential: {
+      reference: 'seqkit v2.3.0, bedtools v2.31.1, bcftools 1.19',
+      summary: 'Exact downstream grammar & geometry parity verified under seqkit, bedtools, and bcftools',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python reference verifier + sentinel-scrubbing tests',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-detect': {
+    standards: ['NCBI FASTA', 'Cock et al. (2010) FASTQ'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-filter': {
+    standards: ['NCBI FASTA', 'Cock et al. (2010) FASTQ'],
+    differential: {
+      reference: 'seqkit seq v2.3.0',
+      summary: 'Exact byte-for-byte FASTA/FASTQ filter parity & randomized fuzzing vs seqkit v2.3.0',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-kmer': {
+    standards: ['NCBI FASTA', 'Cock et al. (2010) FASTQ'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-qual': {
+    standards: ['Cock et al. (2010) Phred+33 / Phred+64'],
+    differential: {
+      reference: 'seqkit stats v2.3.0',
+      summary: 'Exact Q20/Q30/length parity & randomized fuzzing vs seqkit v2.3.0',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-revcomp': {
+    standards: ['IUPAC-IUBMB DNA/RNA', 'FASTA / FASTQ'],
+    differential: {
+      reference: 'seqkit seq -r -p v2.3.0',
+      summary: 'Exact byte-for-byte IUPAC revcomp parity & randomized fuzzing vs seqkit v2.3.0',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-stats': {
+    standards: ['NCBI FASTA', 'Cock et al. (2010) FASTQ'],
+    differential: {
+      reference: 'seqkit stats v2.3.0',
+      summary: 'Exact count/N50/GC% parity & randomized fuzzing vs seqkit v2.3.0',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + Lean 4 ParallelMonoid.lean specification proofs',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.seq-trim': {
+    standards: ['Mott quality trimming', 'Cock et al. (2010) FASTQ'],
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-bed-intersect': {
+    standards: ['GA4GH VCF 4.x REF-span', 'UCSC BED3+'],
+    differential: {
+      reference: 'bcftools view -R 1.19',
+      summary: 'Exact REF-span keep/exclude parity & randomized fuzzing vs bcftools 1.19',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-concordance': {
+    standards: ['GA4GH VCF 4.x', 'Exact site/genotype set metrics'],
+    oracle: 'Independent Python reference verifier + GIAB/clinical proof-point integration',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-filter': {
+    standards: ['GA4GH VCF 4.x', 'Exact base-10 QUAL'],
+    differential: {
+      reference: 'bcftools view 1.19',
+      summary: 'Exact PASS/biallelic/contig parity & randomized fuzzing vs bcftools 1.19',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-normalize': {
+    standards: ['Tan et al. (2015) Alg. 1', 'GA4GH VCF 4.x'],
+    differential: {
+      reference: 'bcftools norm 1.19',
+      summary: 'Exact 13/13 tuple normalization parity & randomized fuzzing vs bcftools norm 1.19',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + Lean 4 VcfNormalize.lean specification proofs',
+    streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-stats': {
+    standards: ['GA4GH VCF 4.x'],
+    differential: {
+      reference: 'bcftools stats 1.19',
+      summary: 'Exact record/sample/multiallelic/indel/TiTv parity & randomized fuzzing vs bcftools 1.19',
+      fuzzed: true,
+    },
+    oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+};
+
+export function verificationProfileForTool(toolId: string): ToolVerificationProfile | undefined {
+  return TOOL_VERIFICATION_PROFILES[toolId];
+}
+
+export type ToolVerificationTag = {
+  readonly label: string;
+  readonly detail: string;
+};
+
+export function verificationTagsForTool(toolId: string): ToolVerificationTag[] {
+  const profile = verificationProfileForTool(toolId);
+  if (!profile) return [];
+  const tags: ToolVerificationTag[] = [];
+  if (formalProofForTool(toolId)) {
+    tags.push({
+      label: 'Lean 4',
+      detail: 'Machine-checked Lean 4 specification proofs (0 sorry, Tier 2a).',
+    });
+  }
+  if (profile.differential) {
+    tags.push({
+      label: profile.differential.fuzzed ? 'Diff + Fuzz' : 'Diff',
+      detail: profile.differential.summary,
+    });
+  } else {
+    tags.push({
+      label: 'Oracle',
+      detail: profile.oracle,
+    });
+  }
+  if (profile.streamingInvariant) {
+    tags.push({
+      label: 'Stream',
+      detail: 'Streaming WASM ABI verified chunk-boundary invariant (1 B to 64 KiB) with 0 host imports.',
+    });
+  }
+  return tags;
+}
+
+export function allProfiledToolIds(): string[] {
+  return Object.keys(TOOL_VERIFICATION_PROFILES).sort();
+}

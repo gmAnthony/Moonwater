@@ -43,8 +43,8 @@ export function PageHeader({ eyebrow, title, description, children }: { eyebrow?
   );
 }
 
-export function SectionHeading({ children, className }: { children: ReactNode; className?: string }) {
-  return <h2 className={cn('text-base font-semibold tracking-tight', className)}>{children}</h2>;
+export function SectionHeading({ id, children, className }: { id?: string; children: ReactNode; className?: string }) {
+  return <h2 id={id} className={cn('text-base font-semibold tracking-tight', className)}>{children}</h2>;
 }
 
 export function Mono({ children, className }: { children: ReactNode; className?: string }) {

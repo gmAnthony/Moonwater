@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -57,8 +58,9 @@ const WASM_WITH_HOST_IMPORT = new Uint8Array([
 ]);
 
 describe('@moonwater/wasm core primitives', () => {
-  it('computes pure-TS FIPS 180-4 SHA-256 without WebCrypto and matches incremental chunking', () => {
+  it('passes NIST FIPS 180-4 vectors, padding boundaries, and SHAVS §6.4 Monte Carlo without WebCrypto', () => {
     const enc = new TextEncoder();
+    // Official NIST FIPS 180-4 / CSRC SHA-256 example vectors.
     assert.equal(
       sha256Hex(enc.encode('')),
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
@@ -67,18 +69,79 @@ describe('@moonwater/wasm core primitives', () => {
       sha256Hex(enc.encode('abc')),
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     );
+    assert.equal(
+      sha256Hex(enc.encode('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq')),
+      '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
+    );
+    assert.equal(
+      sha256Hex(
+        enc.encode(
+          'abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu',
+        ),
+      ),
+      'cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1',
+    );
+
+    // 1,000,000 x 'a' (NIST FIPS 180-4 long message vector) streamed in 1,000-byte chunks.
+    const million = new IncrementalSha256();
+    const blockA = new Uint8Array(1000).fill(0x61);
+    for (let i = 0; i < 1000; i += 1) {
+      million.update(blockA);
+    }
+    assert.equal(million.totalBytes(), 1_000_000);
+    assert.equal(
+      million.digestHex(),
+      'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0',
+    );
+
+    // Block-padding boundary lengths (1, 55, 56, 57, 63, 64, 65, 119, 120, 128) cross-checked
+    // against Node/OpenSSL node:crypto and 13-byte incremental chunking.
+    for (const len of [1, 55, 56, 57, 63, 64, 65, 119, 120, 128]) {
+      const msg = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) {
+        msg[i] = (i * 37 + 13) & 0xff;
+      }
+      const expected = createHash('sha256').update(msg).digest('hex');
+      assert.equal(sha256Hex(msg), expected, `sha256Hex mismatch at len=${len}`);
+      const inc = new IncrementalSha256();
+      for (let i = 0; i < len; i += 13) {
+        inc.update(msg.subarray(i, Math.min(len, i + 13)));
+      }
+      assert.equal(inc.digestHex(), expected, `IncrementalSha256 mismatch at len=${len}`);
+      assert.equal(hexOfBytes(inc.digestBytes()), expected);
+    }
+
+    // NIST SHAVS §6.4 Pseudorandom Monte Carlo protocol (100 outer checkpoints x 1,000
+    // chained 96-byte compressions = 100,000 SHA-256 evaluations), seeded from SHA-256("abc").
+    let seed = new IncrementalSha256().update(enc.encode('abc')).digestBytes();
+    const checkpoints = new Map([
+      [0, '269003806eb0c9b55906581212ed933277f5153fd34012c82d45ce3698808257'],
+      [1, '6e91af19b2a03b1383b3a45af32bb87d1f6d824a8fb5b59218dfce715a53048b'],
+      [9, '5713933cbc26eec170869cdbc80d490dcb630ed66691ad8f2d942dcfafcd29ea'],
+      [49, '53e1b4bc678220e7d5b724baa52e0a691cd1c8d923fe3deb2eb5823176ede45b'],
+      [99, 'fae3d52f23700ef0a4c30700eea322cb116f6721c4df0d8a3582ac69fa6c7c90'],
+    ]);
+    for (let j = 0; j < 100; j += 1) {
+      let md0 = seed;
+      let md1 = seed;
+      let md2 = seed;
+      for (let i = 0; i < 1000; i += 1) {
+        const next = new IncrementalSha256().update(md0).update(md1).update(md2).digestBytes();
+        md0 = md1;
+        md1 = md2;
+        md2 = next;
+      }
+      seed = md2;
+      const expected = checkpoints.get(j);
+      if (expected !== undefined) {
+        assert.equal(hexOfBytes(seed), expected, `SHAVS Monte Carlo mismatch at j=${j}`);
+      }
+    }
 
     const payload = enc.encode('moonwater deterministic streaming sdk '.repeat(123));
     const whole = sha256Hex(payload);
     assert.equal(isDigest(whole), true);
-
-    const inc = new IncrementalSha256();
-    for (let i = 0; i < payload.byteLength; i += 13) {
-      inc.update(payload.subarray(i, Math.min(payload.byteLength, i + 13)));
-    }
-    assert.equal(inc.totalBytes(), payload.byteLength);
-    assert.equal(inc.digestHex(), whole);
-    assert.equal(hexOfBytes(inc.digestBytes()), whole);
+    assert.equal(whole, createHash('sha256').update(payload).digest('hex'));
   });
 
   it('produces canonical sorted JSON and resolves ADR-0013 execution profiles', () => {
