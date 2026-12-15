@@ -1,0 +1,442 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-chimeric",
+      "version": "0.1.0"
+    },
+    "name": "BAM chimeric & gene-fusion breakpoint extractor",
+    "summary": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (SA:Z query projection, orientation canonicalization, connected-component clustering, BED gene annotation, and same-gene ITD support) reusing ADR-0004 flate2 with zero new external crates.",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bed",
+      "bgzf",
+      "chimeric",
+      "fusion",
+      "rna",
+      "itd",
+      "oncology",
+      "multi-input",
+      "guardrail",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      },
+      {
+        "name": "genes",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "fusions",
+        "type": {
+          "id": "moonwater.bam-chimeric.report",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.chimeric-fusions-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-chimeric.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-chimeric.v1",
+    "resolvedDefaults": {
+      "allowSameGeneItd": true,
+      "canonicalizeOrientation": true,
+      "chromMismatchPolicy": "reject",
+      "clusterDistance": 50,
+      "minAlignedBases": 25,
+      "minClipBases": 15,
+      "minIntrachromDistance": 10000,
+      "minMapq": 20,
+      "minSupportingReads": 2,
+      "primaryOnly": true,
+      "requireBgzfEof": false
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-chimeric.0.1.0",
+    "title": "BAM chimeric & gene-fusion breakpoint extractor 0.1.0",
+    "whenToUse": "Use it after upstream alignment (minimap2, STAR, or bwa-mem) to deterministically extract, canonicalize, cluster, and gene-annotate chimeric split-read breakpoints (interchromosomal fusions such as BCR::ABL1, intrachromosomal inversions such as EML4::ALK, and same-gene internal tandem duplications such as FLT3-ITD) directly from a BGZF/gzip SAMv1 §4.2 BAM stream carrying SA:Z tags plus a BED3+ gene model (for example piped from moonwater.gff-to-bed) offline in native CLI or browser WASM.",
+    "whenNotToUse": "Do not feed plain-text SAM, CRAM, uncompressed BAM, or compressed BED streams directly (rejected fail-closed with exit code 2). Do not use it as a statistical fusion scorer, discordant-pair-only caller without SA:Z tags, or clinically validated oncology diagnostic.",
+    "assumptions": [
+      "Port `alignments` is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream beginning with exact 4-byte magic BAM\\x01, carrying SAMv1 `SA:Z:(rname,pos,strand,CIGAR,mapQ,NM;)+` chimeric tags on split alignments.",
+      "Port `genes` is a plain-text BED3+ stream conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC/comment headers skipped, compressed input rejected); column 4 supplies the gene symbol for 1-bp aligned anchor annotation (empty/comment-only BED is valid and yields null gene fields).",
+      "Under primaryOnly=true (default), secondary (0x100), QC-fail (0x200), duplicate (0x400), and supplementary (0x800) records are excluded so each chimeric read is counted exactly once via its primary record's SA:Z tag.",
+      "Under canonicalizeOrientation=true (default), each directed junction (c5, s5, bp5) -> (c3, s3, bp3) is merged with its exact physical reverse-complement (c3, !s3, bp3) -> (c5, !s5, bp5) and reported with separate forwardReads and reverseReads counts; set canonicalizeOrientation=false for stranded direct RNA sequencing.",
+      "Connected-component clustering under L_inf <= clusterDistance on (bp5p, bp3p) is mathematically order-independent (invariant to BAM read order) and emits exact weighted lower-median breakpoints and exact 6-decimal round-half-to-even mean MAPQ and aligned-base summaries.",
+      "Under chromMismatchPolicy=reject (default), when genes is non-empty, BAM has references, 0 gene chromosomes match the BAM header verbatim, and UCSC vs Ensembl naming mismatch (chr1/chrM vs 1/MT) is detected, execution fails closed with exit code 2 (chrom_naming_mismatch) and 0 stdout bytes."
+    ],
+    "limitations": [
+      "Experimental 0.1.0 optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-bedio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A and ADR-0018 Phase 2.",
+      "Tracks distinct observed breakpoint pairs in a bounded map capped by execution limit max_unique_breakpoints (1,000,000 native / 200,000 browser WASM), failing closed with exit code 4 (too_many_breakpoints) if exceeded.",
+      "Component conformance is verified against an independent pure-Python oracle, shuffled-order invariance tests, live samtools view compliance checks, and WASM parity tests on synthetic fixtures; whole-workflow or clinical diagnostic validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-chimeric-v1.md",
+        "note": "Approved contract for moonwater.bam-chimeric 0.1.0 (Exact numerical profile, SAMv1 SA:Z breakpoint algebra, connected-component clustering, and oncology event classification)."
+      },
+      {
+        "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
+        "note": "ADR-0018 Phase 2 recording deterministic post-alignment chimeric/fusion extraction for RNA fusion and NASVar workflows."
+      },
+      {
+        "label": "validation/bam-chimeric/verify_reference.py",
+        "note": "Independent pure-Python SA:Z oracle, order-invariance test, samtools view compliance check, and moonwater-abi-v2/stream-v1 WASM parity verifier."
+      }
+    ],
+    "complexity": {
+      "summary": "Indexes BED gene intervals in per-chromosome implicit augmented interval trees, extracts SA:Z split junctions in one streaming pass over BAM records, and runs order-independent connected-component clustering over distinct breakpoint pairs",
+      "time": "O(B_in + B_out + B_bed + G log G + U * W + K log G)",
+      "space": "O(R + G + U)",
+      "variables": [
+        "B_in, B_out = compressed and decompressed BAM bytes (bounded by max_decompressed_bytes)",
+        "B_bed = BED3+ gene interval bytes",
+        "R = reference sequences in BAM header dictionary (n_ref)",
+        "G = BED gene interval count",
+        "U = distinct observed breakpoint pairs (bounded by max_unique_breakpoints)",
+        "W = average local sliding window size within clusterDistance bp",
+        "K = surviving candidate cluster count"
+      ],
+      "note": "Reuses one BamRecordBuf and one per-read segment buffer across the BAM stream; deduplicates repeated observations at identical (bp5p, bp3p) coordinates in O(1) per read before clustering."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "genes",
+          "role": "materialize-index"
+        },
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "heavy",
+      "hostGuidance": "Drain `genes` (BED3+ intervals, e.g. from moonwater.gff-to-bed) to EOF first, then stream `alignments` (BAM) with 256 KiB buffering; peak RAM is O(gene_intervals + unique_breakpoints) regardless of BAM size."
+    },
+    "markdown": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (`moonwater-bam-chimeric`, `experimental` `0.1.0`, ADR-0018 Phase 2).\n\n- **Zero new external crates (ADR-0018 / ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: drains `genes` (BED3+) first, then streams `alignments` (BGZF/gzip BAM) in `O(1)` working memory per read.\n- **Exact oncology breakpoint algebra**: strand-exact 5'→3' query projection, reverse-complement canonicalization (`forwardReads` / `reverseReads`), order-independent connected-component clustering (`L_inf <= clusterDistance`), 1-bp anchor gene annotation (`BCR::ABL1`, `EML4::ALK`, `FLT3::FLT3` `same_gene_itd`), and exact `u128` round-half-to-even summary ratios."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-chimeric.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minMapq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 20
+      },
+      {
+        "name": "minAlignedBases",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 25
+      },
+      {
+        "name": "minClipBases",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 15
+      },
+      {
+        "name": "clusterDistance",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 50
+      },
+      {
+        "name": "minSupportingReads",
+        "kind": "integer",
+        "minimum": 1,
+        "maximum": 1000000000,
+        "default": 2
+      },
+      {
+        "name": "minIntrachromDistance",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 1000000000,
+        "default": 10000
+      },
+      {
+        "name": "allowSameGeneItd",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "canonicalizeOrientation",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "primaryOnly",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "Binary SAMv1 §4.2 BAM alignment stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text SAM, CRAM, and uncompressed inputs are rejected fail-closed."
+    },
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    },
+    {
+      "id": "semantic.alignments.chimeric-fusions-v1",
+      "summary": "Exact canonical JSON chimeric split-read & gene-fusion candidate report emitted by moonwater.bam-chimeric v0.1.0 (bgzfEofPresent, counters, and sorted clustered candidates with exact breakpoints, strands, gene annotations, eventType, and exact 6-decimal mean MAPQ/aligned-base strings)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.bam-chimeric.report",
+      "version": "1",
+      "name": "moonwater.bam-chimeric.report",
+      "summary": "Exact canonical JSON chimeric split-read and gene-fusion candidate report emitted by moonwater.bam-chimeric v0.1.0."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-chimeric-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bam-chimeric -- -a sample.bam -g genes.bed` or `moonwater run moonwater.bam-chimeric --config '{}' --input-port alignments=sample.bam --input-port genes=genes.bed`, or verify via `python3 validation/bam-chimeric/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-chimeric-v1",
+    "version": "1",
+    "name": "bam-chimeric v1 independent oracle, order-invariance, and WASM parity suite",
+    "note": "Cross-checked byte-for-byte against an independent pure-Python SA:Z oracle, shuffled-order BAM permutations, live samtools view compliance, and moonwater-abi-v2/stream-v1 WASM parity in validation/bam-chimeric/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-chimeric/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-chimeric-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_chimeric_wasm.wasm",
+    "assetName": "moonwater_bam_chimeric_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-chimeric-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-chimeric-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004, ADR-0012 Option 2A & ADR-0018 Phase 2). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-chimeric-default",
+      "label": "Synthetic oncology panel (BCR::ABL1, EML4::ALK inversion, FLT3-ITD; default canonicalizeOrientation=true)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "genes": "fixtures/genes.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-default.bam",
+        "genes": "genes-default.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "genes": "text/plain"
+      },
+      "config": {
+        "allowSameGeneItd": true,
+        "canonicalizeOrientation": true,
+        "chromMismatchPolicy": "reject",
+        "clusterDistance": 50,
+        "minAlignedBases": 25,
+        "minClipBases": 15,
+        "minIntrachromDistance": 10000,
+        "minMapq": 20,
+        "minSupportingReads": 2,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-default.json",
+      "expectedAssetName": "expected-default.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-chimeric-default",
+        "detailsAssetName": "evidence-default.json",
+        "referenceName": "moonwater-bam-chimeric-python-oracle",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against independent pure-Python SA:Z oracle, 5 shuffled BAM order permutations, and moonwater-abi-v2/stream-v1 WASM parity in validation/bam-chimeric/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-chimeric-stranded-no-itd",
+      "label": "Stranded direct-RNA orientation without same-gene ITD (canonicalizeOrientation=false, allowSameGeneItd=false, minSupportingReads=1)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "genes": "fixtures/genes.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-stranded.bam",
+        "genes": "genes-stranded.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "genes": "text/plain"
+      },
+      "config": {
+        "allowSameGeneItd": false,
+        "canonicalizeOrientation": false,
+        "chromMismatchPolicy": "reject",
+        "clusterDistance": 50,
+        "minAlignedBases": 25,
+        "minClipBases": 15,
+        "minIntrachromDistance": 10000,
+        "minMapq": 20,
+        "minSupportingReads": 1,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-stranded-no-itd.json",
+      "expectedAssetName": "expected-stranded-no-itd.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-chimeric-stranded-no-itd",
+        "detailsAssetName": "evidence-stranded-no-itd.json",
+        "referenceName": "moonwater-bam-chimeric-python-oracle",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact strand-separated chimeric junctions, ITD exclusion, and singleton intergenic chimera extraction against independent pure-Python oracle in validation/bam-chimeric/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-chimeric-empty-genes",
+      "label": "Header-only empty gene BED emits unannotated breakpoints (gene5p/gene3p/fusionName=null)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "genes": "fixtures/empty.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-empty-genes.bam",
+        "genes": "empty.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "genes": "text/plain"
+      },
+      "config": {
+        "allowSameGeneItd": true,
+        "canonicalizeOrientation": true,
+        "chromMismatchPolicy": "reject",
+        "clusterDistance": 50,
+        "minAlignedBases": 25,
+        "minClipBases": 15,
+        "minIntrachromDistance": 10000,
+        "minMapq": 20,
+        "minSupportingReads": 2,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedPath": "fixtures/expected-empty-genes.json",
+      "expectedAssetName": "expected-empty-genes.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-chimeric-empty-genes",
+        "detailsAssetName": "evidence-empty-genes.json",
+        "referenceName": "moonwater-bam-chimeric-python-oracle",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact unannotated chimera classification with geneCount=0 and null gene fields against independent pure-Python oracle in validation/bam-chimeric/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-chimeric-chrom-mismatch-rejected",
+      "label": "UCSC chr22/chr9 BAM vs Ensembl 22/9 BED genes (rejected fail-closed)",
+      "inputPaths": {
+        "alignments": "fixtures/sample.bam",
+        "genes": "fixtures/genes-no-chr.bed"
+      },
+      "assetNames": {
+        "alignments": "sample-mismatch.bam",
+        "genes": "genes-no-chr.bed"
+      },
+      "inputMediaTypes": {
+        "alignments": "application/octet-stream",
+        "genes": "text/plain"
+      },
+      "config": {
+        "allowSameGeneItd": true,
+        "canonicalizeOrientation": true,
+        "chromMismatchPolicy": "reject",
+        "clusterDistance": 50,
+        "minAlignedBases": 25,
+        "minClipBases": 15,
+        "minIntrachromDistance": 10000,
+        "minMapq": 20,
+        "minSupportingReads": 2,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

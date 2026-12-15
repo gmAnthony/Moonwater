@@ -18,6 +18,7 @@ path = "src/main.rs"
 # moonwater-bam-mod-pileup, and moonwater-bam-stats (ADR-0012 Option 2A) are optional boundary adapters (Constitution Article 10).
 [dependencies]
 moonwater-bam-allele-counts = { path = "../bam-allele-counts" }
+moonwater-bam-chimeric = { path = "../bam-chimeric" }
 moonwater-bam-depth = { path = "../bam-depth" }
 moonwater-bam-filter = { path = "../bam-filter" }
 moonwater-bam-mod-pileup = { path = "../bam-mod-pileup" }

@@ -31,6 +31,8 @@ from .types import (
     BamAlleleCountsNonSnpPolicy,
     BamAlleleCountsResult,
     BamAlleleCountsSite,
+    BamChimericCandidate,
+    BamChimericResult,
     BamCigarOps,
     BamDepthResult,
     BamDepthTarget,
@@ -946,6 +948,48 @@ def bam_depth(
     )
 
 
+def bam_chimeric(
+    alignments: DataInput,
+    genes: DataInput,
+    *,
+    min_mapq: int = 20,
+    min_aligned_bases: int = 25,
+    min_clip_bases: int = 15,
+    cluster_distance: int = 50,
+    min_supporting_reads: int = 2,
+    min_intrachrom_distance: int = 10000,
+    allow_same_gene_itd: bool = True,
+    canonicalize_orientation: bool = True,
+    primary_only: bool = True,
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    require_bgzf_eof: bool = False,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> BamChimericResult:
+    """Extract, cluster, and gene-annotate chimeric SAMv1 SA:Z breakpoints from BAM + BED3+ ``genes``."""
+    return _DEFAULT_CLIENT.bam_chimeric(
+        alignments,
+        genes,
+        min_mapq=min_mapq,
+        min_aligned_bases=min_aligned_bases,
+        min_clip_bases=min_clip_bases,
+        cluster_distance=cluster_distance,
+        min_supporting_reads=min_supporting_reads,
+        min_intrachrom_distance=min_intrachrom_distance,
+        allow_same_gene_itd=allow_same_gene_itd,
+        canonicalize_orientation=canonicalize_orientation,
+        primary_only=primary_only,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        require_bgzf_eof=require_bgzf_eof,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def bed_windows(
     genome: DataInput,
     *,
@@ -1150,6 +1194,8 @@ __all__ = [
     "BamAlleleCountsNonSnpPolicy",
     "BamAlleleCountsResult",
     "BamAlleleCountsSite",
+    "BamChimericCandidate",
+    "BamChimericResult",
     "BamCigarOps",
     "BamDepthResult",
     "BamDepthTarget",
@@ -1246,6 +1292,7 @@ __all__ = [
     "VendorResult",
     "__version__",
     "bam_allele_counts",
+    "bam_chimeric",
     "bam_depth",
     "bam_filter",
     "bam_mod_pileup",

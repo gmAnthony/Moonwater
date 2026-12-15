@@ -1,0 +1,23 @@
+[package]
+name = "moonwater-bam-chimeric"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact streaming read-only SAMv1 BAM chimeric split-read & gene-fusion breakpoint extractor (ADR-0018 Phase 2)."
+
+[lib]
+name = "moonwater_bam_chimeric"
+
+[[bin]]
+name = "moonwater-bam-chimeric"
+path = "src/main.rs"
+
+# Optional adapter dependency recorded under Constitution Article 10 (ADR-0004, ADR-0012 Option 2A,
+# and ADR-0018 Phase 2). Delegates BGZF/gzip + SAMv1 §4.2 binary BAM streaming to `moonwater-bamio`
+# (reusing already-pinned pure-Rust DEFLATE `flate2` / `miniz_oxide` + `crc32fast`) and plain-text
+# BED3+ gene interval parsing to zero-dependency `moonwater-bedio`: 0 new external crates in
+# Cargo.lock, 0 C dependencies, portable across native, wasm32-unknown-unknown, and wasm32-wasip1.
+[dependencies]
+moonwater-bamio = { path = "../bamio" }
+moonwater-bedio = { path = "../bedio" }

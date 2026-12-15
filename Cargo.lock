@@ -61,6 +61,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-chimeric"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bam-chimeric-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-chimeric",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-depth"
 version = "1.0.0"
 dependencies = [
@@ -325,6 +341,7 @@ name = "moonwater-cli"
 version = "1.1.0"
 dependencies = [
  "moonwater-bam-allele-counts",
+ "moonwater-bam-chimeric",
  "moonwater-bam-depth",
  "moonwater-bam-filter",
  "moonwater-bam-mod-pileup",

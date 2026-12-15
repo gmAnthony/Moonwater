@@ -35,6 +35,7 @@ from .types import (
     AmbiguousBasePolicy,
     BamAlleleCountsNonSnpPolicy,
     BamAlleleCountsResult,
+    BamChimericResult,
     BamDepthResult,
     BamModBase,
     BamStatsResult,
@@ -1451,6 +1452,56 @@ class Moonwater:
         )
         payload = _decode_json_output(raw, "moonwater.bam-depth")
         return BamDepthResult.from_dict(payload)
+
+    def bam_chimeric(
+        self,
+        alignments: DataInput,
+        genes: DataInput,
+        *,
+        min_mapq: int = 20,
+        min_aligned_bases: int = 25,
+        min_clip_bases: int = 15,
+        cluster_distance: int = 50,
+        min_supporting_reads: int = 2,
+        min_intrachrom_distance: int = 10000,
+        allow_same_gene_itd: bool = True,
+        canonicalize_orientation: bool = True,
+        primary_only: bool = True,
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        require_bgzf_eof: bool = False,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> BamChimericResult:
+        """Extract, cluster, and gene-annotate chimeric SAMv1 SA:Z breakpoints from BAM + BED3+ ``genes``."""
+        _split_data_input(alignments)
+        _split_data_input(genes)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        raw = self.run_multi(
+            "moonwater.bam-chimeric",
+            {
+                "minMapq": min_mapq,
+                "minAlignedBases": min_aligned_bases,
+                "minClipBases": min_clip_bases,
+                "clusterDistance": cluster_distance,
+                "minSupportingReads": min_supporting_reads,
+                "minIntrachromDistance": min_intrachrom_distance,
+                "allowSameGeneItd": allow_same_gene_itd,
+                "canonicalizeOrientation": canonicalize_orientation,
+                "primaryOnly": primary_only,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_ports={"alignments": alignments, "genes": genes},
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        payload = _decode_json_output(raw, "moonwater.bam-chimeric")
+        return BamChimericResult.from_dict(payload)
 
     @staticmethod
     def _resolve_input_limit(
