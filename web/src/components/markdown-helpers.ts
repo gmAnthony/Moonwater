@@ -1,3 +1,5 @@
+import { githubBlobUrl, githubTreeUrl } from '../lib/links.ts';
+
 export type MarkdownDocDir = '' | 'docs' | 'docs/decisions';
 
 export type MarkdownHeading = {
@@ -5,6 +7,39 @@ export type MarkdownHeading = {
   text: string;
   id: string;
 };
+
+const REPO_ROOT_DIRS = new Set([
+  '.github',
+  'Formula',
+  'benchmarks',
+  'calibration',
+  'crates',
+  'docs',
+  'examples',
+  'formal',
+  'packages',
+  'python',
+  'recipes',
+  'scripts',
+  'skills',
+  'specs',
+  'validation',
+  'web',
+]);
+
+const REPO_ROOT_FILES = new Set([
+  'AGENTS.md',
+  'CHANGELOG.md',
+  'CONSTITUTION.md',
+  'CONTRIBUTING.md',
+  'Cargo.lock',
+  'Cargo.toml',
+  'LICENSE-APACHE',
+  'LICENSE-MIT',
+  'README.md',
+  'SECURITY.md',
+  'package.json',
+]);
 
 export function slugifyHeading(text: string): string {
   return text
@@ -63,6 +98,7 @@ export function resolveMarkdownHref(
 
   const [pathPart, hashPart] = href.split('#');
   const normalized = normalizeRepoPath(pathPart, docDir);
+  if (!normalized) return null;
   const hashSuffix = hashPart ? `#${hashPart}` : '';
 
   if (normalized === 'CONSTITUTION.md') {
@@ -91,20 +127,33 @@ export function resolveMarkdownHref(
   if (toolSpecMatch) {
     return { kind: 'route', to: `/tools/moonwater.${toolSpecMatch[1]}?tab=contract` };
   }
-  // Unhosted repository-internal paths render as plain text rather than dead links.
+
+  // Known repository files and directories resolve directly to the public GitHub repository.
+  const firstSegment = normalized.split('/')[0] ?? '';
+  if (REPO_ROOT_FILES.has(normalized)) {
+    return { kind: 'external', href: `${githubBlobUrl(normalized)}${hashSuffix}` };
+  }
+  if (REPO_ROOT_DIRS.has(firstSegment)) {
+    const looksLikeDirectory = pathPart.endsWith('/') || !normalized.split('/').pop()?.includes('.');
+    const base = looksLikeDirectory ? githubTreeUrl(normalized) : githubBlobUrl(normalized);
+    return { kind: 'external', href: `${base}${hashSuffix}` };
+  }
+
   return null;
 }
 
-function normalizeRepoPath(relativePath: string, docDir: MarkdownDocDir): string {
+function normalizeRepoPath(relativePath: string, docDir: MarkdownDocDir): string | null {
+  if (relativePath.startsWith('/')) return null;
   const parts = (docDir ? `${docDir}/${relativePath}` : relativePath).split('/');
   const resolved: string[] = [];
   for (const seg of parts) {
     if (!seg || seg === '.') continue;
     if (seg === '..') {
+      if (resolved.length === 0) return null;
       resolved.pop();
     } else {
       resolved.push(seg);
     }
   }
-  return resolved.join('/');
+  return resolved.length > 0 ? resolved.join('/') : null;
 }

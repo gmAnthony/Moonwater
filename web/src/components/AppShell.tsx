@@ -1,9 +1,16 @@
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen, Search, Workflow, X } from 'lucide-react';
+import { ExternalLink, PanelLeftClose, PanelLeftOpen, Search, Workflow, X } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { catalogDomains, catalogTargets, filterTools, refKey } from '../catalog/model.ts';
 import { KINDS, MATURITIES } from '../catalog/types.ts';
+import {
+  GITHUB_ACTIONS_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_URL,
+  NPM_WASM_URL,
+  PYPI_MOONWATER_URL,
+} from '../lib/links.ts';
 import { cn } from '../lib/utils.ts';
 import { Field, StatusBadge } from './design.tsx';
 import { maturityKind } from './status.ts';
@@ -87,18 +94,29 @@ export function AppShell() {
               </NavLink>
             ))}
           </nav>
-          <div className="ml-auto hidden items-center gap-2 sm:flex">
+          <div className="ml-auto flex items-center gap-2">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              GitHub
+              <ExternalLink aria-hidden="true" className="size-3.5" />
+            </a>
             {catalog ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Badge variant="outline" tabIndex={0}>snapshot {catalog.snapshot.snapshotId}</Badge>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {catalog.snapshot.snapshotId.startsWith('dev-')
-                    ? 'Catalog snapshot this site is serving. Development snapshot: nothing in it is released.'
-                    : `Official Moonwater release snapshot (${catalog.snapshot.snapshotId}). Individual tool and recipe maturity badges remain explicit; scientificValidation stays not-provided.`}
-                </TooltipContent>
-              </Tooltip>
+              <div className="hidden sm:flex">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge variant="outline" tabIndex={0}>snapshot {catalog.snapshot.snapshotId}</Badge>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {catalog.snapshot.snapshotId.startsWith('dev-')
+                      ? 'Catalog snapshot this site is serving. Development snapshot: nothing in it is released.'
+                      : `Official Moonwater release snapshot (${catalog.snapshot.snapshotId}). Individual tool and recipe maturity badges remain explicit; scientificValidation stays not-provided.`}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
             ) : null}
           </div>
         </div>
@@ -236,6 +254,34 @@ export function AppShell() {
               </Alert>
             ) : null}
             {state.status === 'ready' ? <Outlet /> : null}
+            <footer className="mt-16 border-t pt-6 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <p>
+                  Project Moonwater · Dual-licensed <span className="font-mono text-foreground">MIT OR Apache-2.0</span> ·
+                  All browser runs stay 100% local.
+                </p>
+                <nav aria-label="Project links" className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                  <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-foreground">
+                    GitHub
+                  </a>
+                  <a href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-foreground">
+                    Releases &amp; SHA256SUMS
+                  </a>
+                  <a href={GITHUB_ACTIONS_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-foreground">
+                    CI Logs
+                  </a>
+                  <a href={NPM_WASM_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-foreground">
+                    npm (@moonwater/wasm)
+                  </a>
+                  <a href={PYPI_MOONWATER_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-foreground">
+                    PyPI (moonwater)
+                  </a>
+                  <a href="/llms.txt" className="font-mono transition-colors hover:text-foreground">
+                    /llms.txt
+                  </a>
+                </nav>
+              </div>
+            </footer>
           </div>
         </main>
       </div>

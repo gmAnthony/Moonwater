@@ -61,7 +61,20 @@ describe('Markdown helpers', () => {
       kind: 'route',
       to: '/tools/moonwater.vcf-bed-intersect?tab=contract',
     });
-    expect(resolveMarkdownHref('docs/agentic-development.md', '')).toBeNull();
+    expect(resolveMarkdownHref('docs/agentic-development.md', '')).toEqual({
+      kind: 'external',
+      href: 'https://github.com/gmAnthony/Moonwater/blob/main/docs/agentic-development.md',
+    });
+    expect(resolveMarkdownHref('crates/seqio', '')).toEqual({
+      kind: 'external',
+      href: 'https://github.com/gmAnthony/Moonwater/tree/main/crates/seqio',
+    });
+    expect(resolveMarkdownHref('validation/tier2b/run_conformance.py', '')).toEqual({
+      kind: 'external',
+      href: 'https://github.com/gmAnthony/Moonwater/blob/main/validation/tier2b/run_conformance.py',
+    });
+    expect(resolveMarkdownHref('../../../etc/passwd', 'docs')).toBeNull();
+    expect(resolveMarkdownHref('unknown/local-file.txt', '')).toBeNull();
     expect(resolveMarkdownHref('https://github.com/gmAnthony', '')).toEqual({
       kind: 'external',
       href: 'https://github.com/gmAnthony',

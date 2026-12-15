@@ -44,10 +44,16 @@ test('validation hub shows 4-layer verification stack, standards traceability ma
   await expect(
     page.locator('pre').filter({ hasText: 'validation/tier2b/run_conformance.py --report-md moonwater-iq-oq.md' }),
   ).toBeVisible();
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
+
+  const artifacts = page.getByTestId('auditable-artifacts-links');
+  await expect(artifacts).toBeVisible();
+  await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater"]')).toBeVisible();
+  await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/actions/workflows/ci.yml"]')).toBeVisible();
+  await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/blob/main/validation/tier2b/run_conformance.py"]')).toBeVisible();
+  await expect(artifacts.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/crates/bamio"]')).toBeVisible();
 });
 
-test('tool page balances component-verified summary with clinical boundary and shows verification profile', async ({ page }) => {
+test('tool page balances component-verified summary with clinical boundary and shows verification, source crates, and downloads links', async ({ page }) => {
   await page.goto('/tools/moonwater.bam-depth');
 
   const banner = page.getByTestId('tool-status-banner');
@@ -69,4 +75,21 @@ test('tool page balances component-verified summary with clinical boundary and s
   await expect(profile).toContainText('Tier 3 clinical / biological validation');
   await expect(profile).toContainText('Not provided');
   await expect(page.getByRole('heading', { name: 'Published Golden Evidence Records' })).toBeVisible();
+
+  // Source tab exposes crate directory, shared internal format crates, and vendor command
+  await page.getByRole('tab', { name: 'Source' }).click();
+  const sourceWorkspace = page.getByTestId('tool-source-workspace');
+  await expect(sourceWorkspace).toBeVisible();
+  await expect(sourceWorkspace.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/crates/bam-depth"]')).toBeVisible();
+  await expect(sourceWorkspace.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/crates/bamio"]')).toBeVisible();
+  await expect(sourceWorkspace.locator('a[href="https://github.com/gmAnthony/Moonwater/tree/main/crates/bedio"]')).toBeVisible();
+  await expect(sourceWorkspace).toContainText('moonwater vendor moonwater.bam-depth --out ./vendor');
+
+  // Downloads tab exposes GitHub Releases, npm, PyPI, and GitHub workspace links
+  await page.getByRole('tab', { name: 'Downloads' }).click();
+  const distChannels = page.getByTestId('tool-distribution-channels');
+  await expect(distChannels).toBeVisible();
+  await expect(distChannels.locator('a[href="https://github.com/gmAnthony/Moonwater/releases/latest"]')).toBeVisible();
+  await expect(distChannels.locator('a[href="https://www.npmjs.com/package/@moonwater/wasm"]')).toBeVisible();
+  await expect(distChannels.locator('a[href="https://pypi.org/project/moonwater/"]')).toBeVisible();
 });

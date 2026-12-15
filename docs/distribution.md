@@ -4,16 +4,25 @@ This guide covers how Project Moonwater artifacts are packaged, verified, and
 deployed across workstations, CI pipelines, and air-gapped or bandwidth-limited
 laboratories.
 
-> **Status & Validation Notice (Constitution Article 2):** All shipped
-> Moonwater microtools are `experimental` with
-> `scientificValidation: "not-provided"`. Checksums verify content integrity
-> against corruption or unexpected changes; they do not establish clinical
-> validation or substitute for independent publisher authentication
-> (Constitution Article 4).
+> **Status & Validation Notice (Constitution Article 2):** As of `v1.1.0`
+> ([ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)),
+> 32 Tier A microtools and 12 curated recipes are frozen at `1.0.0` (`released`),
+> while `moonwater.mlp-infer` and its recipe remain `0.1.0` (`experimental`).
+> Every shipped tool and recipe retains `scientificValidation: "not-provided"`.
+> Checksums verify content integrity against corruption or unexpected changes;
+> they do not establish clinical validation or substitute for independent
+> publisher authentication (Constitution Article 4).
+
+## 0. Canonical Public Distribution Channels
+
+- **Public GitHub Repository:** [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
+- **GitHub Releases (Prebuilt CLI, LMIC Offline Bundles, `moonwater.rb`, `SHA256SUMS.txt`):** [github.com/gmAnthony/Moonwater/releases](https://github.com/gmAnthony/Moonwater/releases)
+- **JS/TS WebAssembly SDK (`@moonwater/wasm`, 0 runtime deps):** [npmjs.com/package/@moonwater/wasm](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
+- **Typed Python SDK (`moonwater`, 0 runtime deps):** [pypi.org/project/moonwater](https://pypi.org/project/moonwater/) (`pip install moonwater`)
 
 ## 1. Prebuilt CLI Tarballs & `SHA256SUMS.txt` Verification
 
-GitHub Releases (`.github/workflows/release.yml`) build native `moonwater` CLI
+[GitHub Releases](https://github.com/gmAnthony/Moonwater/releases) (`.github/workflows/release.yml`) build native `moonwater` CLI
 archives with the pinned Rust toolchain for:
 
 - `x86_64-unknown-linux-gnu` (Linux x86_64)
@@ -46,13 +55,13 @@ directly from release `SHA256SUMS.txt` digests for both macOS Apple Silicon
 
 ```bash
 python3 scripts/packaging/render-homebrew.py \
-  --version 0.2.0 \
+  --version 1.1.0 \
   --checksums SHA256SUMS.txt \
   --out Formula/moonwater.rb
 
 # Verify no drift against release checksums
 python3 scripts/packaging/render-homebrew.py \
-  --version 0.2.0 \
+  --version 1.1.0 \
   --checksums SHA256SUMS.txt \
   --check Formula/moonwater.rb
 ```
@@ -68,18 +77,22 @@ tarballs and `SHA256SUMS.txt`.
   brew test moonwater
   ```
 - **Tap / Homebrew Core status:** Moonwater is **not yet submitted to
-  `homebrew-core`**. Installing via a GitHub tap (`brew tap gmAnthony/moonwater`
-  or `brew install gmAnthony/Moonwater/moonwater`) requires the repository or
-  dedicated tap repository and its GitHub Release tarballs to be publicly
-  accessible.
+  `homebrew-core`**. You can install directly from the rendered `moonwater.rb`
+  attached to any public [GitHub Release](https://github.com/gmAnthony/Moonwater/releases)
+  or from a checkout of [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater).
 
-## 3. Python SDK (`python/moonwater`)
+## 3. Python SDK (`python/moonwater`) & JS/TS SDK (`@moonwater/wasm`)
 
 The typed Python interface in `python/` is a pure-Python 3.10+ package with
 **zero runtime dependencies** (`dependencies = []` in `python/pyproject.toml`),
 delegating all scientific computation to the compiled `moonwater` CLI binary.
 
-### Offline / Local Use (No PyPI Required)
+### Published Packages (OIDC Trusted Publishing)
+
+- **PyPI:** `pip install moonwater` ([pypi.org/project/moonwater](https://pypi.org/project/moonwater/), published via `.github/workflows/publish-python.yml` using PyPI OIDC Trusted Publishing with zero static tokens).
+- **npm:** `npm install @moonwater/wasm` ([npmjs.com/package/@moonwater/wasm](https://www.npmjs.com/package/@moonwater/wasm), published via `.github/workflows/publish-npm.yml` using npm OIDC Trusted Publishing with `--provenance`).
+
+### Offline / Local Use (No Registry Required)
 
 Use directly from a repository checkout without installing packages:
 
@@ -93,21 +106,6 @@ Or install offline into an existing Python 3.10+ environment:
 ```bash
 pip install --no-build-isolation --no-deps ./python
 ```
-
-### PyPI Trusted Publishing Workflow
-
-`.github/workflows/publish-python.yml` builds the source distribution (`.tar.gz`)
-and pure-Python wheel (`-py3-none-any.whl`), verifies that the wheel contains
-`py.typed` and zero `Requires-Dist` runtime dependencies, and publishes via
-PyPI OIDC Trusted Publishing (`pypa/gh-action-pypi-publish`) on GitHub Release
-publication. A manual `workflow_dispatch` runs the full build and validation
-without requiring PyPI credentials.
-
-- **PyPI publication status:** `moonwater` is **not yet published to PyPI**.
-  Before the first automated PyPI release, a maintainer must register the
-  Pending Trusted Publisher on PyPI for repository `gmAnthony/Moonwater`,
-  workflow `publish-python.yml`, and GitHub environment `pypi` (and ensure the
-  repository and package version are ready for public release).
 
 ## 4. LMIC Air-Gapped Offline Deployment
 

@@ -635,13 +635,25 @@ llmsLines.push(
   `> Clean, zero-dependency, \`#![forbid(unsafe_code)]\`, dual-licensed (\`MIT OR Apache-2.0\`) Rust bioinformatics microtools and streaming WebAssembly modules. ${realTools.length} sealed microtools across ${toolsByDomain.size} domains (${streamingTools.length} supporting \`moonwater-stream-v1\` chunked \`File.slice()\` streaming with 0 host imports) and ${realRecipes.length} curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: ${maturitySummary}; \`scientificValidation: "not-provided"\`.`,
 );
 llmsLines.push('');
+llmsLines.push('## Public Source Repository, Packages & Verification Artifacts');
+llmsLines.push('');
+llmsLines.push('- Public GitHub repository (full Cargo workspace, MIT OR Apache-2.0): https://github.com/gmAnthony/Moonwater');
+llmsLines.push('- Prebuilt CLI binaries, LMIC air-gapped offline bundles, Homebrew formula (`moonwater.rb`), and `SHA256SUMS.txt`: https://github.com/gmAnthony/Moonwater/releases');
+llmsLines.push('- GitHub Actions CI (`ci.yml`): https://github.com/gmAnthony/Moonwater/actions/workflows/ci.yml');
+llmsLines.push('- Lean 4 Formal Proof CI (`formal.yml`): https://github.com/gmAnthony/Moonwater/actions/workflows/formal.yml');
+llmsLines.push('- JS/TS WebAssembly SDK (`@moonwater/wasm`, 0 runtime deps): https://www.npmjs.com/package/@moonwater/wasm');
+llmsLines.push('- Typed Python SDK (`moonwater`, 0 runtime deps): https://pypi.org/project/moonwater/');
+llmsLines.push('- Shared internal format crates: https://github.com/gmAnthony/Moonwater/tree/main/crates/seqio · https://github.com/gmAnthony/Moonwater/tree/main/crates/bedio · https://github.com/gmAnthony/Moonwater/tree/main/crates/vcfio · https://github.com/gmAnthony/Moonwater/tree/main/crates/gffio · https://github.com/gmAnthony/Moonwater/tree/main/crates/bamio');
+llmsLines.push('- Lean 4 `.lean` proof sources (downloadable offline on `/about/validation/formal`): https://github.com/gmAnthony/Moonwater/tree/main/formal/lean/Moonwater');
+llmsLines.push('- Executable verification & Lab IQ/OQ harnesses: https://github.com/gmAnthony/Moonwater/blob/main/validation/tier2b/run_conformance.py · https://github.com/gmAnthony/Moonwater/blob/main/validation/differential/fuzz_differential.py · https://github.com/gmAnthony/Moonwater/blob/main/examples/proof-point-end-to-end/run_proof_point.py');
+llmsLines.push('');
 llmsLines.push('## Machine-Readable Catalog & Docs');
 llmsLines.push('');
 llmsLines.push('- [Catalog Snapshot JSON](/catalog/snapshot.json): Sealed tool versions, WASM asset paths & SHA-256 digests, examples, and conformance evidence.');
 llmsLines.push('- [Catalog Documents JSON](/catalog/documents.json): Full `configSchema`, `semanticContracts`, curated `recipes`, `benchmarks`, and documentation.');
 llmsLines.push('- [For AI Agents](/about/agents): Agent-first discovery, CLI, Python SDK, `@moonwater/wasm` browser embedding, BYO-WASM, and Error Contract v2 recovery.');
 llmsLines.push('- [Visual Recipe Composer](/recipes/composer): Offline multi-port DAG & zero-import BYO-WASM composer running locally in Chrome.');
-llmsLines.push('- [Roadmap](/about/roadmap) · [Architecture Decisions](/about/decisions) · [Constitution](/about/constitution) · [Validation](/about/validation)');
+llmsLines.push('- [Roadmap](/about/roadmap) · [Architecture Decisions](/about/decisions) · [Constitution](/about/constitution) · [Validation](/about/validation) · [Lean 4 Proofs](/about/validation/formal)');
 llmsLines.push('');
 llmsLines.push('## Quick Start for Agents');
 llmsLines.push('');

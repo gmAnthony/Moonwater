@@ -5,7 +5,7 @@ import differentialSource from '../../../docs/differential-characterization.md?r
 import forAgentsSource from '../../../docs/for-agents.md?raw';
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
-import { ArrowRight, CheckCircle2, FileCheck2, FlaskConical, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ExternalLink, FileCheck2, FlaskConical, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { CodeBlock, InlineCode, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { FormalProofTabs } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
@@ -15,6 +15,15 @@ import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Empty, EmptyDescription, EmptyTitle } from '../components/ui/empty.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
+import {
+  GITHUB_CI_WORKFLOW_URL,
+  GITHUB_FORMAL_WORKFLOW_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_URL,
+  SHARED_FORMAT_CRATES,
+  githubBlobUrl,
+  githubTreeUrl,
+} from '../lib/links.ts';
 import { testedBrowsers } from '../workbench/policy.ts';
 import { DECISIONS, findDecision } from './decisions.ts';
 import { STANDARDS_TRACEABILITY, VERIFICATION_COUNTS } from './verificationProfiles.ts';
@@ -444,6 +453,93 @@ python3 validation/tier2b/run_conformance.py --report-md moonwater-iq-oq.md
 # 2. Optional: run live differential characterization + randomized fuzzing (510 checks)
 python3 validation/differential/run_differential.py --require-all-refs
 python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30`}</CodeBlock>
+      </section>
+
+      <section aria-labelledby="auditable-artifacts-heading" className="max-w-4xl space-y-4">
+        <div className="space-y-1">
+          <SectionHeading id="auditable-artifacts-heading">Auditable Source, CI &amp; Verification Harnesses</SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            Inspect the full public Cargo workspace, CI run logs, Lean 4 proof workspace, shared internal format crates,
+            and executable conformance harnesses directly on GitHub—never take a badge on faith.
+          </p>
+        </div>
+        <div data-testid="auditable-artifacts-links" className="grid gap-4 md:grid-cols-2">
+          <Card className="gap-3 shadow-none">
+            <CardHeader className="pb-0">
+              <CardTitle className="text-base">Repository, Releases &amp; CI</CardTitle>
+              <CardDescription>Full commit history, release checksums, and automated CI logs.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              <ul className="space-y-1.5 text-muted-foreground">
+                <li>
+                  <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4">
+                    github.com/gmAnthony/Moonwater <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    GitHub Releases, Prebuilt CLI &amp; SHA256SUMS.txt <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={GITHUB_CI_WORKFLOW_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    GitHub Actions CI (<InlineCode>ci.yml</InlineCode>) <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={GITHUB_FORMAL_WORKFLOW_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    Lean 4 Proof Verification CI (<InlineCode>formal.yml</InlineCode>) <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+              </ul>
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 shadow-none">
+            <CardHeader className="pb-0">
+              <CardTitle className="text-base">Harnesses &amp; Shared Format Crates</CardTitle>
+              <CardDescription>Executable verification scripts and internal zero-dep I/O crates.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              <ul className="space-y-1.5 text-muted-foreground">
+                <li>
+                  <a href={githubBlobUrl('validation/tier2b/run_conformance.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    <InlineCode>validation/tier2b/run_conformance.py</InlineCode> <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={githubBlobUrl('validation/differential/fuzz_differential.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    <InlineCode>validation/differential/fuzz_differential.py</InlineCode> <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={githubBlobUrl('examples/proof-point-end-to-end/run_proof_point.py')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    <InlineCode>examples/proof-point-end-to-end/run_proof_point.py</InlineCode> <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+                <li>
+                  <a href={githubTreeUrl('formal/lean/Moonwater')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-foreground underline underline-offset-4">
+                    <InlineCode>formal/lean/Moonwater/</InlineCode> (Lean 4 proofs) <ExternalLink className="size-3.5" />
+                  </a>
+                </li>
+              </ul>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {Object.values(SHARED_FORMAT_CRATES).map((crate) => (
+                  <a
+                    key={crate.crateName}
+                    href={githubTreeUrl(crate.repoPath)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-muted"
+                  >
+                    {crate.crateName}
+                    <ExternalLink className="size-3 text-muted-foreground" />
+                  </a>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       </section>
 
       <section aria-labelledby="evidence-dimensions-heading" className="max-w-4xl space-y-4">

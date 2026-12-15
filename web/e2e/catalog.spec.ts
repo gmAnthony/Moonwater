@@ -400,8 +400,26 @@ test('runs multi-input moonwater.fastq-pair-check (moonwater-abi-v2) live in Chr
   await expect(page.getByText('pair_mismatch', { exact: false })).toBeVisible();
 });
 
-test('publishes the Roadmap, Decisions, Constitution, and Differential Report transparently without private-repo dead links', async ({ page }) => {
+test('publishes the Roadmap, Decisions, Constitution, and Differential Report with public GitHub and package links', async ({ page }) => {
   await page.goto('/tools');
+  await expect(page.getByRole('banner').getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+    'href',
+    'https://github.com/gmAnthony/Moonwater',
+  );
+  const projectLinks = page.getByRole('navigation', { name: 'Project links' });
+  await expect(projectLinks.getByRole('link', { name: 'Releases & SHA256SUMS' })).toHaveAttribute(
+    'href',
+    'https://github.com/gmAnthony/Moonwater/releases',
+  );
+  await expect(projectLinks.getByRole('link', { name: 'npm (@moonwater/wasm)' })).toHaveAttribute(
+    'href',
+    'https://www.npmjs.com/package/@moonwater/wasm',
+  );
+  await expect(projectLinks.getByRole('link', { name: 'PyPI (moonwater)' })).toHaveAttribute(
+    'href',
+    'https://pypi.org/project/moonwater/',
+  );
+
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Roadmap' }).click();
   await expect(page).toHaveURL(/\/about\/roadmap$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
@@ -412,16 +430,14 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report tr
   await expect(page.getByText('Benchmarked', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('moonwater.redact', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('vcf-normalize', { exact: false }).first()).toBeVisible();
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 
   // ADR links inside Roadmap navigate internally to /about/decisions/:slug
   await page.getByRole('link', { name: 'ADR-0008' }).first().click();
   await expect(page).toHaveURL(/\/about\/decisions\/0008-self-certifying-provenance-receipts$/);
   await expect(page.getByRole('heading', { level: 1, name: /Self-Certifying Execution Provenance Receipts/ })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Anthony Miller' })).toHaveAttribute('href', 'https://github.com/gmAnthony');
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 
-  // Decisions index lists all 9 ADRs cleanly
+  // Decisions index lists all ADRs cleanly
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Decisions' }).click();
   await expect(page).toHaveURL(/\/about\/decisions$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Architecture Decisions' })).toBeVisible();
@@ -434,19 +450,16 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report tr
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Constitution' }).click();
   await expect(page).toHaveURL(/\/about\/constitution$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Constitution' })).toBeVisible();
-  await expect(page.getByText('Version 0.5', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Version 0.6', { exact: false }).first()).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Purpose' })).toBeVisible();
   await expect(page.getByText(/\bALMA\b/)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Anthony Miller' }).first()).toHaveAttribute('href', 'https://github.com/gmAnthony');
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Validation' }).click();
   await expect(page.getByText('Benchmarked ≠ Component-Verified ≠ Clinically Validated')).toBeVisible();
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
   await page.getByRole('link', { name: 'Differential Characterization Report' }).click();
   await expect(page).toHaveURL(/\/about\/validation\/differential$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Differential Characterization Report' })).toBeVisible();
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 
   await page.getByRole('link', { name: '← Validation Overview' }).click();
   await expect(page).toHaveURL(/\/about\/validation$/);
@@ -456,7 +469,6 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report tr
   await expect(page.getByText('VcfNormalize', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('IntervalAlgebra', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('ParallelMonoid', { exact: false }).first()).toBeVisible();
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 });
 
 async function openCensus(page: Page) {

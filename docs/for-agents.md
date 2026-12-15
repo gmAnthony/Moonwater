@@ -17,7 +17,12 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 - **CLI / shell agents:**
   - `moonwater list --json` — all built-in tools, ports, defaults, and analytical time/space complexity.
   - `moonwater describe <tool-id> --json` — exact `configSchema`, `resolvedDefaults`, port semantic contracts, and examples.
-- **Agent skill:** Load `skills/moonwater/SKILL.md` for copy-pasteable CLI invocations, error codes, and recipe templates.
+- **Public source & published packages:**
+  - Public repository & full Cargo workspace: [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
+  - Prebuilt CLI binaries, LMIC offline bundles & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)
+  - JS/TS WASM SDK: [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
+  - Typed Python SDK: [`moonwater`](https://pypi.org/project/moonwater/) (`pip install moonwater`)
+- **Agent skill:** Load [`skills/moonwater/SKILL.md`](../skills/moonwater/SKILL.md) for copy-pasteable CLI invocations, error codes, and recipe templates.
 
 ---
 
@@ -25,9 +30,9 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 
 | User Goal | Recommended Interface | Why |
 | --- | --- | --- |
-| Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`) | Single static binary, bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
-| Python data science or pipeline glue | Zero-dep `python/moonwater` SDK (`import moonwater`) | PEP 561 typed subprocess wrapper over the CLI; zero scientific code duplicated in Python. |
-| Browser-runnable web app / static lab portal | Zero-dep `@moonwater/wasm` JS/TS SDK (`packages/moonwater-wasm/`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), and CLI-identical ADR-0008 receipts. |
+| Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
+| Python data science or pipeline glue | Zero-dep [`moonwater`](https://pypi.org/project/moonwater/) SDK (`pip install moonwater`) | PEP 561 typed subprocess wrapper over the CLI; zero scientific code duplicated in Python. |
+| Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), and CLI-identical ADR-0008 receipts. |
 | Embedding audited Rust primitives in another codebase | `moonwater vendor <tool-id> --out ./vendor` | Emits clean, `#![forbid(unsafe_code)]`, `MIT OR Apache-2.0`, zero-external-dependency Rust crates (`shadcn/ui` style). |
 
 ---
@@ -60,12 +65,12 @@ When building a zero-upload browser tool or lab portal for a scientist:
    ```ts
    import { runMoonwaterTool, runMoonwaterRecipe } from '@moonwater/wasm';
 
-   const wasmBytes = await fetch('/catalog/assets/moonwater.bam-depth/0.1.0/moonwater_bam_depth_wasm.wasm')
+   const wasmBytes = await fetch('/catalog/assets/moonwater.bam-depth/1.0.0/moonwater_bam_depth_wasm.wasm')
      .then((r) => r.arrayBuffer());
 
    const result = await runMoonwaterTool({
      module: wasmBytes,
-     tool: { id: 'moonwater.bam-depth', version: '0.1.0' },
+     tool: { id: 'moonwater.bam-depth', version: '1.0.0' },
      inputs: { targets: panelFile, alignments: bamFile }, // raw File / Blob handles
      config: { minMapq: 20, primaryOnly: true, countDeletions: false, depthThresholds: [1, 10, 20, 30], chromMismatchPolicy: 'reject', requireBgzfEof: false },
      onProgress: ({ port, bytesProcessed, totalBytes }) => updateProgress(port, bytesProcessed, totalBytes),
