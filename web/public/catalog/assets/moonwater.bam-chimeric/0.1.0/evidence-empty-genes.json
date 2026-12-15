@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact unannotated chimera classification with geneCount=0 and null gene fields against independent pure-Python oracle in validation/bam-chimeric/verify_reference.py. Component conformance only."}

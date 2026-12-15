@@ -1,0 +1,67 @@
+{
+  "ref": {
+    "id": "moonwater.rna-chimeric-fusion-candidates",
+    "version": "0.1.0"
+  },
+  "name": "RNA / NASVar chimeric fusion & ITD candidate extraction (GFF3/GTF gene projection → SA:Z split-read clustering)",
+  "summary": "Two-step multi-port DAG recipe for deterministic post-alignment RNA fusion and NASVar ITD candidate extraction (ADR-0018 Phase 2): projects plain-text GFF3 gene intervals with symbol names into 0-based BED6 (moonwater.gff-to-bed) and streams BGZF/gzip SAMv1 BAM alignments carrying minimap2/STAR SA:Z chimeric tags against those gene coordinates (moonwater.bam-chimeric) to emit exact clustered interchromosomal fusions, intrachromosomal inversions, and same-gene internal tandem duplications. Structural contract composition only; scientificValidation is not-provided.",
+  "maturity": "experimental",
+  "inputs": [
+    {
+      "name": "annotations",
+      "toStep": "project_genes",
+      "toPort": "annotations"
+    },
+    {
+      "name": "alignments",
+      "toStep": "extract_fusions",
+      "toPort": "alignments"
+    }
+  ],
+  "steps": [
+    {
+      "id": "project_genes",
+      "tool": {
+        "id": "moonwater.gff-to-bed",
+        "version": "1.0.0"
+      },
+      "config": {
+        "bedColumns": 6,
+        "featureType": "gene",
+        "format": "gff3",
+        "nameAttribute": "Name"
+      }
+    },
+    {
+      "id": "extract_fusions",
+      "tool": {
+        "id": "moonwater.bam-chimeric",
+        "version": "0.1.0"
+      },
+      "config": {
+        "allowSameGeneItd": true,
+        "canonicalizeOrientation": true,
+        "chromMismatchPolicy": "reject",
+        "clusterDistance": 50,
+        "minAlignedBases": 25,
+        "minClipBases": 15,
+        "minIntrachromDistance": 10000,
+        "minMapq": 20,
+        "minSupportingReads": 2,
+        "primaryOnly": true,
+        "requireBgzfEof": false
+      }
+    }
+  ],
+  "edges": [
+    {
+      "fromStep": "project_genes",
+      "fromPort": "intervals",
+      "toStep": "extract_fusions",
+      "toPort": "genes"
+    }
+  ],
+  "composition": "compatible",
+  "compositionReason": "External inputs bind annotations -> project_genes.annotations (semantic.annotations.gff3-or-gtf) and alignments -> extract_fusions.alignments (semantic.alignments.bam-v1). project_genes.intervals emits BED6 gene coordinates with symbol names in column 4 (semantic.intervals.plain-text-bed3), matching extract_fusions.genes (semantic.intervals.plain-text-bed3) verbatim, and extract_fusions.fusions emits canonical JSON fusion/ITD candidates (semantic.alignments.chimeric-fusions-v1). Composition compatibility is structural and contract-level; it does not establish whole-workflow or clinical scientific validation.",
+  "scientificValidation": "not-provided"
+}

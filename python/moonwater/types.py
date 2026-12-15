@@ -1409,6 +1409,130 @@ class BamDepthResult:
 
 
 @dataclass(frozen=True)
+class BamChimericCandidate:
+    """One clustered chimeric / gene-fusion candidate in :class:`BamChimericResult`."""
+
+    chrom_5p: str
+    bp_5p: int
+    bp_5p_min: int
+    bp_5p_max: int
+    strand_5p: str
+    gene_5p: str | None
+    chrom_3p: str
+    bp_3p: int
+    bp_3p_min: int
+    bp_3p_max: int
+    strand_3p: str
+    gene_3p: str | None
+    fusion_name: str | None
+    event_type: str
+    supporting_reads: int
+    forward_reads: int
+    reverse_reads: int
+    mean_mapq_5p: str
+    mean_mapq_3p: str
+    mean_aligned_bases_5p: str
+    mean_aligned_bases_3p: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamChimericCandidate:
+        return cls(
+            chrom_5p=_require_str(data, "chrom5p"),
+            bp_5p=_require_int(data, "bp5p"),
+            bp_5p_min=_require_int(data, "bp5pMin"),
+            bp_5p_max=_require_int(data, "bp5pMax"),
+            strand_5p=_require_str(data, "strand5p"),
+            gene_5p=_optional_str(data, "gene5p"),
+            chrom_3p=_require_str(data, "chrom3p"),
+            bp_3p=_require_int(data, "bp3p"),
+            bp_3p_min=_require_int(data, "bp3pMin"),
+            bp_3p_max=_require_int(data, "bp3pMax"),
+            strand_3p=_require_str(data, "strand3p"),
+            gene_3p=_optional_str(data, "gene3p"),
+            fusion_name=_optional_str(data, "fusionName"),
+            event_type=_require_str(data, "eventType"),
+            supporting_reads=_require_int(data, "supportingReads"),
+            forward_reads=_require_int(data, "forwardReads"),
+            reverse_reads=_require_int(data, "reverseReads"),
+            mean_mapq_5p=_require_str(data, "meanMapq5p"),
+            mean_mapq_3p=_require_str(data, "meanMapq3p"),
+            mean_aligned_bases_5p=_require_str(data, "meanAlignedBases5p"),
+            mean_aligned_bases_3p=_require_str(data, "meanAlignedBases3p"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bp3p": self.bp_3p,
+            "bp3pMax": self.bp_3p_max,
+            "bp3pMin": self.bp_3p_min,
+            "bp5p": self.bp_5p,
+            "bp5pMax": self.bp_5p_max,
+            "bp5pMin": self.bp_5p_min,
+            "chrom3p": self.chrom_3p,
+            "chrom5p": self.chrom_5p,
+            "eventType": self.event_type,
+            "forwardReads": self.forward_reads,
+            "fusionName": self.fusion_name,
+            "gene3p": self.gene_3p,
+            "gene5p": self.gene_5p,
+            "meanAlignedBases3p": self.mean_aligned_bases_3p,
+            "meanAlignedBases5p": self.mean_aligned_bases_5p,
+            "meanMapq3p": self.mean_mapq_3p,
+            "meanMapq5p": self.mean_mapq_5p,
+            "reverseReads": self.reverse_reads,
+            "strand3p": self.strand_3p,
+            "strand5p": self.strand_5p,
+            "supportingReads": self.supporting_reads,
+        }
+
+
+@dataclass(frozen=True)
+class BamChimericResult:
+    """Exact result of ``moonwater.bam-chimeric`` v0.1.0."""
+
+    bgzf_eof_present: bool
+    gene_count: int
+    records_scanned: int
+    eligible_records: int
+    chimeric_reads: int
+    junctions_observed: int
+    candidate_count: int
+    candidates: tuple[BamChimericCandidate, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BamChimericResult:
+        raw_candidates = data["candidates"]
+        if not isinstance(raw_candidates, list):
+            raise TypeError(
+                f"expected list for 'candidates', got {type(raw_candidates).__name__}"
+            )
+        return cls(
+            bgzf_eof_present=_require_bool(data, "bgzfEofPresent"),
+            gene_count=_require_int(data, "geneCount"),
+            records_scanned=_require_int(data, "recordsScanned"),
+            eligible_records=_require_int(data, "eligibleRecords"),
+            chimeric_reads=_require_int(data, "chimericReads"),
+            junctions_observed=_require_int(data, "junctionsObserved"),
+            candidate_count=_require_int(data, "candidateCount"),
+            candidates=tuple(
+                BamChimericCandidate.from_dict(item) for item in raw_candidates
+            ),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bgzfEofPresent": self.bgzf_eof_present,
+            "candidateCount": self.candidate_count,
+            "candidates": [c.to_dict() for c in self.candidates],
+            "chimericReads": self.chimeric_reads,
+            "eligibleRecords": self.eligible_records,
+            "geneCount": self.gene_count,
+            "junctionsObserved": self.junctions_observed,
+            "recordsScanned": self.records_scanned,
+        }
+
+
+@dataclass(frozen=True)
 class BamAlleleCountsSite:
     """Per-site exact allele count summary in :class:`BamAlleleCountsResult`."""
 

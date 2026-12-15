@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against independent pure-Python SA:Z oracle, 5 shuffled BAM order permutations, and moonwater-abi-v2/stream-v1 WASM parity in validation/bam-chimeric/verify_reference.py. Component conformance only."}

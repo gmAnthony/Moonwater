@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 36)
+            self.assertEqual(len(client.list_tools()), 37)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -130,6 +130,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
             ids,
             {
                 "moonwater.bam-allele-counts",
+                "moonwater.bam-chimeric",
                 "moonwater.bam-depth",
                 "moonwater.bam-filter",
                 "moonwater.bam-mod-pileup",
@@ -175,7 +176,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 36)
+        self.assertEqual(len(entries), 37)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -533,7 +534,7 @@ class RecipeTests(unittest.TestCase):
 
         # Confirm every curated recipe in recipes/*.json is covered.
         recipe_files = sorted(p.name for p in RECIPES_DIR.glob("*.json"))
-        self.assertEqual(len(recipe_files), 14)
+        self.assertEqual(len(recipe_files), 15)
 
         cases = [
             (
@@ -4881,6 +4882,39 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
         self.assertIn("insufficient_covered_features", pred.abstention_reasons or ())
         self.assertIsNotNone(pred.confidence)
         self.assertIsNotNone(pred.top_margin)
+
+    def test_bam_chimeric_fixtures_and_rna_fusion_recipe(self) -> None:
+        fx = CRATES_DIR / "bam-chimeric" / "fixtures"
+        res = moonwater.bam_chimeric(fx / "sample.bam", fx / "genes.bed")
+        self.assertTrue(res.bgzf_eof_present)
+        self.assertEqual(res.candidate_count, 3)
+        fusions = [c.fusion_name for c in res.candidates]
+        self.assertEqual(fusions, ["BCR::ABL1", "FLT3::FLT3", "EML4::ALK"])
+        self.assertEqual(res.candidates[0].supporting_reads, 3)
+        self.assertEqual(res.candidates[0].forward_reads, 2)
+        self.assertEqual(res.candidates[0].reverse_reads, 1)
+        self.assertEqual(res.candidates[1].event_type, "same_gene_itd")
+        self.assertEqual(res.candidates[2].event_type, "intrachromosomal_fusion")
+
+        # Recipe #15: GFF3 -> gff-to-bed -> bam-chimeric end-to-end execution
+        gff3 = (
+            "##gff-version 3\n"
+            "chr22\tref\tgene\t901\t2000\t.\t+\t.\tID=g1;Name=BCR\n"
+            "chr9\tref\tgene\t1901\t3000\t.\t+\t.\tID=g2;Name=ABL1\n"
+            "chr2\tref\tgene\t901\t2500\t.\t+\t.\tID=g3;Name=EML4\n"
+            "chr2\tref\tgene\t49001\t52000\t.\t-\t.\tID=g4;Name=ALK\n"
+            "chr13\tref\tgene\t5001\t6500\t.\t-\t.\tID=g5;Name=FLT3\n"
+            "chr7\tref\tgene\t10001\t12000\t.\t+\t.\tID=g6;Name=EGFR\n"
+        ).encode("utf-8")
+        recipe_path = REPO_ROOT / "recipes" / "rna-chimeric-fusion-candidates.json"
+        recipe_out = moonwater.run_recipe(
+            recipe_path,
+            input_ports={
+                "annotations": gff3,
+                "alignments": fx / "sample.bam",
+            },
+        )
+        self.assertEqual(recipe_out, (fx / "expected-default.json").read_bytes())
 
 
 if __name__ == "__main__":

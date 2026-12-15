@@ -94,6 +94,7 @@ fn default_hint_for(exit_code: u8, kind: &str) -> Option<String> {
         | "line_too_long"
         | "line_too_large"
         | "too_many_records"
+        | "too_many_breakpoints"
         | "too_many_distinct_kmers"
         | "too_many_leading_empty_lines"
             if exit_code == EXIT_LIMIT =>
@@ -802,6 +803,13 @@ const BAM_ALLELE_COUNTS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bam-allele-counts/tests/allele_counts.rs"),
 }];
 
+const BAM_CHIMERIC_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_chimeric.rs",
+    contents: include_str!("../../bam-chimeric/src/lib.rs"),
+}];
+
+const BAM_CHIMERIC_TESTS: &[EmbeddedFile] = &[];
+
 const BAM_DEPTH_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bam_depth.rs",
     contents: include_str!("../../bam-depth/src/lib.rs"),
@@ -859,6 +867,19 @@ pub const TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-allele-counts/moonwater-tool.json"),
         source_files: BAM_ALLELE_COUNTS_SOURCES,
         test_files: BAM_ALLELE_COUNTS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-chimeric",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-chimeric",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-chimeric/moonwater-tool.json"),
+        source_files: BAM_CHIMERIC_SOURCES,
+        test_files: BAM_CHIMERIC_TESTS,
     },
     ToolEntry {
         id: "moonwater.bam-depth",
@@ -1492,6 +1513,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
+        ("moonwater.bam-chimeric", "0.1.0") => moonwater_bam_chimeric::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-depth", "1.0.0") => moonwater_bam_depth::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1644,6 +1668,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
     match (tool.id, tool.version) {
         ("moonwater.bam-allele-counts", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-allele-counts requires multiple named input ports (`alignments`, `sites`); pass `--input-port alignments=<BAM> --input-port sites=<VCF>`",
+        )),
+        ("moonwater.bam-chimeric", "0.1.0") => Err(CliError::usage(
+            "moonwater.bam-chimeric requires multiple named input ports (`alignments`, `genes`); pass `--input-port alignments=<BAM> --input-port genes=<BED>`",
         )),
         ("moonwater.bam-depth", "1.0.0") => Err(CliError::usage(
             "moonwater.bam-depth requires multiple named input ports (`alignments`, `targets`); pass `--input-port alignments=<BAM> --input-port targets=<BED>`",
@@ -1995,6 +2022,33 @@ fn run_tool_multi_inner<W: Write>(
             .map_err(map_bam_allele_counts_err)?;
             writer
                 .write_all(&summary.to_canonical_json_line())
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.bam-chimeric", "0.1.0") => {
+            let config = moonwater_bam_chimeric::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let chimeric_limits = moonwater_bam_chimeric::Limits::new(
+                limits.max_decompressed_bytes,
+                limits.max_line_bytes,
+                limits.max_records,
+                moonwater_bam_chimeric::DEFAULT_MAX_UNIQUE_BREAKPOINTS,
+            );
+            let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
+                CliError::usage("missing required input port `alignments`").with_port("alignments")
+            })?;
+            let genes_reader = inputs.remove("genes").ok_or_else(|| {
+                CliError::usage("missing required input port `genes`").with_port("genes")
+            })?;
+            let report = moonwater_bam_chimeric::extract_chimeric(
+                alignments_reader,
+                genes_reader,
+                &config,
+                &chimeric_limits,
+            )
+            .map_err(map_bam_chimeric_err)?;
+            writer
+                .write_all(&report.to_canonical_json_line())
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
@@ -2626,6 +2680,28 @@ fn map_bam_allele_counts_err(err: moonwater_bam_allele_counts::Error) -> CliErro
         cli_err = cli_err.with_port_if_none(port);
     }
     cli_err
+}
+
+fn map_bam_chimeric_err(err: moonwater_bam_chimeric::Error) -> CliError {
+    match &err {
+        moonwater_bam_chimeric::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        moonwater_bam_chimeric::Error::Io(e) => CliError::io(e.to_string()),
+        moonwater_bam_chimeric::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => {
+            CliError::io(err.to_string())
+        }
+        moonwater_bam_chimeric::Error::BedIo(bed_err)
+            if bed_err.kind() == moonwater_bedio::ErrorKind::Io =>
+        {
+            CliError::io(err.to_string())
+        }
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ => CliError::input(
+            err.kind_name(),
+            err.to_string(),
+            err.line(),
+            err.record_index(),
+        ),
+    }
 }
 
 fn map_bam_depth_err(err: moonwater_bam_depth::Error) -> CliError {
@@ -6295,8 +6371,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_36_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 36);
+    fn all_37_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 37);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

@@ -257,6 +257,17 @@ pub const VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bam-allele-counts/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bam-chimeric",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-chimeric",
+        lib_name: "moonwater_bam_chimeric",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo, SharedDep::BedIo],
+        cargo_toml: include_str!("../../bam-chimeric/Cargo.toml"),
+        lib_rs: include_str!("../../bam-chimeric/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-depth",
         version: "1.0.0",
         crate_name: "moonwater-bam-depth",

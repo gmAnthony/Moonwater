@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified exact strand-separated chimeric junctions, ITD exclusion, and singleton intergenic chimera extraction against independent pure-Python oracle in validation/bam-chimeric/verify_reference.py. Component conformance only."}
