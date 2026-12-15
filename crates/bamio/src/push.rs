@@ -156,7 +156,8 @@ impl Write for DecompSink {
     }
 }
 
-/// Incremental `O(1)`-memory scanner for `@HD\t...SO:<val>` in SAM header text.
+/// Incremental scanner for `@HD\t...SO:<val>` in SAM header text, optionally
+/// retaining the raw SAM header text bytes when `retain_text` is `true`.
 struct SamHeaderScanner {
     l_text: u32,
     remaining: u64,
@@ -167,10 +168,11 @@ struct SamHeaderScanner {
     hd_prefix_len: usize,
     hd_line: Vec<u8>,
     sort_order: Option<String>,
+    retained: Option<Vec<u8>>,
 }
 
 impl SamHeaderScanner {
-    fn new(l_text: u32) -> Self {
+    fn new(l_text: u32, retain_text: bool) -> Self {
         Self {
             l_text,
             remaining: u64::from(l_text),
@@ -181,10 +183,14 @@ impl SamHeaderScanner {
             hd_prefix_len: 0,
             hd_line: Vec::new(),
             sort_order: None,
+            retained: if retain_text { Some(Vec::new()) } else { None },
         }
     }
 
     fn feed(&mut self, bytes: &[u8]) {
+        if let Some(out) = self.retained.as_mut() {
+            out.extend_from_slice(bytes);
+        }
         if self.found_hd {
             return;
         }
@@ -221,11 +227,11 @@ impl SamHeaderScanner {
         }
     }
 
-    fn finalize(mut self) -> Option<String> {
+    fn finalize(mut self) -> (Option<String>, Option<Vec<u8>>) {
         if !self.found_hd && self.in_hd_line {
             self.sort_order = extract_so_token(&self.hd_line);
         }
-        self.sort_order
+        (self.sort_order, self.retained)
     }
 }
 
@@ -294,19 +300,23 @@ enum ParseState {
 
 struct BamParserState {
     limits: Limits,
+    retain_header_text: bool,
     state: ParseState,
     name_buf: Vec<u8>,
+    retained_header_text: Option<Vec<u8>>,
     header: Option<BamHeader>,
     record_buf: BamRecordBuf,
     record_index: u64,
 }
 
 impl BamParserState {
-    fn new(limits: Limits) -> Self {
+    fn new(limits: Limits, retain_header_text: bool) -> Self {
         Self {
             limits,
+            retain_header_text,
             state: ParseState::Magic,
             name_buf: Vec::new(),
+            retained_header_text: None,
             header: None,
             record_buf: BamRecordBuf::new(),
             record_index: 0,
@@ -351,7 +361,10 @@ impl BamParserState {
                         }
                         .into());
                     }
-                    self.state = ParseState::HeaderText(SamHeaderScanner::new(l_text));
+                    self.state = ParseState::HeaderText(SamHeaderScanner::new(
+                        l_text,
+                        self.retain_header_text,
+                    ));
                 }
 
                 ParseState::HeaderText(scanner) => {
@@ -374,7 +387,8 @@ impl BamParserState {
                         unreachable!();
                     };
                     let l_text = scanner.l_text;
-                    let sort_order = scanner.finalize();
+                    let (sort_order, header_text) = scanner.finalize();
+                    self.retained_header_text = header_text;
                     self.state = ParseState::HeaderNRef { l_text, sort_order };
                 }
 
@@ -398,6 +412,7 @@ impl BamParserState {
                             references: Vec::new(),
                             header_text_bytes: u64::from(l_text),
                             sort_order,
+                            header_text: self.retained_header_text.take(),
                         });
                         self.state = ParseState::RecordBlockSize;
                     } else {
@@ -523,6 +538,7 @@ impl BamParserState {
                             references,
                             header_text_bytes: u64::from(l_text),
                             sort_order,
+                            header_text: self.retained_header_text.take(),
                         });
                         self.name_buf = Vec::new();
                         self.state = ParseState::RecordBlockSize;
@@ -877,6 +893,12 @@ impl PushBamDecoder {
     /// Create a new push-based BAM decoder with explicit execution [`Limits`]
     /// and BGZF EOF enforcement policy.
     pub fn with_require_bgzf_eof(limits: Limits, require_bgzf_eof: bool) -> Self {
+        Self::with_options(limits, require_bgzf_eof, false)
+    }
+
+    /// Create a new push-based BAM decoder with explicit execution [`Limits`],
+    /// BGZF EOF enforcement policy, and optional raw SAM header text retention.
+    pub fn with_options(limits: Limits, require_bgzf_eof: bool, retain_header_text: bool) -> Self {
         Self {
             limits,
             require_bgzf_eof,
@@ -885,7 +907,7 @@ impl PushBamDecoder {
             tail: [0u8; 28],
             tail_len: 0,
             decoder: None,
-            parser: BamParserState::new(limits),
+            parser: BamParserState::new(limits, retain_header_text),
             finished: false,
             failed: false,
         }

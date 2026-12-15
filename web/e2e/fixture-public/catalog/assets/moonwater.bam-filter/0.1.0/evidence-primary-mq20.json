@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified valid BGZF BAM via samtools 1.19.2 quickcheck & view with exact flag/MAPQ filtering (including SAMv1 mapq=255 unavailable-sentinel exclusion). Component conformance only."}

@@ -40,14 +40,20 @@ mod error;
 mod push;
 mod reader;
 mod record;
+mod writer;
 
 pub use error::BamError;
 pub use push::{PushBamDecoder, PushBamError};
 pub use reader::BamReader;
 pub use record::{
-    AuxField, AuxIter, AuxValue, BamRecordBuf, CigarOp, CigarOpsIter, FLAG_DUPLICATE,
-    FLAG_MATE_REVERSE, FLAG_MATE_UNMAPPED, FLAG_PAIRED, FLAG_PROPER_PAIR, FLAG_QC_FAIL, FLAG_READ1,
-    FLAG_READ2, FLAG_REVERSE, FLAG_SECONDARY, FLAG_SUPPLEMENTARY, FLAG_UNMAPPED, SEQ_DECODE_TABLE,
+    AuxField, AuxIter, AuxRawField, AuxRawIter, AuxValue, BamRecordBuf, CigarOp, CigarOpsIter,
+    FLAG_DUPLICATE, FLAG_MATE_REVERSE, FLAG_MATE_UNMAPPED, FLAG_PAIRED, FLAG_PROPER_PAIR,
+    FLAG_QC_FAIL, FLAG_READ1, FLAG_READ2, FLAG_REVERSE, FLAG_SECONDARY, FLAG_SUPPLEMENTARY,
+    FLAG_UNMAPPED, SEQ_DECODE_TABLE,
+};
+pub use writer::{
+    reg2bin, BamRecordWriteRef, BamWriter, BgzfWriter, BGZF_MAX_BLOCK_SIZE, BGZF_MAX_ISIZE,
+    DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL,
 };
 
 /// Standard 28-byte SAMv1 §4.1.2 empty BGZF EOF block.
@@ -124,4 +130,6 @@ pub struct BamHeader {
     pub header_text_bytes: u64,
     /// Sort order (`SO:<val>`) extracted from the first `@HD` header line, if present.
     pub sort_order: Option<String>,
+    /// Raw SAM header text bytes when constructed with `new_with_header_text` / `retain_header_text = true`.
+    pub header_text: Option<Vec<u8>>,
 }

@@ -201,14 +201,17 @@ fn read_prefix_four<R: Read>(reader: &mut R) -> io::Result<([u8; 4], usize)> {
     Ok((prefix, filled))
 }
 
-/// Stream-read exact `l_text` SAM header bytes in `O(1)` memory and extract
-/// `SO:<val>` from the first `@HD\t...` line if present.
-fn read_sam_header_sort_order<R: Read>(
+/// Stream-read exact `l_text` SAM header bytes, extracting `SO:<val>` from the
+/// first `@HD\t...` line if present and optionally retaining the raw SAM header
+/// bytes when `retain_text` is `true`.
+fn read_sam_header_text<R: Read>(
     stream: &mut BamStream<R>,
     l_text: u32,
-) -> Result<Option<String>, BamError> {
+    retain_text: bool,
+) -> Result<(Option<String>, Option<Vec<u8>>), BamError> {
     let mut remaining = u64::from(l_text);
     let mut buf = [0u8; SCRATCH_BYTES];
+    let mut retained = if retain_text { Some(Vec::new()) } else { None };
 
     let mut at_line_start = true;
     let mut in_hd_line = false;
@@ -222,6 +225,9 @@ fn read_sam_header_sort_order<R: Read>(
         let want = remaining.min(SCRATCH_BYTES as u64) as usize;
         stream.read_exact_header(&mut buf[..want], "SAM header text")?;
         remaining -= want as u64;
+        if let Some(out) = retained.as_mut() {
+            out.extend_from_slice(&buf[..want]);
+        }
 
         if found_hd {
             continue;
@@ -264,7 +270,7 @@ fn read_sam_header_sort_order<R: Read>(
         sort_order = extract_so_token(&hd_line);
     }
 
-    Ok(sort_order)
+    Ok((sort_order, retained))
 }
 
 fn extract_so_token(hd_rest: &[u8]) -> Option<String> {
@@ -295,9 +301,23 @@ pub struct BamReader<R: Read> {
 
 impl<R: Read> BamReader<R> {
     /// Open a BGZF/gzip-compressed BAM stream, validate the `BAM\x01` magic,
-    /// stream the SAM header text (extracting `@HD SO:`), and load the
-    /// reference sequence dictionary under `limits`.
-    pub fn new(mut reader: R, limits: Limits) -> Result<Self, BamError> {
+    /// stream the SAM header text (extracting `@HD SO:` in `O(1)` memory), and
+    /// load the reference sequence dictionary under `limits`.
+    pub fn new(reader: R, limits: Limits) -> Result<Self, BamError> {
+        Self::open_internal(reader, limits, false)
+    }
+
+    /// Open a BGZF/gzip-compressed BAM stream while retaining the raw SAM header
+    /// text bytes in [`BamHeader::header_text`] (bounded by `limits.max_header_text_bytes`).
+    pub fn new_with_header_text(reader: R, limits: Limits) -> Result<Self, BamError> {
+        Self::open_internal(reader, limits, true)
+    }
+
+    fn open_internal(
+        mut reader: R,
+        limits: Limits,
+        retain_header_text: bool,
+    ) -> Result<Self, BamError> {
         let (prefix, filled) = read_prefix_four(&mut reader).map_err(BamError::Io)?;
 
         if filled == 0 {
@@ -353,14 +373,15 @@ impl<R: Read> BamReader<R> {
             ));
         }
 
-        // 2. SAM header text (`l_text: u32`) streamed in O(1) memory.
+        // 2. SAM header text (`l_text: u32`).
         let l_text = stream.read_u32_header("l_text")?;
         if u64::from(l_text) > limits.max_header_text_bytes as u64 {
             return Err(BamError::HeaderTextTooLarge {
                 limit: limits.max_header_text_bytes,
             });
         }
-        let sort_order = read_sam_header_sort_order(&mut stream, l_text)?;
+        let (sort_order, header_text) =
+            read_sam_header_text(&mut stream, l_text, retain_header_text)?;
 
         // 3. Reference sequence dictionary (`n_ref: u32`).
         let n_ref = stream.read_u32_header("n_ref")?;
@@ -423,6 +444,7 @@ impl<R: Read> BamReader<R> {
             references,
             header_text_bytes: u64::from(l_text),
             sort_order,
+            header_text,
         };
 
         Ok(Self {

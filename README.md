@@ -36,12 +36,12 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   - [`crates/bedio`](crates/bedio/README.md): streaming plain-text BED3+ reading, canonical BED3 writing, `.chrom.sizes` / `.fa.fai` genome-table parsing, and canonical contig normalization (0 external dependencies).
   - [`crates/vcfio`](crates/vcfio/README.md): streaming plain-text VCF 4.x reading for native and WebAssembly targets (0 external dependencies).
   - [`crates/gffio`](crates/gffio/README.md): streaming plain-text GFF3 and GTF 9-column gene annotation reading with strict coordinate/attribute validation and `##FASTA` termination (0 external dependencies).
-  - `crates/bamio`: streaming read-only SAMv1 §4.2 BAM header, record, push decoder (`PushBamDecoder`), CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`) reader reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
-  - `crates/wasm-abi`: isolates the frozen `1.0.0` `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 20 high-volume WASM microtools with reusable linear-memory scratch buffers, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)) linear-memory FFI boundaries (zero host imports).
+  - `crates/bamio`: streaming SAMv1 §4.1/§4.2 BGZF BAM header, record, push decoder (`PushBamDecoder`), writer (`BamWriter`/`BgzfWriter`), CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`) codec reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
+  - `crates/wasm-abi`: isolates the frozen `1.0.0` `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across 22 high-volume WASM microtools with reusable linear-memory scratch buffers, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md), [ADR-0017](docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md)) linear-memory FFI boundaries (zero host imports).
   - [`packages/moonwater-wasm`](packages/moonwater-wasm/README.md) (`@moonwater/wasm` v1.1.0, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md), [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)): zero-dependency embeddable TypeScript/ESM SDK for browsers and Node 22+ (`inspectMoonwaterModule`, `createMoonwaterStreamSession`, `planRecipeWaves`, `runMoonwaterTool`, `runMoonwaterRecipe` with lockstep wave streaming, `IncrementalSha256`, environment-aware `File.slice()` streaming, and ADR-0008 receipts), published via npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`).
   - [`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md): copy-pasteable zero-upload `@moonwater/wasm` browser portal starter streaming local Nanopore BAM methylation → frozen-model MLP inference with ADR-0008 receipts (`scientificValidation: "not-provided"`, zero clinical weights shipped).
   - [`examples/proof-point-end-to-end/`](examples/proof-point-end-to-end/README.md): reproducible 2-command End-to-End Proof Points comparing Clinical Panel BAM + VCF QC (`clinical-panel-bam-vcf-qc`, plus optional `--giab-dir` NIST GIAB HG002 CMRG mode) against `bedtools`/`samtools`/`bcftools` and a 1,024-probe Nanopore Methylation → frozen-model MLP inference DAG (`nanopore-methylation-to-mlp-infer`) with byte-for-byte Native CLI == `@moonwater/wasm` output & ADR-0008 receipt parity (`scientificValidation: "not-provided"`).
-- **33 microtools across 9 domains (32 `released` Tier A tools at `v1.0.0` + 1 `experimental` Tier B tool at `v0.1.0`)**:
+- **35 microtools across 9 domains (32 `released` Tier A tools at `v1.0.0` + 3 `experimental` tools at `v0.1.0`: `bam-redact`, `bam-filter`, `mlp-infer`)**:
   - **Sequence** (`crates/seq-*`, `crates/fastq-*`, 0 external dependencies, `released` `v1.0.0`):
     - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v1.0.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
     - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v1.0.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`, optional deterministic `--threads <N>`).
@@ -125,8 +125,8 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   without duplicating scientific code in Python.
 - **Companion catalog, Offline Visual Recipe Composer & streaming local WASM workbench**: [`web/`](web/README.md)
   (published via Vercel at [moonwater.dev](https://moonwater.dev) from official
-  release snapshot **`v1.0.0`**) is a searchable static catalog of all 33
-  versioned tool contracts (32 `released` at `1.0.0`, 1 `experimental` at
+  release snapshot **`v1.1.0`**) is a searchable static catalog of all 35
+  versioned tool contracts (32 `released` at `1.0.0`, 3 `experimental` at
   `0.1.0`) and 13 curated recipes (12 `released` at `1.0.0`, 1 `experimental` at
   `0.1.0`) with an inspectable **Source** tab, inspectable Lean 4 formal
   verification proof browser (`/about/validation/formal`), an **Offline Visual
@@ -135,7 +135,7 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   and exporting ADR-0009/ADR-0011/ADR-0014 DAG recipes with zero uploads,
   isolated worker-based `moonwater-abi-v1`, `moonwater-abi-v2`, and
   environment-aware **`moonwater-stream-v1` ([ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md))**
-  `File.slice()` streaming WASM workbenches across 20 microtools and browser DAG
+  `File.slice()` streaming WASM workbenches across 22 microtools and browser DAG
   recipes, plus browser ADR-0008 receipt download and offline verification.
   `scripts/seal-catalog.mjs` auto-discovers per-tool manifests
   (`crates/*/moonwater-tool.json`) and curated recipes (`recipes/*.json`),
@@ -144,13 +144,13 @@ real-data fixtures; biological or clinical assay validation is not claimed):
 
 ## Governance and documentation
 
-- [CONSTITUTION.md](CONSTITUTION.md) — governing design policy (v0.5),
+- [CONSTITUTION.md](CONSTITUTION.md) — governing design policy (v0.6),
   priorities, scientific evidence & verification philosophy, dependency rules,
   and licensing
 - [docs/roadmap.md](docs/roadmap.md) — versioned product roadmap, verification
   philosophy, and milestone tracker
 - [docs/formal-verification.md](docs/formal-verification.md) — Lean 4 formal
-  verification pilot (20 machine-checked Tier 2a specification theorems)
+  verification pilot (24 machine-checked Tier 2a specification theorems)
 - [docs/distribution.md](docs/distribution.md) — Homebrew, PyPI, npm, GitHub Releases,
   and LMIC air-gapped offline bundle guide
 - [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`–`v1.0.0`)

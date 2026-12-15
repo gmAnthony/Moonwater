@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 33)
+            self.assertEqual(len(client.list_tools()), 35)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -131,7 +131,9 @@ class DiscoveryAndVendorTests(unittest.TestCase):
             {
                 "moonwater.bam-allele-counts",
                 "moonwater.bam-depth",
+                "moonwater.bam-filter",
                 "moonwater.bam-mod-pileup",
+                "moonwater.bam-redact",
                 "moonwater.bam-stats",
                 "moonwater.bed-complement",
                 "moonwater.bed-intersect",
@@ -172,7 +174,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 33)
+        self.assertEqual(len(entries), 35)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -4708,6 +4710,98 @@ class MlpInferTests(unittest.TestCase):
             self.assertEqual(verified.tool_id, "moonwater.mlp-infer")
             self.assertEqual(verified.tool_version, "0.1.0")
             self.assertEqual(set(verified.inputs.keys()), {"model", "features"})
+
+
+class BamRedactAndFilterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = Moonwater()
+
+    def test_bam_redact_fixtures_fail_closed_and_receipt(self) -> None:
+        fx = CRATES_DIR / "bam-redact" / "fixtures"
+        sample_phi = fx / "sample-phi.bam"
+
+        full_out = moonwater.bam_redact(sample_phi, seed=20261215)
+        self.assertEqual(full_out, (fx / "expected-redacted-full.bam").read_bytes())
+
+        headers_only = self.client.bam_redact(
+            sample_phi.read_bytes(),
+            seed=20261215,
+            scrub_sequences=False,
+        )
+        self.assertEqual(
+            headers_only, (fx / "expected-redacted-headers-only.bam").read_bytes()
+        )
+
+        # Plain-text SAM rejected fail-closed with EXIT_INPUT
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.bam_redact(fx / "not-a-bam.sam", seed=20261215)
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-redact.receipt.json"
+            out_bytes = moonwater.bam_redact(
+                sample_phi,
+                seed=20261215,
+                receipt_path=receipt_file,
+            )
+            out_file = Path(tmp) / "redacted.bam"
+            out_file.write_bytes(out_bytes)
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_path=sample_phi,
+                output_path=out_file,
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-redact")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+    def test_bam_filter_fixtures_fail_closed_and_receipt(self) -> None:
+        fx = CRATES_DIR / "bam-filter" / "fixtures"
+        sample_bam = fx / "sample.bam"
+
+        primary_mq20 = moonwater.bam_filter(
+            sample_bam,
+            exclude_flags=3844,
+            min_mapq=20,
+        )
+        self.assertEqual(
+            primary_mq20, (fx / "expected-primary-mq20.bam").read_bytes()
+        )
+
+        region_strip = self.client.bam_filter(
+            sample_bam.read_bytes(),
+            regions=[{"chrom": "chr1", "start": 95, "end": 115}],
+            strip_tags=["OQ"],
+        )
+        self.assertEqual(
+            region_strip, (fx / "expected-region-strip-oq.bam").read_bytes()
+        )
+
+        # Plain-text SAM rejected fail-closed with EXIT_INPUT
+        with self.assertRaises(MoonwaterInputError) as ctx:
+            moonwater.bam_filter(fx / "not-a-bam.sam")
+        self.assertEqual(ctx.exception.exit_code, EXIT_INPUT)
+
+        # ADR-0008 receipt round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bam-filter.receipt.json"
+            out_bytes = moonwater.bam_filter(
+                sample_bam,
+                exclude_flags=3844,
+                min_mapq=20,
+                receipt_path=receipt_file,
+            )
+            out_file = Path(tmp) / "filtered.bam"
+            out_file.write_bytes(out_bytes)
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_path=sample_bam,
+                output_path=out_file,
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.bam-filter")
+            self.assertEqual(verified.tool_version, "0.1.0")
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ export const SHARED_FORMAT_CRATES: Record<string, SharedFormatCrate> = {
   'moonwater-bamio': {
     crateName: 'moonwater-bamio',
     repoPath: 'crates/bamio',
-    summary: 'Streaming read-only SAMv1 §4.2 BAM + CG:B,I + MM/ML decoder (reuses ADR-0004 pure-Rust flate2).',
+    summary: 'Streaming SAMv1 §4.1/§4.2 BGZF BAM reader + writer with CG:B,I + MM/ML support (reuses ADR-0004 pure-Rust flate2).',
     depsNote: 'flate2 (pure-Rust miniz_oxide + crc32fast)',
   },
 };
@@ -65,7 +65,9 @@ export const SHARED_FORMAT_CRATES: Record<string, SharedFormatCrate> = {
 const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.bam-allele-counts': ['moonwater-bamio', 'moonwater-vcfio'],
   'moonwater.bam-depth': ['moonwater-bamio', 'moonwater-bedio'],
+  'moonwater.bam-filter': ['moonwater-bamio'],
   'moonwater.bam-mod-pileup': ['moonwater-bamio'],
+  'moonwater.bam-redact': ['moonwater-bamio'],
   'moonwater.bam-stats': ['moonwater-bamio'],
   'moonwater.bed-complement': ['moonwater-bedio'],
   'moonwater.bed-intersect': ['moonwater-bedio'],

@@ -10,8 +10,16 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.bam-filter",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "defaultVersion": "1.0.0"
+    },
+    {
+      "id": "moonwater.bam-redact",
+      "defaultVersion": "0.1.0"
     },
     {
       "id": "moonwater.bam-stats",
@@ -271,6 +279,67 @@
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM per-base target coverage depth adapter (`moonwater-bam-depth`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `targets` (BED3+).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools depth 1.19.2` (`-G 0xF04`, `-J`, `-Q`).\n- **Silent chromosome-mismatch guardrail (`chromMismatchPolicy`)**: fails closed with `chrom_naming_mismatch` (exit `2`, 0 stdout bytes) on UCSC `chr1`/`chrM` vs Ensembl `1`/`MT` mismatches by default."
     },
     {
+      "id": "doc.moonwater.bam-filter.0.1.0",
+      "title": "BAM alignment & tag filter 0.1.0",
+      "whenToUse": "Use it to stream BGZF/gzip SAMv1 §4.2 BAM alignments and emit a deterministic BGZF BAM filtered by SAM bitwise flags (includeFlags / excludeFlags), mapping quality (minMapq), minimum read length (minReadLength), optional 0-based half-open genomic regions, and auxiliary tag strip/keep policies—both in native CLI pipelines and offline in browser WASM.",
+      "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2). Do not use it for random-access .bai indexed slicing (this tool streams sequentially from byte 0).",
+      "assumptions": [
+        "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream starting with decompressed magic BAM\\x01.",
+        "SAM header text and reference sequence dictionary are preserved verbatim in the output BGZF BAM.",
+        "Flag masks follow exact `samtools view -f` / `-F` semantics: `(flag & includeFlags) == includeFlags` and `(flag & excludeFlags) == 0`.",
+        "When `minMapq > 0`, reads with `mapq == 255` (SAMv1 unavailable sentinel) or `mapq < minMapq` are excluded; when `minMapq == 0`, all MAPQ values including `255` are retained.",
+        "When `regions` is non-null, only mapped reads overlapping at least one 0-based half-open `[start, end)` interval (by effective CIGAR reference span `[pos, pos + max(ref_consumed, 1))`) are retained; `chromMismatchPolicy=\"reject\"` (default) fails closed on UCSC vs. Ensembl contig mismatches.",
+        "`stripTags` and `keepTags` are mutually exclusive; SAMv1 §4.2.2 `CG:B,I` is always preserved on `CG`-sentinel records to maintain valid BAM framing."
+      ],
+      "limitations": [
+        "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0017 Pillar 2.",
+        "Ships at 0.1.0 (`experimental`) during real-world corpus burn-in; `scientificValidation` is `not-provided`."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-filter-v1.md",
+          "note": "Approved contract for moonwater.bam-filter 0.1.0 (ADR-0017 Pillar 2)."
+        },
+        {
+          "label": "docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md",
+          "note": "ADR-0017 Pillar 2 recording the zero-new-crate pure-Rust streaming BGZF BAM writer and BAM filtering."
+        },
+        {
+          "label": "validation/bam-filter/verify_reference.py",
+          "note": "Live differential verification against samtools view 1.19.2 (-f, -F, -q, -x, regions) and native/WASM parity suite."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass streaming BGZF BAM inflate -> flag/MAPQ/region/tag filter -> BGZF BAM deflate in O(1) per-record RAM",
+        "time": "O(B_in + B_out + N_reg log N_reg + R_rec log N_reg)",
+        "space": "O(H + R_ref + N_reg + L_max)",
+        "variables": [
+          "B_in, B_out = compressed and decompressed BAM bytes",
+          "H = SAM header text bytes",
+          "R_ref = reference sequences in BAM header",
+          "N_reg = configured target regions",
+          "R_rec = alignment records scanned",
+          "L_max = longest single alignment record"
+        ],
+        "note": "Merges configured regions into sorted disjoint intervals per reference for O(log N_reg) overlap lookup and emits 65,280-byte BGZF blocks incrementally during moonwater-stream-v1 push()."
+      },
+      "dataFlow": {
+        "memoryClass": "O(1)-streaming",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "incremental-records",
+        "pipelineBreaker": false,
+        "volumeProfile": "filtering",
+        "computeWeight": "heavy",
+        "hostGuidance": "Streams BAM records in 256 KiB reads and emits deterministic 65,280-byte BGZF blocks incrementally on every push; never buffers full alignment streams in RAM."
+      },
+      "markdown": "Deterministic streaming SAMv1 §4.2 BAM record & tag filter (`moonwater-bam-filter`, ADR-0017 Pillar 2).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Differential parity with `samtools view`**: matches `-f` (`includeFlags`), `-F` (`excludeFlags`), `-x` (`stripTags`), and region overlaps, with explicit SAMv1 `mapq == 255` unavailable-sentinel exclusion when `minMapq > 0` and UCSC/Ensembl contig-naming mismatch guardrails.\n- **Browser-ready streaming**: implements `moonwater-stream-v1 [\"alignments\"]`, streaming filtered BGZF BAM blocks incrementally."
+    },
+    {
       "id": "doc.moonwater.bam-mod-pileup.1.0.0",
       "title": "BAM base-modification pileup 1.0.0",
       "whenToUse": "Use it to stream BGZF- or gzip-compressed binary SAMv1 §4.2 BAM files carrying SAMv1 §1.7 MM:Z:/ML:B:C (or legacy Mm:Z:/Ml:B:C) base-modification tags, combine one or more requested modification codes per read/position (for example [\"m\"] for 5mC or [\"m\",\"h\"] for 5mC+5hmC), project calls through CIGAR alignments (including CG:B,I long CIGARs) onto exact 0-based genomic coordinates, and emit 8-column BED3+ TSV that pipes directly into moonwater.bed-map.",
@@ -329,6 +398,64 @@
         "hostGuidance": "Streams BAM records in 256 KiB reads into per-site base-modification accumulators and emits sorted bedMethyl rows at EOF; downstream receives byte 0 only on EOF (uses 128 KiB x 16 pipes when fused)."
       },
       "markdown": "Exact streaming SAMv1 §1.7 `MM`/`ML` BAM base-modification pileup adapter (`moonwater-bam-mod-pileup`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds on `moonwater-bamio` reusing pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Exact SAMv1 §1.7 semantics**: handles forward (`+`) and reverse (`flag & 0x10`) molecule orientation, opposite-strand (`-`) tags, legacy `Mm`/`Ml` fallback, implicit `.` vs explicit `?` modes, multi-mod `C+mh.` and multi-series `C+m.;C+h.` probability summation (`modCodes: [\"m\", \"h\"]`), non-matching ChEBI/other-base series, and CIGAR projection (`M`/`=`/`X`/`I`/`D`/`N`/`S`/`H`/`P` + `CG:B,I`).\n- **Direct BED3+ composition**: column 4 is exact 6-decimal `round-half-to-even` `modFraction` (via `u128` arithmetic, zero float drift), piping directly into `moonwater.bed-map` (`valueColumn: 4`)."
+    },
+    {
+      "id": "doc.moonwater.bam-redact.0.1.0",
+      "title": "BAM PHI redactor 0.1.0",
+      "whenToUse": "Use it to locally scrub clinical PHI from BGZF/gzip SAMv1 §4.2 BAM files—including @RG sample/library/flowcell metadata, @PG command-line paths, @CO comments, read names (QNAME), biological sequences (SEQ), and non-structural auxiliary tags—while preserving exact alignment structure, CIGAR/CG:B,I framing, mate-pair QNAME identity, and @RG referential integrity for safe bug-reproducer sharing.",
+      "whenNotToUse": "Do not treat structural redaction as cryptographic anonymization or HIPAA Safe Harbor certification (scientificValidation: not-provided). Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2).",
+      "assumptions": [
+        "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream starting with decompressed magic BAM\\x01.",
+        "An explicit u64 `seed` is required (Constitution Article 4); identical `(input, config)` always emits byte-for-byte identical deterministic BGZF BAM across native CLI, WASI, and browser WASM.",
+        "Under `scrubReadNames=true` (default), raw QNAME bytes are hashed via keyed SplitMix64 to 19-byte `mw_<16-hex>` identifiers so paired mates, secondary, and supplementary alignments sharing a QNAME remain linked in O(1) RAM.",
+        "Under `scrubHeaders=true` (default), `@HD` and `@SQ` lines are preserved verbatim, `@RG` and `@PG` identifying fields are deterministically pseudonymized (preserving `PL:` and `VN:`, remapping record `RG:Z:` tags to match), and `@CO` comments are dropped.",
+        "Under `auxTagPolicy=\"strip_identifying\"` (default), only an explicit structural allowlist (`AS`, `CG`, `HI`, `MC`, `ML`, `MM`, `MQ`, `Ml`, `Mm`, `NH`, `NM`, `RG`, `SA`, `XS`, `cm`, `de`, `ms`, `rl`, `s1`, `s2`, `tp`) is retained fail-closed."
+      ],
+      "limitations": [
+        "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0017 Pillar 2.",
+        "Ships at 0.1.0 (`experimental`) during real-world corpus burn-in; `scientificValidation` is `not-provided`."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-redact-v1.md",
+          "note": "Approved contract for moonwater.bam-redact 0.1.0 (ADR-0017 Pillar 2)."
+        },
+        {
+          "label": "docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md",
+          "note": "ADR-0017 Pillar 2 recording the zero-new-crate pure-Rust streaming BGZF BAM writer and BAM PHI redaction."
+        },
+        {
+          "label": "validation/bam-redact/verify_reference.py",
+          "note": "Live samtools quickcheck/view verification, PHI-sentinel scrubbing assertions, and native/WASM parity suite."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass streaming BGZF BAM inflate -> deterministic SplitMix64 scrub -> BGZF BAM deflate in O(1) per-record RAM",
+        "time": "O(B_in + B_out)",
+        "space": "O(H + R + L_max)",
+        "variables": [
+          "B_in, B_out = compressed and decompressed BAM bytes",
+          "H = SAM header text bytes (bounded by max_header_text_bytes)",
+          "R = reference sequence dictionary entries",
+          "L_max = longest single alignment record"
+        ],
+        "note": "Reuses one BamRecordBuf, fixed 19-byte QNAME buffer, and 65,280-byte BGZF output block buffer; emits compressed BGZF blocks incrementally during moonwater-stream-v1 push()."
+      },
+      "dataFlow": {
+        "memoryClass": "O(1)-streaming",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "incremental-records",
+        "pipelineBreaker": false,
+        "volumeProfile": "preserving",
+        "computeWeight": "heavy",
+        "hostGuidance": "Streams BAM records in 256 KiB reads and emits deterministic 65,280-byte BGZF blocks incrementally on every push; never buffers full alignment streams in RAM."
+      },
+      "markdown": "Deterministic streaming SAMv1 §4.2 BAM PHI redactor (`moonwater-bam-redact`, ADR-0017 Pillar 2).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Alignment-level PHI scrubbing**: scrubs `@RG` (`ID`/`SM`/`LB`/`PU`/`CN`/`DS`), `@PG` (`CL` command paths, `ID`/`PP`), drops `@CO` comments, hashes `QNAME` via keyed `SplitMix64` (preserving mate-pair linkage in $O(1)$ RAM), scrambles `A/C/G/T` sequence nibbles while preserving `=`/`N`/CIGAR/`QUAL`, and filters aux tags through a fail-closed structural allowlist.\n- **Browser-ready streaming**: implements `moonwater-stream-v1 [\"alignments\"]`, enabling clinics to locally redact multi-GB clinical BAMs offline before sharing structural bug reproducers."
     },
     {
       "id": "doc.moonwater.bam-stats.1.0.0",
@@ -2131,6 +2258,82 @@
       ]
     },
     {
+      "id": "schema.moonwater.bam-filter.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "includeFlags",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0
+        },
+        {
+          "name": "excludeFlags",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0
+        },
+        {
+          "name": "minMapq",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
+        {
+          "name": "minReadLength",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "default": 0
+        },
+        {
+          "name": "regions",
+          "kind": "unsupported",
+          "construct": "region-array",
+          "note": "Optional null or array of 0-based half-open {\"chrom\": string, \"start\": int, \"end\": int} objects.",
+          "default": null
+        },
+        {
+          "name": "chromMismatchPolicy",
+          "kind": "enum",
+          "values": [
+            "reject",
+            "ignore"
+          ],
+          "default": "reject"
+        },
+        {
+          "name": "stripTags",
+          "kind": "unsupported",
+          "construct": "string-array",
+          "note": "Optional null or array of 2-character ASCII auxiliary tags to drop (mutually exclusive with keepTags).",
+          "default": null
+        },
+        {
+          "name": "keepTags",
+          "kind": "unsupported",
+          "construct": "string-array",
+          "note": "Optional null or array of 2-character ASCII auxiliary tags to keep (mutually exclusive with stripTags).",
+          "default": null
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
       "id": "schema.moonwater.bam-mod-pileup.v1",
       "version": "1",
       "fields": [
@@ -2186,6 +2389,56 @@
           "minimum": 1,
           "maximum": 1000000000,
           "default": 1
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bam-redact.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "seed",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "default": 20261215
+        },
+        {
+          "name": "scrubHeaders",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "scrubReadNames",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "scrubSequences",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "auxTagPolicy",
+          "kind": "enum",
+          "values": [
+            "strip_identifying",
+            "strip_all",
+            "keep_all"
+          ],
+          "default": "strip_identifying"
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
         },
         {
           "name": "requireBgzfEof",
@@ -6564,10 +6817,22 @@
       "note": "Cross-checked byte-for-byte against an independent pure-Python per-base oracle and live samtools depth 1.19.2 in validation/bam-depth/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.bam-filter-v1",
+      "version": "1",
+      "name": "bam-filter v1 differential samtools view suite",
+      "note": "Cross-checked against live samtools view 1.19.2 across flag masks, MAPQ, regions, and tag stripping plus native/WASM byte-for-byte parity in validation/bam-filter/verify_reference.py. Component conformance only."
+    },
+    {
       "id": "suite.bam-mod-pileup-v1",
       "version": "1",
       "name": "bam-mod-pileup v1 independent SAMv1 MM/ML oracle suite",
       "note": "Cross-checked byte-for-byte against an independent pure-Python SAMv1 §1.7 MM/ML + BAM binary parser oracle across standalone CLI, moonwater run, and WASM in validation/bam-mod-pileup/verify_reference.py. Component conformance only."
+    },
+    {
+      "id": "suite.bam-redact-v1",
+      "version": "1",
+      "name": "bam-redact v1 PHI-scrubbing and samtools round-trip suite",
+      "note": "Verified with live samtools quickcheck/view, zero-sentinel PHI leakage assertions, chunk-boundary invariance, and native/WASM byte-for-byte parity in validation/bam-redact/verify_reference.py. Component conformance only."
     },
     {
       "id": "suite.bam-stats-v1",
@@ -6760,8 +7025,16 @@
       "summary": "Release build of moonwater-bam-depth-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bam-filter-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-mod-pileup-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
+      "id": "manifest.bam-redact-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
       "id": "manifest.bam-stats-wasm.1.0.0",
@@ -7117,8 +7390,16 @@
       "markdown": "Run locally with `cargo run -p moonwater-bam-depth -- -a sample.bam -t targets.bed` or `moonwater run moonwater.bam-depth --config '{}' --input-port alignments=sample.bam --input-port targets=targets.bed`, or verify via `python3 validation/bam-depth/verify_reference.py`."
     },
     {
+      "id": "doc.command.bam-filter-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-filter -- --exclude-flags 3844 --min-mapq 20 sample.bam > filtered.bam` or `moonwater run moonwater.bam-filter --config '{\"excludeFlags\":3844,\"minMapq\":20}' --input sample.bam --output filtered.bam`, or verify via `python3 validation/bam-filter/verify_reference.py`."
+    },
+    {
       "id": "doc.command.bam-mod-pileup-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-mod-pileup -- sample-mods.bam` or `moonwater run moonwater.bam-mod-pileup --config '{\"base\":\"C\",\"modCodes\":[\"m\"]}' --input sample-mods.bam`, or verify via `python3 validation/bam-mod-pileup/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bam-redact-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-redact -- --seed 20261215 sample-phi.bam > redacted.bam` or `moonwater run moonwater.bam-redact --config '{\"seed\":20261215}' --input sample-phi.bam --output redacted.bam`, or verify via `python3 validation/bam-redact/verify_reference.py`."
     },
     {
       "id": "doc.command.bam-stats-v1",
@@ -8443,8 +8724,22 @@
     },
     {
       "subject": {
+        "id": "moonwater.bam-filter",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bam-redact",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

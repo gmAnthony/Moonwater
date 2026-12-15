@@ -26,14 +26,14 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 33,
+  totalTools: 35,
   releasedTools: 32,
-  experimentalTools: 1,
-  streamingTools: 20,
+  experimentalTools: 3,
+  streamingTools: 22,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
-  leanTheorems: 20,
+  leanTheorems: 24,
   mlpEquivalenceSuites: 4,
 } as const;
 
@@ -123,9 +123,31 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     streamingInvariant: true,
     zeroHostImports: true,
   },
+  'moonwater.bam-filter': {
+    standards: ['GA4GH SAMv1 §4.1 (BGZF)', 'GA4GH SAMv1 §4.2 (BAM)'],
+    differential: {
+      reference: 'samtools view 1.19.2',
+      summary: 'Live differential samtools view (-f/-F/-x/regions) and quickcheck parity verified',
+      fuzzed: false,
+    },
+    oracle: 'Live samtools 1.19.2 quickcheck/view differential verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
   'moonwater.bam-mod-pileup': {
     standards: ['GA4GH SAMv1 §4.2 (BAM)', 'GA4GH SAMtags MM/ML'],
     oracle: 'Independent Python SAMtags MM/ML oracle + 1,024-probe end-to-end proof point',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-redact': {
+    standards: ['GA4GH SAMv1 §4.1 (BGZF)', 'GA4GH SAMv1 §4.2 (BAM)', 'Non-cryptographic scrambler'],
+    differential: {
+      reference: 'samtools 1.19.2',
+      summary: 'Valid BGZF BAM round-trip verified via samtools quickcheck & view with zero surviving PHI sentinels',
+      fuzzed: false,
+    },
+    oracle: 'Live samtools quickcheck/view + PHI-sentinel scrubbing verifier + native/WASM parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },
