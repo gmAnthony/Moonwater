@@ -3,6 +3,8 @@
 //! Contract: `specs/tools/bed-complement-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: `moonwater-bedio` (internal, 0 external dependencies)
+//! Data-flow: `full-reference-or-sort`; inputs `genome` (materialize-index), `intervals` (materialize-all); emission `on-port-eof` (pipelineBreaker: `true`,
+//! volume: `preserving`, compute: `moderate`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

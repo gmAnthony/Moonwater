@@ -86,6 +86,20 @@
       ],
       "note": "Streaming CLI uses a fixed 65,280-byte input block buffer plus a bounded <= 65,536-byte per-block scratch buffer and miniz_oxide compressor state; WASM moonwater-abi-v1 linear memory materializes input and compressed output buffers."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "uncompressed",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "heavy",
+      "hostGuidance": "Streams raw bytes incrementally into fixed <=64 KiB BGZF/gzip deflate blocks with O(1) memory; CPU-bound (`heavy` weight), so pair with 256 KiB BufReader/BufWriter and weighted thread budget."
+    },
     "markdown": "Deterministic streaming SAMv1 \u00a74.1 BGZF and RFC 1952 gzip boundary adapter (`moonwater-bgzf-compress`).\n\n- **Zero new external crates (ADR-0012 Option 1A)**: reuses the exact [ADR-0004](docs/decisions/0004-gzip-decompression-adapter-dependency.md) pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports, `#![forbid(unsafe_code)]`) while keeping all scientific-core crates strictly zero-dependency.\n- **SAMv1 \u00a74.1 BGZF-compliant**: fixed `65,280`-byte chunking with strict `BSIZE + 1 <= 65,536` enforcement and unconditional canonical 28-byte EOF block; passes `bgzip -t`, `bgzip -dc`, `gzip -t`, and `moonwater.gzip-decompress`.\n- **Bit-for-bit reproducible**: zero timestamps (`MTIME=0`), zero filenames, and `OS=255`, preserving end-to-end SHA-256 provenance receipts across Linux, macOS, WASI, and Chrome WASM."
   },
   "configSchema": {

@@ -8,6 +8,8 @@
 //! External dependency: `flate2` (`default-features = false, features = ["rust_backend"]`),
 //! pure-Rust DEFLATE via `miniz_oxide` + `crc32fast`, zero C dependencies, portable
 //! across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`.
+//! Data-flow: `O(1)-streaming`; inputs `compressed` (stream-probe); emission `incremental-records` (pipelineBreaker: `false`,
+//! volume: `expanding`, compute: `moderate`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //! Provenance notice: upstream Moonwater conformance evidence applies only to the
 //! unmodified `1.0.0` source. If you copy and edit this file, update this header
 //! and re-validate against your own tests.
@@ -436,13 +438,21 @@ impl PushDecompressor {
 
     /// Push the next compressed byte chunk and return all newly decompressed bytes.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut out = Vec::new();
+        self.push_into(chunk, &mut out)?;
+        Ok(out)
+    }
+
+    /// Push the next compressed byte chunk, writing all newly decompressed bytes into `out`.
+    pub fn push_into(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        out.clear();
         if self.failed || self.finished {
             return Err(Error::InvalidGzip(
                 "gzip push decompressor has already finished or failed".to_string(),
             ));
         }
         if chunk.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         self.input_bytes = self.input_bytes.saturating_add(chunk.len() as u64);
 
@@ -456,7 +466,7 @@ impl PushDecompressor {
             remaining = &remaining[take..];
 
             if self.prefix_len < 2 {
-                return Ok(Vec::new());
+                return Ok(());
             }
             if self.prefix != [0x1f, 0x8b] {
                 self.failed = true;
@@ -475,7 +485,8 @@ impl PushDecompressor {
         }
 
         let decoder = self.decoder.as_mut().expect("decoder initialized");
-        Ok(std::mem::take(&mut decoder.get_mut().out))
+        std::mem::swap(&mut decoder.get_mut().out, out);
+        Ok(())
     }
 
     /// Signal EOF, verify final CRC32/ISIZE trailers and absence of trailing garbage,

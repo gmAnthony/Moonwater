@@ -96,6 +96,24 @@
       ],
       "note": "Reads unsorted plain-text BED3+ from ports a and b, interns chromosomes, sorts per-chromosome intervals, merges union(B) (and union(A) in intersect mode), and runs a linear two-pointer sweep; bounded per stream by max_records and max_line_bytes."
     },
+    "dataFlow": {
+      "memoryClass": "full-reference-or-sort",
+      "inputPorts": [
+        {
+          "port": "b",
+          "role": "materialize-index"
+        },
+        {
+          "port": "a",
+          "role": "materialize-all"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "filtering",
+      "computeWeight": "moderate",
+      "hostGuidance": "Indexes both interval streams (`b` and `a`) in memory per chromosome before sweeping intersections on EOF; stage-cut at wave boundaries and pass a 256 KiB BufWriter."
+    },
     "markdown": "Exact 2-input genomic interval intersection and overlap filter (`moonwater-bed-intersect`).\n\n- **First multi-input microtool (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `a` and `b`.\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Three exact modes**: `intersect` (`union(A) \u2229 union(B)`), `keep-a` (matching `A` records emitted once in deterministic order), and `exclude-a` (non-overlapping `A` records; exact conservation `sort(keep-a \u222a exclude-a) == sort(A)`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

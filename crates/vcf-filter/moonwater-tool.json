@@ -91,6 +91,20 @@
       ],
       "note": "Streams plain-text VCF 4.x records in O(1) data records in memory using one reused line/record buffer bounded by max_line_bytes and max_records, emitting validated header lines and matching rows verbatim."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "variants",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "light",
+      "hostGuidance": "Streams VCF headers and records incrementally in O(1) record RAM; when selective filtering feeds multi-step VCF pipelines, 32 KiB x 32 pipes keep latency low."
+    },
     "markdown": "Exact streaming VCF 4.x variant record filter microtool (`moonwater-vcf-filter`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact decimal `QUAL` comparison**: compares arbitrary-precision base-10 decimals and scientific notation without floating-point drift.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: preserves validated headers and emits `semantic.variants.plain-text-vcf4`, connecting directly to `moonwater.vcf-stats` in the `moonwater.vcf-filter-and-stats` recipe."
   },
   "configSchema": {

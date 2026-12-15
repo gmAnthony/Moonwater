@@ -3,6 +3,8 @@
 //! Contract: `specs/tools/fastq-pair-check-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: `moonwater-seqio` (internal, 0 external dependencies)
+//! Data-flow: `O(1)-streaming`; inputs `r1` (lockstep-stream), `r2` (lockstep-stream); emission `summary-at-finish` (pipelineBreaker: `false`,
+//! volume: `fixed-summary`, compute: `moderate`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

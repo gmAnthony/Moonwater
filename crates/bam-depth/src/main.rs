@@ -191,7 +191,7 @@ fn run() -> Result<(), Error> {
         let stdin = io::stdin();
         compute_depth(
             stdin.lock(),
-            BufReader::new(targets_file),
+            BufReader::with_capacity(256 * 1024, targets_file),
             &cli.config,
             &cli.limits,
         )?
@@ -199,7 +199,7 @@ fn run() -> Result<(), Error> {
         let bam_file = File::open(&cli.alignments).map_err(Error::Io)?;
         let stdin = io::stdin();
         compute_depth(
-            BufReader::new(bam_file),
+            BufReader::with_capacity(256 * 1024, bam_file),
             stdin.lock(),
             &cli.config,
             &cli.limits,
@@ -208,8 +208,8 @@ fn run() -> Result<(), Error> {
         let bam_file = File::open(&cli.alignments).map_err(Error::Io)?;
         let targets_file = File::open(&cli.targets).map_err(Error::Io)?;
         compute_depth(
-            BufReader::new(bam_file),
-            BufReader::new(targets_file),
+            BufReader::with_capacity(256 * 1024, bam_file),
+            BufReader::with_capacity(256 * 1024, targets_file),
             &cli.config,
             &cli.limits,
         )?

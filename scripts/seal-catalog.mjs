@@ -7,8 +7,8 @@ import { buildDevFixtures } from './catalog/dev-fixtures.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-const RELEASE_SNAPSHOT_ID = 'v1.0.0';
-const RELEASE_PUBLISHED_AT = '2026-12-14T15:00:00.000Z';
+const RELEASE_SNAPSHOT_ID = 'v1.1.0';
+const RELEASE_PUBLISHED_AT = '2026-12-15T03:35:00.000Z';
 const DEV_FIXTURE_SNAPSHOT_ID = 'dev-2026-12-08';
 const DEV_FIXTURE_PUBLISHED_AT = '2026-12-08T14:40:00.000Z';
 

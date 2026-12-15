@@ -84,6 +84,21 @@ export type RunMoonwaterToolResult = {
   receiptJson?: string;
 };
 
+export type CreateStreamSessionOptions = {
+  config?: Record<string, unknown>;
+  meta?: StreamExecutionMeta;
+  chunkCapacityBytes?: number;
+};
+
+export type MoonwaterStreamSession = {
+  readonly portOrder: readonly string[];
+  readonly maxChunkBytes: number;
+  push: (port: string, chunk: Uint8Array, onEmit?: (emittedView: Uint8Array) => void) => void;
+  endPort: (port: string, onEmit?: (emittedView: Uint8Array) => void) => void;
+  finish: (onEmit?: (emittedView: Uint8Array) => void) => void;
+  dispose: () => void;
+};
+
 export type MoonwaterWasmErrorOptions = {
   kind: string;
   message: string;
@@ -479,6 +494,329 @@ function decodeTextPreview(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
+function initStreamSession(
+  exports: MoonwaterStreamV1Exports,
+  config: Record<string, unknown>,
+  meta: StreamExecutionMeta,
+  chunkCapacityBytes?: number,
+  precomputedPortOrder?: string[],
+): MoonwaterStreamSession {
+  const portOrder = precomputedPortOrder ?? readStreamPortOrder(exports);
+  const encoder = new TextEncoder();
+  const configBytes = encoder.encode(canonicalJson(config));
+  const metaBytes = encoder.encode(canonicalJson(meta));
+
+  const configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
+  if (configBytes.byteLength > 0 && configPtr === 0) {
+    throw new MoonwaterWasmError({
+      kind: 'limit',
+      status: 4,
+      message: 'Module refused to allocate config buffer.',
+    });
+  }
+  let metaPtr = 0;
+  try {
+    metaPtr = metaBytes.byteLength > 0 ? exports.mw_alloc(metaBytes.byteLength) : 0;
+    if (metaBytes.byteLength > 0 && metaPtr === 0) {
+      throw new MoonwaterWasmError({
+        kind: 'limit',
+        status: 4,
+        message: 'Module refused to allocate stream metadata buffer.',
+      });
+    }
+    if (configBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
+    }
+    if (metaBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.byteLength).set(metaBytes);
+    }
+
+    let beginStatus: number;
+    try {
+      beginStatus = exports.mw_stream_begin(configPtr, configBytes.byteLength, metaPtr, metaBytes.byteLength);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new MoonwaterWasmError({
+        kind: 'trap',
+        message: `WASM trap during mw_stream_begin: ${detail}`,
+      });
+    }
+    if (beginStatus !== 0) {
+      const errText = new TextDecoder().decode(readOutputSlice(exports));
+      throwStatusError(beginStatus, errText, 'mw_stream_begin');
+    }
+  } finally {
+    if (metaPtr !== 0 && metaBytes.byteLength > 0) exports.mw_dealloc(metaPtr, metaBytes.byteLength);
+    if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
+  }
+
+  // Pre-allocate reusable port-name buffers once per port.
+  const portBuffers = new Map<string, { ptr: number; len: number }>();
+  let chunkPtr = 0;
+  let chunkCap = 0;
+  let disposed = false;
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (chunkPtr !== 0 && chunkCap > 0) {
+      exports.mw_dealloc(chunkPtr, chunkCap);
+      chunkPtr = 0;
+      chunkCap = 0;
+    }
+    for (const entry of portBuffers.values()) {
+      if (entry.ptr !== 0 && entry.len > 0) {
+        exports.mw_dealloc(entry.ptr, entry.len);
+      }
+    }
+    portBuffers.clear();
+  };
+
+  try {
+    const portEncoded: Array<{ port: string; bytes: Uint8Array; ptr: number }> = [];
+    for (const port of portOrder) {
+      const bytes = encoder.encode(port);
+      const ptr = bytes.byteLength > 0 ? exports.mw_alloc(bytes.byteLength) : 0;
+      if (bytes.byteLength > 0 && ptr === 0) {
+        throw new MoonwaterWasmError({
+          kind: 'limit',
+          status: 4,
+          message: `Module refused to allocate port name buffer for "${port}".`,
+        });
+      }
+      portBuffers.set(port, { ptr, len: bytes.byteLength });
+      portEncoded.push({ port, bytes, ptr });
+    }
+
+    const requestedCap =
+      chunkCapacityBytes !== undefined && chunkCapacityBytes > 0
+        ? Math.min(MAX_STREAM_CHUNK_BYTES, Math.floor(chunkCapacityBytes))
+        : 0;
+    if (requestedCap > 0) {
+      chunkPtr = exports.mw_alloc(requestedCap);
+      if (chunkPtr === 0) {
+        throw new MoonwaterWasmError({
+          kind: 'limit',
+          status: 4,
+          message: `Module refused to allocate ${requestedCap}-byte stream chunk buffer.`,
+        });
+      }
+      chunkCap = requestedCap;
+    }
+
+    // Write port names after all initial allocations so memory growth cannot invalidate views.
+    for (const entry of portEncoded) {
+      if (entry.bytes.byteLength > 0) {
+        new Uint8Array(exports.memory.buffer, entry.ptr, entry.bytes.byteLength).set(entry.bytes);
+      }
+    }
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+
+  const ensureOpen = () => {
+    if (disposed) {
+      throw new MoonwaterWasmError({
+        kind: 'preparation',
+        message: 'Streaming session has been disposed.',
+      });
+    }
+  };
+
+  const resolvePortBuf = (port: string) => {
+    const existing = portBuffers.get(port);
+    if (existing) return existing;
+    // Allow diagnostic error tests with unknown ports by passing UTF-8 bytes directly.
+    const bytes = encoder.encode(port);
+    const ptr = bytes.byteLength > 0 ? exports.mw_alloc(bytes.byteLength) : 0;
+    if (bytes.byteLength > 0 && ptr === 0) {
+      throw new MoonwaterWasmError({
+        kind: 'limit',
+        status: 4,
+        message: `Module refused to allocate port name buffer for "${port}".`,
+      });
+    }
+    if (bytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes);
+    }
+    const entry = { ptr, len: bytes.byteLength };
+    portBuffers.set(port, entry);
+    return entry;
+  };
+
+  const emitView = (onEmit?: (emittedView: Uint8Array) => void) => {
+    if (!onEmit) return;
+    const outLen = exports.mw_output_len();
+    if (outLen <= 0) return;
+    const outPtr = exports.mw_output_ptr();
+    onEmit(new Uint8Array(exports.memory.buffer, outPtr, outLen));
+  };
+
+  const ensureChunkCapacity = (needed: number) => {
+    if (needed <= chunkCap) return;
+    if (chunkPtr !== 0 && chunkCap > 0) {
+      exports.mw_dealloc(chunkPtr, chunkCap);
+      chunkPtr = 0;
+      chunkCap = 0;
+    }
+    const allocLen = Math.min(MAX_STREAM_CHUNK_BYTES, needed);
+    const nextPtr = exports.mw_alloc(allocLen);
+    if (nextPtr === 0) {
+      throw new MoonwaterWasmError({
+        kind: 'limit',
+        status: 4,
+        message: `Module refused to allocate ${allocLen}-byte stream chunk buffer.`,
+      });
+    }
+    chunkPtr = nextPtr;
+    chunkCap = allocLen;
+  };
+
+  return {
+    portOrder,
+    maxChunkBytes: MAX_STREAM_CHUNK_BYTES,
+    push(port, chunk, onEmit) {
+      ensureOpen();
+      const portEntry = resolvePortBuf(port);
+      if (chunk.byteLength === 0) {
+        let status: number;
+        try {
+          status = exports.mw_stream_push(portEntry.ptr, portEntry.len, 0, 0);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new MoonwaterWasmError({
+            kind: 'trap',
+            message: `WASM trap during mw_stream_push on port "${port}": ${detail}`,
+          });
+        }
+        if (status !== 0) {
+          const errText = new TextDecoder().decode(readOutputSlice(exports));
+          throwStatusError(status, errText, 'mw_stream_push');
+        }
+        emitView(onEmit);
+        return;
+      }
+
+      for (let offset = 0; offset < chunk.byteLength; offset += MAX_STREAM_CHUNK_BYTES) {
+        const end = Math.min(chunk.byteLength, offset + MAX_STREAM_CHUNK_BYTES);
+        const slice =
+          offset === 0 && end === chunk.byteLength ? chunk : chunk.subarray(offset, end);
+        ensureChunkCapacity(slice.byteLength);
+        new Uint8Array(exports.memory.buffer, chunkPtr, slice.byteLength).set(slice);
+        let status: number;
+        try {
+          status = exports.mw_stream_push(portEntry.ptr, portEntry.len, chunkPtr, slice.byteLength);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new MoonwaterWasmError({
+            kind: 'trap',
+            message: `WASM trap during mw_stream_push on port "${port}": ${detail}`,
+          });
+        }
+        if (status !== 0) {
+          const errText = new TextDecoder().decode(readOutputSlice(exports));
+          throwStatusError(status, errText, 'mw_stream_push');
+        }
+        emitView(onEmit);
+      }
+    },
+    endPort(port, onEmit) {
+      ensureOpen();
+      const portEntry = resolvePortBuf(port);
+      let status: number;
+      try {
+        status = exports.mw_stream_end_port(portEntry.ptr, portEntry.len);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new MoonwaterWasmError({
+          kind: 'trap',
+          message: `WASM trap during mw_stream_end_port on port "${port}": ${detail}`,
+        });
+      }
+      if (status !== 0) {
+        const errText = new TextDecoder().decode(readOutputSlice(exports));
+        throwStatusError(status, errText, 'mw_stream_end_port');
+      }
+      emitView(onEmit);
+    },
+    finish(onEmit) {
+      ensureOpen();
+      let status: number;
+      try {
+        status = exports.mw_stream_finish();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new MoonwaterWasmError({
+          kind: 'trap',
+          message: `WASM trap during mw_stream_finish: ${detail}`,
+        });
+      }
+      if (status !== 0) {
+        const errText = new TextDecoder().decode(readOutputSlice(exports));
+        throwStatusError(status, errText, 'mw_stream_finish');
+      }
+      emitView(onEmit);
+    },
+    dispose,
+  };
+}
+
+/**
+ * Instantiate a `moonwater-stream-v1` WASM session with pre-allocated reusable
+ * linear-memory scratch buffers, or return `null` if the module only exports
+ * batch `moonwater-abi-v1` / `moonwater-abi-v2`.
+ */
+export async function tryCreateMoonwaterStreamSession(
+  moduleInput: MoonwaterModuleInput,
+  options: CreateStreamSessionOptions = {},
+): Promise<MoonwaterStreamSession | null> {
+  const config = options.config ?? {};
+  if (!isPlainObject(config)) {
+    throw new MoonwaterWasmError({
+      kind: 'config',
+      status: 3,
+      message: 'Tool `config` must be a plain JSON object.',
+    });
+  }
+  const { compiled } = await compileMoonwaterModule(moduleInput);
+  const instance = await instantiateZeroImportModule(compiled);
+  const exports = instance.exports;
+  if (!hasStreamingExports(exports)) {
+    return null;
+  }
+  const profile = resolveBrowserExecutionProfile();
+  const resolvedMeta: StreamExecutionMeta = {
+    maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+    ...options.meta,
+  };
+  return initStreamSession(
+    exports,
+    config,
+    resolvedMeta,
+    options.chunkCapacityBytes ?? profile.chunkBytes,
+  );
+}
+
+/**
+ * Instantiate a `moonwater-stream-v1` WASM session with reusable scratch buffers.
+ * Throws `MoonwaterWasmError` (`kind: 'preparation'`) if the module does not export
+ * `moonwater-stream-v1`.
+ */
+export async function createMoonwaterStreamSession(
+  moduleInput: MoonwaterModuleInput,
+  options: CreateStreamSessionOptions = {},
+): Promise<MoonwaterStreamSession> {
+  const session = await tryCreateMoonwaterStreamSession(moduleInput, options);
+  if (!session) {
+    throw new MoonwaterWasmError({
+      kind: 'preparation',
+      message: 'Module does not export moonwater-stream-v1 streaming entry points.',
+    });
+  }
+  return session;
+}
+
 /**
  * Execute a Moonwater WASM microtool in browser or Node 22+.
  *
@@ -585,13 +923,10 @@ export async function runMoonwaterTool(
       }
     }
 
-    const encoder = new TextEncoder();
-    const configBytes = encoder.encode(canonicalJson(config));
     const resolvedMeta: StreamExecutionMeta = {
       maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
       ...options.meta,
     };
-    const metaBytes = encoder.encode(canonicalJson(resolvedMeta));
 
     const outputHasher = new IncrementalSha256();
     const outputChunks: Uint8Array<ArrayBuffer>[] = [];
@@ -600,99 +935,43 @@ export async function runMoonwaterTool(
     const previewChunks: Uint8Array<ArrayBuffer>[] = [];
     let previewCollectedBytes = 0;
 
-    const collectOutputChunk = () => {
-      const chunk = readOutputSlice(exports);
-      if (chunk.byteLength === 0) return;
-      outputHasher.update(chunk);
-      outputChunks.push(chunk);
-      outputTotalBytes += chunk.byteLength;
+    const onEmit = (view: Uint8Array) => {
+      if (view.byteLength === 0) return;
+      outputHasher.update(view);
+      const owned = new Uint8Array(view);
+      outputChunks.push(owned);
+      outputTotalBytes += owned.byteLength;
       if (previewCollectedBytes < previewLimitBytes) {
         const remaining = previewLimitBytes - previewCollectedBytes;
-        const take = chunk.byteLength <= remaining ? chunk : chunk.slice(0, remaining);
+        const take = owned.byteLength <= remaining ? owned : owned.slice(0, remaining);
         previewChunks.push(take);
         previewCollectedBytes += take.byteLength;
       }
     };
 
-    // mw_stream_begin
-    const configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
-    if (configBytes.byteLength > 0 && configPtr === 0) {
-      throw new MoonwaterWasmError({
-        kind: 'limit',
-        status: 4,
-        message: 'Module refused to allocate config buffer.',
-      });
-    }
-    let metaPtr = 0;
-    try {
-      metaPtr = metaBytes.byteLength > 0 ? exports.mw_alloc(metaBytes.byteLength) : 0;
-      if (metaBytes.byteLength > 0 && metaPtr === 0) {
-        throw new MoonwaterWasmError({
-          kind: 'limit',
-          status: 4,
-          message: 'Module refused to allocate stream metadata buffer.',
-        });
-      }
-      if (configBytes.byteLength > 0) {
-        new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
-      }
-      if (metaBytes.byteLength > 0) {
-        new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.byteLength).set(metaBytes);
-      }
-
-      let beginStatus: number;
-      try {
-        beginStatus = exports.mw_stream_begin(configPtr, configBytes.byteLength, metaPtr, metaBytes.byteLength);
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new MoonwaterWasmError({
-          kind: 'trap',
-          message: `WASM trap during mw_stream_begin: ${detail}`,
-        });
-      }
-      if (beginStatus !== 0) {
-        const errText = new TextDecoder().decode(readOutputSlice(exports));
-        throwStatusError(beginStatus, errText, 'mw_stream_begin');
-      }
-      collectOutputChunk();
-    } finally {
-      if (metaPtr !== 0 && metaBytes.byteLength > 0) exports.mw_dealloc(metaPtr, metaBytes.byteLength);
-      if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
-    }
-
-    // Stream ordered ports chunk-by-chunk
-    const inputDigests: Record<string, ReceiptDigest> = {};
+    let maxInputSize = 0;
     for (const port of portOrder) {
       const source = streamInputs[port];
-      const isBlob = !(source instanceof Uint8Array);
-      const totalBytes = isBlob ? source.size : source.byteLength;
-      const portNameBytes = encoder.encode(port);
-      const portHasher = new IncrementalSha256();
+      const len = source instanceof Uint8Array ? source.byteLength : source.size;
+      if (len > maxInputSize) maxInputSize = len;
+    }
+    const initialChunkCap = maxInputSize > 0 ? Math.min(chunkBytes, maxInputSize) : 0;
 
-      const portPtr = exports.mw_alloc(portNameBytes.byteLength);
-      if (portNameBytes.byteLength > 0 && portPtr === 0) {
-        throw new MoonwaterWasmError({
-          kind: 'limit',
-          status: 4,
-          message: `Module refused to allocate port name buffer for "${port}".`,
-        });
-      }
-      const chunkBufLen = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
-      let chunkPtr = 0;
-      try {
-        if (chunkBufLen > 0) {
-          chunkPtr = exports.mw_alloc(chunkBufLen);
-          if (chunkPtr === 0) {
-            throw new MoonwaterWasmError({
-              kind: 'limit',
-              status: 4,
-              message: `Module refused to allocate ${chunkBufLen}-byte stream chunk buffer.`,
-            });
-          }
-        }
+    const session = initStreamSession(
+      exports,
+      config,
+      resolvedMeta,
+      initialChunkCap,
+      portOrder,
+    );
 
-        // Write port name after both allocations so linear memory growth cannot invalidate the view.
-        new Uint8Array(exports.memory.buffer, portPtr, portNameBytes.byteLength).set(portNameBytes);
+    const inputDigests: Record<string, ReceiptDigest> = {};
+    try {
+      for (const port of portOrder) {
+        const source = streamInputs[port];
+        const isBlob = !(source instanceof Uint8Array);
+        const totalBytes = isBlob ? source.size : source.byteLength;
+        const portHasher = new IncrementalSha256();
 
         if (totalBytes === 0) {
           options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
@@ -702,81 +981,23 @@ export async function runMoonwaterTool(
             const chunk = isBlob
               ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
               : source.subarray(offset, end);
-
-            if (chunk.byteLength > chunkBufLen) {
-              throw new MoonwaterWasmError({
-                kind: 'limit',
-                status: 4,
-                message: `Stream chunk (${chunk.byteLength} bytes) exceeded allocated buffer (${chunkBufLen} bytes).`,
-              });
-            }
             portHasher.update(chunk);
-
-            if (chunk.byteLength > 0) {
-              new Uint8Array(exports.memory.buffer, chunkPtr, chunk.byteLength).set(chunk);
-            }
-
-            let pushStatus: number;
-            try {
-              pushStatus = exports.mw_stream_push(portPtr, portNameBytes.byteLength, chunkPtr, chunk.byteLength);
-            } catch (error) {
-              const detail = error instanceof Error ? error.message : String(error);
-              throw new MoonwaterWasmError({
-                kind: 'trap',
-                message: `WASM trap during mw_stream_push on port "${port}": ${detail}`,
-              });
-            }
-            if (pushStatus !== 0) {
-              const errText = new TextDecoder().decode(readOutputSlice(exports));
-              throwStatusError(pushStatus, errText, 'mw_stream_push');
-            }
-            collectOutputChunk();
+            session.push(port, chunk, onEmit);
             options.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
           }
         }
 
-        let endStatus: number;
-        try {
-          endStatus = exports.mw_stream_end_port(portPtr, portNameBytes.byteLength);
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          throw new MoonwaterWasmError({
-            kind: 'trap',
-            message: `WASM trap during mw_stream_end_port on port "${port}": ${detail}`,
-          });
-        }
-        if (endStatus !== 0) {
-          const errText = new TextDecoder().decode(readOutputSlice(exports));
-          throwStatusError(endStatus, errText, 'mw_stream_end_port');
-        }
-        collectOutputChunk();
-      } finally {
-        if (chunkPtr !== 0 && chunkBufLen > 0) exports.mw_dealloc(chunkPtr, chunkBufLen);
-        if (portPtr !== 0 && portNameBytes.byteLength > 0) exports.mw_dealloc(portPtr, portNameBytes.byteLength);
+        session.endPort(port, onEmit);
+        inputDigests[port] = {
+          bytes: portHasher.totalBytes(),
+          sha256: portHasher.digestHex(),
+        };
       }
 
-      inputDigests[port] = {
-        bytes: portHasher.totalBytes(),
-        sha256: portHasher.digestHex(),
-      };
+      session.finish(onEmit);
+    } finally {
+      session.dispose();
     }
-
-    // mw_stream_finish
-    let finishStatus: number;
-    try {
-      finishStatus = exports.mw_stream_finish();
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new MoonwaterWasmError({
-        kind: 'trap',
-        message: `WASM trap during mw_stream_finish: ${detail}`,
-      });
-    }
-    if (finishStatus !== 0) {
-      const errText = new TextDecoder().decode(readOutputSlice(exports));
-      throwStatusError(finishStatus, errText, 'mw_stream_finish');
-    }
-    collectOutputChunk();
 
     const outputBlob = new Blob(outputChunks, { type: 'application/octet-stream' });
     const outputBytes =

@@ -3,6 +3,8 @@
 //! Contract: `specs/tools/redact-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: `moonwater-seqio`, `moonwater-bedio`, `moonwater-vcfio` (internal, 0 external dependencies)
+//! Data-flow: `O(targets)-bounded-state`; inputs `input` (stream-probe); emission `incremental-records` (pipelineBreaker: `false`,
+//! volume: `preserving`, compute: `moderate`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

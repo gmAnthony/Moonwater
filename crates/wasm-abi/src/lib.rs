@@ -132,6 +132,14 @@ fn set_output(bytes: Vec<u8>) {
     });
 }
 
+fn take_output_buf() -> Vec<u8> {
+    OUTPUT.with(|cell| {
+        let mut buf = std::mem::take(&mut *cell.borrow_mut());
+        buf.clear();
+        buf
+    })
+}
+
 fn clear_stream_session() {
     STREAM_SESSION.with(|cell| {
         *cell.borrow_mut() = None;
@@ -895,14 +903,14 @@ impl<'a> MetaJsonParser<'a> {
 
 /// Stateful push-streaming session implemented by `moonwater-stream-v1` tools.
 pub trait StreamSession {
-    /// Process a chunk of bytes for `port`, returning any newly emitted output bytes.
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError>;
+    /// Process a chunk of bytes for `port`, appending any newly emitted output bytes to `out`.
+    fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError>;
 
-    /// Signal EOF on `port`, returning any bytes flushed by completing this port.
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError>;
+    /// Signal EOF on `port`, appending any flushed output bytes to `out`.
+    fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError>;
 
-    /// Finalize the streaming session after all declared ports reached EOF.
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError>;
+    /// Finalize the streaming session after all declared ports reached EOF, appending output bytes to `out`.
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError>;
 }
 
 struct ActiveStreamSession {
@@ -1061,9 +1069,10 @@ pub fn stream_push_slice(port_bytes: &[u8], chunk: &[u8]) -> u32 {
     };
     active.input_bytes = next_in;
 
-    match active.session.push(port, chunk) {
-        Ok(bytes) => {
-            if let Err(err) = active.account_output(bytes.len()) {
+    let mut buf = take_output_buf();
+    match active.session.push(port, chunk, &mut buf) {
+        Ok(()) => {
+            if let Err(err) = active.account_output(buf.len()) {
                 let status = err.status;
                 set_output(err.to_canonical_json());
                 return status;
@@ -1071,7 +1080,7 @@ pub fn stream_push_slice(port_bytes: &[u8], chunk: &[u8]) -> u32 {
             STREAM_SESSION.with(|cell| {
                 *cell.borrow_mut() = Some(active);
             });
-            set_output(bytes);
+            set_output(buf);
             STATUS_OK
         }
         Err(err) => {
@@ -1108,9 +1117,10 @@ pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
         return status;
     }
 
-    match active.session.end_port(port) {
-        Ok(bytes) => {
-            if let Err(err) = active.account_output(bytes.len()) {
+    let mut buf = take_output_buf();
+    match active.session.end_port(port, &mut buf) {
+        Ok(()) => {
+            if let Err(err) = active.account_output(buf.len()) {
                 let status = err.status;
                 set_output(err.to_canonical_json());
                 return status;
@@ -1119,7 +1129,7 @@ pub fn stream_end_port_slice(port_bytes: &[u8]) -> u32 {
             STREAM_SESSION.with(|cell| {
                 *cell.borrow_mut() = Some(active);
             });
-            set_output(bytes);
+            set_output(buf);
             STATUS_OK
         }
         Err(err) => {
@@ -1244,9 +1254,10 @@ pub fn stream_finish_abi() -> u32 {
 
     let output_bytes_before = active.output_bytes;
     let max_output = active.meta.effective_max_output_bytes();
-    match active.session.finish() {
-        Ok(bytes) => {
-            let next = output_bytes_before.checked_add(bytes.len() as u64);
+    let mut buf = take_output_buf();
+    match active.session.finish(&mut buf) {
+        Ok(()) => {
+            let next = output_bytes_before.checked_add(buf.len() as u64);
             if !matches!(next, Some(n) if n <= max_output) {
                 let err = AbiError::limit(
                     "limit_exceeded",
@@ -1256,7 +1267,7 @@ pub fn stream_finish_abi() -> u32 {
                 set_output(err.to_canonical_json());
                 return status;
             }
-            set_output(bytes);
+            set_output(buf);
             STATUS_OK
         }
         Err(err) => {
@@ -1628,7 +1639,7 @@ mod tests {
     }
 
     impl StreamSession for MockLineSession {
-        fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+        fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {
             if let Some(bad) = self.fail_on_byte {
                 if chunk.contains(&bad) {
                     return Err(AbiError::input(
@@ -1641,32 +1652,44 @@ mod tests {
             }
             if port == "targets" {
                 self.targets.extend_from_slice(chunk);
-                return Ok(Vec::new());
+                return Ok(());
             }
             self.pending.extend_from_slice(chunk);
-            let mut emitted = Vec::new();
-            while let Some(nl) = self.pending.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = self.pending.drain(..=nl).collect();
+            let mut consumed = 0usize;
+            while let Some(rel_nl) = self.pending[consumed..].iter().position(|&b| b == b'\n') {
+                let end = consumed + rel_nl + 1;
                 self.lines_seen += 1;
-                emitted.extend(line.iter().map(|b| b.to_ascii_uppercase()));
+                out.extend(
+                    self.pending[consumed..end]
+                        .iter()
+                        .map(u8::to_ascii_uppercase),
+                );
+                consumed = end;
             }
-            Ok(emitted)
+            if consumed > 0 {
+                self.pending.drain(..consumed);
+            }
+            Ok(())
         }
 
-        fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+        fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {
             if port == "targets" {
-                return Ok(Vec::new());
+                return Ok(());
             }
             if !self.pending.is_empty() {
-                let tail: Vec<u8> = self.pending.drain(..).collect();
                 self.lines_seen += 1;
-                return Ok(tail.iter().map(|b| b.to_ascii_uppercase()).collect());
+                out.extend(self.pending.iter().map(u8::to_ascii_uppercase));
+                self.pending.clear();
             }
-            Ok(Vec::new())
+            Ok(())
         }
 
-        fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
-            Ok(format!("|targets={};lines={}", self.targets.len(), self.lines_seen).into_bytes())
+        fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
+            let _ = std::io::Write::write_fmt(
+                out,
+                format_args!("|targets={};lines={}", self.targets.len(), self.lines_seen),
+            );
+            Ok(())
         }
     }
 
@@ -1926,5 +1949,49 @@ mod tests {
             STATUS_LIMIT
         );
         assert_eq!(unsafe { stream_end_port_abi(0, 4) }, STATUS_CONFIG);
+    }
+
+    #[test]
+    fn stream_push_reuses_output_buffer_allocation_across_chunks() {
+        static PORTS: &[&str] = &["alignments"];
+        assert_eq!(
+            stream_begin_slice(PORTS, b"{}", b"{}", |_, _| Ok(Box::new(
+                MockLineSession::new(None)
+            ))),
+            STATUS_OK
+        );
+
+        // Pre-warm OUTPUT with a 1024-byte emission.
+        let warm = vec![b'a'; 1023];
+        let mut first = warm.clone();
+        first.push(b'\n');
+        assert_eq!(stream_push_slice(b"alignments", &first), STATUS_OK);
+        let warmed_ptr = output_ptr();
+        let warmed_cap = OUTPUT.with(|cell| cell.borrow().capacity());
+        assert_ne!(warmed_ptr, 0);
+        assert!(warmed_cap >= 1024);
+
+        // Subsequent emissions <= warmed_cap reuse the exact same backing allocation.
+        for _ in 0..8 {
+            assert_eq!(
+                stream_push_slice(b"alignments", b"smaller line\n"),
+                STATUS_OK
+            );
+            assert_eq!(output_ptr(), warmed_ptr);
+            assert_eq!(OUTPUT.with(|cell| cell.borrow().capacity()), warmed_cap);
+            assert_eq!(output_bytes(), b"SMALLER LINE\n");
+        }
+
+        // Empty emission preserves OUTPUT capacity as well.
+        assert_eq!(
+            stream_push_slice(b"alignments", b"partial_no_nl"),
+            STATUS_OK
+        );
+        assert_eq!(output_len(), 0);
+        assert_eq!(OUTPUT.with(|cell| cell.borrow().capacity()), warmed_cap);
+
+        assert_eq!(stream_end_port_slice(b"alignments"), STATUS_OK);
+        assert_eq!(output_bytes(), b"PARTIAL_NO_NL");
+        assert_eq!(stream_finish_abi(), STATUS_OK);
     }
 }

@@ -140,10 +140,10 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
 
 fn open_input(path: &str) -> Result<Box<dyn BufRead>, (u8, String)> {
     if path == "-" {
-        Ok(Box::new(BufReader::new(io::stdin())))
+        Ok(Box::new(BufReader::with_capacity(256 * 1024, io::stdin())))
     } else {
         let file = File::open(path).map_err(|e| (1, format!("failed to open `{path}`: {e}")))?;
-        Ok(Box::new(BufReader::new(file)))
+        Ok(Box::new(BufReader::with_capacity(256 * 1024, file)))
     }
 }
 
@@ -156,7 +156,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
     let intervals_reader = open_input(&args.intervals_path)?;
     let genome_reader = open_input(&args.genome_path)?;
     let stdout = io::stdout();
-    let writer = BufWriter::new(stdout.lock());
+    let writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
 
     let report = slop_intervals(
         intervals_reader,

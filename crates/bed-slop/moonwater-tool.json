@@ -102,6 +102,24 @@
       ],
       "note": "Loads genome into an O(1)-lookup chromosome-size table, then streams intervals one record at a time with exact saturating clamping and verbatim BED4+ suffix passthrough."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "genome",
+          "role": "materialize-index"
+        },
+        {
+          "port": "intervals",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "light",
+      "hostGuidance": "Load `genome` chromosome sizes first (O(num_chroms)), then stream `intervals` record-by-record with O(1) interval RAM; pass 256 KiB BufReader/BufWriter on stdio/file boundaries."
+    },
     "markdown": "Exact streaming 2-input genomic interval extension (`moonwater-bed-slop`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `genome` (`.chrom.sizes` or `.fa.fai`).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Strand-aware & fail-closed**: supports exact 5'/3' asymmetric extension (`strandAware: true`), rejects missing/`.` strands, silent contig mismatches (`chr1` vs `1`), unknown contigs, and out-of-bounds inputs (`end > chrom_size`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

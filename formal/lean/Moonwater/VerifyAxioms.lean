@@ -29,8 +29,12 @@ import Moonwater
 #print axioms Moonwater.ParallelMonoid.reduceSerial_append
 #print axioms Moonwater.ParallelMonoid.reduceChunked_eq_reduceSerial
 
--- RecipeDag (ADR-0011 multi-port DAG deadlock freedom & termination)
+-- RecipeDag (ADR-0011 multi-port DAG & ADR-0016 wave-decomposed stage-cut streaming plan)
 #print axioms Moonwater.RecipeDag.topoOrder_edges_forward
 #print axioms Moonwater.RecipeDag.stagedEval_all_inputs_ready
 #print axioms Moonwater.RecipeDag.stagedEval_completes_all
 #print axioms Moonwater.RecipeDag.tree_has_no_fanin
+#print axioms Moonwater.RecipeDag.wavePlan_stageCut_ready
+#print axioms Moonwater.RecipeDag.wavePlan_stream_no_fanin
+#print axioms Moonwater.RecipeDag.wavePlan_no_cross_wave_cycle
+#print axioms Moonwater.RecipeDag.wavePlan_completes_all

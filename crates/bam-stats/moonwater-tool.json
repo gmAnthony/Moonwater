@@ -89,6 +89,20 @@
       ],
       "note": "Streams compressed BGZF/gzip blocks and SAMv1 alignment records with zero per-read heap allocation (64 KiB I/O buffer, 32 KiB DEFLATE window, fixed stack scratch buffers, and 28-byte BGZF EOF tail window); only the R reference names and counters are retained in memory."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streams binary BAM records incrementally in O(1) memory per read with a single JSON summary emitted at finish; pass 256 KiB BufReader for optimal BGZF block decoding."
+    },
     "markdown": "Exact streaming read-only SAMv1 \u00a74.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 \u00a74.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
   },
   "configSchema": {

@@ -35,30 +35,31 @@ struct SeqQualStreamSession {
 }
 
 impl StreamSession for SeqQualStreamSession {
-    fn push(&mut self, _port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, _port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stream = self
             .stream
             .as_mut()
             .ok_or_else(|| AbiError::config("streaming port `reads` already ended"))?;
         stream.push(chunk).map_err(map_error)?;
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn end_port(&mut self, _port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, _port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stream = self
             .stream
             .take()
             .ok_or_else(|| AbiError::config("streaming port `reads` already ended"))?;
         let summary = stream.finish().map_err(map_error)?;
         self.finished = Some(summary);
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
         let summary = self
             .finished
             .ok_or_else(|| AbiError::config("streaming port `reads` has not reached EOF"))?;
-        Ok(summary.to_canonical_json())
+        out.extend_from_slice(&summary.to_canonical_json());
+        Ok(())
     }
 }
 

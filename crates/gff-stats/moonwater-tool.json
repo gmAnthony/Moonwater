@@ -85,6 +85,20 @@
       ],
       "note": "Validates every 9-column record in a single pass, selects the exact discrete lower median in expected O(N) time, and sorts distinct featureType and seqid tables; bounded by max_records and max_line_bytes."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "annotations",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Streams GFF3/GTF lines incrementally in O(num_chroms + num_feature_types) state and writes one canonical JSON summary at finish; pass 256 KiB BufReader."
+    },
     "markdown": "Exact GFF3/GTF gene annotation summary microtool (`moonwater-gff-stats`).\n\n- **Zero external dependencies** (`moonwater-gffio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`featureTypeCounts`, `seqids`, `strandCounts`, `totalSpanBases`) and exact discrete lower `medianLength` with zero floating-point drift."
   },
   "configSchema": {

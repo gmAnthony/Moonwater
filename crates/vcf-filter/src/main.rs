@@ -164,7 +164,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
     };
 
     let stdout = io::stdout();
-    let writer = BufWriter::new(stdout.lock());
+    let writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
     let report = match args.path.as_deref() {
         None | Some("-") => {
             let stdin = io::stdin();
@@ -173,7 +173,12 @@ fn run() -> Result<ExitCode, (u8, String)> {
         Some(file_path) => {
             let file = File::open(file_path)
                 .map_err(|e| (1, format!("failed to open `{file_path}`: {e}")))?;
-            filter_vcf(BufReader::new(file), writer, &args.config, &args.limits)
+            filter_vcf(
+                BufReader::with_capacity(256 * 1024, file),
+                writer,
+                &args.config,
+                &args.limits,
+            )
         }
     }
     .map_err(|err| {

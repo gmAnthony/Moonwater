@@ -107,6 +107,24 @@
       ],
       "note": "Reads and validates all values records, builds an in-place implicit augmented interval tree per chromosome, then streams targets in exact input order (deferring unmatched prefix rows only until the first exact chrom match under chromMismatchPolicy=reject)."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "targets",
+          "role": "materialize-index"
+        },
+        {
+          "port": "values",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "preserving",
+      "computeWeight": "moderate",
+      "hostGuidance": "Materialize `targets` first into interval trees, then stream `values` incrementally in O(num_targets) state via BedMapStream (or 256 KiB buffered `map_intervals`); output flushes in exact `targets` order at finish."
+    },
     "markdown": "Exact 2-input genomic interval value mapping and aggregation (`moonwater-bed-map`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `targets` (BED3+) and `values` (BED3+/BED4+).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero IEEE 754 float drift**: exact base-10 decimal arithmetic formatted to fixed 6 decimal places (`round-half-to-even`) for `sum`, `mean`, `median`, `min`, `max`, exact integer `count`, and exact rational `threshold_call` (`sum / count >= callThreshold`).\n- **Fail-closed guardrails**: rejects missing `valueColumn`, non-numeric values (PHI-safe diagnostics), and silent contig mismatches (`chr1` vs `1`, `chrM` vs `MT`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

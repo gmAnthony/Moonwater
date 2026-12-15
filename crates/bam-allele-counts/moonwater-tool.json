@@ -113,6 +113,24 @@
       ],
       "note": "Reuses one BamRecordBuf across the BAM stream (zero per-read heap retention) and uses partition_point binary search per eligible read to jump directly to overlapping sites."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "sites",
+          "role": "materialize-index"
+        },
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "heavy",
+      "hostGuidance": "Drain `sites` (VCF 4.x biallelic loci) to EOF first, then stream BGZF-compressed `alignments` in 256 KiB reads; memory scales O(num_sites) with fixed JSON summary output."
+    },
     "markdown": "Exact streaming read-only SAMv1 \u00a74.2 BAM per-site allele counter (`moonwater-bam-allele-counts`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-vcfio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `sites` (plain-text VCF 4.x).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools mpileup 1.19.2` (`-A -B -d 0 -x`).\n- **Explicit guardrails (`nonSnpPolicy`, `chromMismatchPolicy`)**: fails closed on non-biallelic-SNP records and UCSC/Ensembl contig mismatches by default."
   },
   "configSchema": {

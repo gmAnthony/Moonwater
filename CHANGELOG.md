@@ -5,6 +5,27 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] — 2026-12-14
+
+Ships **ADR-0016** — placement-aware recipe execution, declarative per-tool
+`dataFlow` contract profiles, WASM scratch-buffer reuse & lockstep wave
+streaming, and interactive visual data-flow simulation while preserving all
+frozen `1.0.0` Tier A microtool and curated recipe contracts bit-for-bit. Zero
+new external dependencies in Rust, Python, or `@moonwater/wasm`.
+
+### Added
+- **Architecture Decision Record:** `docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md` (published automatically on `/about/decisions`).
+- **4 Lean 4 (`v4.36.0`) `WavePlan` formal specification theorems (`24` total):** Added `EdgeKind`, `WavePlan`, `ValidWavePlan`, `wavePlan_stageCut_ready`, `wavePlan_stream_no_fanin`, `wavePlan_no_cross_wave_cycle`, and `wavePlan_completes_all` in `formal/lean/Moonwater/RecipeDag.lean` & `VerifyAxioms.lean` (zero `sorry`, zero custom axioms).
+- **Declarative `documentation.dataFlow` profiles across all 33 tools:** Sealed `memoryClass`, `inputPorts` roles (`stream-probe`, `lockstep-stream`, `materialize-index`, `materialize-all`), `emission`, `pipelineBreaker`, `volumeProfile`, `computeWeight`, and `hostGuidance` across all 33 `crates/*/moonwater-tool.json` manifests, `//! Data-flow:` headers in all 33 `crates/*/src/lib.rs` microtool sources, `moonwater list --json` / `moonwater describe --json`, catalog validation (`validateCatalog`), and the tool **Contract** UI tab.
+- **Additive `@moonwater/wasm` streaming & wave APIs (`packages/moonwater-wasm/`):** Added `createMoonwaterStreamSession`, `tryCreateMoonwaterStreamSession`, and `planRecipeWaves`, plus lockstep multi-instance `moonwater-stream-v1` wave decomposition in `runMoonwaterRecipe` reusing linear-memory `portBuffers` & `chunkPtr` scratch across pushes.
+- **Visual Recipe Composer & Recipe Detail data-flow overlays (`web/src/composer/dataFlowPlan.ts`, `ComposerCanvas.tsx`, `RecipeComposerPage.tsx`, `RecipePages.tsx`):** Added cycle-guarded static wave/edge classification (`W0`/`W1` badges, `stream`/`index`/`buffer` port role pills, solid lockstep stream vs. dashed `StageCut` wires, header `StageCut` fill bars), deterministic byte-packet simulator (`Simulate flow`, `Play`/`Pause`/`Step`/`Reset`, `prefers-reduced-motion` pause), explicit separation between `Simulated flow · structural preview` and `Live execution telemetry`, and read-only wave plans on recipe detail pages.
+
+### Changed
+- **Native placement-aware wave executor & buffer sizing (`crates/cli`):** Upgraded pipe/reader buffers to 256 KiB, added batched hashing in `SharedHashingBufReader`, chunk recycling in `bounded_fanout`, streaming `BedMapStream`, and wave planning via `plan_recipe_waves` / `execute_recipe_waves_native`.
+- **Zero-allocation WASM push/finish paths (`crates/wasm-abi`, `crates/gzip-decompress`, all 18 streaming `*-wasm` crates):** Reused `OUTPUT` and decompression `Vec<u8>` scratch buffers across chunks while preserving the exact `moonwater-stream-v1` C ABI signatures and scientific goldens.
+- **Browser Worker & lockstep recipe runner (`web/src/workbench/`):** Added 16-entry `WebAssembly.Module` LRU cache, `40 ms` progress coalescing, Worker-resident `'run-recipe'` / `'cancel-recipe'` execution, lockstep multi-instance `runRecipePipeline` wave decomposition, and uncompleted-step status rollback on failure.
+- **Distribution release bump (`1.1.0`):** Bumped `moonwater` CLI, `python/moonwater`, `@moonwater/wasm`, `MOONWATER_VERSION`, and official `web/public/catalog/` snapshot (`v1.1.0`) while keeping all 32 Tier A tools and 12 curated recipes at **`1.0.0` (`maturity: "released"`)** (`moonwater.mlp-infer` and its recipe at `0.1.0`, `scientificValidation: "not-provided"` everywhere).
+
 ## [1.0.0] — 2026-12-14
 
 Ships **ADR-0015** — Project Moonwater's `v1.0.0` contract freeze and ecosystem

@@ -99,6 +99,24 @@
       ],
       "note": "Parses and validates genome and unsorted plain-text BED3+ intervals before emitting any output, merges intervals per chromosome, and emits exact complement gaps in genome or lexicographic chromosome order; bounded per stream by max_records and max_line_bytes."
     },
+    "dataFlow": {
+      "memoryClass": "full-reference-or-sort",
+      "inputPorts": [
+        {
+          "port": "genome",
+          "role": "materialize-index"
+        },
+        {
+          "port": "intervals",
+          "role": "materialize-all"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "preserving",
+      "computeWeight": "moderate",
+      "hostGuidance": "Materializes `genome` chrom-sizes and sorts all `intervals` in memory per chromosome before emitting complement intervals on EOF; stage-cut before large downstream pipelines and wrap writers in 256 KiB BufWriter."
+    },
     "markdown": "Exact 2-input genomic interval complement (`moonwater-bed-complement`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `genome` (`.chrom.sizes` or `.fa.fai`).\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Fail-closed reference-build guardrails**: catches silent contig-naming mismatches (`chr1` vs `1`, `chrM` vs `MT`), unknown chromosomes, and `end > chrom_size` coordinates before writing output.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

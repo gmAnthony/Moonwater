@@ -10,6 +10,8 @@
 //! External dependency: `flate2` (`default-features = false, features = ["rust_backend"]`),
 //! pure-Rust DEFLATE via `miniz_oxide` + `crc32fast`, zero C dependencies, portable
 //! across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`.
+//! Data-flow: `O(1)-streaming`; inputs `uncompressed` (stream-probe); emission `incremental-records` (pipelineBreaker: `false`,
+//! volume: `filtering`, compute: `heavy`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //! Provenance notice: upstream Moonwater conformance evidence applies only to the
 //! unmodified `1.0.0` source. If you copy and edit this file, update this header
 //! and re-validate against your own tests.

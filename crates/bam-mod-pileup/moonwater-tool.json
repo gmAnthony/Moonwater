@@ -105,6 +105,20 @@
       ],
       "note": "Streams compressed BGZF/gzip blocks and alignment records reusing one BamRecordBuf and one per-read probability scratch buffer (zero steady-state per-read heap churn), accumulating exact u64 counts in a deterministic BTreeMap."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "preserving",
+      "computeWeight": "heavy",
+      "hostGuidance": "Streams BAM records in 256 KiB reads into per-site base-modification accumulators and emits sorted bedMethyl rows at EOF; downstream receives byte 0 only on EOF (uses 128 KiB x 16 pipes when fused)."
+    },
     "markdown": "Exact streaming SAMv1 \u00a71.7 `MM`/`ML` BAM base-modification pileup adapter (`moonwater-bam-mod-pileup`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds on `moonwater-bamio` reusing pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Exact SAMv1 \u00a71.7 semantics**: handles forward (`+`) and reverse (`flag & 0x10`) molecule orientation, opposite-strand (`-`) tags, legacy `Mm`/`Ml` fallback, implicit `.` vs explicit `?` modes, multi-mod `C+mh.` and multi-series `C+m.;C+h.` probability summation (`modCodes: [\"m\", \"h\"]`), non-matching ChEBI/other-base series, and CIGAR projection (`M`/`=`/`X`/`I`/`D`/`N`/`S`/`H`/`P` + `CG:B,I`).\n- **Direct BED3+ composition**: column 4 is exact 6-decimal `round-half-to-even` `modFraction` (via `u128` arithmetic, zero float drift), piping directly into `moonwater.bed-map` (`valueColumn: 4`)."
   },
   "configSchema": {

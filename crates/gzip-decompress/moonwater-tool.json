@@ -83,6 +83,20 @@
       ],
       "note": "Streaming CLI uses a fixed 64 KiB I/O chunk buffer plus the 32 KiB DEFLATE sliding window; WASM moonwater-abi-v1 linear memory materializes the input and output buffers up to max_output_bytes (10 MiB)."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "compressed",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "expanding",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streaming byte-expansion source (typically 3x-6x output inflation) in O(1) memory; feed into 128 KiB x 16 bounded pipes or lockstep WASM chains and never materialize full decompressed output in RAM."
+    },
     "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
   },
   "configSchema": {

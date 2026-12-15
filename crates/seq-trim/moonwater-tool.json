@@ -93,6 +93,20 @@
       ],
       "note": "Single-threaded execution streams in O(1) records in memory using one reused FastqRecord buffer bounded by max_record_bytes. Multi-threaded execution (--threads N, ADR-0006 Pattern 2) bounds in-flight memory to O(threads * batch_bytes + L_max) while producing bit-for-bit identical output."
     },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "reads",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streams FASTQ reads incrementally in O(1) memory per read, trimming or dropping low-quality/adapter reads; pair with 256 KiB BufReader/BufWriter."
+    },
     "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across fixed cropping, exact 3' adapter removal, `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
   },
   "configSchema": {

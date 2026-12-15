@@ -81,6 +81,20 @@
       ],
       "note": "Reads unsorted plain-text BED3+ input, interns chromosome names, sorts intervals per chromosome in O(N log N) time, and merges in a linear pass; bounded by max_records and max_line_bytes."
     },
+    "dataFlow": {
+      "memoryClass": "full-reference-or-sort",
+      "inputPorts": [
+        {
+          "port": "intervals",
+          "role": "materialize-all"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "filtering",
+      "computeWeight": "moderate",
+      "hostGuidance": "Pipeline breaker: ingests and globally sorts all BED `intervals` in RAM before emitting merged records at EOF; keep upstream `genome`/`intervals` producers in an earlier wave."
+    },
     "markdown": "Deterministic genomic interval sorter and merger (`moonwater-bed-merge`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Composable contract**: emits `semantic.intervals.plain-text-bed3`, connecting directly to `moonwater.bed-stats` in the `moonwater.bed-merge-and-stats` recipe."
   },
   "configSchema": {

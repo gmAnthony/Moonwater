@@ -108,6 +108,24 @@
       ],
       "note": "Streams truth and query independently through moonwater-vcfio into hash maps of distinct variant keys and genotype states (bounded independently per port by max_line_bytes and max_records), then sorts the C distinct chromosomes ascending by ASCII name."
     },
+    "dataFlow": {
+      "memoryClass": "full-reference-or-sort",
+      "inputPorts": [
+        {
+          "port": "truth",
+          "role": "materialize-all"
+        },
+        {
+          "port": "query",
+          "role": "materialize-all"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": true,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Materializes normalized genotype keys for both `truth` and `query` callsets before computing TP/FP/FN/Gt concordance at finish; isolate behind Wave `stageCut` boundaries."
+    },
     "markdown": "Exact 2-input VCF 4.x variant and single-sample genotype concordance microtool (`moonwater-vcf-concordance`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `truth` and `query` (plain-text VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact set & genotype metrics**: computes `truePositives`, `falsePositives`, `falseNegatives`, `precision`, `recall`, `f1`, ASCII-sorted `byChrom`, and optional `genotypeStats` (`exact_allele` or `site_pos`, `passOnly`, `phaseSensitive`, `sampleIndex`).\n- **Honest scope (Article 2)**: exact coordinate/allele and genotype set comparison only\u2014NOT a haplotype-graph engine like `hap.py` or `rtg vcfeval`. Normalize both callsets first with `moonwater.vcf-normalize`; clinical validation belongs to the laboratory/study (`scientificValidation: not-provided`)."
   },
   "configSchema": {

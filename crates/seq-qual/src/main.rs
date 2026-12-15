@@ -157,7 +157,11 @@ fn run() -> Result<ExitCode, (u8, String)> {
         Some(file_path) => {
             let file = File::open(file_path)
                 .map_err(|e| (1, format!("failed to open `{file_path}`: {e}")))?;
-            compute_qual_summary(BufReader::new(file), &args.config, &args.limits)
+            compute_qual_summary(
+                BufReader::with_capacity(256 * 1024, file),
+                &args.config,
+                &args.limits,
+            )
         }
     }
     .map_err(|err| {

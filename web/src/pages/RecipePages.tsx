@@ -69,6 +69,8 @@ import {
   type ResolvedRecipeStep,
   type StepStatus,
 } from '../workbench/recipeRunner.ts';
+import { graphFromRecipe } from '../composer/model.ts';
+import { planComposerDataFlow } from '../composer/dataFlowPlan.ts';
 import { useRecipeRunner } from '../workbench/useRecipeRunner.ts';
 
 export function RecipeCatalogPage() {
@@ -235,6 +237,8 @@ function RecipeDetailPage({
   pinned: boolean;
 }) {
   const plan = useMemo(() => resolveRecipePipeline(catalog, recipe), [catalog, recipe]);
+  const flowGraph = useMemo(() => graphFromRecipe(catalog, recipe), [catalog, recipe]);
+  const flowPlan = useMemo(() => planComposerDataFlow(catalog, flowGraph), [catalog, flowGraph]);
   const resolvedSteps = useMemo(() => (plan.ok ? plan.steps : []), [plan]);
   const isMultiPort = Boolean(plan.ok && plan.hasExplicitInputs);
   const recipeInputs = useMemo<ResolvedRecipeInput[]>(
@@ -1315,25 +1319,90 @@ function RecipeDetailPage({
         </section>
       ) : null}
 
+      <section className="space-y-3" data-testid="recipe-dataflow-plan">
+        <SectionHeading>Execution waves &amp; data-flow plan</SectionHeading>
+        <p className="text-xs text-muted-foreground">
+          {flowPlan.numWaves} execution {flowPlan.numWaves === 1 ? 'wave' : 'waves'} ·{' '}
+          <Mono>stream</Mono> edges run lockstep in 256 KiB chunks · <Mono>stage-cut</Mono> edges materialize between waves.
+        </p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {flowPlan.waves.map((wave) => (
+            <div
+              key={wave.waveIndex}
+              className="space-y-2 rounded-lg border bg-card p-3 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-foreground">
+                  Wave {wave.waveIndex}
+                </span>
+                <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px]">
+                  {wave.stepIds.length} {wave.stepIds.length === 1 ? 'step' : 'steps'}
+                </Badge>
+              </div>
+              <ul className="space-y-1">
+                {wave.stepIds.map((stepId) => {
+                  const sf = flowPlan.stepById[stepId];
+                  if (!sf) return null;
+                  return (
+                    <li
+                      key={stepId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border bg-muted/25 px-2 py-1"
+                    >
+                      <Mono className="text-foreground">{stepId}</Mono>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {sf.memoryClass} · {sf.volumeProfile}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section className="space-y-3">
         <SectionHeading>Connections</SectionHeading>
         <ul className="space-y-1.5">
-          {recipe.inputs?.map((binding) => (
-            <li
-              key={`input-${binding.name}-${binding.toStep}-${binding.toPort}`}
-              className="w-fit rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
-            >
-              input:{binding.name} → {binding.toStep}.{binding.toPort}
-            </li>
-          ))}
-          {recipe.edges.map((edge) => (
-            <li
-              key={`${edge.fromStep}.${edge.fromPort}-${edge.toStep}.${edge.toPort}`}
-              className="w-fit rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
-            >
-              {edge.fromStep}.{edge.fromPort} → {edge.toStep}.{edge.toPort}
-            </li>
-          ))}
+          {recipe.inputs?.map((binding) => {
+            const ef = flowPlan.edgeById[`in:${binding.name}->${binding.toStep}.${binding.toPort}`];
+            return (
+              <li
+                key={`input-${binding.name}-${binding.toStep}-${binding.toPort}`}
+                className="flex w-fit flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
+              >
+                <span>
+                  input:{binding.name} → {binding.toStep}.{binding.toPort}
+                </span>
+                {ef ? (
+                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                    {ef.transferMode}
+                  </Badge>
+                ) : null}
+              </li>
+            );
+          })}
+          {recipe.edges.map((edge) => {
+            const ef =
+              flowPlan.edgeById[
+                `step:${edge.fromStep}.${edge.fromPort}->${edge.toStep}.${edge.toPort}`
+              ];
+            return (
+              <li
+                key={`${edge.fromStep}.${edge.fromPort}-${edge.toStep}.${edge.toPort}`}
+                className="flex w-fit flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
+              >
+                <span>
+                  {edge.fromStep}.{edge.fromPort} → {edge.toStep}.{edge.toPort}
+                </span>
+                {ef ? (
+                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                    {ef.transferMode}
+                  </Badge>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       </section>
 

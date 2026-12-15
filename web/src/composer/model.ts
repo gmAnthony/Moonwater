@@ -1641,6 +1641,7 @@ export function resolveComposerPipeline(
   }
 
   const recipeRef: Ref = { id: graph.meta.id, version: graph.meta.version };
+  const docById = new Map((catalog.documents?.documentation ?? []).map((doc) => [doc.id, doc]));
   const resolvedSteps: ResolvedRecipeStep[] = validation.topologicalStepIds
     .map((id) => stepById.get(id))
     .filter((s): s is ComposerStepNode => s !== undefined)
@@ -1648,6 +1649,7 @@ export function resolveComposerPipeline(
       const tool = toolByStepId.get(step.id)!;
       const artifact = artifactByStepId.get(step.id)!;
       const config = configByStepId.get(step.id)!;
+      const dataFlow = docById.get(tool.documentationRef)?.dataFlow;
       const incomingEdges = incomingByStep.get(step.id) ?? [];
       const outgoingEdges = [...(outgoingByStep.get(step.id) ?? [])].sort(
         (left, right) =>
@@ -1660,6 +1662,7 @@ export function resolveComposerPipeline(
         tool,
         artifact,
         config,
+        ...(dataFlow ? { dataFlow } : {}),
         incomingEdge: incomingEdges.length === 1 ? incomingEdges[0] : undefined,
         incomingEdges,
         externalInputs: extInputs,

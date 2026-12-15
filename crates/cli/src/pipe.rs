@@ -246,6 +246,7 @@ impl BufRead for PipeReader {
 /// senders so remaining siblings receive clean EOF, and returns `BrokenPipe`.
 pub struct FanoutWriter {
     data_txs: Option<Vec<SyncSender<Arc<Vec<u8>>>>>,
+    recycle_rx: Receiver<Vec<u8>>,
     buf: Vec<u8>,
     chunk_bytes: usize,
     closed_by_downstream: Vec<Arc<AtomicBool>>,
@@ -254,9 +255,10 @@ pub struct FanoutWriter {
 
 /// Zero-copy bounded read half of a 1-to-N fan-out edge implementing [`Read`]
 /// and [`BufRead`] directly over shared `Arc<Vec<u8>>` chunks (zero extra
-/// `BufReader` copy layer).
+/// `BufReader` copy layer) and recycling finished chunks via `Arc::try_unwrap`.
 pub struct FanoutReader {
     data_rx: Receiver<Arc<Vec<u8>>>,
+    recycle_tx: SyncSender<Vec<u8>>,
     current: Option<Arc<Vec<u8>>>,
     pos: usize,
     eof: bool,
@@ -280,6 +282,7 @@ pub fn bounded_fanout(
     let mut readers = Vec::with_capacity(num_sinks);
     let mut closed_flags_raw = Vec::with_capacity(num_sinks);
     let mut close_flags = Vec::with_capacity(num_sinks);
+    let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<u8>>(max_chunks.saturating_add(2));
     let stream_aborted = Arc::new(AtomicBool::new(false));
 
     for _ in 0..num_sinks {
@@ -288,6 +291,7 @@ pub fn bounded_fanout(
         data_txs.push(tx);
         readers.push(FanoutReader {
             data_rx: rx,
+            recycle_tx: recycle_tx.clone(),
             current: None,
             pos: 0,
             eof: false,
@@ -300,6 +304,7 @@ pub fn bounded_fanout(
 
     let writer = FanoutWriter {
         data_txs: Some(data_txs),
+        recycle_rx,
         buf: Vec::with_capacity(chunk_bytes),
         chunk_bytes,
         closed_by_downstream: closed_flags_raw,
@@ -321,6 +326,19 @@ impl FanoutWriter {
         self.data_txs = None;
     }
 
+    fn take_buffer(&self) -> Vec<u8> {
+        match self.recycle_rx.try_recv() {
+            Ok(mut recycled) => {
+                recycled.clear();
+                if recycled.capacity() < self.chunk_bytes {
+                    recycled.reserve(self.chunk_bytes - recycled.capacity());
+                }
+                recycled
+            }
+            Err(_) => Vec::with_capacity(self.chunk_bytes),
+        }
+    }
+
     fn send_current_chunk(&mut self) -> io::Result<()> {
         if self.buf.is_empty() {
             return Ok(());
@@ -331,7 +349,8 @@ impl FanoutWriter {
                 "fan-out writer already closed",
             ));
         };
-        let chunk = Arc::new(std::mem::take(&mut self.buf));
+        let next_buf = self.take_buffer();
+        let chunk = Arc::new(std::mem::replace(&mut self.buf, next_buf));
         let mut failed_idx = None;
         for (idx, tx) in txs.iter().enumerate() {
             if tx.send(Arc::clone(&chunk)).is_err() {
@@ -404,14 +423,23 @@ impl FanoutReader {
         self.current.as_ref().map_or(0, |chunk| chunk.len())
     }
 
+    fn release_current(&mut self) {
+        if let Some(arc) = self.current.take() {
+            self.pos = 0;
+            if let Ok(mut vec) = Arc::try_unwrap(arc) {
+                vec.clear();
+                let _ = self.recycle_tx.try_send(vec);
+            }
+        }
+    }
+
     fn refill(&mut self) -> io::Result<()> {
         if self.eof {
             return Ok(());
         }
-        // Release our Arc reference before waiting on the next chunk so memory
-        // can be freed as soon as the slowest sibling advances past it.
-        self.current = None;
-        self.pos = 0;
+        // Release our Arc reference before waiting on the next chunk and recycle
+        // the backing Vec once the final consumer advances past it.
+        self.release_current();
         match self.data_rx.recv() {
             Ok(chunk) => {
                 self.current = Some(chunk);
@@ -425,6 +453,12 @@ impl FanoutReader {
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for FanoutReader {
+    fn drop(&mut self) {
+        self.release_current();
     }
 }
 
@@ -686,6 +720,46 @@ mod tests {
                 saw_aborted,
                 "remaining siblings must observe aborted EOF cleanly"
             );
+        }
+    }
+
+    #[test]
+    fn fanout_recycles_arc_buffers_across_multi_megabyte_three_sink_stream() {
+        let (mut writer, readers, flags) = bounded_fanout(3, 16 * 1024, 4);
+        let payload: Vec<u8> = (0..(2 * 1024 * 1024 + 333))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let expected_len = payload.len();
+
+        let prod = thread::spawn({
+            let data = payload.clone();
+            move || {
+                for chunk in data.chunks(4096) {
+                    writer.write_all(chunk).unwrap();
+                }
+                writer.flush().unwrap();
+            }
+        });
+
+        let handles: Vec<_> = readers
+            .into_iter()
+            .map(|mut reader| {
+                thread::spawn(move || {
+                    let mut out = Vec::with_capacity(expected_len);
+                    reader.read_to_end(&mut out).unwrap();
+                    assert!(!reader.saw_aborted_eof());
+                    out
+                })
+            })
+            .collect();
+
+        prod.join().unwrap();
+        for handle in handles {
+            let sink = handle.join().unwrap();
+            assert_eq!(sink, payload);
+        }
+        for flag in flags {
+            assert!(!flag.closed_by_downstream());
         }
     }
 }

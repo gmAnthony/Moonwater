@@ -82,15 +82,15 @@ struct MlpInferStreamSession {
 }
 
 impl StreamSession for MlpInferStreamSession {
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "model" => {
                 self.stream.push_model(chunk).map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             "features" => {
                 self.stream.push_features(chunk).map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             other => Err(AbiError::config(format!(
                 "unknown streaming port `{other}` for moonwater.mlp-infer"
@@ -98,15 +98,15 @@ impl StreamSession for MlpInferStreamSession {
         }
     }
 
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "model" => {
                 self.stream.end_model().map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             "features" => {
                 self.stream.end_features().map_err(map_error)?;
-                Ok(Vec::new())
+                Ok(())
             }
             other => Err(AbiError::config(format!(
                 "unknown streaming port `{other}` for moonwater.mlp-infer"
@@ -114,9 +114,10 @@ impl StreamSession for MlpInferStreamSession {
         }
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
         let (_report, json) = self.stream.finish().map_err(map_error)?;
-        Ok(json)
+        out.extend_from_slice(&json);
+        Ok(())
     }
 }
 

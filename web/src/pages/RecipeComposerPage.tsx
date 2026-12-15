@@ -1,16 +1,20 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   FileInput,
   FolderOpen,
   Info,
   LayoutGrid,
+  Pause,
+  Play,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
+  StepForward,
 } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { catalogDomains, findTool, refKey } from '../catalog/model.ts';
@@ -33,6 +37,13 @@ import {
 import { ComposerCanvas } from '../composer/ComposerCanvas.tsx';
 import { ComposerExportPanel, ComposerImportPanel } from '../composer/ComposerExportPanel.tsx';
 import { ComposerRunnerPanel } from '../composer/ComposerRunnerPanel.tsx';
+import {
+  createFlowSimulation,
+  planComposerDataFlow,
+  resetFlowSimulation,
+  stepFlowSimulation,
+  type FlowSimulationState,
+} from '../composer/dataFlowPlan.ts';
 import {
   addCustomWasmStepNode,
   addInputNode,
@@ -177,6 +188,77 @@ function RecipeComposerWorkspace({
     () => toCanonicalRecipe(catalog, graph, validation),
     [catalog, graph, validation],
   );
+  const dataFlowPlan = useMemo(
+    () => planComposerDataFlow(catalog, graph, byoModules),
+    [byoModules, catalog, graph],
+  );
+
+  const topologySignature = useMemo(
+    () =>
+      `${graph.inputs.map((i) => i.id).join(',')}::${graph.steps.map((s) => s.id).join(',')}::${graph.edges.map((e) => e.id).join(',')}`,
+    [graph],
+  );
+
+  const [simEnabled, setSimEnabled] = useState(false);
+  const [simRecord, setSimRecord] = useState<{ topo: string; state: FlowSimulationState }>(() => ({
+    topo: topologySignature,
+    state: createFlowSimulation(dataFlowPlan),
+  }));
+  const [liveRunInfo, setLiveRunInfo] = useState<{
+    running: boolean;
+    activeStepId: string | null;
+  }>({ running: false, activeStepId: null });
+
+  const simulation = useMemo(
+    () =>
+      simRecord.topo === topologySignature
+        ? simRecord.state
+        : createFlowSimulation(dataFlowPlan, {
+            active: simEnabled,
+            playing: simEnabled && simRecord.state.playing,
+          }),
+    [simRecord, topologySignature, dataFlowPlan, simEnabled],
+  );
+
+  useEffect(() => {
+    if (!simEnabled || !simulation.playing || liveRunInfo.running) return;
+    const timer = window.setInterval(() => {
+      setSimRecord((prev) => {
+        const base =
+          prev.topo === topologySignature
+            ? prev.state
+            : createFlowSimulation(dataFlowPlan, { active: true, playing: prev.state.playing });
+        return {
+          topo: topologySignature,
+          state: stepFlowSimulation(base, dataFlowPlan, graph, 0.22),
+        };
+      });
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [simEnabled, simulation.playing, liveRunInfo.running, dataFlowPlan, graph, topologySignature]);
+
+  function handleToggleSimulateFlow() {
+    if (!simEnabled) {
+      const reducedMotion =
+        typeof window !== 'undefined'
+        && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      const initial = createFlowSimulation(dataFlowPlan, {
+        active: true,
+        playing: !reducedMotion,
+      });
+      setSimEnabled(true);
+      setSimRecord({
+        topo: topologySignature,
+        state: stepFlowSimulation(initial, dataFlowPlan, graph, 0.22),
+      });
+    } else {
+      setSimEnabled(false);
+      setSimRecord({
+        topo: topologySignature,
+        state: createFlowSimulation(dataFlowPlan),
+      });
+    }
+  }
 
   function handleLoadTemplate(key: string) {
     setTemplateKey(key);
@@ -479,6 +561,17 @@ function RecipeComposerWorkspace({
               </Button>
               <Button
                 type="button"
+                variant={simEnabled ? 'secondary' : 'outline'}
+                size="sm"
+                data-testid="composer-simulate-flow-toggle"
+                className="h-8"
+                disabled={graph.steps.length === 0 || graph.edges.length === 0}
+                onClick={handleToggleSimulateFlow}
+              >
+                <Activity className="size-3.5" /> {simEnabled ? 'Hide flow sim' : 'Simulate flow'}
+              </Button>
+              <Button
+                type="button"
                 variant="ghost"
                 size="sm"
                 className="h-8 text-muted-foreground"
@@ -599,6 +692,93 @@ function RecipeComposerWorkspace({
         </CardContent>
       </Card>
 
+      {/* Honest Data-Flow Simulator / Live Telemetry Control Strip */}
+      {simEnabled || liveRunInfo.running ? (
+        <div
+          data-testid="composer-flow-toolbar"
+          role="region"
+          aria-label="Data-flow simulation controls"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-2.5 text-xs shadow-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant={liveRunInfo.running ? 'secondary' : 'outline'}
+              data-testid="composer-flow-mode-badge"
+            >
+              {liveRunInfo.running
+                ? 'Live execution telemetry'
+                : 'Simulated flow · structural preview'}
+            </Badge>
+            <span className="font-mono text-muted-foreground">
+              {liveRunInfo.running
+                ? liveRunInfo.activeStepId
+                  ? `Active step: ${liveRunInfo.activeStepId}`
+                  : 'Executing WebAssembly pipeline'
+                : `Wave ${Math.min(simulation.currentWave + 1, Math.max(1, dataFlowPlan.numWaves))} of ${Math.max(1, dataFlowPlan.numWaves)} · solid wire = 256 KiB lockstep stream · dashed = StageCut barrier`}
+            </span>
+          </div>
+          {!liveRunInfo.running ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="composer-sim-play-pause"
+                className="h-7 px-2.5 text-xs"
+                onClick={() =>
+                  setSimRecord({
+                    topo: topologySignature,
+                    state: { ...simulation, active: true, playing: !simulation.playing },
+                  })
+                }
+              >
+                {simulation.playing ? <Pause className="size-3" /> : <Play className="size-3" />}
+                {simulation.playing ? 'Pause' : 'Play'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="composer-sim-step"
+                className="h-7 px-2.5 text-xs"
+                onClick={() =>
+                  setSimRecord({
+                    topo: topologySignature,
+                    state: stepFlowSimulation(
+                      { ...simulation, active: true, playing: false },
+                      dataFlowPlan,
+                      graph,
+                      0.22,
+                    ),
+                  })
+                }
+              >
+                <StepForward className="size-3" /> Step
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="composer-sim-reset"
+                className="h-7 px-2.5 text-xs text-muted-foreground"
+                onClick={() =>
+                  setSimRecord({
+                    topo: topologySignature,
+                    state: resetFlowSimulation(dataFlowPlan, { active: true, playing: false }),
+                  })
+                }
+              >
+                <RotateCcw className="size-3" /> Reset
+              </Button>
+            </div>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">
+              Synthetic simulation paused during live WebAssembly execution.
+            </span>
+          )}
+        </div>
+      ) : null}
+
       {/* Main Split Workspace: Interactive Canvas + Inspector */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
         <ComposerCanvas
@@ -607,6 +787,10 @@ function RecipeComposerWorkspace({
           validation={validation}
           selection={selection}
           byoModules={byoModules}
+          dataFlowPlan={dataFlowPlan}
+          simulation={simEnabled ? simulation : null}
+          liveRunning={liveRunInfo.running}
+          liveActiveStepId={liveRunInfo.activeStepId}
           onSelect={setSelection}
           onMoveNode={(kind, id, x, y) => setGraph((prev) => moveNode(prev, kind, id, x, y))}
           onConnectEdge={(edge) => setGraph((prev) => connectEdge(prev, edge))}
@@ -672,6 +856,7 @@ function RecipeComposerWorkspace({
             onAttachByoWasm={(stepId, file) =>
               handleReplaceOrAttachByoWasm(stepId, file, { requireSha256Match: true })
             }
+            onRunStateChange={setLiveRunInfo}
           />
         </TabsContent>
 

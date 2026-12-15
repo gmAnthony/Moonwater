@@ -107,6 +107,24 @@
       ],
       "note": "Materializes uppercase reference contigs once, then streams VCF records one at a time in O(1) per shift step via VecDeque without reordering or buffering records. Header emission is deferred until the first accepted record so record-0 guardrails (including chrom_naming_mismatch) leak 0 bytes."
     },
+    "dataFlow": {
+      "memoryClass": "full-reference-or-sort",
+      "inputPorts": [
+        {
+          "port": "reference",
+          "role": "materialize-index"
+        },
+        {
+          "port": "variants",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "moderate",
+      "hostGuidance": "Materializes FASTA `reference` contigs in RAM first, then left-aligns and trims VCF `variants` record-by-record with O(1) variant memory; feed `reference` from a prior wave or indexed buffer."
+    },
     "markdown": "Exact 2-input VCF 4.x variant normalization (`moonwater-vcf-normalize`) implementing Tan, Abecasis & Kang (2015) Algorithm 1 against an explicit plain-text FASTA reference.\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `reference` (FASTA) and `variants` (VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` + `moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact joint parsimony & left-alignment**: handles SNPs, left/right-padded MNPs and indels, homopolymer/repeat left-shifting, `POS = 1` contig-start boundaries, and multiallelic sites while passing non-nucleotide alleles (`*`, `<DEL>`, `.`, breakends) through untouched.\n- **Explicit guardrails**: fail-closed `REF` verification (`refMismatchPolicy`: `reject` vs `skip`, matching `bcftools norm -c e` / `-c x`) and silent chromosome-naming mismatch rejection (`chromMismatchPolicy`, 0 stdout bytes on mismatch)."
   },
   "configSchema": {

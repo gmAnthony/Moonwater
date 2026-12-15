@@ -168,7 +168,11 @@ fn run() -> Result<(), Error> {
     let stats = match cli.input {
         Some(path) => {
             let file = File::open(&path).map_err(Error::Io)?;
-            analyze(BufReader::new(file), &cli.config, cli.limits)?
+            analyze(
+                BufReader::with_capacity(256 * 1024, file),
+                &cli.config,
+                cli.limits,
+            )?
         }
         None => {
             let stdin = io::stdin();

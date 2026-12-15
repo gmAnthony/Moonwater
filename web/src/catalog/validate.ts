@@ -183,21 +183,109 @@ export async function validateCatalog(
   }
 
   indexIds(docs.documentation, 'documents.documentation', claim, errors);
+  const dataFlowMemoryClasses = new Set([
+    'O(1)-streaming',
+    'O(targets)-bounded-state',
+    'full-reference-or-sort',
+  ]);
+  const dataFlowPortRoles = new Set([
+    'stream-probe',
+    'materialize-index',
+    'materialize-all',
+    'lockstep-stream',
+  ]);
+  const dataFlowEmissions = new Set([
+    'incremental-records',
+    'on-port-eof',
+    'summary-at-finish',
+    'early-prefix',
+  ]);
+  const dataFlowVolumes = new Set([
+    'expanding',
+    'preserving',
+    'filtering',
+    'fixed-summary',
+  ]);
+  const dataFlowWeights = new Set(['light', 'moderate', 'heavy']);
   for (const [index, entry] of docs.documentation.entries()) {
     const path = `documents.documentation[${index}]`;
     const row = record(entry, path, errors);
-    if (!row || row.complexity === undefined) continue;
-    const compPath = `${path}.complexity`;
-    const comp = record(row.complexity, compPath, errors);
-    if (!comp) continue;
-    allow(comp, compPath, ['summary', 'time', 'space', 'variables', 'note'], errors);
-    stringField(comp, compPath, 'summary', errors);
-    stringField(comp, compPath, 'time', errors);
-    stringField(comp, compPath, 'space', errors);
-    stringField(comp, compPath, 'note', errors);
-    stringList(comp.variables, `${compPath}.variables`, errors);
-    if (Array.isArray(comp.variables) && comp.variables.length === 0) {
-      errors.push(`${compPath}.variables must define at least one variable`);
+    if (!row) continue;
+    if (row.complexity !== undefined) {
+      const compPath = `${path}.complexity`;
+      const comp = record(row.complexity, compPath, errors);
+      if (comp) {
+        allow(comp, compPath, ['summary', 'time', 'space', 'variables', 'note'], errors);
+        stringField(comp, compPath, 'summary', errors);
+        stringField(comp, compPath, 'time', errors);
+        stringField(comp, compPath, 'space', errors);
+        stringField(comp, compPath, 'note', errors);
+        stringList(comp.variables, `${compPath}.variables`, errors);
+        if (Array.isArray(comp.variables) && comp.variables.length === 0) {
+          errors.push(`${compPath}.variables must define at least one variable`);
+        }
+      }
+    }
+    if (row.dataFlow !== undefined) {
+      const dfPath = `${path}.dataFlow`;
+      const df = record(row.dataFlow, dfPath, errors);
+      if (df) {
+        allow(
+          df,
+          dfPath,
+          ['memoryClass', 'inputPorts', 'emission', 'pipelineBreaker', 'volumeProfile', 'computeWeight', 'hostGuidance'],
+          errors,
+        );
+        stringField(df, dfPath, 'memoryClass', errors);
+        const memClass = typeof df.memoryClass === 'string' ? df.memoryClass : undefined;
+        if (memClass && !dataFlowMemoryClasses.has(memClass)) {
+          errors.push(`${dfPath}.memoryClass invalid value "${memClass}"`);
+        }
+        stringField(df, dfPath, 'emission', errors);
+        const emission = typeof df.emission === 'string' ? df.emission : undefined;
+        if (emission && !dataFlowEmissions.has(emission)) {
+          errors.push(`${dfPath}.emission invalid value "${emission}"`);
+        }
+        if (typeof df.pipelineBreaker !== 'boolean') {
+          errors.push(`${dfPath}.pipelineBreaker must be boolean`);
+        }
+        stringField(df, dfPath, 'volumeProfile', errors);
+        const volumeProfile = typeof df.volumeProfile === 'string' ? df.volumeProfile : undefined;
+        if (volumeProfile && !dataFlowVolumes.has(volumeProfile)) {
+          errors.push(`${dfPath}.volumeProfile invalid value "${volumeProfile}"`);
+        }
+        stringField(df, dfPath, 'computeWeight', errors);
+        const computeWeight = typeof df.computeWeight === 'string' ? df.computeWeight : undefined;
+        if (computeWeight && !dataFlowWeights.has(computeWeight)) {
+          errors.push(`${dfPath}.computeWeight invalid value "${computeWeight}"`);
+        }
+        stringField(df, dfPath, 'hostGuidance', errors);
+        const portsRaw = df.inputPorts;
+        if (!Array.isArray(portsRaw) || portsRaw.length === 0) {
+          errors.push(`${dfPath}.inputPorts must be a non-empty array`);
+        } else {
+          const seenPorts = new Set<string>();
+          for (const [pIdx, pEntry] of portsRaw.entries()) {
+            const portPath = `${dfPath}.inputPorts[${pIdx}]`;
+            const pObj = record(pEntry, portPath, errors);
+            if (!pObj) continue;
+            allow(pObj, portPath, ['port', 'role'], errors);
+            stringField(pObj, portPath, 'port', errors);
+            const portName = typeof pObj.port === 'string' ? pObj.port : undefined;
+            if (portName) {
+              if (seenPorts.has(portName)) {
+                errors.push(`${portPath}.port duplicate port "${portName}"`);
+              }
+              seenPorts.add(portName);
+            }
+            stringField(pObj, portPath, 'role', errors);
+            const role = typeof pObj.role === 'string' ? pObj.role : undefined;
+            if (role && !dataFlowPortRoles.has(role)) {
+              errors.push(`${portPath}.role invalid value "${role}"`);
+            }
+          }
+        }
+      }
     }
   }
   indexIds(docs.configSchemas, 'documents.configSchemas', claim, errors);
@@ -280,7 +368,22 @@ function checkReferences(catalog: Catalog, errors: string[]) {
 
   for (const tool of catalog.snapshot.tools) {
     const key = refKey(tool.ref);
-    if (!documentation.has(tool.documentationRef)) errors.push(`${key} documentationRef ${tool.documentationRef} is missing`);
+    const toolDoc = documentation.get(tool.documentationRef);
+    if (!toolDoc) errors.push(`${key} documentationRef ${tool.documentationRef} is missing`);
+    else if (toolDoc.dataFlow) {
+      const dfPorts = new Set(toolDoc.dataFlow.inputPorts.map((item) => item.port));
+      const toolPorts = new Set(tool.inputs.map((item) => item.name));
+      for (const port of dfPorts) {
+        if (!toolPorts.has(port)) {
+          errors.push(`${key} dataFlow.inputPorts references undeclared input port "${port}"`);
+        }
+      }
+      for (const port of toolPorts) {
+        if (!dfPorts.has(port)) {
+          errors.push(`${key} dataFlow.inputPorts is missing declared input port "${port}"`);
+        }
+      }
+    }
     const schema = schemas.get(tool.configSchemaRef);
     if (!schema || !Array.isArray(schema.fields)) errors.push(`${key} configSchemaRef ${tool.configSchemaRef} is missing`);
     else {

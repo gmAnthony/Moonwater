@@ -33,28 +33,26 @@ struct SeqRevCompStreamSession {
 }
 
 impl StreamSession for SeqRevCompStreamSession {
-    fn push(&mut self, _port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, _port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stream = self
             .stream
             .as_mut()
             .ok_or_else(|| AbiError::config("streaming port `sequences` already ended"))?;
-        let mut out = Vec::new();
-        stream.push(chunk, &mut out).map_err(map_error)?;
-        Ok(out)
+        stream.push(chunk, out).map_err(map_error)?;
+        Ok(())
     }
 
-    fn end_port(&mut self, _port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, _port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {
         let stream = self
             .stream
             .take()
             .ok_or_else(|| AbiError::config("streaming port `sequences` already ended"))?;
-        let mut out = Vec::new();
-        stream.finish(&mut out).map_err(map_error)?;
-        Ok(out)
+        stream.finish(out).map_err(map_error)?;
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
-        Ok(Vec::new())
+    fn finish(self: Box<Self>, _out: &mut Vec<u8>) -> Result<(), AbiError> {
+        Ok(())
     }
 }
 

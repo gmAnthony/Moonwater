@@ -23,8 +23,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use moonwater_cli::json::{parse_json, JsonValue};
 use moonwater_cli::registry::{
-    check_recipe, find_tool, run_recipe, run_recipe_buffered, run_tool, run_tool_multi,
-    validated_recipe_json, ExecLimits, EXIT_CONFIG, EXIT_INPUT,
+    check_recipe, find_tool, plan_recipe_waves, run_recipe, run_recipe_buffered, run_recipe_multi,
+    run_recipe_multi_with_pipe, run_recipe_with_pipe, run_tool, run_tool_multi,
+    validated_recipe_json, ExecLimits, RecipeEdgeFlowKind, EXIT_CONFIG, EXIT_INPUT,
 };
 
 fn moonwater_bin() -> Command {
@@ -703,4 +704,267 @@ fn multi_port_recipe_surfaces_adr0010_errors_and_rejects_invalid_topologies_and_
     assert_eq!(unbound_err.port.as_deref(), Some("b"));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave_plan_decomposes_nanopore_clinical_and_diamond_recipes() {
+    // 1. Nanopore methylation probe prep:
+    // Wave 0 = expand_probes -> (StageCut) map_probes.targets
+    // Wave 1 = pileup -> (StreamEdge) map_probes.values -> (StreamEdge) sample_probes.intervals
+    let nanopore = check_recipe(
+        &std::fs::read_to_string(repo_root().join("recipes/nanopore-methylation-probe-prep.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let nano_plan = plan_recipe_waves(&nanopore);
+    assert_eq!(nano_plan.num_waves, 2);
+    let nano_step_wave = |id: &str| {
+        let idx = nanopore
+            .ordered_steps
+            .iter()
+            .position(|s| s.id == id)
+            .unwrap();
+        nano_plan.wave_of_step[idx]
+    };
+    assert_eq!(nano_step_wave("expand_probes"), 0);
+    assert_eq!(nano_step_wave("pileup"), 1);
+    assert_eq!(nano_step_wave("map_probes"), 1);
+    assert_eq!(nano_step_wave("sample_probes"), 1);
+    assert_eq!(nano_plan.edge_kinds[0], RecipeEdgeFlowKind::StageCut);
+    assert_eq!(nano_plan.edge_kinds[1], RecipeEdgeFlowKind::StreamEdge);
+    assert_eq!(nano_plan.edge_kinds[2], RecipeEdgeFlowKind::StreamEdge);
+
+    // 2. Clinical panel BAM + VCF QC:
+    // Wave 0 = merge_panel -> (StageCut fan-out) panel_depth.targets & intersect.regions
+    // Wave 1 = panel_depth || (norm_vcf -> filter_vcf -> intersect -> variant_qc)
+    let clinical = check_recipe(
+        &std::fs::read_to_string(repo_root().join("recipes/clinical-panel-bam-vcf-qc.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let clin_plan = plan_recipe_waves(&clinical);
+    assert_eq!(clin_plan.num_waves, 2);
+    let clin_step_wave = |id: &str| {
+        let idx = clinical
+            .ordered_steps
+            .iter()
+            .position(|s| s.id == id)
+            .unwrap();
+        clin_plan.wave_of_step[idx]
+    };
+    assert_eq!(clin_step_wave("merge_panel"), 0);
+    assert_eq!(clin_step_wave("panel_depth"), 1);
+    assert_eq!(clin_step_wave("norm_vcf"), 1);
+    assert_eq!(clin_step_wave("filter_vcf"), 1);
+    assert_eq!(clin_step_wave("intersect"), 1);
+    assert_eq!(clin_step_wave("variant_qc"), 1);
+    assert_eq!(
+        clin_plan.edge_kinds,
+        vec![
+            RecipeEdgeFlowKind::StageCut,
+            RecipeEdgeFlowKind::StageCut,
+            RecipeEdgeFlowKind::StreamEdge,
+            RecipeEdgeFlowKind::StreamEdge,
+            RecipeEdgeFlowKind::StreamEdge,
+        ]
+    );
+
+    // 3. Single-root diamond BED DAG:
+    // Wave 0 = root, Wave 1 = branch_b (materializes join.b index),
+    // Wave 2 = branch_a -> (StreamEdge) join -> (StreamEdge) stats
+    let diamond = check_recipe(
+        r#"{
+            "ref": {"id": "test.bed-diamond-waves", "version": "1.0.0"},
+            "steps": [
+                {"id": "root", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 0}},
+                {"id": "branch_a", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 5}},
+                {"id": "branch_b", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 25}},
+                {"id": "join", "tool": {"id": "moonwater.bed-intersect", "version": "1.0.0"}, "config": {"mode": "intersect"}},
+                {"id": "stats", "tool": {"id": "moonwater.bed-stats", "version": "1.0.0"}, "config": {}}
+            ],
+            "edges": [
+                {"fromStep": "root", "fromPort": "merged", "toStep": "branch_a", "toPort": "intervals"},
+                {"fromStep": "root", "fromPort": "merged", "toStep": "branch_b", "toPort": "intervals"},
+                {"fromStep": "branch_a", "fromPort": "merged", "toStep": "join", "toPort": "a"},
+                {"fromStep": "branch_b", "fromPort": "merged", "toStep": "join", "toPort": "b"},
+                {"fromStep": "join", "fromPort": "intersected", "toStep": "stats", "toPort": "intervals"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let dia_plan = plan_recipe_waves(&diamond);
+    assert_eq!(dia_plan.num_waves, 3);
+    let dia_step_wave = |id: &str| {
+        let idx = diamond
+            .ordered_steps
+            .iter()
+            .position(|s| s.id == id)
+            .unwrap();
+        dia_plan.wave_of_step[idx]
+    };
+    assert_eq!(dia_step_wave("root"), 0);
+    assert_eq!(dia_step_wave("branch_b"), 1);
+    assert_eq!(dia_step_wave("branch_a"), 1);
+    assert_eq!(dia_step_wave("join"), 2);
+    assert_eq!(dia_step_wave("stats"), 2);
+    assert_eq!(
+        dia_plan.edge_kinds,
+        vec![
+            RecipeEdgeFlowKind::StageCut,
+            RecipeEdgeFlowKind::StageCut,
+            RecipeEdgeFlowKind::StageCut,
+            RecipeEdgeFlowKind::StageCut,
+            RecipeEdgeFlowKind::StreamEdge,
+        ]
+    );
+}
+
+#[test]
+fn multi_port_over_1mib_tight_pipe_threads4_and_diamond_parity() {
+    let clinical = check_recipe(
+        &std::fs::read_to_string(repo_root().join("recipes/clinical-panel-vcf-qc.json")).unwrap(),
+    )
+    .unwrap();
+
+    // Generate >1.2 MiB VCF + panel BED covering chr1 and chr2.
+    let mut vcf = Vec::with_capacity(1_350_000);
+    vcf.extend_from_slice(b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
+    for i in 0..45_000u64 {
+        let pos = 100 + i * 20;
+        let line = format!("chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\n");
+        vcf.extend_from_slice(line.as_bytes());
+    }
+    assert!(vcf.len() > 1_000_000);
+
+    let panel_bed: &'static [u8] = b"chr1\t0\t1000000\tpanel_roi\n";
+
+    let run_multi_bytes = |chunk_bytes: usize, max_chunks: usize, threads: usize| {
+        let mut readers: BTreeMap<String, Box<dyn std::io::BufRead + Send>> = BTreeMap::new();
+        readers.insert("variants".to_string(), Box::new(Cursor::new(vcf.clone())));
+        readers.insert("panel".to_string(), Box::new(Cursor::new(panel_bed)));
+        let limits = ExecLimits {
+            threads,
+            ..ExecLimits::default()
+        };
+        let mut out = Vec::new();
+        run_recipe_multi_with_pipe(
+            &clinical,
+            &mut readers,
+            &mut out,
+            &limits,
+            chunk_bytes,
+            max_chunks,
+        )
+        .unwrap();
+        out
+    };
+
+    let mut default_readers: BTreeMap<String, Box<dyn std::io::BufRead + Send>> = BTreeMap::new();
+    default_readers.insert("variants".to_string(), Box::new(Cursor::new(vcf.clone())));
+    default_readers.insert("panel".to_string(), Box::new(Cursor::new(panel_bed)));
+    let mut default_out = Vec::new();
+    run_recipe_multi(
+        &clinical,
+        &mut default_readers,
+        &mut default_out,
+        &ExecLimits::default(),
+    )
+    .unwrap();
+
+    let tight_t1 = run_multi_bytes(64, 2, 1);
+    let tight_t4 = run_multi_bytes(64, 2, 4);
+    assert_eq!(default_out, tight_t1);
+    assert_eq!(default_out, tight_t4);
+
+    // Also verify diamond DAG under tight pipe (64 B × 2) and threads=4 matches buffered oracle.
+    let diamond = check_recipe(
+        r#"{
+            "ref": {"id": "test.bed-diamond-tight", "version": "1.0.0"},
+            "steps": [
+                {"id": "root", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 0}},
+                {"id": "branch_a", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 5}},
+                {"id": "branch_b", "tool": {"id": "moonwater.bed-merge", "version": "1.0.0"}, "config": {"distance": 25}},
+                {"id": "join", "tool": {"id": "moonwater.bed-intersect", "version": "1.0.0"}, "config": {"mode": "intersect"}},
+                {"id": "stats", "tool": {"id": "moonwater.bed-stats", "version": "1.0.0"}, "config": {}}
+            ],
+            "edges": [
+                {"fromStep": "root", "fromPort": "merged", "toStep": "branch_a", "toPort": "intervals"},
+                {"fromStep": "root", "fromPort": "merged", "toStep": "branch_b", "toPort": "intervals"},
+                {"fromStep": "branch_a", "fromPort": "merged", "toStep": "join", "toPort": "a"},
+                {"fromStep": "branch_b", "fromPort": "merged", "toStep": "join", "toPort": "b"},
+                {"fromStep": "join", "fromPort": "intersected", "toStep": "stats", "toPort": "intervals"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let mut big_bed = Vec::with_capacity(1_200_000);
+    for i in 0..55_000u64 {
+        let start = i * 40;
+        let end = start + 10;
+        let line = format!("chr1\t{start}\t{end}\n");
+        big_bed.extend_from_slice(line.as_bytes());
+    }
+    let mut buf_out = Vec::new();
+    run_recipe_buffered(
+        &diamond,
+        Cursor::new(&big_bed),
+        &mut buf_out,
+        &ExecLimits::default(),
+    )
+    .unwrap();
+    let mut tight_diamond = Vec::new();
+    run_recipe_with_pipe(
+        &diamond,
+        Cursor::new(&big_bed),
+        &mut tight_diamond,
+        &ExecLimits {
+            threads: 4,
+            ..ExecLimits::default()
+        },
+        64,
+        2,
+    )
+    .unwrap();
+    assert_eq!(buf_out, tight_diamond);
+}
+
+#[test]
+fn multi_port_midstream_vcf_error_takes_upstream_precedence_under_tight_pipe() {
+    let clinical = check_recipe(
+        &std::fs::read_to_string(repo_root().join("recipes/clinical-panel-vcf-qc.json")).unwrap(),
+    )
+    .unwrap();
+
+    // Valid prefix exceeding 300 KiB followed by a malformed VCF record (bad POS=0).
+    let mut bad_vcf = Vec::with_capacity(360_000);
+    bad_vcf.extend_from_slice(
+        b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+    );
+    for i in 0..7_000u64 {
+        let pos = 100 + i * 10;
+        let line = format!("chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\n");
+        bad_vcf.extend_from_slice(line.as_bytes());
+    }
+    bad_vcf.extend_from_slice(b"chr1\t0\t.\tA\tG\t50\tPASS\t.\n");
+
+    let panel_bed: &'static [u8] = b"chr1\t0\t100000\troi\n";
+    let mut readers: BTreeMap<String, Box<dyn std::io::BufRead + Send>> = BTreeMap::new();
+    readers.insert("variants".to_string(), Box::new(Cursor::new(bad_vcf)));
+    readers.insert("panel".to_string(), Box::new(Cursor::new(panel_bed)));
+
+    let err = run_recipe_multi_with_pipe(
+        &clinical,
+        &mut readers,
+        &mut Vec::new(),
+        &ExecLimits {
+            threads: 4,
+            ..ExecLimits::default()
+        },
+        64,
+        2,
+    )
+    .expect_err("mid-stream invalid VCF must report primary upstream error");
+    assert_eq!(err.exit_code, EXIT_INPUT);
+    assert_eq!(err.step.as_deref(), Some("filter_vcf"));
+    assert_eq!(err.tool.as_deref(), Some("moonwater.vcf-filter"));
 }

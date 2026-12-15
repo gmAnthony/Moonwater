@@ -3,6 +3,8 @@
 //! Contract: `specs/tools/mlp-infer-v1.md` (Numerical profile: Numerically equivalent; deterministic IEEE-754 `f64`)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: none (pure Rust `std` only; 0 external dependencies)
+//! Data-flow: `O(targets)-bounded-state`; inputs `model` (materialize-index), `features` (stream-probe); emission `summary-at-finish` (pipelineBreaker: `false`,
+//! volume: `fixed-summary`, compute: `moderate`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

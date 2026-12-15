@@ -81,6 +81,20 @@
       ],
       "note": "Reads unsorted plain-text BED3+ input, selects the exact discrete lower median in O(N) time, and sorts per-chromosome intervals in O(N log N) time for exact union coverage; bounded by max_records and max_line_bytes."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "intervals",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "light",
+      "hostGuidance": "Streaming reducer accumulating per-chromosome interval summaries in O(num_chroms) memory and emitting one canonical JSON document at finish; pair with 256 KiB BufReader."
+    },
     "markdown": "Exact BED3+ genomic interval summary microtool (`moonwater-bed-stats`).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer totals (`totalBases`, `mergedBases`, `mergedIntervalCount`), exact lower `medianLength`, and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
   },
   "configSchema": {

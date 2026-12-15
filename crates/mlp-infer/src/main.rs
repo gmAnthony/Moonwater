@@ -145,27 +145,27 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
     }
 
     let model_reader: Box<dyn Read> = if model_path == "-" {
-        Box::new(BufReader::new(io::stdin()))
+        Box::new(BufReader::with_capacity(256 * 1024, io::stdin()))
     } else {
         let f = File::open(&model_path)
             .map_err(|e| (1, format!("failed to open model `{model_path}`: {e}")))?;
-        Box::new(BufReader::new(f))
+        Box::new(BufReader::with_capacity(256 * 1024, f))
     };
 
     let features_reader: Box<dyn Read> = if features_path == "-" {
-        Box::new(BufReader::new(io::stdin()))
+        Box::new(BufReader::with_capacity(256 * 1024, io::stdin()))
     } else {
         let f = File::open(&features_path)
             .map_err(|e| (1, format!("failed to open features `{features_path}`: {e}")))?;
-        Box::new(BufReader::new(f))
+        Box::new(BufReader::with_capacity(256 * 1024, f))
     };
 
     let mut writer: Box<dyn Write> = match output_path.as_deref() {
-        None | Some("-") => Box::new(BufWriter::new(io::stdout())),
+        None | Some("-") => Box::new(BufWriter::with_capacity(256 * 1024, io::stdout())),
         Some(path) => {
             let f = File::create(path)
                 .map_err(|e| (1, format!("failed to create output `{path}`: {e}")))?;
-            Box::new(BufWriter::new(f))
+            Box::new(BufWriter::with_capacity(256 * 1024, f))
         }
     };
 

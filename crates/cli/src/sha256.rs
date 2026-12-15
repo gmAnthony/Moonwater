@@ -6,8 +6,12 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::sync::{Arc, Mutex};
+
+/// Mechanical-sympathy boundary I/O buffer size (256 KiB), matching ADR-0006
+/// parallel batch targets and 4x 64 KiB BGZF block framing (ADR-0016).
+pub const DEFAULT_IO_BUFFER_BYTES: usize = 256 * 1024;
 
 /// Initial SHA-256 hash values (FIPS 180-4 Section 5.3.3).
 const INITIAL_STATE: [u32; 8] = [
@@ -362,9 +366,17 @@ impl SharedHashHandle {
     }
 }
 
-/// Owned `BufRead` wrapper that records consumed bytes into a [`SharedHashHandle`].
+/// Owned `BufRead` wrapper that records consumed bytes into a [`SharedHashHandle`]
+/// without per-line mutex contention (ADR-0016).
+///
+/// Updates are accumulated in a local SHA-256 state on the owning thread and
+/// published to `state` every `DEFAULT_IO_BUFFER_BYTES` (256 KiB), at EOF,
+/// via [`Self::sync_shared`], and on [`Drop`].
 pub struct SharedHashingBufReader<R: BufRead> {
     inner: R,
+    local_hasher: Sha256,
+    local_bytes: u64,
+    unsynced_bytes: usize,
     state: Arc<Mutex<(Sha256, u64)>>,
 }
 
@@ -375,10 +387,41 @@ impl<R: BufRead> SharedHashingBufReader<R> {
         (
             Self {
                 inner,
+                local_hasher: Sha256::new(),
+                local_bytes: 0,
+                unsynced_bytes: 0,
                 state: Arc::clone(&state),
             },
             SharedHashHandle { state },
         )
+    }
+
+    /// Synchronize accumulated local digest state into [`SharedHashHandle`].
+    pub fn sync_shared(&mut self) {
+        if self.unsynced_bytes == 0 {
+            return;
+        }
+        let mut guard = self.state.lock().expect("hasher mutex not poisoned");
+        *guard = (self.local_hasher.clone(), self.local_bytes);
+        self.unsynced_bytes = 0;
+    }
+
+    fn record_bytes(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        self.local_hasher.update(data);
+        self.local_bytes = self.local_bytes.saturating_add(data.len() as u64);
+        self.unsynced_bytes = self.unsynced_bytes.saturating_add(data.len());
+        if self.unsynced_bytes >= DEFAULT_IO_BUFFER_BYTES {
+            self.sync_shared();
+        }
+    }
+}
+
+impl<R: BufRead> Drop for SharedHashingBufReader<R> {
+    fn drop(&mut self) {
+        self.sync_shared();
     }
 }
 
@@ -386,9 +429,9 @@ impl<R: BufRead> Read for SharedHashingBufReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(buf)?;
         if n > 0 {
-            let mut guard = self.state.lock().expect("hasher mutex not poisoned");
-            guard.0.update(&buf[..n]);
-            guard.1 = guard.1.saturating_add(n as u64);
+            self.record_bytes(&buf[..n]);
+        } else {
+            self.sync_shared();
         }
         Ok(n)
     }
@@ -396,6 +439,10 @@ impl<R: BufRead> Read for SharedHashingBufReader<R> {
 
 impl<R: BufRead> BufRead for SharedHashingBufReader<R> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        let is_eof = self.inner.fill_buf()?.is_empty();
+        if is_eof {
+            self.sync_shared();
+        }
         self.inner.fill_buf()
     }
 
@@ -405,16 +452,22 @@ impl<R: BufRead> BufRead for SharedHashingBufReader<R> {
         }
         if let Ok(buf) = self.inner.fill_buf() {
             let take = amt.min(buf.len());
-            let mut guard = self.state.lock().expect("hasher mutex not poisoned");
-            guard.0.update(&buf[..take]);
-            guard.1 = guard.1.saturating_add(take as u64);
+            if take > 0 {
+                self.local_hasher.update(&buf[..take]);
+                self.local_bytes = self.local_bytes.saturating_add(take as u64);
+                self.unsynced_bytes = self.unsynced_bytes.saturating_add(take);
+            }
         }
         self.inner.consume(amt);
+        if self.unsynced_bytes >= DEFAULT_IO_BUFFER_BYTES {
+            self.sync_shared();
+        }
     }
 }
 
 /// Streaming `Write` wrapper that computes `(sha256_hex, byte_count)` on-the-fly
 /// in `O(1)` extra memory as bytes are written.
+#[derive(Debug)]
 pub struct HashingWriter<W: Write> {
     inner: W,
     hasher: Sha256,
@@ -464,6 +517,40 @@ impl<W: Write> Write for HashingWriter<W> {
             self.bytes = self.bytes.saturating_add(n as u64);
         }
         Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Output stream wrapper that layers a 256 KiB `BufWriter` in front of a
+/// [`HashingWriter`] so SHA-256 hashes large contiguous blocks instead of
+/// per-record `write_all` calls (ADR-0016).
+#[derive(Debug)]
+pub struct BufferedHashingWriter<W: Write> {
+    inner: BufWriter<HashingWriter<W>>,
+}
+
+impl<W: Write> BufferedHashingWriter<W> {
+    /// Construct a `BufferedHashingWriter` with a 256 KiB buffer.
+    #[must_use]
+    pub fn new(writer: W) -> Self {
+        Self {
+            inner: BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, HashingWriter::new(writer)),
+        }
+    }
+
+    /// Flush buffered bytes into the underlying [`HashingWriter`] and return `(sha256_hex, bytes)`.
+    pub fn finish(self) -> io::Result<(String, u64)> {
+        let hashing = self.inner.into_inner().map_err(|err| err.into_error())?;
+        Ok(hashing.finish())
+    }
+}
+
+impl<W: Write> Write for BufferedHashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -582,6 +669,34 @@ mod tests {
         let mut w2 = HashingWriter::new(io::sink());
         w2.write_all(payload).unwrap();
         w2.flush().unwrap();
-        assert_eq!(w2.finish(), (expected, payload.len() as u64));
+        assert_eq!(w2.finish(), (expected.clone(), payload.len() as u64));
+
+        let mut w3 = BufferedHashingWriter::new(Vec::new());
+        for b in payload {
+            w3.write_all(&[*b]).unwrap();
+        }
+        assert_eq!(w3.finish().unwrap(), (expected, payload.len() as u64));
+    }
+
+    #[test]
+    fn shared_hashing_buf_reader_large_multi_block_syncs_cleanly() {
+        let payload = vec![b'A'; DEFAULT_IO_BUFFER_BYTES * 2 + 12345];
+        let expected = sha256_hex(&payload);
+        let (mut reader, handle) =
+            SharedHashingBufReader::new(BufReader::with_capacity(64, Cursor::new(&payload)));
+        let mut line = Vec::new();
+        let mut sink_len = 0usize;
+        while let Ok(buf) = reader.fill_buf() {
+            if buf.is_empty() {
+                break;
+            }
+            let take = buf.len().min(40);
+            line.extend_from_slice(&buf[..take]);
+            sink_len += take;
+            reader.consume(take);
+        }
+        drop(reader);
+        assert_eq!(sink_len, payload.len());
+        assert_eq!(handle.snapshot(), (expected, payload.len() as u64));
     }
 }

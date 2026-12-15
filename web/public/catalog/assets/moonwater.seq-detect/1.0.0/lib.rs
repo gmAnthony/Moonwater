@@ -3,6 +3,8 @@
 //! Contract: `specs/tools/seq-detect-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: none (`std` only; 0 external dependencies)
+//! Data-flow: `O(1)-streaming`; inputs `bytes` (stream-probe); emission `early-prefix` (pipelineBreaker: `false`,
+//! volume: `fixed-summary`, compute: `light`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //!
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its

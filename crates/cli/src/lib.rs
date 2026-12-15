@@ -16,11 +16,13 @@ pub mod sha256;
 pub mod vendor;
 
 pub use registry::{
-    check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
-    run_recipe_buffered, run_recipe_multi, run_recipe_with_pipe, run_tool, run_tool_multi,
-    tool_input_ports, validate_tool_config, validated_recipe_json, CliError, ExecLimits,
-    RecipeInputBinding, ToolEntry, ValidatedEdge, ValidatedRecipe, EXIT_CONFIG, EXIT_INPUT,
-    EXIT_IO, EXIT_LIMIT, EXIT_OK, TOOLS,
+    check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json,
+    plan_recipe_waves, run_recipe, run_recipe_buffered, run_recipe_multi,
+    run_recipe_multi_with_pipe, run_recipe_with_pipe, run_tool, run_tool_multi, tool_input_ports,
+    validate_tool_config, validated_recipe_json, CliError, DataFlowComputeWeight, DataFlowPortRole,
+    DataFlowVolumeProfile, ExecLimits, RecipeEdgeFlowKind, RecipeInputBinding, RecipeWavePlan,
+    ToolEntry, ValidatedEdge, ValidatedRecipe, EXIT_CONFIG, EXIT_INPUT, EXIT_IO, EXIT_LIMIT,
+    EXIT_OK, TOOLS,
 };
 
 #[cfg(test)]

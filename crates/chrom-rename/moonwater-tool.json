@@ -106,6 +106,24 @@
       ],
       "note": "Loads aliases into an O(A) hash table, validates and rewrites input in a single pass into an output buffer bounded by max_output_bytes, and flushes only after full validation succeeds."
     },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "aliases",
+          "role": "materialize-index"
+        },
+        {
+          "port": "input",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "preserving",
+      "computeWeight": "light",
+      "hostGuidance": "Drain TSV `aliases` first (O(num_aliases) map), then stream `input` records with immediate chunk output; pass 256 KiB BufReader/BufWriter and honor format=bed|vcf|gff|chrom_sizes."
+    },
     "markdown": "Exact, zero-dependency chromosome/contig renamer (`moonwater-chrom-rename`).\n\n- **Pure Rust `std` only (0 dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.chrom-rename --out <DIR>`.\n- **Multi-input WebAssembly (`moonwater-abi-v2`, 0 host imports)**: accepts named ports `input` and `aliases`.\n- **Explicit format & fail-closed guardrails**: supports `bed`, `vcf` (rewriting `##contig=<...,ID=OLD,...>`), `gff` (rewriting `##sequence-region` and stopping cleanly at `##FASTA`), and `chrom_sizes` (2-col `.chrom.sizes` and 5-col `.fa.fai`, rejecting duplicate output contigs).\n- **Decision 4A dynamic port typing**: in recipes and the Visual Recipe Composer, `input` and `renamed` resolve directly to BED3+, VCF4, GFF3/GTF, or chrom.sizes based on `config.format`."
   },
   "configSchema": {

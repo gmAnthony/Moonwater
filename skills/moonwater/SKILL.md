@@ -3,12 +3,12 @@ name: moonwater
 description: Discover, validate, run, compose, and copy zero-dependency Project Moonwater bioinformatics microtools via the unified `moonwater` CLI.
 ---
 
-# Using Project Moonwater (`v1.0.0`)
+# Using Project Moonwater (`v1.1.0`)
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds. Under ADR-0015,
-32 Tier A microtools and 12 curated recipes are graduated to `1.0.0`
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015
+and ADR-0016, 32 Tier A microtools and 12 curated recipes remain at `1.0.0`
 (`maturity: "released"`), while Tier B `moonwater.mlp-infer` and
 `moonwater.nanopore-methylation-to-mlp-infer` remain `0.1.0`
 (`maturity: "experimental"`). All 33 microtools and 13 recipes declare
@@ -22,15 +22,15 @@ re-implementing parsers ad hoc.
 
 Run `list --json` first (or fetch `https://moonwater.dev/llms.txt` /
 `https://moonwater.dev/catalog/snapshot.json` when working without a local
-checkout) to inspect all built-in tools, ports, streaming ABIs, defaults, and
-time/space complexity:
+checkout) to inspect all built-in tools, ports, streaming ABIs, defaults,
+placement `dataFlow` profiles, and time/space complexity:
 
 ```bash
 moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, and examples) across all 33 built-in microtools:
+`complexity`, `dataFlow`, and examples) across all 33 built-in microtools:
 
 ```bash
 moonwater describe moonwater.bam-allele-counts --json

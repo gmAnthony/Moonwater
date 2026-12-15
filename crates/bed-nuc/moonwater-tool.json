@@ -105,6 +105,24 @@
       ],
       "note": "Parses reference FASTA preserving original ASCII case for maskedCount, validates and profiles all BED3+ intervals into a bounded output buffer, and emits output only after all intervals succeed so any error leaks 0 bytes."
     },
+    "dataFlow": {
+      "memoryClass": "full-reference-or-sort",
+      "inputPorts": [
+        {
+          "port": "reference",
+          "role": "materialize-index"
+        },
+        {
+          "port": "intervals",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "on-port-eof",
+      "pipelineBreaker": true,
+      "volumeProfile": "expanding",
+      "computeWeight": "moderate",
+      "hostGuidance": "Materializes FASTA `reference` contigs first, then scans `intervals` and emits fail-closed buffered base-composition columns at EOF; wrap `writer` in a 256 KiB BufWriter for expanded BED rows."
+    },
     "markdown": "Exact 2-input BED3+ nucleotide composition profiler (`moonwater-bed-nuc`).\n\n- **Multi-input WebAssembly (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `intervals` (BED3+) and `reference` (plain-text FASTA).\n- **Zero external dependencies** (`moonwater-bedio` + `moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Headerless BED3+ TSV (Decision 2A)**: preserves every input BED column verbatim and appends 10 exact tab-separated columns (`atFraction`, `gcFraction`, `aCount`, `cCount`, `gCount`, `tCount`, `nCount`, `otherCount`, `maskedCount`, `seqLen`).\n- **Zero IEEE 754 float drift**: exact `u128` `round-half-to-even` 6-decimal formatting for `gcDenominator: \"total\"` (exact `bedtools nuc` denominator) and `gcDenominator: \"acgt\"` (emitting `.` when `acgt == 0`).\n- **Fail-closed guardrails**: rejects `chrom_naming_mismatch`, `unknown_chrom`, `out_of_bounds`, and limit violations with 0 stdout bytes.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
   },
   "configSchema": {

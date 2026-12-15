@@ -107,6 +107,46 @@ export type Complexity = {
   note: string;
 };
 
+export type DataFlowMemoryClass =
+  | 'O(1)-streaming'
+  | 'O(targets)-bounded-state'
+  | 'full-reference-or-sort';
+
+export type DataFlowPortRole =
+  | 'stream-probe'
+  | 'materialize-index'
+  | 'materialize-all'
+  | 'lockstep-stream';
+
+export type DataFlowInputPort = {
+  port: string;
+  role: DataFlowPortRole;
+};
+
+export type DataFlowEmission =
+  | 'incremental-records'
+  | 'on-port-eof'
+  | 'summary-at-finish'
+  | 'early-prefix';
+
+export type DataFlowVolumeProfile =
+  | 'expanding'
+  | 'preserving'
+  | 'filtering'
+  | 'fixed-summary';
+
+export type DataFlowComputeWeight = 'light' | 'moderate' | 'heavy';
+
+export type DataFlowProfile = {
+  memoryClass: DataFlowMemoryClass;
+  inputPorts: DataFlowInputPort[];
+  emission: DataFlowEmission;
+  pipelineBreaker: boolean;
+  volumeProfile: DataFlowVolumeProfile;
+  computeWeight: DataFlowComputeWeight;
+  hostGuidance: string;
+};
+
 export type ToolDoc = {
   id: string;
   title: string;
@@ -116,6 +156,7 @@ export type ToolDoc = {
   limitations: string[];
   references: { label: string; note: string }[];
   complexity?: Complexity;
+  dataFlow?: DataFlowProfile;
   markdown: string;
 };
 

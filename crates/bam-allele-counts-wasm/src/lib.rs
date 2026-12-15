@@ -77,7 +77,7 @@ struct BamAlleleCountsStreamSession {
 }
 
 impl StreamSession for BamAlleleCountsStreamSession {
-    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
+    fn push(&mut self, port: &str, chunk: &[u8], _out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "sites" => self.stream.push_sites(chunk).map_err(map_error)?,
             "alignments" => self.stream.push_alignments(chunk).map_err(map_error)?,
@@ -87,10 +87,10 @@ impl StreamSession for BamAlleleCountsStreamSession {
                 )));
             }
         }
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn end_port(&mut self, port: &str) -> Result<Vec<u8>, AbiError> {
+    fn end_port(&mut self, port: &str, _out: &mut Vec<u8>) -> Result<(), AbiError> {
         match port {
             "sites" => self.stream.end_sites().map_err(map_error)?,
             "alignments" => self.stream.end_alignments().map_err(map_error)?,
@@ -100,12 +100,13 @@ impl StreamSession for BamAlleleCountsStreamSession {
                 )));
             }
         }
-        Ok(Vec::new())
+        Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, AbiError> {
+    fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {
         let summary = self.stream.finish().map_err(map_error)?;
-        Ok(summary.to_canonical_json())
+        out.extend_from_slice(&summary.to_canonical_json());
+        Ok(())
     }
 }
 

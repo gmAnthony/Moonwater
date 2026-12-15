@@ -175,7 +175,7 @@ fn run() -> Result<(), Error> {
         let stdin = io::stdin();
         compute_allele_counts(
             stdin.lock(),
-            BufReader::new(sites_file),
+            BufReader::with_capacity(256 * 1024, sites_file),
             &cli.config,
             &cli.limits,
         )?
@@ -183,7 +183,7 @@ fn run() -> Result<(), Error> {
         let bam_file = File::open(&cli.alignments).map_err(Error::Io)?;
         let stdin = io::stdin();
         compute_allele_counts(
-            BufReader::new(bam_file),
+            BufReader::with_capacity(256 * 1024, bam_file),
             stdin.lock(),
             &cli.config,
             &cli.limits,
@@ -192,8 +192,8 @@ fn run() -> Result<(), Error> {
         let bam_file = File::open(&cli.alignments).map_err(Error::Io)?;
         let sites_file = File::open(&cli.sites).map_err(Error::Io)?;
         compute_allele_counts(
-            BufReader::new(bam_file),
-            BufReader::new(sites_file),
+            BufReader::with_capacity(256 * 1024, bam_file),
+            BufReader::with_capacity(256 * 1024, sites_file),
             &cli.config,
             &cli.limits,
         )?
