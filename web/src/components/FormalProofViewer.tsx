@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode2, ShieldCheck } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, FileCode2, ShieldCheck } from 'lucide-react';
+import { GITHUB_FORMAL_WORKFLOW_URL, githubBlobUrl, githubTreeUrl } from '../lib/links.ts';
 import {
   FORMAL_MODULES,
   LEAN_TOOLCHAIN,
@@ -51,6 +52,11 @@ export function FormalProofSourceBlock({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="ghost" size="sm">
+            <a href={githubBlobUrl(repoPath)} target="_blank" rel="noreferrer">
+              <ExternalLink /> GitHub
+            </a>
+          </Button>
           <Button type="button" variant="ghost" size="sm" onClick={handleDownload}>
             <Download /> Download .lean
           </Button>
@@ -93,9 +99,27 @@ export function FormalProofTabs() {
             Specification proofs (Lean 4 · Tier 2a)
           </p>
           <p className="text-xs leading-5 text-muted-foreground">
-            Bundled offline from <Mono>formal/lean/Moonwater/</Mono>. Machine-checked properties of the written
-            mathematical specifications across all inputs — distinct from Rust parser/I/O equivalence (future
-            Aeneas/Kani milestone) and Tier 3 clinical/scientific validation (<Mono>not-provided</Mono>).
+            Bundled offline from{' '}
+            <a
+              href={githubTreeUrl('formal/lean/Moonwater')}
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              <Mono>formal/lean/Moonwater/</Mono>
+            </a>
+            {' '}and checked in{' '}
+            <a
+              href={GITHUB_FORMAL_WORKFLOW_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline underline-offset-4"
+            >
+              GitHub Actions (<Mono>formal.yml</Mono>)
+            </a>
+            . Machine-checked properties of the written mathematical specifications across all inputs — distinct from
+            Rust parser/I/O equivalence (future Aeneas/Kani milestone) and Tier 3 clinical/scientific validation (
+            <Mono>not-provided</Mono>).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

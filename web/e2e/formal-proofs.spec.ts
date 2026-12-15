@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('inspects all four Lean 4 proof files on /about/validation/formal with zero GitHub repo links', async ({ page }) => {
+test('inspects all four Lean 4 proof files on /about/validation/formal with GitHub source and CI links', async ({ page }) => {
   await page.goto('/about/validation/formal');
 
   await expect(page.getByRole('heading', { level: 1, name: 'Formal Verification Pilot (Lean 4)' })).toBeVisible();
@@ -10,11 +10,16 @@ test('inspects all four Lean 4 proof files on /about/validation/formal with zero
   await expect(proofTabs).toBeVisible();
   await expect(proofTabs).toContainText('Specification proofs (Lean 4 · Tier 2a)');
   await expect(proofTabs).toContainText('zero sorry · lean 4.36.0');
+  await expect(proofTabs.locator('a[href="https://github.com/gmAnthony/Moonwater/actions/workflows/formal.yml"]')).toBeVisible();
 
   // Default tab: VcfNormalize.lean
   const vcfSource = page.getByLabel('Lean 4 proof source for VcfNormalize.lean');
   await expect(vcfSource).toBeVisible();
   await expect(vcfSource).toContainText('theorem normalize_preserves_haplotype');
+  await expect(proofTabs.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute(
+    'href',
+    'https://github.com/gmAnthony/Moonwater/blob/main/formal/lean/Moonwater/VcfNormalize.lean',
+  );
   await expect(proofTabs.getByRole('button', { name: 'Copy' })).toBeVisible();
   await expect(proofTabs.getByRole('button', { name: 'Download .lean' })).toBeVisible();
 
@@ -41,9 +46,6 @@ test('inspects all four Lean 4 proof files on /about/validation/formal with zero
   const axiomsSource = page.getByLabel('Lean 4 proof source for VerifyAxioms.lean');
   await expect(axiomsSource).toBeVisible();
   await expect(axiomsSource).toContainText('#print axioms');
-
-  // Zero links to GitHub repository
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 });
 
 test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normalize validation tab and expands source', async ({ page }) => {
@@ -64,7 +66,11 @@ test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normaliz
   await expect(sourcePre).toBeVisible();
   await expect(sourcePre).toContainText('theorem normalize_preserves_haplotype');
 
-  // Verify offline Copy and Download .lean controls exist
+  // Verify offline Copy, Download .lean, and GitHub controls exist
+  await expect(card.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+    'href',
+    'https://github.com/gmAnthony/Moonwater/blob/main/formal/lean/Moonwater/VcfNormalize.lean',
+  );
   await expect(card.getByRole('button', { name: 'Copy' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Download .lean' })).toBeVisible();
 
@@ -73,7 +79,6 @@ test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normaliz
     'href',
     '/about/validation/formal',
   );
-  await expect(page.locator('a[href*="github.com/gmAnthony/Moonwater"]')).toHaveCount(0);
 });
 
 test('shows Lean 4 specification proofs for moonwater.bed-merge and omits them honestly for moonwater.seq-detect', async ({ page }) => {

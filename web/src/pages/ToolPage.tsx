@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { AlertTriangle, Check, Copy, Download, FileCode2, FlaskConical, FolderOpen, Info, Play, RotateCcw, ShieldCheck, Square } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, ExternalLink, FileCode2, FlaskConical, FolderOpen, Info, Play, RotateCcw, ShieldCheck, Square } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { configErrors } from '../catalog/config.ts';
@@ -26,6 +26,17 @@ import { formalProofForTool } from './formalProofs.ts';
 import { verificationProfileForTool } from './verificationProfiles.ts';
 import { maturityKind, outcomeKind } from '../components/status.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
+import {
+  GITHUB_LATEST_RELEASE_URL,
+  GITHUB_REPO_URL,
+  NPM_WASM_URL,
+  PYPI_MOONWATER_URL,
+  githubBlobUrl,
+  githubTreeUrl,
+  isRealMoonwaterTool,
+  toolCrateSlug,
+  toolSharedCrates,
+} from '../lib/links.ts';
 import { Alert, AlertDescription } from '../components/ui/alert.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -667,12 +678,86 @@ function SourcePanel({ tool }: { tool: ToolVersion }) {
   if (files.length === 0) {
     return <EmptyPanel>No copyable source files are published for this version.</EmptyPanel>;
   }
+  const crateSlug = toolCrateSlug(tool.ref.id);
+  const sharedCrates = toolSharedCrates(tool.ref.id);
   return (
     <div className="space-y-6">
       <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
         Inspect and copy the exact versioned Rust source directly into your project. Upstream Moonwater conformance evidence applies only to the unmodified version{' '}
         <Mono className="text-foreground">{tool.ref.version}</Mono>.
       </p>
+      {crateSlug ? (
+        <section
+          data-testid="tool-source-workspace"
+          className="space-y-4 rounded-lg border bg-muted/20 p-4 text-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-medium text-foreground">Public Repository &amp; Internal Crate Dependencies</h2>
+              <p className="text-xs text-muted-foreground">
+                Inspect the complete Cargo crate, shared internal format crate(s), written contract, and reference verifier on GitHub, or vendor the full compilable layout offline.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="bg-background">
+                <a href={githubTreeUrl(`crates/${crateSlug}`)} target="_blank" rel="noreferrer">
+                  <ExternalLink /> crates/{crateSlug}
+                </a>
+              </Button>
+              <Button asChild variant="ghost" size="sm">
+                <a href={githubBlobUrl(`specs/tools/${crateSlug}-v1.md`)} target="_blank" rel="noreferrer">
+                  <ExternalLink /> Spec
+                </a>
+              </Button>
+              <Button asChild variant="ghost" size="sm">
+                <a href={githubBlobUrl(`validation/${crateSlug}/verify_reference.py`)} target="_blank" rel="noreferrer">
+                  <ExternalLink /> Verifier
+                </a>
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Shared internal format crates ({sharedCrates.length})
+            </p>
+            {sharedCrates.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                None — standalone microtool crate (no internal format crate dependency).
+              </p>
+            ) : (
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {sharedCrates.map((crate) => (
+                  <li key={crate.crateName} className="rounded-md border bg-background p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={githubTreeUrl(crate.repoPath)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-xs font-medium text-foreground underline underline-offset-4"
+                      >
+                        {crate.crateName}
+                        <ExternalLink className="size-3" />
+                      </a>
+                      <Badge variant="outline" className="font-mono text-[0.6875rem] font-normal">
+                        {crate.depsNote}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{crate.summary}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Vendor complete offline source (includes required internal crates)
+            </p>
+            <CodeBlock>{`moonwater vendor ${tool.ref.id} --out ./vendor`}</CodeBlock>
+          </div>
+        </section>
+      ) : null}
       {files.map((asset) => {
         const license = asset.licenseRef
           ? state.catalog.documents.licenses.find((item) => item.id === asset.licenseRef)
@@ -1653,42 +1738,122 @@ function DownloadsPanel({ tool }: { tool: ToolVersion }) {
   if (state.status !== 'ready') return null;
   const artifacts = state.catalog.snapshot.artifacts.filter((item) => tool.artifactIds.includes(item.id));
   if (artifacts.length === 0) return <EmptyPanel>No artifacts are published for this version.</EmptyPanel>;
+  const realTool = isRealMoonwaterTool(tool.ref.id);
   return (
-    <div className="space-y-4">
-      {artifacts.map((artifact) => {
-        const manifest = state.catalog.documents.manifests.find((item) => item.id === artifact.buildManifestRef);
-        const filename = artifact.asset.path.split('/').pop();
-        return (
-          <article key={artifact.id} className="space-y-3 rounded-lg border p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="font-mono text-sm font-medium">{filename}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">{artifact.asset.bytes} bytes</p>
+    <div className="space-y-6">
+      <div className="space-y-4">
+        {artifacts.map((artifact) => {
+          const manifest = state.catalog.documents.manifests.find((item) => item.id === artifact.buildManifestRef);
+          const filename = artifact.asset.path.split('/').pop();
+          return (
+            <article key={artifact.id} className="space-y-3 rounded-lg border p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-mono text-sm font-medium">{filename}</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">{artifact.asset.bytes} bytes</p>
+                </div>
+                {artifact.asset.redistribution === 'allowed' ? (
+                  <Button asChild variant="outline" size="sm">
+                    <a href={catalogAssetUrl(artifact.asset.path)} download><Download /> Download {filename}</a>
+                  </Button>
+                ) : null}
               </div>
-              {artifact.asset.redistribution === 'allowed' ? (
-                <Button asChild variant="outline" size="sm">
-                  <a href={catalogAssetUrl(artifact.asset.path)} download><Download /> Download {filename}</a>
-                </Button>
+              <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
+                <dt className="text-muted-foreground">Target</dt>
+                <dd><Mono>{artifact.target}</Mono></dd>
+                <dt className="text-muted-foreground">Interface</dt>
+                <dd><Mono>{artifact.interface}</Mono></dd>
+                <dt className="text-muted-foreground">SHA-256</dt>
+                <dd><Hash value={artifact.asset.sha256} /></dd>
+                <dt className="text-muted-foreground">Build</dt>
+                <dd>{manifest?.summary}</dd>
+                <dt className="text-muted-foreground">Browser adapter</dt>
+                <dd>{artifact.demoAdapterId ? <Mono>{artifact.demoAdapterId}</Mono> : `No browser adapter supports target ${artifact.target}.`}</dd>
+              </dl>
+              {artifact.asset.redistribution !== 'allowed' ? (
+                <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed. No download is offered.</p>
               ) : null}
+            </article>
+          );
+        })}
+      </div>
+
+      {realTool ? (
+        <section
+          data-testid="tool-distribution-channels"
+          className="space-y-4 rounded-lg border bg-muted/20 p-4"
+        >
+          <div className="space-y-1">
+            <h2 className="text-sm font-medium text-foreground">Native CLI, SDKs &amp; Source Packages</h2>
+            <p className="text-xs text-muted-foreground">
+              Every shipped Moonwater tool runs from the same audited Rust core across native binaries, WebAssembly, Python, and copy-pasteable source.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2 rounded-md border bg-background p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium text-foreground">Prebuilt Native CLI &amp; Offline Bundles</p>
+                <a
+                  href={GITHUB_LATEST_RELEASE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                >
+                  GitHub Releases <ExternalLink className="size-3" />
+                </a>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Linux <Mono>x86_64</Mono> and macOS <Mono>arm64</Mono> tarballs, air-gapped LMIC offline bundles, Homebrew formula (<Mono>moonwater.rb</Mono>), and <Mono>SHA256SUMS.txt</Mono>.
+              </p>
             </div>
-            <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr]">
-              <dt className="text-muted-foreground">Target</dt>
-              <dd><Mono>{artifact.target}</Mono></dd>
-              <dt className="text-muted-foreground">Interface</dt>
-              <dd><Mono>{artifact.interface}</Mono></dd>
-              <dt className="text-muted-foreground">SHA-256</dt>
-              <dd><Hash value={artifact.asset.sha256} /></dd>
-              <dt className="text-muted-foreground">Build</dt>
-              <dd>{manifest?.summary}</dd>
-              <dt className="text-muted-foreground">Browser adapter</dt>
-              <dd>{artifact.demoAdapterId ? <Mono>{artifact.demoAdapterId}</Mono> : `No browser adapter supports target ${artifact.target}.`}</dd>
-            </dl>
-            {artifact.asset.redistribution !== 'allowed' ? (
-              <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed. No download is offered.</p>
-            ) : null}
-          </article>
-        );
-      })}
+
+            <div className="space-y-2 rounded-md border bg-background p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium text-foreground">JS / TS WebAssembly SDK</p>
+                <a
+                  href={NPM_WASM_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                >
+                  npm (@moonwater/wasm) <ExternalLink className="size-3" />
+                </a>
+              </div>
+              <p className="font-mono text-xs text-muted-foreground">npm install @moonwater/wasm</p>
+            </div>
+
+            <div className="space-y-2 rounded-md border bg-background p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium text-foreground">Typed Python SDK (0 runtime deps)</p>
+                <a
+                  href={PYPI_MOONWATER_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                >
+                  PyPI (moonwater) <ExternalLink className="size-3" />
+                </a>
+              </div>
+              <p className="font-mono text-xs text-muted-foreground">pip install moonwater</p>
+            </div>
+
+            <div className="space-y-2 rounded-md border bg-background p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium text-foreground">Public Cargo Workspace &amp; Vendoring</p>
+                <a
+                  href={GITHUB_REPO_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                >
+                  GitHub Repo <ExternalLink className="size-3" />
+                </a>
+              </div>
+              <p className="font-mono text-xs text-muted-foreground">moonwater vendor {tool.ref.id} --out ./vendor</p>
+            </div>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

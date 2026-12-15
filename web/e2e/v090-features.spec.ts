@@ -204,13 +204,18 @@ test('publishes ADR-0016 on the /about/decisions page', async ({ page }) => {
 test('publishes the /about/agents guide and auto-generated /llms.txt machine-readable index', async ({ page, request }) => {
   await page.goto('/about/agents');
   await expect(page.getByRole('heading', { level: 1, name: 'For AI Agents' })).toBeVisible();
-  const llmsLink = page.getByRole('link', { name: '/llms.txt' });
+  const llmsLink = page.locator('article').getByRole('link', { name: '/llms.txt' });
   await expect(llmsLink).toHaveAttribute('href', '/llms.txt');
 
   const response = await request.get('/llms.txt');
   expect(response.status()).toBe(200);
   const body = await response.text();
   expect(body).toContain('# Project Moonwater');
+  expect(body).toContain('https://github.com/gmAnthony/Moonwater');
+  expect(body).toContain('https://github.com/gmAnthony/Moonwater/releases');
+  expect(body).toContain('https://www.npmjs.com/package/@moonwater/wasm');
+  expect(body).toContain('https://pypi.org/project/moonwater/');
+  expect(body).toContain('validation/tier2b/run_conformance.py');
   expect(body).toContain('33 sealed microtools across 9 domains');
   expect(body).toContain('18 supporting `moonwater-stream-v1`');
   expect(body).toContain('32 `released`, 1 `experimental`');
