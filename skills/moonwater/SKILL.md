@@ -3,20 +3,22 @@ name: moonwater
 description: Discover, validate, run, compose, and copy zero-dependency Project Moonwater bioinformatics microtools via the unified `moonwater` CLI.
 ---
 
-# Using Project Moonwater (`v1.1.0`)
+# Using Project Moonwater (`v1.2.0`)
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds. Under ADR-0015
-and ADR-0016, 32 Tier A microtools and 12 curated recipes remain at `1.0.0`
-(`maturity: "released"`), while Tier B `moonwater.mlp-infer` and
-`moonwater.nanopore-methylation-to-mlp-infer` remain `0.1.0`
-(`maturity: "experimental"`). All 33 microtools and 13 recipes declare
-`scientificValidation: "not-provided"`.
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0018,
+32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0`
+(`maturity: "released"`), while 6 `0.1.0` tools (`allele-concordance`,
+`bam-chimeric`, `bam-filter`, `bam-redact`, `mlp-infer`, `mod-pileup-merge`)
+and 4 curated recipes remain `0.1.0` (`maturity: "experimental"`). All 38
+microtools and 16 recipes declare `scientificValidation: "not-provided"`.
 
-Always invoke Moonwater through the unified `moonwater` CLI (or copy a tool's
-source directly into the target project) rather than guessing flags or
-re-implementing parsers ad hoc.
+Always invoke Moonwater through the unified `moonwater` CLI (including `faidx`
+and `slice` for pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random access,
+`--decompress-port <port>=gzip`, and `--reference-fai` for GRCh38-safe
+reference streaming) or copy a tool's source directly into the target project
+rather than guessing flags or re-implementing parsers ad hoc.
 
 ## 1. Discover available tools and schemas
 
@@ -30,12 +32,16 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, `dataFlow`, and examples) across all 33 built-in microtools:
+`complexity`, `dataFlow`, and examples) across all 38 built-in microtools:
 
 ```bash
+moonwater describe moonwater.allele-concordance --json
 moonwater describe moonwater.bam-allele-counts --json
+moonwater describe moonwater.bam-chimeric --json
 moonwater describe moonwater.bam-depth --json
+moonwater describe moonwater.bam-filter --json
 moonwater describe moonwater.bam-mod-pileup --json
+moonwater describe moonwater.bam-redact --json
 moonwater describe moonwater.bam-stats --json
 moonwater describe moonwater.bed-complement --json
 moonwater describe moonwater.bed-intersect --json
@@ -53,6 +59,7 @@ moonwater describe moonwater.gff-stats --json
 moonwater describe moonwater.gff-to-bed --json
 moonwater describe moonwater.gzip-decompress --json
 moonwater describe moonwater.mlp-infer --json
+moonwater describe moonwater.mod-pileup-merge --json
 moonwater describe moonwater.redact --json
 moonwater describe moonwater.seq-detect --json
 moonwater describe moonwater.seq-filter --json

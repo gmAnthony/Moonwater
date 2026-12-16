@@ -199,7 +199,7 @@ describe('ADR-0008 tool provenance receipts', () => {
     });
 
     // Exact canonical ADR-0008 receipt emitted by `moonwater run moonwater.bed-intersect --config '{"mode":"intersect"}' --input-port a=a.bed --input-port b=b.bed --receipt ...`
-    const goldenCliBedReceipt = '{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"1.0.0"}}\n';
+    const goldenCliBedReceipt = '{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"1.2.0","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"1.0.0"}}\n';
     expect(browserReceipt).toBe(goldenCliBedReceipt);
 
     // 2. If the compiled `moonwater` CLI binary is available locally, run it live and compare byte-for-byte!
@@ -336,17 +336,17 @@ describe('ADR-0008 tool provenance receipts', () => {
     // Reject empty map, unknown port in map, or unsupported codec in map.
     expect(
       parseReceiptJson(
-        `{"config":{},"decompress":{},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
+        `{"config":{},"decompress":{},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.2.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
       ).ok,
     ).toBe(false);
     expect(
       parseReceiptJson(
-        `{"config":{},"decompress":{"missing":"gzip"},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
+        `{"config":{},"decompress":{"missing":"gzip"},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.2.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
       ).ok,
     ).toBe(false);
     expect(
       parseReceiptJson(
-        `{"config":{},"decompress":{"r1":"zstd"},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.1.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
+        `{"config":{},"decompress":{"r1":"zstd"},"inputs":{"r1":{"bytes":1,"sha256":"${HEX_A}"}},"kind":"tool","moonwaterVersion":"1.2.0","output":{"bytes":1,"sha256":"${HEX_B}"},"schemaVersion":"1","tool":{"id":"t","version":"1.0.0"}}`,
       ).ok,
     ).toBe(false);
   });

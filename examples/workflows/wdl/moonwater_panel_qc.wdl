@@ -16,7 +16,7 @@ workflow MoonwaterPanelQc {
     File recipe_json
     Boolean require_bgzf_eof = false
     Int threads = 2
-    String moonwater_docker = "ghcr.io/gmanthony/moonwater:1.1.0-workflow"
+    String moonwater_docker = "ghcr.io/gmanthony/moonwater:1.2.0-workflow"
   }
 
   call MoonwaterBamStats {
@@ -50,7 +50,7 @@ task MoonwaterBamStats {
     String sample_id
     File bam
     Boolean require_bgzf_eof = false
-    String docker_image = "ghcr.io/gmanthony/moonwater:1.1.0-workflow"
+    String docker_image = "ghcr.io/gmanthony/moonwater:1.2.0-workflow"
   }
 
   String require_eof_json = if require_bgzf_eof then "true" else "false"
@@ -86,7 +86,7 @@ task MoonwaterRunPanelRecipe {
     File panel_bed
     File recipe_json
     Int threads = 2
-    String docker_image = "ghcr.io/gmanthony/moonwater:1.1.0-workflow"
+    String docker_image = "ghcr.io/gmanthony/moonwater:1.2.0-workflow"
   }
 
   command <<<

@@ -28,7 +28,7 @@ import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = REPO_ROOT / "examples" / "workflows"
-EXPECTED_WORKFLOW_TAG = "ghcr.io/gmanthony/moonwater:1.1.0-workflow"
+EXPECTED_WORKFLOW_TAG = "ghcr.io/gmanthony/moonwater:1.2.0-workflow"
 
 
 def run_cmd(cmd: list[str], *, input_bytes: bytes | None = None, check: bool = True) -> subprocess.CompletedProcess[bytes]:
@@ -94,7 +94,7 @@ def verify_scratch_image(image: str) -> None:
 
     # Verify list, vendor --list, and seq-stats over stdin/stdout.
     listed = json.loads(run_cmd(["docker", "run", "--rm", image, "list", "--json"]).stdout.decode("utf-8"))
-    assert isinstance(listed, list) and len(listed) == 33, f"expected 33 tools in container, got {len(listed)}"
+    assert isinstance(listed, list) and len(listed) == 38, f"expected 38 tools in container, got {len(listed)}"
 
     stats_out = json.loads(
         run_cmd(
@@ -105,7 +105,7 @@ def verify_scratch_image(image: str) -> None:
     assert stats_out["totalBases"] == 8
     assert stats_out["recordCount"] == 1
 
-    print(f"PASS scratch OCI image ({image}, {size_mb:.2f} MiB, UID 65532, zero shell, 33 tools)")
+    print(f"PASS scratch OCI image ({image}, {size_mb:.2f} MiB, UID 65532, zero shell, 38 tools)")
 
 
 def verify_workflow_image(image: str) -> None:

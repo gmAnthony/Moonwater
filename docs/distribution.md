@@ -4,14 +4,18 @@ This guide covers how Project Moonwater artifacts are packaged, verified, and
 deployed across workstations, CI pipelines, and air-gapped or bandwidth-limited
 laboratories.
 
-> **Status & Validation Notice (Constitution Article 2):** As of `v1.1.0`
-> ([ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)),
-> 32 Tier A microtools and 12 curated recipes are frozen at `1.0.0` (`released`),
-> while `moonwater.mlp-infer` and its recipe remain `0.1.0` (`experimental`).
-> Every shipped tool and recipe retains `scientificValidation: "not-provided"`.
-> Checksums verify content integrity against corruption or unexpected changes;
-> they do not establish clinical validation or substitute for independent
-> publisher authentication (Constitution Article 4).
+> **Status & Validation Notice (Constitution Article 2):** As of `v1.2.0`
+> ([ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md),
+> [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md),
+> [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md)),
+> 32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0` (`released`),
+> while 6 `0.1.0` tools (`allele-concordance`, `bam-chimeric`, `bam-filter`,
+> `bam-redact`, `mlp-infer`, `mod-pileup-merge`) and 4 curated recipes remain
+> `experimental`. Every shipped tool and recipe retains
+> `scientificValidation: "not-provided"`. Checksums verify content integrity
+> against corruption or unexpected changes; they do not establish clinical
+> validation or substitute for independent publisher authentication
+> (Constitution Article 4).
 
 ## 0. Canonical Public Distribution Channels
 
@@ -55,13 +59,13 @@ directly from release `SHA256SUMS.txt` digests for both macOS Apple Silicon
 
 ```bash
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.1.0 \
+  --version 1.2.0 \
   --checksums SHA256SUMS.txt \
   --out Formula/moonwater.rb
 
 # Verify no drift against release checksums
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.1.0 \
+  --version 1.2.0 \
   --checksums SHA256SUMS.txt \
   --check Formula/moonwater.rb
 ```
@@ -180,11 +184,11 @@ cargo build --release --locked -p moonwater-cli --bin moonwater
 npm ci --ignore-scripts --no-audit --no-fund --prefix web
 npm run build
 node scripts/build-offline-bundle.mjs \
-  --version 1.1.0 \
+  --version 1.2.0 \
   --target x86_64-unknown-linux-gnu \
   --binary target/release/moonwater \
   --web-dist web/dist \
-  --out dist/moonwater-offline-1.1.0-x86_64-unknown-linux-gnu.tar.gz
+  --out dist/moonwater-offline-1.2.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 ## 5. Signed OCI Containers (GHCR) & Workflow Engine Modules
@@ -206,8 +210,8 @@ with zero static registry keys:
 Verify SLSA build-provenance attestations before running:
 
 ```bash
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.1.0 --owner gmAnthony
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.1.0-workflow --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.2.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.2.0-workflow --owner gmAnthony
 ```
 
 Drop-in starter modules emitting verified ADR-0008 provenance receipts live in

@@ -10,7 +10,7 @@
 import { canonicalJson, isDigest } from './canonical.js';
 
 export const RECEIPT_SCHEMA_VERSION = '1' as const;
-export const MOONWATER_VERSION = '1.1.0';
+export const MOONWATER_VERSION = '1.2.0';
 
 export type ReceiptDecompressCodec = 'gzip' | Record<string, 'gzip'> | null;
 
