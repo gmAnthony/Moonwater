@@ -40,6 +40,7 @@ Execution limits (never alter valid scientific output):
   --max-decompressed-bytes <BYTES>   Maximum decompressed BAM bytes (default: 4294967296)
   --max-line-bytes <BYTES>           Maximum single VCF line length (default: 1048576)
   --max-records <COUNT>              Maximum VCF record count (default: 50000000)
+  --threads <N>                      Explicit BGZF worker threads >= 1 (default: 1)
 
   -h, --help                         Show this help message
 
@@ -58,6 +59,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     let mut sites: Option<PathBuf> = None;
     let mut config = Config::default();
     let mut max_decompressed_bytes = DEFAULT_MAX_DECOMPRESSED_BYTES;
+    let mut threads: usize = 1;
     let mut max_line_bytes = moonwater_vcfio::Limits::DEFAULT_MAX_LINE_BYTES;
     let mut max_records = moonwater_vcfio::Limits::DEFAULT_MAX_RECORDS;
 
@@ -145,6 +147,17 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --max-records `{val}`"))?;
             }
+            "--threads" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                threads = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{val}`"))?;
+                if threads == 0 {
+                    return Err("--threads must be >= 1".to_string());
+                }
+            }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -161,7 +174,8 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         alignments,
         sites,
         config,
-        limits: Limits::new(max_decompressed_bytes, max_line_bytes, max_records),
+        limits: Limits::new(max_decompressed_bytes, max_line_bytes, max_records)
+            .with_threads(threads),
     }))
 }
 

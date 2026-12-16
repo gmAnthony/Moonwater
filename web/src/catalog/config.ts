@@ -33,9 +33,10 @@ function fieldErrors(field: SchemaField, value: unknown): string[] {
     case 'boolean':
       return typeof value === 'boolean' ? [] : [`${field.name} must be a boolean.`];
     case 'integer':
+      if (field.nullable && value === null) return [];
       return typeof value === 'number' && Number.isSafeInteger(value) && value >= field.minimum && value <= field.maximum
         ? []
-        : [`${field.name} must be an integer from ${field.minimum} through ${field.maximum}.`];
+        : [`${field.name} must be ${field.nullable ? 'null or ' : ''}an integer from ${field.minimum} through ${field.maximum}.`];
     case 'number':
       return typeof value === 'number' && Number.isFinite(value) && value >= field.minimum && value <= field.maximum
         ? []

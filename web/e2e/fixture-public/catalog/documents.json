@@ -2019,12 +2019,12 @@
     {
       "id": "doc.moonwater.seq-trim.1.0.0",
       "title": "FASTQ trimmer 1.0.0",
-      "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing—fixed 5'/3' cropping, exact full and partial-suffix 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering—before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
-      "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when fuzzy/mismatch-tolerant adapter alignment or poly-G auto-detection heuristics are required.",
+      "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing—fixed 5'/3' cropping, optional two-color chemistry poly-G tail trimming (Illumina NextSeq/NovaSeq, Element Aviti), exact or Myers bit-vector error-tolerant 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering—before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
+      "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when paired-end overlap consensus trimming or approximate matching on adapters longer than 64 bp is required.",
       "assumptions": [
         "Input is strict four-line unwrapped plain-text FASTQ conforming to moonwater-seqio (matching sequence/quality lengths, printable ASCII 0x21..=0x7E, compressed inputs rejected).",
         "phredOffset (33 or 64) is explicit and never auto-guessed; every quality byte in every input read is validated against phredOffset..=126 before any cropping or trimming (fail-closed).",
-        "Stages execute in strict order: (1) full-read Phred validation, (2) fixed trimLeft/trimRight crop, (3) exact case-insensitive 3' adapter cut (leftmost full match, else longest exact suffix-prefix overlap >= adapterMinOverlap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
+        "Stages execute in strict order: (1) full-read Phred validation, (2) fixed trimLeft/trimRight crop, (2b) optional two-color 3' poly-G tail trim (polyGMinLen, polyGMaxMismatches), (3) case-insensitive 3' adapter cut (exact when adapterMaxEdits=0; pure-Rust u64 Myers bit-vector semi-global matching for 1 <= adapterMaxEdits < len(adapter) <= 64 with floor(k*p/m) partial-overlap cap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
         "Output preserves original read order, verbatim headers, and original ASCII sequence case while normalizing line breaks to LF and FASTQ separator lines to bare `+`."
       ],
       "limitations": [
@@ -2035,20 +2035,20 @@
       "references": [
         {
           "label": "specs/tools/seq-trim-v1.md",
-          "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile)."
+          "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile, including additive ADR-0017 Pillar 4 poly-G and Myers adapter matching)."
         },
         {
           "label": "validation/seq-trim/verify_reference.py",
-          "note": "Independent pure-Python reference verifier cross-checking every trimming stage, Phred+33/64 validation, and multi-thread equivalence."
+          "note": "Independent pure-Python reference verifier cross-checking every trimming stage (including poly-G and 2D DP Levenshtein oracle for Myers), Phred+33/64 validation, and multi-thread equivalence."
         }
       ],
       "complexity": {
-        "summary": "Single streaming pass; O(B) without adapter or O(B * M) with exact adapter of length M <= 256; memory bounded by longest record",
+        "summary": "Single streaming pass; O(B) without adapter or with Myers bit-vector (M <= 64), O(B * M) for exact long adapters (M <= 256); memory bounded by longest record",
         "time": "O(B * M)",
         "space": "O(L_max)",
         "variables": [
           "B = total input bytes",
-          "M = 3' adapter length (1 without adapter; <= 256 with adapter3Prime)",
+          "M = 3' adapter length (1 without adapter or with u64 Myers for M <= 64; <= 256 for exact adapter3Prime)",
           "L_max = largest single FASTQ record in bytes"
         ],
         "note": "Single-threaded execution streams in O(1) records in memory using one reused FastqRecord buffer bounded by max_record_bytes. Multi-threaded execution (--threads N, ADR-0006 Pattern 2) bounds in-flight memory to O(threads * batch_bytes + L_max) while producing bit-for-bit identical output."
@@ -2067,7 +2067,7 @@
         "computeWeight": "moderate",
         "hostGuidance": "Streams FASTQ reads incrementally in O(1) memory per read, trimming or dropping low-quality/adapter reads; pair with 256 KiB BufReader/BufWriter."
       },
-      "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across fixed cropping, exact 3' adapter removal, `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
+      "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across fixed cropping, optional two-color chemistry poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`), exact or `u64` Myers bit-vector error-tolerant 3' adapter removal (`adapterMaxEdits`), `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
     },
     {
       "id": "doc.moonwater.vcf-bed-intersect.1.0.0",
@@ -3733,6 +3733,21 @@
           "default": 0
         },
         {
+          "name": "polyGMinLen",
+          "kind": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": null
+        },
+        {
+          "name": "polyGMaxMismatches",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 256,
+          "default": 0
+        },
+        {
           "name": "adapter3Prime",
           "kind": "string",
           "nullable": true,
@@ -3746,6 +3761,13 @@
           "minimum": 1,
           "maximum": 256,
           "default": 5
+        },
+        {
+          "name": "adapterMaxEdits",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 63,
+          "default": 0
         },
         {
           "name": "qualityTrimMode",

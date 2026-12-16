@@ -684,8 +684,12 @@ async function checkFiles(
 
 function checkFieldDefault(field: SchemaField, path: string, errors: string[]) {
   if (field.kind === 'enum' && !field.values.includes(field.default)) errors.push(`${path} default for ${field.name} is not in the enum`);
-  if (field.kind === 'integer' && (!Number.isSafeInteger(field.default) || field.default < field.minimum || field.default > field.maximum)) {
-    errors.push(`${path} default for ${field.name} is outside its bounds`);
+  if (field.kind === 'integer') {
+    if (field.default === null) {
+      if (!field.nullable) errors.push(`${path} default for ${field.name} is null without nullable`);
+    } else if (!Number.isSafeInteger(field.default) || field.default < field.minimum || field.default > field.maximum) {
+      errors.push(`${path} default for ${field.name} is outside its bounds`);
+    }
   }
   if (field.kind === 'string') {
     if (field.default === null) {

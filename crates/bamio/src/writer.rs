@@ -32,12 +32,13 @@ pub const MAX_COMPRESSION_LEVEL: u32 = 9;
 const BGZF_FRAMING_OVERHEAD: usize = 18 + 8;
 
 /// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
-/// strictly enforcing `block_len <= 65,536` (`BSIZE <= 65,535`).
-fn write_bgzf_chunk<W: Write>(
+/// appending exact deterministic bytes into `out` and strictly enforcing
+/// `block_len <= 65,536` (`BSIZE <= 65,535`).
+fn compress_bgzf_chunk_into(
     chunk: &[u8],
     level: Compression,
     scratch: &mut Vec<u8>,
-    writer: &mut W,
+    out: &mut Vec<u8>,
 ) -> io::Result<()> {
     debug_assert!(!chunk.is_empty());
     debug_assert!(chunk.len() <= BGZF_MAX_ISIZE);
@@ -53,8 +54,8 @@ fn write_bgzf_chunk<W: Write>(
         // Incompressible data expanded past the 65,536-byte BGZF ceiling: split deterministically.
         debug_assert!(chunk.len() > 1);
         let mid = chunk.len() / 2;
-        write_bgzf_chunk(&chunk[..mid], level, scratch, writer)?;
-        write_bgzf_chunk(&chunk[mid..], level, scratch, writer)?;
+        compress_bgzf_chunk_into(&chunk[..mid], level, scratch, out)?;
+        compress_bgzf_chunk_into(&chunk[mid..], level, scratch, out)?;
         return Ok(());
     }
 
@@ -97,38 +98,302 @@ fn write_bgzf_chunk<W: Write>(
         isize_le[3],
     ];
 
-    writer.write_all(&header)?;
-    writer.write_all(scratch)?;
-    writer.write_all(&trailer)?;
+    out.reserve(total_block_len);
+    out.extend_from_slice(&header);
+    out.extend_from_slice(scratch);
+    out.extend_from_slice(&trailer);
     Ok(())
+}
+
+/// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
+/// strictly enforcing `block_len <= 65,536` (`BSIZE <= 65,535`).
+fn write_bgzf_chunk<W: Write>(
+    chunk: &[u8],
+    level: Compression,
+    scratch: &mut Vec<u8>,
+    out_buf: &mut Vec<u8>,
+    writer: &mut W,
+) -> io::Result<()> {
+    out_buf.clear();
+    compress_bgzf_chunk_into(chunk, level, scratch, out_buf)?;
+    writer.write_all(out_buf)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod parallel_writer {
+    use std::collections::BTreeMap;
+    use std::io::{self, Write};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::thread::JoinHandle;
+
+    use flate2::Compression;
+
+    use super::{compress_bgzf_chunk_into, BGZF_MAX_BLOCK_SIZE, BGZF_MAX_ISIZE};
+
+    struct DeflateJob {
+        block_id: u64,
+        plain: Vec<u8>,
+        out: Vec<u8>,
+    }
+
+    struct DeflatedBlock {
+        block_id: u64,
+        plain: Vec<u8>,
+        result: io::Result<Vec<u8>>,
+    }
+
+    /// Bounded, deadlock-free parallel BGZF block deflater (ADR-0006 / ADR-0017 Pillar 4).
+    ///
+    /// Preserves exact single-thread block boundaries, recursive halving, and
+    /// byte-for-byte BGZF output without requiring `W: Send`.
+    pub(super) struct ParallelBgzfDeflater {
+        work_tx: Option<mpsc::SyncSender<DeflateJob>>,
+        out_rx: Option<mpsc::Receiver<DeflatedBlock>>,
+        handles: Vec<JoinHandle<()>>,
+        max_in_flight: usize,
+        in_flight: usize,
+        next_submit_id: u64,
+        next_write_id: u64,
+        reorder_buf: BTreeMap<u64, io::Result<Vec<u8>>>,
+        free_plain_bufs: Vec<Vec<u8>>,
+        free_out_bufs: Vec<Vec<u8>>,
+    }
+
+    impl ParallelBgzfDeflater {
+        pub(super) fn new(level: Compression, threads: usize) -> Self {
+            let max_in_flight = threads.saturating_mul(4).max(4);
+            let (work_tx, work_rx) = mpsc::sync_channel::<DeflateJob>(max_in_flight);
+            let work_rx = Arc::new(Mutex::new(work_rx));
+            let (out_tx, out_rx) = mpsc::sync_channel::<DeflatedBlock>(max_in_flight);
+
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let rx = Arc::clone(&work_rx);
+                let tx = out_tx.clone();
+                handles.push(std::thread::spawn(move || {
+                    let mut scratch = Vec::with_capacity(BGZF_MAX_ISIZE + 128);
+                    loop {
+                        let job = {
+                            let guard = rx.lock().expect("bamio bgzf deflate queue poisoned");
+                            guard.recv()
+                        };
+                        let Ok(mut job) = job else {
+                            break;
+                        };
+                        job.out.clear();
+                        let res =
+                            compress_bgzf_chunk_into(&job.plain, level, &mut scratch, &mut job.out);
+                        let msg = DeflatedBlock {
+                            block_id: job.block_id,
+                            plain: job.plain,
+                            result: res.map(|()| job.out),
+                        };
+                        if tx.send(msg).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            }
+
+            Self {
+                work_tx: Some(work_tx),
+                out_rx: Some(out_rx),
+                handles,
+                max_in_flight,
+                in_flight: 0,
+                next_submit_id: 0,
+                next_write_id: 0,
+                reorder_buf: BTreeMap::new(),
+                free_plain_bufs: Vec::with_capacity(max_in_flight),
+                free_out_bufs: Vec::with_capacity(max_in_flight),
+            }
+        }
+
+        pub(super) fn take_plain_buf(&mut self) -> Vec<u8> {
+            self.free_plain_bufs
+                .pop()
+                .map(|mut b| {
+                    b.clear();
+                    b
+                })
+                .unwrap_or_else(|| Vec::with_capacity(BGZF_MAX_ISIZE))
+        }
+
+        fn drain_ready<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            if let Some(out_rx) = self.out_rx.as_ref() {
+                while let Ok(msg) = out_rx.try_recv() {
+                    self.in_flight -= 1;
+                    if self.free_plain_bufs.len() < self.max_in_flight {
+                        self.free_plain_bufs.push(msg.plain);
+                    }
+                    self.reorder_buf.insert(msg.block_id, msg.result);
+                }
+            }
+            self.flush_ordered(writer)
+        }
+
+        fn flush_ordered<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            while let Some(outcome) = self.reorder_buf.remove(&self.next_write_id) {
+                self.next_write_id += 1;
+                let bytes = outcome?;
+                let write_res = writer.write_all(&bytes);
+                if self.free_out_bufs.len() < self.max_in_flight {
+                    self.free_out_bufs.push(bytes);
+                }
+                write_res?;
+            }
+            Ok(())
+        }
+
+        pub(super) fn submit<W: Write>(
+            &mut self,
+            plain: Vec<u8>,
+            writer: &mut W,
+        ) -> io::Result<()> {
+            self.drain_ready(writer)?;
+            while (self.in_flight + self.reorder_buf.len()) >= self.max_in_flight {
+                let Some(out_rx) = self.out_rx.as_ref() else {
+                    return Err(io::Error::other(
+                        "parallel BGZF worker pool closed unexpectedly",
+                    ));
+                };
+                match out_rx.recv() {
+                    Ok(msg) => {
+                        self.in_flight -= 1;
+                        if self.free_plain_bufs.len() < self.max_in_flight {
+                            self.free_plain_bufs.push(msg.plain);
+                        }
+                        self.reorder_buf.insert(msg.block_id, msg.result);
+                        self.flush_ordered(writer)?;
+                    }
+                    Err(_) => {
+                        return Err(io::Error::other(
+                            "parallel BGZF worker pool exited unexpectedly",
+                        ));
+                    }
+                }
+            }
+
+            let out = self
+                .free_out_bufs
+                .pop()
+                .unwrap_or_else(|| Vec::with_capacity(BGZF_MAX_BLOCK_SIZE));
+            let job = DeflateJob {
+                block_id: self.next_submit_id,
+                plain,
+                out,
+            };
+            let Some(tx) = self.work_tx.as_ref() else {
+                return Err(io::Error::other(
+                    "parallel BGZF worker pool already shut down",
+                ));
+            };
+            tx.send(job)
+                .map_err(|_| io::Error::other("parallel BGZF worker pool disconnected"))?;
+            self.next_submit_id += 1;
+            self.in_flight += 1;
+            Ok(())
+        }
+
+        pub(super) fn flush_all<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
+            self.drain_ready(writer)?;
+            while self.next_write_id < self.next_submit_id {
+                let Some(out_rx) = self.out_rx.as_ref() else {
+                    return Err(io::Error::other(
+                        "parallel BGZF worker pool closed before flush",
+                    ));
+                };
+                match out_rx.recv() {
+                    Ok(msg) => {
+                        self.in_flight -= 1;
+                        if self.free_plain_bufs.len() < self.max_in_flight {
+                            self.free_plain_bufs.push(msg.plain);
+                        }
+                        self.reorder_buf.insert(msg.block_id, msg.result);
+                        self.flush_ordered(writer)?;
+                    }
+                    Err(_) => {
+                        return Err(io::Error::other(
+                            "parallel BGZF worker pool exited before flush",
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        pub(super) fn shutdown(&mut self) {
+            self.work_tx = None;
+            self.out_rx = None;
+            for handle in self.handles.drain(..) {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    impl Drop for ParallelBgzfDeflater {
+        fn drop(&mut self) {
+            self.shutdown();
+        }
+    }
 }
 
 /// Deterministic streaming SAMv1 §4.1 BGZF block writer.
 ///
 /// Accumulates uncompressed bytes into a reusable 65,280-byte block buffer,
-/// flushes deterministic BGZF blocks as each block fills, and appends the
-/// 28-byte SAMv1 §4.1.2 `BGZF_EOF_BLOCK` on [`Self::finish`].
+/// flushes deterministic BGZF blocks as each block fills (single-threaded when
+/// `threads == 1` or on `wasm32`, or parallelized across `threads` worker
+/// threads on native targets with bit-for-bit identical output), and appends
+/// the 28-byte SAMv1 §4.1.2 `BGZF_EOF_BLOCK` on [`Self::finish`].
 pub struct BgzfWriter<W: Write> {
     inner: W,
     level: Compression,
     buf: Vec<u8>,
     scratch: Vec<u8>,
+    out_buf: Vec<u8>,
+    #[cfg(not(target_arch = "wasm32"))]
+    parallel: Option<parallel_writer::ParallelBgzfDeflater>,
 }
 
 impl<W: Write> BgzfWriter<W> {
-    /// Construct a BGZF writer with an explicit DEFLATE level (`0..=9`).
+    /// Construct a single-threaded BGZF writer with an explicit DEFLATE level (`0..=9`).
     pub fn new(inner: W, compression_level: u32) -> io::Result<Self> {
+        Self::with_threads(inner, compression_level, 1)
+    }
+
+    /// Construct a BGZF writer with an explicit DEFLATE level (`0..=9`) and
+    /// explicit worker thread count (`>= 1`, ADR-0006 / ADR-0017 Pillar 4).
+    ///
+    /// On `wasm32`, `threads == 0` is rejected identically and `threads >= 1`
+    /// runs the single-threaded path with bit-for-bit identical output.
+    pub fn with_threads(inner: W, compression_level: u32, threads: usize) -> io::Result<Self> {
         if compression_level > MAX_COMPRESSION_LEVEL {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("compression level {compression_level} out of range 0..=9"),
             ));
         }
+        if threads == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "threads must be >= 1",
+            ));
+        }
+        let level = Compression::new(compression_level);
+        #[cfg(not(target_arch = "wasm32"))]
+        let parallel = if threads > 1 {
+            Some(parallel_writer::ParallelBgzfDeflater::new(level, threads))
+        } else {
+            None
+        };
         Ok(Self {
             inner,
-            level: Compression::new(compression_level),
+            level,
             buf: Vec::with_capacity(BGZF_MAX_ISIZE),
             scratch: Vec::with_capacity(BGZF_MAX_ISIZE + 128),
+            out_buf: Vec::with_capacity(BGZF_MAX_BLOCK_SIZE),
+            #[cfg(not(target_arch = "wasm32"))]
+            parallel,
         })
     }
 
@@ -138,11 +403,34 @@ impl<W: Write> BgzfWriter<W> {
         &mut self.inner
     }
 
-    /// Flush any currently buffered uncompressed bytes as a BGZF block.
+    fn emit_full_buf(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(par) = self.parallel.as_mut() {
+            let next_buf = par.take_plain_buf();
+            let plain = std::mem::replace(&mut self.buf, next_buf);
+            return par.submit(plain, &mut self.inner);
+        }
+        write_bgzf_chunk(
+            &self.buf,
+            self.level,
+            &mut self.scratch,
+            &mut self.out_buf,
+            &mut self.inner,
+        )?;
+        self.buf.clear();
+        Ok(())
+    }
+
+    /// Flush any currently buffered uncompressed bytes as a BGZF block (and drain
+    /// all in-flight parallel blocks in order when `threads > 1`).
     pub fn flush_block(&mut self) -> io::Result<()> {
-        if !self.buf.is_empty() {
-            write_bgzf_chunk(&self.buf, self.level, &mut self.scratch, &mut self.inner)?;
-            self.buf.clear();
+        self.emit_full_buf()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(par) = self.parallel.as_mut() {
+            par.flush_all(&mut self.inner)?;
         }
         Ok(())
     }
@@ -151,6 +439,10 @@ impl<W: Write> BgzfWriter<W> {
     /// flush the underlying writer, and return it.
     pub fn finish(mut self) -> io::Result<W> {
         self.flush_block()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(par) = self.parallel.as_mut() {
+            par.shutdown();
+        }
         self.inner.write_all(&BGZF_EOF_BLOCK)?;
         self.inner.flush()?;
         Ok(self.inner)
@@ -162,10 +454,19 @@ impl<W: Write> Write for BgzfWriter<W> {
         let total = data.len();
         while !data.is_empty() {
             if self.buf.is_empty() && data.len() >= BGZF_MAX_ISIZE {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(par) = self.parallel.as_mut() {
+                    let mut plain = par.take_plain_buf();
+                    plain.extend_from_slice(&data[..BGZF_MAX_ISIZE]);
+                    par.submit(plain, &mut self.inner)?;
+                    data = &data[BGZF_MAX_ISIZE..];
+                    continue;
+                }
                 write_bgzf_chunk(
                     &data[..BGZF_MAX_ISIZE],
                     self.level,
                     &mut self.scratch,
+                    &mut self.out_buf,
                     &mut self.inner,
                 )?;
                 data = &data[BGZF_MAX_ISIZE..];
@@ -175,7 +476,7 @@ impl<W: Write> Write for BgzfWriter<W> {
                 self.buf.extend_from_slice(&data[..take]);
                 data = &data[take..];
                 if self.buf.len() == BGZF_MAX_ISIZE {
-                    self.flush_block()?;
+                    self.emit_full_buf()?;
                 }
             }
         }
@@ -244,15 +545,29 @@ pub struct BamWriter<W: Write> {
 }
 
 impl<W: Write> BamWriter<W> {
-    /// Open a streaming BGZF BAM writer and emit the `BAM\x01` magic, SAM header
-    /// text (`l_text` + `header_text`), and reference sequence dictionary (`n_ref` + entries).
+    /// Open a single-threaded streaming BGZF BAM writer and emit the `BAM\x01`
+    /// magic, SAM header text (`l_text` + `header_text`), and reference sequence
+    /// dictionary (`n_ref` + entries).
     pub fn new(
         writer: W,
         header_text: &[u8],
         references: &[ReferenceSeq],
         compression_level: u32,
     ) -> Result<Self, BamError> {
-        let mut bgzf = BgzfWriter::new(writer, compression_level).map_err(BamError::Io)?;
+        Self::with_threads(writer, header_text, references, compression_level, 1)
+    }
+
+    /// Open a streaming BGZF BAM writer with an explicit worker thread count
+    /// (`>= 1`) for deterministic parallel BGZF block deflation (ADR-0006 / ADR-0017 Pillar 4).
+    pub fn with_threads(
+        writer: W,
+        header_text: &[u8],
+        references: &[ReferenceSeq],
+        compression_level: u32,
+        threads: usize,
+    ) -> Result<Self, BamError> {
+        let mut bgzf =
+            BgzfWriter::with_threads(writer, compression_level, threads).map_err(BamError::Io)?;
         let l_text = u32::try_from(header_text.len()).map_err(|_| BamError::Overflow)?;
         let n_ref = u32::try_from(references.len()).map_err(|_| BamError::Overflow)?;
 
@@ -563,5 +878,53 @@ mod tests {
         let mut round_trip = Vec::new();
         io::Read::read_to_end(&mut dec, &mut round_trip).unwrap();
         assert_eq!(round_trip, payload);
+    }
+
+    #[test]
+    fn parallel_bgzf_writer_matches_single_thread_bit_for_bit() {
+        // Mix compressible text + high-entropy incompressible blocks across > 8 BGZF blocks.
+        let mut state: u64 = 0xCAFE_BABE_1234_5678;
+        let mut payload = Vec::with_capacity(BGZF_MAX_ISIZE * 9 + 1234);
+        for block in 0..9 {
+            if block % 3 == 0 {
+                let pattern = b"ACGTACGTNNTTGGCCAA0123456789\n";
+                while payload.len() < (block + 1) * BGZF_MAX_ISIZE {
+                    payload.extend_from_slice(pattern);
+                }
+                payload.truncate((block + 1) * BGZF_MAX_ISIZE);
+            } else {
+                for _ in 0..BGZF_MAX_ISIZE {
+                    state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                    let mut z = state;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    payload.push((z ^ (z >> 31)) as u8);
+                }
+            }
+        }
+        payload.extend_from_slice(&[b'X'; 1234]);
+
+        let mut w1 = BgzfWriter::with_threads(Vec::new(), 6, 1).unwrap();
+        w1.write_all(&payload).unwrap();
+        let baseline = w1.finish().unwrap();
+
+        for threads in [2usize, 4, 8] {
+            let mut wn = BgzfWriter::with_threads(Vec::new(), 6, threads).unwrap();
+            // Feed in awkward prime-sized chunks to verify chunk-size invariance too.
+            for chunk in payload.chunks(4099) {
+                wn.write_all(chunk).unwrap();
+            }
+            let got = wn.finish().unwrap();
+            assert_eq!(got, baseline, "BgzfWriter 1T != {threads}T mismatch");
+        }
+
+        // threads == 0 rejected cleanly.
+        assert!(BgzfWriter::with_threads(Vec::new(), 6, 0).is_err());
+
+        // Early drop joins worker threads cleanly without hanging.
+        {
+            let mut wn = BgzfWriter::with_threads(Vec::new(), 6, 4).unwrap();
+            wn.write_all(&payload[..BGZF_MAX_ISIZE * 3]).unwrap();
+        }
     }
 }

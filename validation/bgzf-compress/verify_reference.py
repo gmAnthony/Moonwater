@@ -291,14 +291,44 @@ def main() -> int:
                     label = f"{name}/{fmt}/L{level}"
                     cfg = {"format": fmt, "compressionLevel": level}
 
-                    # Run native standalone CLI.
+                    # Run native standalone CLI (1T and 4T parity).
                     native_out = subprocess.run(
-                        [str(bgzf_bin), "--format", fmt, "--compression-level", str(level)],
+                        [str(bgzf_bin), "--format", fmt, "--compression-level", str(level), "--threads", "1"],
                         input=payload,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         check=True,
                     ).stdout
+                    native_4t = subprocess.run(
+                        [str(bgzf_bin), "--format", fmt, "--compression-level", str(level), "--threads", "4"],
+                        input=payload,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=True,
+                    ).stdout
+                    if native_4t != native_out:
+                        raise AssertionError(
+                            f"{label}: standalone --threads 4 ({len(native_4t)} B) != --threads 1 ({len(native_out)} B)"
+                        )
+                    mw_4t = subprocess.run(
+                        [
+                            str(moonwater_bin),
+                            "run",
+                            "moonwater.bgzf-compress",
+                            "--config",
+                            json.dumps(cfg),
+                            "--threads",
+                            "4",
+                        ],
+                        input=payload,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=True,
+                    ).stdout
+                    if mw_4t != native_out:
+                        raise AssertionError(
+                            f"{label}: moonwater run --threads 4 ({len(mw_4t)} B) != --threads 1 ({len(native_out)} B)"
+                        )
 
                     # Independent Python framing + CRC32 + ISIZE + EOF verification.
                     if fmt == "bgzf":
@@ -351,20 +381,24 @@ def main() -> int:
                     ref_note = "live bgzip/gzip & moonwater verified" if (fmt == "bgzf" and sys_bgzip) else "live gzip & moonwater verified"
                     print(
                         f"PASS {label}: {len(payload)} B -> {len(native_out)} B "
-                        f"({n_blocks} member(s), native==WASM, {ref_note})"
+                        f"({n_blocks} member(s), 1T==4T==WASM, {ref_note})"
                     )
 
-    # 3. Verify invalid config fails with exit code 3.
-    bad = subprocess.run(
-        [str(bgzf_bin), "--compression-level", "10"],
-        input=b"ACGT",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if bad.returncode != 3:
-        print(f"FAIL invalid level: expected exit 3, got {bad.returncode}", file=sys.stderr)
-        return 1
-    print("PASS invalid --compression-level 10 rejected (exit 3)")
+    # 3. Verify invalid config fails with exit code 3 (level > 9 and threads == 0).
+    for bad_args, desc in [
+        (["--compression-level", "10"], "--compression-level 10"),
+        (["--threads", "0"], "--threads 0"),
+    ]:
+        bad = subprocess.run(
+            [str(bgzf_bin), *bad_args],
+            input=b"ACGT",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if bad.returncode != 3:
+            print(f"FAIL invalid {desc}: expected exit 3, got {bad.returncode}", file=sys.stderr)
+            return 1
+        print(f"PASS invalid {desc} rejected (exit 3)")
     print(f"WASM artifact size: {WASM_PATH.stat().st_size} bytes (0 host imports)")
     return 0
 

@@ -833,12 +833,19 @@ function SchemaFieldControl({
   }
 
   if (field.kind === 'integer' || field.kind === 'number') {
-    const numVal = typeof value === 'number' ? value : field.default;
+    const isNullable = field.kind === 'integer' && field.nullable === true;
+    const numVal = typeof value === 'number'
+      ? value
+      : value === null
+        ? null
+        : typeof field.default === 'number'
+          ? field.default
+          : null;
     return (
       <Field
         label={field.name}
         htmlFor={inputId}
-        hint={`Range: ${field.minimum} to ${field.maximum}`}
+        hint={isNullable ? `Leave blank for null, or ${field.minimum} to ${field.maximum}` : `Range: ${field.minimum} to ${field.maximum}`}
       >
         <Input
           id={inputId}
@@ -846,11 +853,15 @@ function SchemaFieldControl({
           step={field.kind === 'integer' ? 1 : 'any'}
           min={field.minimum}
           max={field.maximum}
+          placeholder={isNullable ? 'none (null)' : undefined}
           className="h-8 bg-background font-mono text-xs"
-          value={Number.isFinite(numVal) ? String(numVal) : ''}
+          value={numVal !== null && Number.isFinite(numVal) ? String(numVal) : ''}
           onChange={(event) => {
             const raw = event.target.value;
-            if (raw === '') return;
+            if (raw === '') {
+              if (isNullable) onChange(null);
+              return;
+            }
             const parsed = field.kind === 'integer' ? Number.parseInt(raw, 10) : Number.parseFloat(raw);
             if (!Number.isNaN(parsed)) onChange(parsed);
           }}

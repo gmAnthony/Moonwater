@@ -80,12 +80,20 @@ export function ParameterForm({
               className="font-mono"
               inputMode={field.kind === 'string' ? 'text' : 'numeric'}
               maxLength={field.kind === 'string' ? field.maxLength : undefined}
-              placeholder={field.kind === 'string' && field.nullable ? 'none (null)' : undefined}
+              placeholder={(field.kind === 'string' || field.kind === 'integer') && field.nullable ? 'none (null)' : undefined}
               value={shown}
               onChange={(event) => {
                 const raw = event.target.value;
                 if (field.kind === 'string') {
                   onChange({ ...config, [field.name]: field.nullable && raw === '' ? null : raw });
+                  return;
+                }
+                if (field.kind === 'integer' && field.nullable && raw === '') {
+                  const next = { ...drafts };
+                  delete next[field.name];
+                  setDrafts(next);
+                  onInvalid(Object.keys(next).length > 0);
+                  onChange({ ...config, [field.name]: null });
                   return;
                 }
                 if (!/^\d+$/.test(raw)) {
@@ -102,7 +110,11 @@ export function ParameterForm({
               }}
             />
             {field.kind === 'integer' || field.kind === 'number' ? (
-              <span className="font-sans text-xs text-muted-foreground">Allowed {field.minimum} through {field.maximum}.</span>
+              <span className="font-sans text-xs text-muted-foreground">
+                {field.kind === 'integer' && field.nullable
+                  ? `Leave blank for null, or ${field.minimum} through ${field.maximum}.`
+                  : `Allowed ${field.minimum} through ${field.maximum}.`}
+              </span>
             ) : null}
           </label>
         );

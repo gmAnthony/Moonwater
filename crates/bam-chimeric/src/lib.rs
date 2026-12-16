@@ -232,6 +232,8 @@ pub struct Limits {
     pub max_records: usize,
     /// Maximum distinct `(chrom5p, strand5p, chrom3p, strand3p, bp5p, bp3p)` breakpoint pairs tracked.
     pub max_unique_breakpoints: usize,
+    /// Explicit worker thread count (`>= 1`) for deterministic parallel BGZF inflation.
+    pub threads: usize,
 }
 
 impl Default for Limits {
@@ -244,6 +246,7 @@ impl Default for Limits {
             max_line_bytes: BedIoLimits::DEFAULT_MAX_LINE_BYTES,
             max_records: BedIoLimits::DEFAULT_MAX_RECORDS,
             max_unique_breakpoints: DEFAULT_MAX_UNIQUE_BREAKPOINTS,
+            threads: moonwater_bamio::DEFAULT_THREADS,
         }
     }
 }
@@ -264,7 +267,14 @@ impl Limits {
             max_line_bytes,
             max_records,
             max_unique_breakpoints,
+            threads: moonwater_bamio::DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 
     fn to_bamio(self) -> moonwater_bamio::Limits {
@@ -273,6 +283,7 @@ impl Limits {
             max_references: self.max_references,
             max_ref_name_bytes: self.max_ref_name_bytes,
             max_header_text_bytes: self.max_header_text_bytes,
+            threads: self.threads,
         }
     }
 
@@ -1772,6 +1783,9 @@ pub fn extract_chimeric<RB: Read, RG: BufRead>(
     limits: &Limits,
 ) -> Result<ChimericReport, Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
 
     let genes = GeneIndex::parse(genes_reader, limits)?;
     let mut bam_reader = BamReader::new(alignments, limits.to_bamio()).map_err(Error::BamIo)?;

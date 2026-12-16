@@ -438,6 +438,7 @@ fn deterministic_splitmix64_random_and_bitflipped_fuzz() {
         max_references: 4096,
         max_ref_name_bytes: 4096,
         max_header_text_bytes: 64 * 1024,
+        ..Limits::default()
     };
 
     // 1. Pure random byte blobs of varying sizes (including gzip-magic prefixed blobs).
@@ -568,6 +569,7 @@ fn huge_declared_bam_header_and_record_lengths_never_oom_or_panic() {
         max_references: 1024,
         max_ref_name_bytes: 1024,
         max_header_text_bytes: 4096,
+        ..Limits::default()
     };
 
     // Case 1: huge l_text = u32::MAX

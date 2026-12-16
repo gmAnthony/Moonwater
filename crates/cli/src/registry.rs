@@ -1706,7 +1706,8 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.bam-filter", "0.1.0") => {
             let config = moonwater_bam_filter::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            let bam_limits = moonwater_bam_filter::Limits::new(limits.max_decompressed_bytes);
+            let bam_limits = moonwater_bam_filter::Limits::new(limits.max_decompressed_bytes)
+                .with_threads(limits.threads);
             moonwater_bam_filter::filter(reader, writer, &config, bam_limits)
                 .map_err(map_bam_filter_err)
         }
@@ -1714,7 +1715,8 @@ fn run_tool_inner<R: BufRead, W: Write>(
             let config = moonwater_bam_mod_pileup::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let bam_limits =
-                moonwater_bam_mod_pileup::Limits::new(limits.max_decompressed_bytes);
+                moonwater_bam_mod_pileup::Limits::new(limits.max_decompressed_bytes)
+                    .with_threads(limits.threads);
             moonwater_bam_mod_pileup::pileup_to_writer(reader, writer, &config, bam_limits)
                 .map(|_| ())
                 .map_err(map_bam_mod_pileup_err)
@@ -1722,14 +1724,16 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.bam-redact", "0.1.0") => {
             let config = moonwater_bam_redact::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            let bam_limits = moonwater_bam_redact::Limits::new(limits.max_decompressed_bytes);
+            let bam_limits = moonwater_bam_redact::Limits::new(limits.max_decompressed_bytes)
+                .with_threads(limits.threads);
             moonwater_bam_redact::redact(reader, writer, &config, bam_limits)
                 .map_err(map_bam_redact_err)
         }
         ("moonwater.bam-stats", "1.0.0") => {
             let config = moonwater_bam_stats::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            let bam_limits = moonwater_bam_stats::Limits::new(limits.max_decompressed_bytes);
+            let bam_limits = moonwater_bam_stats::Limits::new(limits.max_decompressed_bytes)
+                .with_threads(limits.threads);
             let stats = moonwater_bam_stats::analyze(reader, &config, bam_limits)
                 .map_err(map_bam_stats_err)?;
             writer
@@ -1800,7 +1804,8 @@ fn run_tool_inner<R: BufRead, W: Write>(
         ("moonwater.bgzf-compress", "1.0.0") => {
             let config = moonwater_bgzf_compress::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
-            moonwater_bgzf_compress::compress(reader, &mut writer, &config)
+            let bgzf_limits = moonwater_bgzf_compress::Limits::new(limits.threads);
+            moonwater_bgzf_compress::compress_with_limits(reader, &mut writer, &config, &bgzf_limits)
                 .map_err(map_bgzf_compress_err)?;
             writer
                 .flush()
@@ -2059,7 +2064,8 @@ fn run_tool_multi_inner<W: Write>(
                 limits.max_decompressed_bytes,
                 limits.max_line_bytes,
                 limits.max_records,
-            );
+            )
+            .with_threads(limits.threads);
             let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
                 CliError::usage("missing required input port `alignments`").with_port("alignments")
             })?;
@@ -2086,7 +2092,8 @@ fn run_tool_multi_inner<W: Write>(
                 limits.max_line_bytes,
                 limits.max_records,
                 moonwater_bam_chimeric::DEFAULT_MAX_UNIQUE_BREAKPOINTS,
-            );
+            )
+            .with_threads(limits.threads);
             let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
                 CliError::usage("missing required input port `alignments`").with_port("alignments")
             })?;
@@ -2113,7 +2120,8 @@ fn run_tool_multi_inner<W: Write>(
                 moonwater_bam_depth::DEFAULT_MAX_TOTAL_TARGET_BASES,
                 limits.max_line_bytes,
                 limits.max_records,
-            );
+            )
+            .with_threads(limits.threads);
             let alignments_reader = inputs.remove("alignments").ok_or_else(|| {
                 CliError::usage("missing required input port `alignments`").with_port("alignments")
             })?;
@@ -4416,7 +4424,15 @@ fn port_role_for(profile: &ToolDataFlowProfile, port_name: &str) -> DataFlowPort
 fn is_parallel_capable_tool(tool_id: &str) -> bool {
     matches!(
         tool_id,
-        "moonwater.seq-filter"
+        "moonwater.bam-allele-counts"
+            | "moonwater.bam-chimeric"
+            | "moonwater.bam-depth"
+            | "moonwater.bam-filter"
+            | "moonwater.bam-mod-pileup"
+            | "moonwater.bam-redact"
+            | "moonwater.bam-stats"
+            | "moonwater.bgzf-compress"
+            | "moonwater.seq-filter"
             | "moonwater.seq-kmer"
             | "moonwater.seq-qual"
             | "moonwater.seq-revcomp"

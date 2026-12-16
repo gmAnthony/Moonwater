@@ -70,8 +70,11 @@ output.
 | `phredOffset` | `u8` | `33 \| 64` | **required** (manifest default: `33`) | Explicit Phred ASCII offset (`33`: ASCII `33..=126` → `Q 0..=93`; `64`: ASCII `64..=126` → `Q 0..=62`). Never auto-guessed; required in JSON and CLI. |
 | `trimLeft` | `u64` | `0..=1_000_000_000` | `0` | Fixed number of bases to crop from the 5' end. |
 | `trimRight` | `u64` | `0..=1_000_000_000` | `0` | Fixed number of bases to crop from the 3' end. |
-| `adapter3Prime` | `Option<String>` | `null` or `1..=256` ASCII `[ACGTUNacgtun]` | `null` | Optional explicit 3' adapter sequence. Matched case-insensitively after normalizing to uppercase. `""` or any non-`A/C/G/T/U/N` character is rejected (`EXIT_CONFIG = 3`). |
+| `polyGMinLen` | `Option<u64>` | `null` or `1..=1_000_000_000` | `null` | Additive (ADR-0017 Pillar 4, default-off): optional minimum 3' poly-G tail length for two-color chemistry dark-cycle trimming (Illumina NextSeq/NovaSeq, Element Aviti). |
+| `polyGMaxMismatches` | `u64` | `0..=256` (`< polyGMinLen`, or `0` when `polyGMinLen` is `null`) | `0` | Additive (ADR-0017 Pillar 4): maximum non-`G` bases permitted inside a trimmed 3' poly-G tail (`0` = strictly contiguous `G` run). |
+| `adapter3Prime` | `Option<String>` | `null` or `1..=256` ASCII `[ACGTUNacgtun]` (`1..=64` when `adapterMaxEdits > 0`) | `null` | Optional explicit 3' adapter sequence. Matched case-insensitively after normalizing to uppercase. `""` or any non-`A/C/G/T/U/N` character is rejected (`EXIT_CONFIG = 3`). |
 | `adapterMinOverlap` | `u64` | `1..=256` | `5` | Minimum suffix-prefix overlap length when matching a partial 3' adapter prefix at the read's 3' end. |
+| `adapterMaxEdits` | `u64` | `0..=63` (`< adapter3Prime.len()`, or `0` when `adapter3Prime` is `null`) | `0` | Additive (ADR-0017 Pillar 4, default `0` = exact `1.0.0` matching): maximum Levenshtein edit distance for pure-Rust `u64` Myers bit-vector 3' adapter matching (for adapters `<= 64` bp). |
 | `qualityTrimMode` | `enum` | `"none"`, `"tail_threshold"`, `"mott"` | `"none"` | Quality trimming algorithm applied after adapter trimming. |
 | `qualityThreshold` | `u8` | `0..=93` | `20` | Phred quality threshold `T` used by `"tail_threshold"` and `"mott"`. |
 | `trim5PrimeQuality` | `bool` | `true \| false` | `false` | When `true` and `qualityTrimMode == "tail_threshold"`, also trims leading 5' bases with `Q < qualityThreshold`. Rejected (`EXIT_CONFIG = 3`) if `true` when `qualityTrimMode` is `"none"` or `"mott"`. |
@@ -80,13 +83,20 @@ output.
 #### Configuration validation rules (`EXIT_CONFIG = 3`)
 - `phredOffset` must be present in JSON (`parse_config`) and CLI
   (`--phred-offset`) and must equal `33` or `64`.
+- `polyGMinLen`: `null` disables poly-G tail trimming; any integer must satisfy
+  `1 <= polyGMinLen <= 1_000_000_000`.
+- `polyGMaxMismatches`: must be `0` when `polyGMinLen` is `null`; when
+  `polyGMinLen` is set, must satisfy `0 <= polyGMaxMismatches <= 256` and
+  `polyGMaxMismatches < polyGMinLen`.
 - `adapter3Prime`: `null` disables adapter trimming; any string must be
   non-empty (`1..=256` bytes) and contain only ASCII `A`, `C`, `G`, `T`, `U`,
   `N` (case-insensitive). Empty string `""` is rejected.
 - `adapterMinOverlap` must satisfy `1 <= adapterMinOverlap <= 256`. (If
-  `adapterMinOverlap >= adapter3Prime.len()`, full exact matches of length
-  `adapter3Prime.len()` still trim in Stage 3a while shorter partial suffix
-  overlaps in Stage 3b do not trigger.)
+  `adapterMinOverlap >= adapter3Prime.len()`, full matches still trim in
+  Stage 3a while shorter partial suffix overlaps in Stage 3b do not trigger.)
+- `adapterMaxEdits`: must be `0` when `adapter3Prime` is `null`; when
+  `adapterMaxEdits > 0`, must satisfy `adapter3Prime.len() <= 64`,
+  `adapterMaxEdits <= 63`, and `adapterMaxEdits < adapter3Prime.len()`.
 - `qualityThreshold` must satisfy `0 <= qualityThreshold <= 93`.
 - `trim5PrimeQuality == true` is permitted **only** when
   `qualityTrimMode == "tail_threshold"` (fail-closed rejection for `"none"` and
@@ -122,11 +132,29 @@ Let `n = seq.len()`, `left = min(trimLeft, n)`, `right = min(trimRight, n)`.
 - If `left + right >= n`, the remaining slice is empty (`start = 0, end = 0`).
 - Otherwise, `start = left` and `end = n - right`.
 
-### Stage 3: Exact 3' adapter trimming (`adapter3Prime`)
+### Stage 2b: Two-color chemistry 3' poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`)
+If `polyGMinLen` is `Some(min_len)` and `end > start`:
+Let `R = seq[start..end]` (length `len = end - start`). Scan `idx` from
+`len - 1` down to `0` tracking `mismatches` (count of bytes with
+`upper(R[k]) != b'G'` in `R[idx..len]`):
+- Whenever `upper(R[idx]) == b'G'` and `(len - idx) >= min_len` (with
+  `mismatches <= polyGMaxMismatches`), record `best_cut = idx`.
+- Whenever `upper(R[idx]) != b'G'`, increment `mismatches`; if
+  `mismatches > polyGMaxMismatches`, stop scanning.
+- Cut to `end = start + best_cut`.
+
+Running Stage 2b before Stage 3 strips dark-cycle `G` tails read past the 3'
+adapter on short inserts (Illumina NextSeq/NovaSeq, Element Aviti), exposing
+the true 3' adapter suffix. When `polyGMinLen` is `null` (default), Stage 2b is
+a no-op.
+
+### Stage 3: 3' adapter trimming (`adapter3Prime`, `adapterMinOverlap`, `adapterMaxEdits`)
 If `adapter3Prime` is `Some(adapter)`: let `R = seq[start..end]` (length
 `len = end - start`) and `A = uppercase(adapter)` (length `m >= 1`). Byte
 comparisons normalize each byte of `R` with ASCII uppercase (`to_ascii_uppercase`),
 while keeping original case in the emitted read:
+
+#### When `adapterMaxEdits == 0` (exact `1.0.0` default):
 1. **Leftmost full exact match:** If `len >= m`, find the smallest index
    `i in 0..=(len - m)` such that `upper(R[i..i+m]) == A[0..m]`. If found, cut
    the read to `R[0..i]` (`end = start + i`) and finish Stage 3.
@@ -137,7 +165,24 @@ while keeping original case in the emitted read:
    (`end = start + len - ov`) and finish Stage 3.
 3. Otherwise, leave `start` and `end` unchanged.
 
-Zero mismatches, zero indels, and zero heuristic scoring matrices are used.
+#### When `1 <= adapterMaxEdits < m <= 64` (pure-Rust Myers `u64` bit-vector matching):
+Let `D(i, j) = min_{0 <= s <= j} Levenshtein(A[0..i], upper(R[s..j]))` be the
+exact semi-global unit-cost Levenshtein edit distance (`D(0, j) = 0`, `D(i, 0) = i`):
+1. **Stage 3a (Minimum-edit full adapter match):** Across all `end_pos in 1..=len`,
+   find the minimum `d = D(m, end_pos) <= adapterMaxEdits`, breaking ties by
+   leftmost `end_pos`. If found, find the largest `L in 1..=min(end_pos, m + d)`
+   (leftmost start `cut = end_pos - L`) such that exact global
+   `Levenshtein(A[0..m], upper(R[cut..end_pos])) == d`, cut to `end = start + cut`,
+   and finish Stage 3.
+2. **Stage 3b (Partial 3' suffix-prefix overlap with proportional integer edit cap):**
+   Otherwise, if `len >= adapterMinOverlap` and `adapterMinOverlap < m`, scan
+   adapter prefix length `p` from `m - 1` down to `adapterMinOverlap` inclusive.
+   Let `budget = floor(adapterMaxEdits * p / m)` (exact integer division). For
+   the largest `p` such that `d = D(p, len) <= budget` and the largest
+   `L in 1..=min(len, p + d)` achieving exact global
+   `Levenshtein(A[0..p], upper(R[len - L..len])) == d` satisfies
+   `L >= adapterMinOverlap`, cut to `end = start + len - L` and finish Stage 3.
+3. Otherwise, leave `start` and `end` unchanged.
 
 ### Stage 4: Quality trimming (`qualityTrimMode`)
 Let `Q = qual[start..end]` (length `len = end - start`), decoded as exact

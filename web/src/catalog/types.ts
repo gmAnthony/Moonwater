@@ -91,7 +91,7 @@ export type CatalogSnapshot = {
 export type SchemaField =
   | { name: string; kind: 'enum'; values: string[]; default: string }
   | { name: string; kind: 'boolean'; default: boolean }
-  | { name: string; kind: 'integer'; minimum: number; maximum: number; default: number }
+  | { name: string; kind: 'integer'; minimum: number; maximum: number; default: number | null; nullable?: boolean }
   | { name: string; kind: 'number'; minimum: number; maximum: number; default: number }
   | { name: string; kind: 'string'; minLength: number; maxLength: number; default: string | null; nullable?: boolean }
   | { name: string; kind: 'unsupported'; construct: string; note: string; default: unknown };

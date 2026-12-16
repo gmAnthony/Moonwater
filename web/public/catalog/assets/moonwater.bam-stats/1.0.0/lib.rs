@@ -72,6 +72,8 @@ pub struct Limits {
     pub max_references: usize,
     /// Maximum byte length (`l_name`) permitted for a single reference sequence name.
     pub max_ref_name_bytes: usize,
+    /// Explicit worker thread count (`>= 1`) for deterministic parallel BGZF inflation.
+    pub threads: usize,
 }
 
 impl Default for Limits {
@@ -80,6 +82,7 @@ impl Default for Limits {
             max_decompressed_bytes: DEFAULT_MAX_DECOMPRESSED_BYTES,
             max_references: DEFAULT_MAX_REFERENCES,
             max_ref_name_bytes: DEFAULT_MAX_REF_NAME_BYTES,
+            threads: moonwater_bamio::DEFAULT_THREADS,
         }
     }
 }
@@ -91,7 +94,14 @@ impl Limits {
             max_decompressed_bytes,
             max_references: DEFAULT_MAX_REFERENCES,
             max_ref_name_bytes: DEFAULT_MAX_REF_NAME_BYTES,
+            threads: moonwater_bamio::DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 
     fn to_bamio(self) -> moonwater_bamio::Limits {
@@ -100,6 +110,7 @@ impl Limits {
             max_references: u32::try_from(self.max_references).unwrap_or(u32::MAX),
             max_ref_name_bytes: self.max_ref_name_bytes,
             max_header_text_bytes: usize::MAX,
+            threads: self.threads,
         }
     }
 }
@@ -788,6 +799,9 @@ impl BamStatsStream {
 ///   SAMv1 §4.2.2 `CG:B,I` long-CIGAR tags).
 /// - Enforces [`Limits::max_decompressed_bytes`] incrementally per chunk.
 pub fn analyze<R: Read>(reader: R, config: &Config, limits: Limits) -> Result<BamStats, Error> {
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
     let mut bam = BamReader::new(reader, limits.to_bamio())?;
     let header = bam.header().clone();
     let mut acc = StatsAccumulator::default();

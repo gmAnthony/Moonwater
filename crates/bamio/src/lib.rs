@@ -76,6 +76,9 @@ pub const DEFAULT_MAX_REF_NAME_BYTES: usize = 1024 * 1024;
 /// Default maximum byte length for SAM header text (`l_text`, 64 MiB).
 pub const DEFAULT_MAX_HEADER_TEXT_BYTES: usize = 64 * 1024 * 1024;
 
+/// Default explicit worker thread count for BGZF inflation/deflation (`1`, single-threaded fast path).
+pub const DEFAULT_THREADS: usize = 1;
+
 /// Defensive execution limits (not scientific configuration; never alter valid outputs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -87,6 +90,9 @@ pub struct Limits {
     pub max_ref_name_bytes: usize,
     /// Maximum byte length (`l_text`) permitted for the SAM header text.
     pub max_header_text_bytes: usize,
+    /// Explicit worker thread count (`>= 1`) for deterministic parallel BGZF inflation/deflation
+    /// (ADR-0006 / ADR-0017 Pillar 4; ignored on `wasm32`, where execution stays single-threaded).
+    pub threads: usize,
 }
 
 impl Default for Limits {
@@ -96,6 +102,7 @@ impl Default for Limits {
             max_references: DEFAULT_MAX_REFERENCES,
             max_ref_name_bytes: DEFAULT_MAX_REF_NAME_BYTES,
             max_header_text_bytes: DEFAULT_MAX_HEADER_TEXT_BYTES,
+            threads: DEFAULT_THREADS,
         }
     }
 }
@@ -108,7 +115,14 @@ impl Limits {
             max_references: DEFAULT_MAX_REFERENCES,
             max_ref_name_bytes: DEFAULT_MAX_REF_NAME_BYTES,
             max_header_text_bytes: DEFAULT_MAX_HEADER_TEXT_BYTES,
+            threads: DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 }
 

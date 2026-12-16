@@ -42,6 +42,66 @@ def parse_fastq(data: bytes) -> list[tuple[bytes, bytes, bytes]]:
     return records
 
 
+def _dp_myers_cut_len(s_u: bytes, adapter_u: bytes, min_overlap: int, max_edits: int) -> int:
+    """Independent textbook O(m*n) 2D Levenshtein semi-global + reverse global DP oracle."""
+    n = len(s_u)
+    m = len(adapter_u)
+    dp = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m + 1):
+        dp[i][0] = i
+    for i in range(1, m + 1):
+        ai = adapter_u[i - 1]
+        row = dp[i]
+        prev = dp[i - 1]
+        for j in range(1, n + 1):
+            cost = 0 if ai == s_u[j - 1] else 1
+            row[j] = min(prev[j - 1] + cost, prev[j] + 1, row[j - 1] + 1)
+
+    def global_dist(p: int, start: int, end: int) -> int:
+        length = end - start
+        prev_row = list(range(length + 1))
+        for i in range(1, p + 1):
+            ai = adapter_u[i - 1]
+            curr_row = [i] + [0] * length
+            for j in range(1, length + 1):
+                cost = 0 if ai == s_u[start + j - 1] else 1
+                curr_row[j] = min(prev_row[j - 1] + cost, prev_row[j] + 1, curr_row[j - 1] + 1)
+            prev_row = curr_row
+        return prev_row[length]
+
+    # Stage 3a: full adapter minimum edit distance <= max_edits, ties broken leftmost end_pos.
+    best_dist = max_edits + 1
+    best_end = 0
+    for end_pos in range(1, n + 1):
+        if dp[m][end_pos] < best_dist:
+            best_dist = dp[m][end_pos]
+            best_end = end_pos
+    if best_dist <= max_edits:
+        max_len = min(best_end, m + best_dist)
+        best_len = None
+        for length in range(1, max_len + 1):
+            if global_dist(m, best_end - length, best_end) == best_dist:
+                best_len = length
+        if best_len is not None:
+            return best_end - best_len
+
+    # Stage 3b: partial 3' suffix-prefix overlap with floor(max_edits * p / m) cap.
+    if n >= min_overlap and min_overlap < m:
+        for p in range(m - 1, min_overlap - 1, -1):
+            budget = (max_edits * p) // m
+            dist = dp[p][n]
+            if dist <= budget:
+                max_len = min(n, p + dist)
+                best_len = None
+                for length in range(1, max_len + 1):
+                    if global_dist(p, n - length, n) == dist:
+                        best_len = length
+                if best_len is not None and best_len >= min_overlap:
+                    return n - best_len
+
+    return n
+
+
 def ref_trim_read(
     seq: bytes,
     qual: bytes,
@@ -49,8 +109,11 @@ def ref_trim_read(
     phred_offset: int,
     trim_left: int = 0,
     trim_right: int = 0,
+    poly_g_min_len: int | None = None,
+    poly_g_max_mismatches: int = 0,
     adapter_3_prime: str | None = None,
     adapter_min_overlap: int = 5,
+    adapter_max_edits: int = 0,
     quality_trim_mode: str = "none",
     quality_threshold: int = 20,
     trim_5_prime_quality: bool = False,
@@ -71,21 +134,40 @@ def ref_trim_read(
     s = seq[start:end]
     q = qual[start:end]
 
-    # Stage 3: exact 3' adapter trimming (case-insensitive, preserving read case).
+    # Stage 2b: optional two-color chemistry 3' poly-G tail trimming.
+    if poly_g_min_len is not None and len(s) >= poly_g_min_len:
+        s_u = s.upper()
+        mismatches = 0
+        best_cut = len(s)
+        for idx in range(len(s) - 1, -1, -1):
+            if s_u[idx] == ord("G"):
+                if len(s) - idx >= poly_g_min_len:
+                    best_cut = idx
+            else:
+                mismatches += 1
+                if mismatches > poly_g_max_mismatches:
+                    break
+        s = s[:best_cut]
+        q = q[:best_cut]
+
+    # Stage 3: 3' adapter trimming (exact or Myers 2D DP equivalent, preserving read case).
     if adapter_3_prime is not None and len(s) > 0:
         adapter_u = adapter_3_prime.upper().encode("ascii")
         s_u = s.upper()
-        m = len(adapter_u)
-        cut = len(s)
-        idx = s_u.find(adapter_u)
-        if idx != -1:
-            cut = idx
+        if adapter_max_edits == 0:
+            m = len(adapter_u)
+            cut = len(s)
+            idx = s_u.find(adapter_u)
+            if idx != -1:
+                cut = idx
+            else:
+                max_ov = min(len(s), m - 1)
+                for ov in range(max_ov, adapter_min_overlap - 1, -1):
+                    if s_u[len(s) - ov :] == adapter_u[:ov]:
+                        cut = len(s) - ov
+                        break
         else:
-            max_ov = min(len(s), m - 1)
-            for ov in range(max_ov, adapter_min_overlap - 1, -1):
-                if s_u[len(s) - ov :] == adapter_u[:ov]:
-                    cut = len(s) - ov
-                    break
+            cut = _dp_myers_cut_len(s_u, adapter_u, adapter_min_overlap, adapter_max_edits)
         s = s[:cut]
         q = q[:cut]
 
@@ -131,8 +213,11 @@ def ref_trim_fastq(data: bytes, cfg: dict) -> bytes:
             phred_offset=cfg["phredOffset"],
             trim_left=cfg.get("trimLeft", 0),
             trim_right=cfg.get("trimRight", 0),
+            poly_g_min_len=cfg.get("polyGMinLen"),
+            poly_g_max_mismatches=cfg.get("polyGMaxMismatches", 0),
             adapter_3_prime=cfg.get("adapter3Prime"),
             adapter_min_overlap=cfg.get("adapterMinOverlap", 5),
+            adapter_max_edits=cfg.get("adapterMaxEdits", 0),
             quality_trim_mode=cfg.get("qualityTrimMode", "none"),
             quality_threshold=cfg.get("qualityThreshold", 20),
             trim_5_prime_quality=cfg.get("trim5PrimeQuality", False),
@@ -152,8 +237,12 @@ def build_cli_flags(cfg: dict, threads: int = 1) -> list[str]:
         str(cfg.get("trimLeft", 0)),
         "--trim-right",
         str(cfg.get("trimRight", 0)),
+        "--poly-g-max-mismatches",
+        str(cfg.get("polyGMaxMismatches", 0)),
         "--adapter-min-overlap",
         str(cfg.get("adapterMinOverlap", 5)),
+        "--adapter-max-edits",
+        str(cfg.get("adapterMaxEdits", 0)),
         "--quality-trim-mode",
         cfg.get("qualityTrimMode", "none"),
         "--quality-threshold",
@@ -163,6 +252,8 @@ def build_cli_flags(cfg: dict, threads: int = 1) -> list[str]:
         "--threads",
         str(threads),
     ]
+    if cfg.get("polyGMinLen") is not None:
+        flags.extend(["--poly-g-min-len", str(cfg["polyGMinLen"])])
     if cfg.get("adapter3Prime") is not None:
         flags.extend(["--adapter-3-prime", cfg["adapter3Prime"]])
     if cfg.get("trim5PrimeQuality", False):
@@ -247,6 +338,27 @@ def main() -> int:
                 "adapterMinOverlap": 3,
                 "qualityTrimMode": "none",
                 "minLength": 1,
+            },
+            None,
+        ),
+        (
+            "poly-g-two-color-and-myers-approximate-adapter",
+            (
+                b"@g1_sub\nACGTACGTAGTTCGGAAGAGCGGGGGGGGGG\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"
+                b"@g2_del\nTTTTCCCCAGACGGAAGAGCGGGGAGGGG\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"
+                b"@g3_partial\nCCCCCCAGTTCGGAAGA\n+\nIIIIIIIIIIIIIIIII\n"
+                b"@g4_exact_beats_noisy\nCCAGTTCGGAAGTTTTAGATCGGAAGAA\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"
+            ),
+            {
+                "phredOffset": 33,
+                "polyGMinLen": 8,
+                "polyGMaxMismatches": 1,
+                "adapter3Prime": "AGATCGGAAGAGCACACGTCT",
+                "adapterMinOverlap": 5,
+                "adapterMaxEdits": 2,
+                "qualityTrimMode": "mott",
+                "qualityThreshold": 20,
+                "minLength": 4,
             },
             None,
         ),

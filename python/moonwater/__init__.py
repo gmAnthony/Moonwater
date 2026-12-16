@@ -586,8 +586,11 @@ def seq_trim(
     phred_offset: PhredOffset,
     trim_left: int = 0,
     trim_right: int = 0,
+    poly_g_min_len: int | None = None,
+    poly_g_max_mismatches: int = 0,
     adapter_3prime: str | None = None,
     adapter_min_overlap: int = 5,
+    adapter_max_edits: int = 0,
     quality_trim_mode: QualityTrimMode = "none",
     quality_threshold: int = 20,
     trim_5prime_quality: bool = False,
@@ -597,14 +600,17 @@ def seq_trim(
     limits: ExecLimits | None = None,
     receipt_path: str | Path | None = None,
 ) -> bytes:
-    """Deterministically trim plain-text FASTQ reads (fixed crop, exact 3' adapter, quality/Mott, min length)."""
+    """Deterministically trim plain-text FASTQ reads (fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
     return _DEFAULT_CLIENT.seq_trim(
         source,
         phred_offset=phred_offset,
         trim_left=trim_left,
         trim_right=trim_right,
+        poly_g_min_len=poly_g_min_len,
+        poly_g_max_mismatches=poly_g_max_mismatches,
         adapter_3prime=adapter_3prime,
         adapter_min_overlap=adapter_min_overlap,
+        adapter_max_edits=adapter_max_edits,
         quality_trim_mode=quality_trim_mode,
         quality_threshold=quality_threshold,
         trim_5prime_quality=trim_5prime_quality,

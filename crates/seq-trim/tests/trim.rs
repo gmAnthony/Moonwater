@@ -263,6 +263,7 @@ fn stage_order_crop_then_adapter_then_quality_then_min_length() {
         quality_threshold: 20,
         trim_5_prime_quality: false,
         min_length: 4,
+        ..Config::default()
     };
     let mut out = Vec::new();
     let report = trim_reads(&input[..], &mut out, &config, &Limits::default()).unwrap();
@@ -443,6 +444,7 @@ fn multi_thread_bit_for_bit_equivalence_1t_2t_4t_8t() {
         quality_threshold: 20,
         trim_5_prime_quality: false,
         min_length: 8,
+        ..Config::default()
     };
 
     let mut baseline_out = Vec::new();
@@ -579,4 +581,400 @@ fn multi_thread_error_precedence_matches_single_thread() {
             "expected InvalidQualityScore before TooManyRecords at threads={threads}, got {err:?}"
         );
     }
+}
+
+/// Independent textbook O(m * n) 2D Levenshtein DP oracle for Stage 3a + Stage 3b
+/// Myers bit-vector equivalence verification.
+fn dp_oracle_adapter_cut_len(
+    seq: &[u8],
+    adapter_upper: &[u8],
+    min_overlap: usize,
+    max_edits: usize,
+) -> usize {
+    let n = seq.len();
+    let m = adapter_upper.len();
+    let s: Vec<u8> = seq.iter().map(|b| b.to_ascii_uppercase()).collect();
+
+    // Full semi-global DP table: D[i][j] = min_{0<=start<=j} edit_dist(A[0..i], s[start..j]).
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
+        row[0] = i;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let sub = dp[i - 1][j - 1] + usize::from(adapter_upper[i - 1] != s[j - 1]);
+            let del = dp[i - 1][j] + 1;
+            let ins = dp[i][j - 1] + 1;
+            dp[i][j] = sub.min(del).min(ins);
+        }
+    }
+
+    // Exact global Levenshtein distance between A[0..p] and s[start..end].
+    let global_dist = |p: usize, start: usize, end: usize| -> usize {
+        let len = end - start;
+        let mut prev: Vec<usize> = (0..=len).collect();
+        let mut curr = vec![0usize; len + 1];
+        for i in 1..=p {
+            curr[0] = i;
+            for j in 1..=len {
+                let cost = usize::from(adapter_upper[i - 1] != s[start + j - 1]);
+                curr[j] = (prev[j - 1] + cost).min(prev[j] + 1).min(curr[j - 1] + 1);
+            }
+            std::mem::swap(&mut prev, &mut curr);
+        }
+        prev[len]
+    };
+
+    // Stage 3a: minimum edit distance <= max_edits, ties broken by leftmost end_pos.
+    let mut best_dist = max_edits + 1;
+    let mut best_end = 0usize;
+    for (end_pos, &dist) in dp[m].iter().enumerate().skip(1) {
+        if dist < best_dist {
+            best_dist = dist;
+            best_end = end_pos;
+        }
+    }
+    if best_dist <= max_edits {
+        let max_len = best_end.min(m + best_dist);
+        let mut best_len = None;
+        for l in 1..=max_len {
+            if global_dist(m, best_end - l, best_end) == best_dist {
+                best_len = Some(l);
+            }
+        }
+        if let Some(l) = best_len {
+            return best_end - l;
+        }
+    }
+
+    // Stage 3b: partial 3' suffix-prefix overlap with proportional floor(k * p / m) cap.
+    if n >= min_overlap && min_overlap < m {
+        for p in (min_overlap..m).rev() {
+            let budget = (max_edits * p) / m;
+            let dist = dp[p][n];
+            if dist <= budget {
+                let max_len = n.min(p + dist);
+                let mut best_len = None;
+                for l in 1..=max_len {
+                    if global_dist(p, n - l, n) == dist {
+                        best_len = Some(l);
+                    }
+                }
+                if let Some(l) = best_len {
+                    if l >= min_overlap {
+                        return n - l;
+                    }
+                }
+            }
+        }
+    }
+
+    n
+}
+
+#[test]
+fn poly_g_two_color_trimming_and_adapter_interaction() {
+    // 1. Exact contiguous poly-G tail (polyGMinLen=6, polyGMaxMismatches=0).
+    let cfg = parse_config(br#"{"phredOffset":33,"polyGMinLen":6,"minLength":1}"#).unwrap();
+    // 6 trailing Gs trimmed (case-insensitive); 5 trailing Gs kept; trailing A blocks exact trim.
+    let q = |n: usize| vec![b'I'; n];
+    assert_eq!(
+        trim_read_bounds(b"ACGTacGGGGgg", &q(12), &cfg, 0).unwrap(),
+        Some((0, 6))
+    );
+    assert_eq!(
+        trim_read_bounds(b"ACGTACGGGGG", &q(11), &cfg, 0).unwrap(),
+        Some((0, 11))
+    );
+    assert_eq!(
+        trim_read_bounds(b"ACGTGGGGGGGA", &q(12), &cfg, 0).unwrap(),
+        Some((0, 12))
+    );
+
+    // 2. Mismatch-tolerant poly-G tail (polyGMinLen=8, polyGMaxMismatches=1) starts on G.
+    let cfg_mm =
+        parse_config(br#"{"phredOffset":33,"polyGMinLen":8,"polyGMaxMismatches":1,"minLength":1}"#)
+            .unwrap();
+    // "ACGTAC" + "GGGGAGGGG" (9 bp, 1 mismatch 'A', anchored at 'G' idx 6).
+    assert_eq!(
+        trim_read_bounds(b"ACGTACGGGGAGGGG", &q(15), &cfg_mm, 0).unwrap(),
+        Some((0, 6))
+    );
+    // Biological 'T' before 8 exact Gs is NOT trimmed because tail must start on G.
+    assert_eq!(
+        trim_read_bounds(b"AAAATGGGGGGGG", &q(13), &cfg_mm, 0).unwrap(),
+        Some((0, 5))
+    );
+
+    // 3. Stage order: poly-G trims dark-cycle tail BEFORE 3' adapter trimming exposes partial adapter.
+    // Read = insert("ACGTACGT") + partial_adapter("AGATC") + dark_cycle_polyG("GGGGGGGGGG").
+    let cfg_both = parse_config(
+        br#"{
+            "phredOffset":33,
+            "polyGMinLen":10,
+            "adapter3Prime":"AGATCGGAAG",
+            "adapterMinOverlap":5,
+            "minLength":4
+        }"#,
+    )
+    .unwrap();
+    let seq = b"ACGTACGTAGATCGGGGGGGGGG";
+    assert_eq!(
+        trim_read_bounds(seq, &q(seq.len()), &cfg_both, 0).unwrap(),
+        Some((0, 8))
+    );
+}
+
+#[test]
+fn myers_adapter_matching_handles_sub_ins_del_tiebreaks_and_partial_overlaps() {
+    let q = |n: usize| vec![b'I'; n];
+    let cfg = parse_config(
+        br#"{
+            "phredOffset":33,
+            "adapter3Prime":"AGATCGGAAG",
+            "adapterMinOverlap":5,
+            "adapterMaxEdits":1,
+            "minLength":0
+        }"#,
+    )
+    .unwrap();
+
+    // 1 substitution inside full adapter: "AGTTCGGAAg" -> cut before adapter at 6.
+    let s_sub = b"TTTTTTAGTTCGGAAGCCC";
+    assert_eq!(
+        trim_read_bounds(s_sub, &q(s_sub.len()), &cfg, 0).unwrap(),
+        Some((0, 6))
+    );
+    // 1 deletion inside full adapter: "AGACGGAAG" (missing T) -> cut at 6.
+    let s_del = b"TTTTTTAGACGGAAGCCC";
+    assert_eq!(
+        trim_read_bounds(s_del, &q(s_del.len()), &cfg, 0).unwrap(),
+        Some((0, 6))
+    );
+    // 1 insertion inside full adapter: "AGATCCGAAG" -> "AGATCGGAAAG" -> cut at 6.
+    let s_ins = b"TTTTTTAGATCCGGAAGCCC";
+    assert_eq!(
+        trim_read_bounds(s_ins, &q(s_ins.len()), &cfg, 0).unwrap(),
+        Some((0, 6))
+    );
+    // Exact 0-edit hit later beats an earlier 1-edit spurious hit!
+    let s_exact_beats_noisy = b"CCAGTTCGGAAGTTTTAGATCGGAAGAA";
+    assert_eq!(
+        trim_read_bounds(s_exact_beats_noisy, &q(s_exact_beats_noisy.len()), &cfg, 0).unwrap(),
+        Some((0, 16))
+    );
+
+    // Partial overlap with proportional edit cap: m=20, k=2 -> p=10..19 allows 1 edit, p=5..9 allows 0.
+    let cfg20 = parse_config(
+        br#"{
+            "phredOffset":33,
+            "adapter3Prime":"AGATCGGAAGAGCACACGTCT",
+            "adapterMinOverlap":5,
+            "adapterMaxEdits":2,
+            "minLength":0
+        }"#,
+    )
+    .unwrap();
+    // 11-bp partial 3' overlap with 1 substitution (A->T at pos 2): budget = floor(2*11/21)=1 -> trimmed!
+    let s_partial_1edit = b"CCCCCCAGTTCGGAAGA";
+    assert_eq!(
+        trim_read_bounds(s_partial_1edit, &q(s_partial_1edit.len()), &cfg20, 0).unwrap(),
+        Some((0, 6))
+    );
+    // 6-bp partial 3' overlap with 1 substitution: budget = floor(2*6/21)=0 -> NOT trimmed!
+    let s_short_noisy = b"CCCCCCAGTTCG";
+    assert_eq!(
+        trim_read_bounds(s_short_noisy, &q(s_short_noisy.len()), &cfg20, 0).unwrap(),
+        Some((0, s_short_noisy.len()))
+    );
+}
+
+#[test]
+fn myers_bitvector_matches_independent_2d_dp_oracle_exhaustively_up_to_64bp() {
+    // Deterministic SplitMix64 PRNG (zero external deps).
+    let mut state: u64 = 0x5EED_CAFE_1234_9876;
+    let mut next_u64 = || -> u64 {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let bases = *b"ACGT";
+
+    for &adapter_len in &[2usize, 5, 10, 16, 33, 63, 64] {
+        let mut adapter_bytes = vec![0u8; adapter_len];
+        for b in &mut adapter_bytes {
+            *b = bases[(next_u64() & 3) as usize];
+        }
+        let adapter_str = String::from_utf8(adapter_bytes.clone()).unwrap();
+        let max_k = (adapter_len - 1).min(4);
+        for k in 1..=max_k {
+            let min_ov = 3usize.min(adapter_len);
+            let cfg = Config {
+                phred_offset: 33,
+                adapter_3_prime: Some(adapter_str.clone()),
+                adapter_min_overlap: min_ov as u64,
+                adapter_max_edits: k as u64,
+                min_length: 0,
+                ..Config::default()
+            };
+            for case in 0..25 {
+                let mut read = Vec::new();
+                let prefix_len = (next_u64() % 30) as usize;
+                for _ in 0..prefix_len {
+                    read.push(bases[(next_u64() & 3) as usize]);
+                }
+                // Mix pure random reads, mutated full adapters, and mutated partial 3' suffixes.
+                match case % 4 {
+                    0 => {
+                        // Mutated full adapter + random tail.
+                        let mut mut_a = adapter_bytes.clone();
+                        for _ in 0..k {
+                            let op = next_u64() % 3;
+                            if op == 0 && !mut_a.is_empty() {
+                                let idx = (next_u64() as usize) % mut_a.len();
+                                mut_a[idx] = bases[(next_u64() & 3) as usize];
+                            } else if op == 1 && mut_a.len() > 1 {
+                                let idx = (next_u64() as usize) % mut_a.len();
+                                mut_a.remove(idx);
+                            } else {
+                                let idx = (next_u64() as usize) % (mut_a.len() + 1);
+                                mut_a.insert(idx, bases[(next_u64() & 3) as usize]);
+                            }
+                        }
+                        read.extend_from_slice(&mut_a);
+                        let tail_len = (next_u64() % 12) as usize;
+                        for _ in 0..tail_len {
+                            read.push(bases[(next_u64() & 3) as usize]);
+                        }
+                    }
+                    1 => {
+                        // Mutated partial 3' suffix of adapter.
+                        let ov = (min_ov + ((next_u64() as usize) % adapter_len)).min(adapter_len);
+                        let mut part = adapter_bytes[..ov].to_vec();
+                        if !part.is_empty() && (next_u64() & 1) == 0 {
+                            let idx = (next_u64() as usize) % part.len();
+                            part[idx] = bases[(next_u64() & 3) as usize];
+                        }
+                        read.extend_from_slice(&part);
+                    }
+                    2 => {
+                        // Exact full adapter preceded by a noisy copy.
+                        let mut noisy = adapter_bytes.clone();
+                        noisy[0] = bases[((next_u64() & 3) as usize + 1) & 3];
+                        read.extend_from_slice(&noisy);
+                        read.extend_from_slice(b"TTTT");
+                        read.extend_from_slice(&adapter_bytes);
+                    }
+                    _ => {
+                        // Pure random DNA (tests false-positive / empty / short reads).
+                        let extra = (next_u64() % 40) as usize;
+                        for _ in 0..extra {
+                            read.push(bases[(next_u64() & 3) as usize]);
+                        }
+                    }
+                }
+                let qual = vec![b'I'; read.len()];
+                let got = trim_read_bounds(&read, &qual, &cfg, 0)
+                    .unwrap()
+                    .map(|(_, hi)| hi)
+                    .unwrap();
+                let want = dp_oracle_adapter_cut_len(&read, &adapter_bytes, min_ov, k);
+                assert_eq!(
+                    got,
+                    want,
+                    "Myers != 2D DP for m={adapter_len}, k={k}, case={case}, adapter={adapter_str}, read={}",
+                    String::from_utf8_lossy(&read)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rejects_invalid_poly_g_and_myers_configs_and_preserves_parallel_and_stream_parity() {
+    use moonwater_seq_trim::TrimStream;
+
+    for bad in [
+        br#"{"phredOffset":33,"polyGMinLen":0}"#.as_slice(),
+        br#"{"phredOffset":33,"polyGMaxMismatches":1}"#.as_slice(),
+        br#"{"phredOffset":33,"polyGMinLen":5,"polyGMaxMismatches":5}"#.as_slice(),
+        br#"{"phredOffset":33,"adapterMaxEdits":1}"#.as_slice(),
+        br#"{"phredOffset":33,"adapter3Prime":"ACGT","adapterMaxEdits":4}"#.as_slice(),
+        br#"{"phredOffset":33,"adapter3Prime":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","adapterMaxEdits":1}"#.as_slice(),
+        br#"{"phredOffset":33,"adapter3Prime":"ACGTACGT","adapterMaxEdits":64}"#.as_slice(),
+    ] {
+        assert!(
+            matches!(parse_config(bad), Err(Error::InvalidConfig(_))),
+            "expected InvalidConfig for {}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+
+    // Parallel (1T vs 2T vs 4T) and TrimStream (1-byte chunks) exact parity with poly-G + Myers + Mott.
+    let cfg = parse_config(
+        br#"{
+            "phredOffset":33,
+            "polyGMinLen":8,
+            "polyGMaxMismatches":1,
+            "adapter3Prime":"AGATCGGAAGAGC",
+            "adapterMinOverlap":5,
+            "adapterMaxEdits":2,
+            "qualityTrimMode":"mott",
+            "qualityThreshold":20,
+            "minLength":6
+        }"#,
+    )
+    .unwrap();
+
+    let mut payload = Vec::new();
+    for i in 0..4000usize {
+        match i % 3 {
+            0 => payload.extend_from_slice(
+                format!("@r{i}\nACGTACGTACGTAGTTCGGAAGAGCGGGGGGGGGG\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n").as_bytes(),
+            ),
+            1 => payload.extend_from_slice(
+                format!("@r{i}\nTTTTCCCCAAAAAGATCGGAAAGGGGGAGGGG\n+\nIIIIIIIIIIII!!!!!!!!!!!!!!!!!!!!\n").as_bytes(),
+            ),
+            _ => payload.extend_from_slice(
+                format!("@r{i}\nGGGGCCCCAAAATTTTGGGCCC\n+\nIIIIIIIIIIIIIIIIIIIIII\n").as_bytes(),
+            ),
+        }
+    }
+
+    let mut out_1t = Vec::new();
+    let rep_1t = trim_reads(&payload[..], &mut out_1t, &cfg, &Limits::default()).unwrap();
+    for threads in [2usize, 4] {
+        let mut out_nt = Vec::new();
+        let rep_nt = trim_reads(
+            &payload[..],
+            &mut out_nt,
+            &cfg,
+            &Limits::default().with_threads(threads),
+        )
+        .unwrap();
+        assert_eq!(out_nt, out_1t, "1T != {threads}T mismatch");
+        assert_eq!(rep_nt, rep_1t, "1T != {threads}T report mismatch");
+    }
+
+    // Streaming 1-byte chunk parity on a prefix slice.
+    let sample = &payload[..payload.len().min(4096)];
+    let mut sync_out = Vec::new();
+    // Trim to a clean record boundary for slice test: use first 12 records.
+    let mut small = Vec::new();
+    for line in sample.split_inclusive(|&b| b == b'\n').take(48) {
+        small.extend_from_slice(line);
+    }
+    let sync_rep = trim_reads(&small[..], &mut sync_out, &cfg, &Limits::default()).unwrap();
+    let mut stream = TrimStream::new(cfg, &Limits::default()).unwrap();
+    let mut stream_out = Vec::new();
+    for b in &small {
+        stream
+            .push(std::slice::from_ref(b), &mut stream_out)
+            .unwrap();
+    }
+    let stream_rep = stream.finish(&mut stream_out).unwrap();
+    assert_eq!(stream_out, sync_out);
+    assert_eq!(stream_rep, sync_rep);
 }

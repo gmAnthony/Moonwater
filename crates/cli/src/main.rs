@@ -67,7 +67,7 @@ Commands:
         --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
         --decompress-port <NAME>=gzip  Explicit opt-in per-port gzip/BGZF decompression (repeatable; supported on multi-input and single-input tools)
-        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-kmer, seq-revcomp, seq-stats, seq-filter, seq-qual, seq-trim, vcf-filter, vcf-stats)
+        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-*, vcf-filter, vcf-stats, bgzf-compress, and bam-*)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF/GFF line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count

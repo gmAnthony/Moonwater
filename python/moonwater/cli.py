@@ -957,8 +957,11 @@ class Moonwater:
         phred_offset: PhredOffset,
         trim_left: int = 0,
         trim_right: int = 0,
+        poly_g_min_len: int | None = None,
+        poly_g_max_mismatches: int = 0,
         adapter_3prime: str | None = None,
         adapter_min_overlap: int = 5,
+        adapter_max_edits: int = 0,
         quality_trim_mode: QualityTrimMode = "none",
         quality_threshold: int = 20,
         trim_5prime_quality: bool = False,
@@ -968,7 +971,7 @@ class Moonwater:
         limits: ExecLimits | None = None,
         receipt_path: str | Path | None = None,
     ) -> bytes:
-        """Deterministically trim plain-text FASTQ reads (fixed crop, exact 3' adapter, quality/Mott, min length)."""
+        """Deterministically trim plain-text FASTQ reads (fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
         effective_limits = limits
         if threads is not None:
             if not isinstance(threads, int) or isinstance(threads, bool):
@@ -985,19 +988,27 @@ class Moonwater:
             else:
                 effective_limits = replace(effective_limits, threads=threads)
 
+        config: dict[str, Any] = {
+            "phredOffset": phred_offset,
+            "trimLeft": trim_left,
+            "trimRight": trim_right,
+            "adapter3Prime": adapter_3prime,
+            "adapterMinOverlap": adapter_min_overlap,
+            "qualityTrimMode": quality_trim_mode,
+            "qualityThreshold": quality_threshold,
+            "trim5PrimeQuality": trim_5prime_quality,
+            "minLength": min_length,
+        }
+        if poly_g_min_len is not None:
+            config["polyGMinLen"] = poly_g_min_len
+        if poly_g_max_mismatches != 0:
+            config["polyGMaxMismatches"] = poly_g_max_mismatches
+        if adapter_max_edits != 0:
+            config["adapterMaxEdits"] = adapter_max_edits
+
         return self._run_data(
             "moonwater.seq-trim",
-            {
-                "phredOffset": phred_offset,
-                "trimLeft": trim_left,
-                "trimRight": trim_right,
-                "adapter3Prime": adapter_3prime,
-                "adapterMinOverlap": adapter_min_overlap,
-                "qualityTrimMode": quality_trim_mode,
-                "qualityThreshold": quality_threshold,
-                "trim5PrimeQuality": trim_5prime_quality,
-                "minLength": min_length,
-            },
+            config,
             source,
             decompress=decompress,
             receipt_path=receipt_path,
