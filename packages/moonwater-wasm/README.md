@@ -57,12 +57,13 @@ const recipeRun = await runMoonwaterRecipe({
 console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 ```
 
-> **Versioning:** All 32 Tier A scientific microtools ship at `1.0.0` (`maturity: "released"`). The Tier B frozen-model inference runner (`moonwater.mlp-infer`) remains at `0.1.0` (`maturity: "experimental"`, asset path `/catalog/assets/moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm`). `scientificValidation` is `"not-provided"` for all tools and recipes.
+> **Versioning:** All 32 Tier A scientific microtools ship at `1.0.0` (`maturity: "released"`). Six tools (`moonwater.allele-concordance`, `moonwater.bam-chimeric`, `moonwater.bam-filter`, `moonwater.bam-redact`, `moonwater.mlp-infer`, `moonwater.mod-pileup-merge`) ship at `0.1.0` (`maturity: "experimental"`). `scientificValidation` is `"not-provided"` for all tools and recipes.
 
 ## API Overview
 
-- **ABI & Execution**: `inspectMoonwaterModule`, `runMoonwaterTool`, `encodeMultiInputs`, `MoonwaterWasmError`
-- **Recipes (DAGs & ADR-0009 Multi-Sink Bundles)**: `runMoonwaterRecipe`
+- **ABI & Execution**: `inspectMoonwaterModule`, `createMoonwaterStreamSession`, `tryCreateMoonwaterStreamSession`, `runMoonwaterTool`, `encodeMultiInputs`, `MoonwaterWasmError`
+- **Recipes (DAGs, Lockstep Waves & Per-Port `.gz`/BGZF Streaming)**: `runMoonwaterRecipe`, `planRecipeWaves`
+- **Random-Access Genomic Indexing (`Blob.slice()`, 0 runtime deps, ADR-0017 Pillar 5)**: `parseFaiIndex`, `sliceFastaBlob`, `parseBaiIndex`, `parseTbiIndex`, `parseCsiIndex`, `parseGenomicIndex`, `sliceIndexedBamBlob`, `sliceIndexedTabixBlob`
 - **Provenance Receipts (ADR-0008 / ADR-0011)**: `buildToolReceipt`, `buildRecipeReceipt`, `parseReceiptJson`, `compareReceiptVerification`
 - **Hashing & Canonical JSON**: `IncrementalSha256`, `sha256Hex`, `canonicalJson`, `hexOfBytes`, `isDigest`
 - **Execution Profile (ADR-0013)**: `resolveBrowserExecutionProfile`, `clampStreamChunkBytes`, `formatStreamingBadge`, `formatChunkSizeLabel`, `formatByteCount`

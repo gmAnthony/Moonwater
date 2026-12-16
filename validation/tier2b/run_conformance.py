@@ -478,6 +478,59 @@ def prepare_recipe_inputs(recipe_name: str, work_dir: Path) -> tuple[str, Path |
             },
         )
 
+    if recipe_name == "nanopore-intraoperative-methylation-step.json":
+        probes = work_dir / "intraop-probes.bed"
+        genome = work_dir / "intraop-genome.chrom.sizes"
+        probes.write_text(
+            "chr1\t10\t12\tcg000001\n"
+            "chr2\t34\t35\tcg000002\n"
+            "chr2\t2\t4\tcg000003\n"
+            "chr1\t500\t502\tcg_uncovered\n",
+            encoding="utf-8",
+        )
+        genome.write_text("chr1\t1000\nchr2\t1000\n", encoding="utf-8")
+        return (
+            "multi",
+            {
+                "batch_alignments": REPO_ROOT / "crates" / "bam-mod-pileup" / "fixtures" / "sample-mods.bam",
+                "prior_pileup": REPO_ROOT / "crates" / "mod-pileup-merge" / "fixtures" / "batch-1.bed",
+                "probes": probes,
+                "genome": genome,
+                "model": REPO_ROOT / "crates" / "mlp-infer" / "fixtures" / "demo-mlp.safetensors",
+            },
+        )
+
+    if recipe_name == "rna-chimeric-fusion-candidates.json":
+        gff = work_dir / "fusion-genes.gff3"
+        gff.write_text(
+            "##gff-version 3\n"
+            "chr22\tsrc\tgene\t901\t2000\t.\t+\t.\tID=g1;Name=BCR\n"
+            "chr9\tsrc\tgene\t1901\t3000\t.\t+\t.\tID=g2;Name=ABL1\n"
+            "chr2\tsrc\tgene\t901\t2500\t.\t+\t.\tID=g3;Name=EML4\n"
+            "chr2\tsrc\tgene\t49001\t52000\t.\t-\t.\tID=g4;Name=ALK\n"
+            "chr13\tsrc\tgene\t5001\t6500\t.\t-\t.\tID=g5;Name=FLT3\n"
+            "chr7\tsrc\tgene\t10001\t12000\t.\t+\t.\tID=g6;Name=EGFR\n",
+            encoding="utf-8",
+        )
+        return (
+            "multi",
+            {
+                "annotations": gff,
+                "alignments": REPO_ROOT / "crates" / "bam-chimeric" / "fixtures" / "sample.bam",
+            },
+        )
+
+    if recipe_name == "somatic-panel-tumor-normal-qc.json":
+        return (
+            "multi",
+            {
+                "tumor_alignments": REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures" / "sample.bam",
+                "normal_alignments": REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures" / "sample.bam",
+                "panel_targets": REPO_ROOT / "crates" / "bam-depth" / "fixtures" / "targets.bed",
+                "fingerprint_sites": REPO_ROOT / "crates" / "bam-allele-counts" / "fixtures" / "sites.vcf",
+            },
+        )
+
     raise KeyError(f"No Tier 2b sample inputs registered for recipe `{recipe_name}`")
 
 
@@ -833,13 +886,22 @@ def render_iq_oq_markdown(
             f"| {idx} | `{tid}` | `{tver}` | `{maturity}` | `{passed}/{checked}` | {abi_str} | {imp_str} | **{row_status}** |"
         )
 
+    experimental_tools = [
+        f"`{t['ref']['id']}@{t['ref']['version']}`"
+        for t in sorted_tools
+        if t.get("maturity") == "experimental"
+    ]
+    exp_clause = (
+        f" (currently {', '.join(experimental_tools)})" if experimental_tools else ""
+    )
+
     lines.extend(
         [
             "",
             "## 4. Honest Scope & Regulatory Boundary Notice",
             "",
-            "- **What this IQ/OQ report establishes (Tier 2b Component Conformance):** Installed binary and catalog cryptographic identity (SHA-256), Constitution Article 10 zero-external-dependency compliance across scientific-core crates, exact reproduction of sealed golden outputs and offline ADR-0008 SHA-256 provenance receipts across all 33 tools and 13 curated recipes, zero-host-import WebAssembly sandboxing, and chunk-boundary streaming invariance.",
-            "- **What this IQ/OQ report does NOT establish (Tier 3 Clinical Validation):** This report carries `scientificValidation: \"not-provided\"`. It does **not** validate clinical sensitivity, specificity, limit of detection, biological accuracy, or regulatory clearance (FDA/IVDR/CLIA/CAP/ISO 15189) for any diagnostic workflow or specimen cohort. Any tool marked `experimental` (currently `moonwater.mlp-infer@0.1.0`) is subject to interface revision and requires independent model- and assay-specific validation prior to clinical use.",
+            f"- **What this IQ/OQ report establishes (Tier 2b Component Conformance):** Installed binary and catalog cryptographic identity (SHA-256), Constitution Article 10 zero-external-dependency compliance across scientific-core crates, exact reproduction of sealed golden outputs and offline ADR-0008 SHA-256 provenance receipts across all {st['toolCount']} tools and {cr['recipeCount']} curated recipes, zero-host-import WebAssembly sandboxing, and chunk-boundary streaming invariance.",
+            f"- **What this IQ/OQ report does NOT establish (Tier 3 Clinical Validation):** This report carries `scientificValidation: \"not-provided\"`. It does **not** validate clinical sensitivity, specificity, limit of detection, biological accuracy, or regulatory clearance (FDA/IVDR/CLIA/CAP/ISO 15189) for any diagnostic workflow or specimen cohort. Any tool marked `experimental`{exp_clause} is subject to interface revision and requires independent model- and assay-specific validation prior to clinical use.",
             "",
             "## 5. Quality Assurance & Laboratory Director Sign-Off",
             "",
@@ -878,7 +940,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--quick",
         action="store_true",
-        help="Run a fast subset (first passing golden example per tool, still covering all 33 tools and 13 recipes).",
+        help="Run a fast subset (first passing golden example per tool, still covering all sealed tools and curated recipes).",
     )
     parser.add_argument(
         "--cli-bin",
@@ -924,7 +986,7 @@ def main(argv: list[str] | None = None) -> int:
     cr = sections["curatedRecipes"]
     print(f"      -> {cr['status'].upper()}: {cr['passed']}/{cr['recipeCount']} recipes verified")
 
-    print("[4/5] @moonwater/wasm SDK, 33-WASM zero-host-import & 18-tool streaming invariance...", flush=True)
+    print("[4/5] @moonwater/wasm SDK, zero-host-import audit & streaming invariance...", flush=True)
     sections["wasmSdkAndStreaming"] = check_wasm_sdk_and_streaming()
     ws = sections["wasmSdkAndStreaming"]
     print(

@@ -30,14 +30,14 @@ Multi-arch manifests are signed via GitHub Actions OIDC SLSA build provenance
 (`actions/attest-build-provenance`, zero static keys):
 
 ```bash
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.1.0 --owner gmAnthony
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.1.0-workflow --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.2.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.2.0-workflow --owner gmAnthony
 ```
 
 ### Pull for HPC (Apptainer / Singularity)
 
 ```bash
-apptainer pull moonwater-1.1.0-workflow.sif docker://ghcr.io/gmanthony/moonwater:1.1.0-workflow
+apptainer pull moonwater-1.2.0-workflow.sif docker://ghcr.io/gmanthony/moonwater:1.2.0-workflow
 ```
 
 ### Build Locally from Source
@@ -59,9 +59,9 @@ docker build --target workflow -t moonwater:local-workflow .
   - `modules/moonwater/run_recipe/main.nf` — `MOONWATER_RUN_RECIPE` multi-port DAG recipe runner forwarding `--threads ${task.cpus}` and verifying the ADR-0008 SHA-256 receipt before task exit.
   - `main.nf` & `nextflow.config` — ready-to-adapt panel QC pipeline with `docker`, `singularity`, `apptainer`, and `local` profiles.
 - **Snakemake 8+ ([`snakemake/`](snakemake/)):**
-  - `Snakefile` & `config.yaml` — container-pinned rules (`container: "docker://ghcr.io/gmanthony/moonwater:1.1.0-workflow"`) running `moonwater.bam-stats`, `moonwater.vcf-filter`, and `moonwater.clinical-panel-vcf-qc` with ADR-0008 receipt verification.
+  - `Snakefile` & `config.yaml` — container-pinned rules (`container: "docker://ghcr.io/gmanthony/moonwater:1.2.0-workflow"`) running `moonwater.bam-stats`, `moonwater.vcf-filter`, and `moonwater.clinical-panel-vcf-qc` with ADR-0008 receipt verification.
 - **WDL 1.1 ([`wdl/`](wdl/)):**
-  - `moonwater_panel_qc.wdl` & `inputs.example.json` — valid WDL 1.1 workflow for Cromwell, MiniWDL, and Terra (`runtime { docker: "ghcr.io/gmanthony/moonwater:1.1.0-workflow" }`) emitting verified outputs and receipts.
+  - `moonwater_panel_qc.wdl` & `inputs.example.json` — valid WDL 1.1 workflow for Cromwell, MiniWDL, and Terra (`runtime { docker: "ghcr.io/gmanthony/moonwater:1.2.0-workflow" }`) emitting verified outputs and receipts.
 
 ---
 

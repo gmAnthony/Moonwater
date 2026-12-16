@@ -443,7 +443,7 @@ export function ValidationAboutPage() {
           </SectionHeading>
           <p className="text-sm text-muted-foreground">
             Regenerate a deterministic, host-specific Installation &amp; Operational Qualification (IQ/OQ) report
-            covering all {VERIFICATION_COUNTS.totalTools} tools, 101 goldens, 13 recipes, 0-host-import WASM checks,
+            covering all {VERIFICATION_COUNTS.totalTools} tools, 113 passing goldens, 16 recipes, 0-host-import WASM checks,
             and zero-dependency crate audits (AMP/CAP Roy et al. 2018 &amp; ISO 20397-2):
           </p>
         </div>

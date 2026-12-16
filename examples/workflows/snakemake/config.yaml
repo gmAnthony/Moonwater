@@ -1,5 +1,5 @@
 # Starter configuration for examples/workflows/snakemake/Snakefile
-moonwater_container: "docker://ghcr.io/gmanthony/moonwater:1.1.0-workflow"
+moonwater_container: "docker://ghcr.io/gmanthony/moonwater:1.2.0-workflow"
 recipe_json: "recipes/clinical-panel-vcf-qc.json"
 panel_bed: "panel.bed"
 require_bgzf_eof: false

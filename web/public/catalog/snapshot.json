@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1",
-  "snapshotId": "v1.1.0",
-  "publishedAt": "2026-12-15T03:35:00.000Z",
+  "snapshotId": "v1.2.0",
+  "publishedAt": "2026-12-16T18:10:00.000Z",
   "tools": [
     {
       "ref": {
@@ -10008,7 +10008,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10041,7 +10041,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10074,7 +10074,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10107,7 +10107,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10140,7 +10140,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10173,7 +10173,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10206,7 +10206,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10239,7 +10239,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10272,7 +10272,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10305,7 +10305,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10338,7 +10338,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10371,7 +10371,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10404,7 +10404,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10437,7 +10437,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10470,7 +10470,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10503,7 +10503,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10536,7 +10536,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10569,7 +10569,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10602,7 +10602,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10635,7 +10635,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10668,7 +10668,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10701,7 +10701,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10734,7 +10734,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10767,7 +10767,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10800,7 +10800,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10833,7 +10833,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10866,7 +10866,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10899,7 +10899,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10932,7 +10932,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10965,7 +10965,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -10998,7 +10998,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11031,7 +11031,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11064,7 +11064,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11097,7 +11097,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11130,7 +11130,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11163,7 +11163,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11196,7 +11196,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11229,7 +11229,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11262,7 +11262,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11295,7 +11295,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11328,7 +11328,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11361,7 +11361,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11394,7 +11394,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11427,7 +11427,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11460,7 +11460,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11493,7 +11493,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11526,7 +11526,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11559,7 +11559,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11592,7 +11592,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11625,7 +11625,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11658,7 +11658,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11691,7 +11691,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11724,7 +11724,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11757,7 +11757,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11790,7 +11790,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11823,7 +11823,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11856,7 +11856,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11889,7 +11889,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11922,7 +11922,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11955,7 +11955,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -11988,7 +11988,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12021,7 +12021,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12054,7 +12054,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12087,7 +12087,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12120,7 +12120,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12153,7 +12153,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12186,7 +12186,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12219,7 +12219,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12252,7 +12252,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12285,7 +12285,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12318,7 +12318,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12351,7 +12351,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12384,7 +12384,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12417,7 +12417,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12450,7 +12450,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12483,7 +12483,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12516,7 +12516,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12549,7 +12549,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12582,7 +12582,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12615,7 +12615,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12648,7 +12648,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12681,7 +12681,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12714,7 +12714,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12747,7 +12747,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12780,7 +12780,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12813,7 +12813,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12846,7 +12846,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12879,7 +12879,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12912,7 +12912,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12945,7 +12945,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -12978,7 +12978,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13011,7 +13011,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13044,7 +13044,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13077,7 +13077,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13110,7 +13110,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13143,7 +13143,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13176,7 +13176,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13209,7 +13209,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13242,7 +13242,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13275,7 +13275,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13308,7 +13308,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13341,7 +13341,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13374,7 +13374,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13407,7 +13407,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13440,7 +13440,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13473,7 +13473,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13506,7 +13506,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13539,7 +13539,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13572,7 +13572,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13605,7 +13605,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13638,7 +13638,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.raw-bytes",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13671,7 +13671,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
@@ -13704,7 +13704,7 @@
         "version": "1"
       },
       "comparisonPolicyRef": "policy.exact.canonical-json",
-      "observedAt": "2026-12-15T03:35:00.000Z",
+      "observedAt": "2026-12-16T18:10:00.000Z",
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {

@@ -5,6 +5,37 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] — 2026-12-16
+
+Ships **ADR-0017** (all five pillars: browser-edge streaming completeness,
+pure-Rust BGZF BAM writing & alignment transforms, real-world ugly-data
+hardening, deterministic parallel BGZF & `seq-trim` sequencing chemistry, and
+pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random-access indexing) and **ADR-0018**
+(all three Oncology Track phases: real-time intraoperative Nanopore methylation
+accumulation & calibrated classifier abstention, deterministic `SA:Z:` chimeric
+gene-fusion/ITD extraction, and targeted somatic panel / FFPE QC hardening),
+bringing the catalog to **38 microtools** (**32 `released` Tier A tools frozen
+at `1.0.0`** + **6 `experimental` tools at `0.1.0`**, **25 streaming
+`moonwater-stream-v1` WASM modules**) and **16 curated recipes** (**12
+`released` at `1.0.0`** + **4 `experimental` at `0.1.0`**) with **zero new
+external dependencies** in `Cargo.lock`, Python, or `@moonwater/wasm`. Every
+tool and recipe retains `scientificValidation: "not-provided"`.
+
+### Added
+- **Architecture Decision Records:** `docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md` and `docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md` (published on `/about/decisions`).
+- **Signed multi-arch OCI containers & drop-in workflow modules (`Dockerfile`, `.github/workflows/publish-oci.yml`, `examples/workflows/`):** Multi-arch (`linux/amd64`, `linux/arm64`) `FROM scratch` (`ghcr.io/gmanthony/moonwater:1.2.0`, UID `65532`, zero shell) and workflow (`ghcr.io/gmanthony/moonwater:1.2.0-workflow`) OCI images with SLSA build-provenance attestations, plus verified Nextflow DSL2, Snakemake 8+, and WDL 1.1 starter modules.
+- **Public discoverability, Ecosystem Comparison & Real-World Ugly-Data Gauntlet:** Surfaced GitHub repository, Releases, CI, Lean 4 proof sources, shared format crates, npm, and PyPI links across `moonwater.dev` and `/llms.txt`; published `docs/ecosystem-comparison.md` (`biowasm`/`Aioli`, `noodles`, `htslib`); switched PyPI Trove status to `Development Status :: 4 - Beta`; and added the 28-case live differential Ugly-Data Gauntlet (`validation/differential/ugly_data_gauntlet.py`, `docs/ugly-data-gauntlet.md`).
+- **Browser-edge streaming completeness & lockstep per-port `.gz`/BGZF (ADR-0017 Pillar 1):** Added `moonwater-stream-v1` to `moonwater.redact` and `moonwater.fastq-pair-check`, added true $O(1)$-RAM lockstep per-port `.gz`/BGZF streaming decompression in `@moonwater/wasm` and `moonwater.dev`, and added repeatable `--decompress-port <port>=gzip` with backwards-compatible ADR-0008 per-port receipts in `moonwater` CLI and `python/moonwater`.
+- **Pure-Rust streaming BGZF BAM writer & alignment transforms (ADR-0017 Pillar 2):** Extended `moonwater-bamio` with `#![forbid(unsafe_code)]` streaming `BgzfWriter`/`BamWriter`, optional SAM header text retention, and zero-copy `AuxRawIter`; shipped **`moonwater.bam-redact@0.1.0`** (`experimental`, $O(1)$-RAM BAM `@RG`/`@PG`/`@CO`/`QNAME`/`SEQ`/tag scrubber preserving mate linkage) and **`moonwater.bam-filter@0.1.0`** (`experimental`, flags/MAPQ/length/regions/tags differentially verified vs. `samtools view`).
+- **Oncology Phase 1 — Real-time intraoperative Nanopore methylation loop (ADR-0018):** Shipped **`moonwater.mod-pileup-merge@0.1.0`** (`experimental`, 0 external deps, exact commutative monoid merger for 8-column `bam-mod-pileup` count tables), extended **`moonwater.mlp-infer@0.1.0`** with additive `featureEncoding: "bipolar_threshold"`, calibrated softmax `temperature`, multi-submodel `ensembleModels`, and explicit abstention gates (`minCoveredFeatures`, `minConfidence`, `minMargin`), and added `recipes/nanopore-intraoperative-methylation-step.json` + `validation/oncology/benchmark_intraoperative_methylation.py`.
+- **Oncology Phase 2 — Deterministic chimeric `SA:Z:` gene-fusion & ITD extractor (ADR-0018):** Shipped **`moonwater.bam-chimeric@0.1.0`** (`experimental`, strand-exact 5'→3' query projection, reverse-complement canonicalization, order-independent breakpoint clustering, 1-bp aligned anchor gene annotation, and `same_gene_itd` detection) and curated recipe `recipes/rna-chimeric-fusion-candidates.json` (`gff-to-bed` → `bam-chimeric`).
+- **Oncology Phase 3 — Targeted somatic panel & FFPE hardening (ADR-0018):** Added additive strand-split counts (`includeStrandCounts`) to `moonwater.bam-allele-counts@1.0.0`, on-target read fraction & exon drop-out flags (`includePanelQc`, `dropoutDepth`) to `moonwater.bam-depth@1.0.0`, exact base-10 somatic `FORMAT/AF` & `FORMAT/AD` VAF/alt-read filtering to `moonwater.vcf-filter@1.0.0`, zero-dependency LOH-aware Tumor–Normal SNP fingerprinting **`moonwater.allele-concordance@0.1.0`** (`experimental`), and curated 4-step dual-sink recipe `recipes/somatic-panel-tumor-normal-qc.json`.
+- **Deterministic parallel BGZF (`--threads <N>`) & `seq-trim` sequencing chemistry (ADR-0017 Pillar 4):** Added `#![forbid(unsafe_code)]`, 0-new-crate multi-threaded BGZF block inflation/deflation (`1T == NT` bit-for-bit) across `moonwater-bamio` (all 7 BAM tools) and `moonwater.bgzf-compress`, plus additive two-color **poly-G tail trimming** (`polyGMinLen`, `polyGMaxMismatches`) and pure-Rust `u64` **Myers bit-vector approximate 3' adapter matching** (`adapterMaxEdits`) in `moonwater.seq-trim@1.0.0`.
+- **Pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random-access indexing & GRCh38-safe reference loading (ADR-0017 Pillar 5):** Added zero-dependency SAMtools `.fai` indexing (`moonwater-seqio::fai`, `moonwater faidx`) and `--reference-fai` bounded-RAM reference loading to `vcf-normalize` (~64 KiB window cache) and `bed-nuc` (256 KiB streaming); added pure-Rust SAMv1 `.bai`, Tabix `.tbi`, and CSIv1 `.csi` readers + BGZF region slicers (`moonwater-bamio::index`, `moonwater slice`, Python `faidx()`/`slice_region()`); added zero-dependency `Blob.slice()` random-access slicers (`parseFaiIndex`, `sliceFastaBlob`, `parseBaiIndex`/`parseTbiIndex`/`parseCsiIndex`/`parseGenomicIndex`, `sliceIndexedBamBlob`, `sliceIndexedTabixBlob`) to `@moonwater/wasm`; and verified live against `samtools 1.19.2` and `tabix 1.19` (`specs/types/genomic-index-v1.md`, `validation/indexing/verify_reference.py`).
+
+### Changed
+- **Distribution release bump (`1.2.0`):** Bumped `moonwater` CLI, `python/moonwater`, `@moonwater/wasm`, `MOONWATER_VERSION`, workflow starter OCI pins (`1.2.0-workflow`), and official `web/public/catalog/` snapshot (`v1.2.0`) while keeping all 32 Tier A tools and 12 Tier A recipes frozen at **`1.0.0` (`maturity: "released"`)** (`6` new/Tier-B tools and `4` recipes at `0.1.0` `experimental`, `scientificValidation: "not-provided"` everywhere).
+
 ## [1.1.0] — 2026-12-14
 
 Ships **ADR-0016** — placement-aware recipe execution, declarative per-tool

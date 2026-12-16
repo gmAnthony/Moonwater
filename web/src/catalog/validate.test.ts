@@ -53,9 +53,9 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.1.0 release snapshot with 32 released Tier A tools, 6 experimental tools, 12 released recipes, and 4 experimental recipes', async () => {
+  it('publishes official v1.2.0 release snapshot with 32 released Tier A tools, 6 experimental tools, 12 released recipes, and 4 experimental recipes', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.snapshotId).toBe('v1.1.0');
+    expect(snapshot.snapshotId).toBe('v1.2.0');
 
     const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
     const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');

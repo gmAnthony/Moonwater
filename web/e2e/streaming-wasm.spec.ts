@@ -252,7 +252,7 @@ test('streams a >17 MiB local FASTQ end-to-end through the 4-step fan-out DAG re
     output: { bytes: number; sha256: string };
   };
   expect(receipt.kind).toBe('recipe');
-  expect(receipt.moonwaterVersion).toBe('1.1.0');
+  expect(receipt.moonwaterVersion).toBe('1.2.0');
   expect(receipt.inputs.input).toEqual({
     bytes: fastqBytes.byteLength,
     sha256: expectedInputSha256,
