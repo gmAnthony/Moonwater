@@ -496,3 +496,97 @@ fn config_parser_and_normalize_chrom_validation() {
     assert_eq!(normalize_chrom("MT"), "m");
     assert_eq!(normalize_chrom("chrMT"), "m");
 }
+
+#[test]
+fn fai_indexed_matches_full_reference_across_window_boundaries() {
+    use moonwater_seqio::FaiIndex;
+    use moonwater_vcf_normalize::normalize_vcf_indexed;
+    use std::io::Cursor;
+
+    // 1. Standard fixtures with wrapped FASTA (uniform lines)
+    let fai = FaiIndex::build(Cursor::new(REF_FA)).expect("build fai");
+    let mut fai_bytes = Vec::new();
+    fai.write(&mut fai_bytes).unwrap();
+
+    for cfg in [
+        Config::new(RefMismatchPolicy::Reject, ChromMismatchPolicy::Reject),
+        Config::new(RefMismatchPolicy::Skip, ChromMismatchPolicy::Reject),
+    ] {
+        let mut full_out = Vec::new();
+        let full_rep = normalize_vcf(
+            VARIANTS_VCF,
+            REF_FA,
+            &mut full_out,
+            &cfg,
+            &Limits::default(),
+        )
+        .expect("full normalize");
+
+        let mut idx_out = Vec::new();
+        let idx_rep = normalize_vcf_indexed(
+            VARIANTS_VCF,
+            Cursor::new(REF_FA),
+            Cursor::new(&fai_bytes),
+            &mut idx_out,
+            &cfg,
+            &Limits::default(),
+        )
+        .expect("indexed normalize");
+
+        assert_eq!(idx_out, full_out);
+        assert_eq!(idx_rep, full_rep);
+    }
+
+    // 2. Pathological >70 KiB homopolymer repeat crossing the 64 KiB cache window leftward!
+    let mut long_fa = Vec::from(b">chrLong\n".as_slice());
+    let mut seq = Vec::with_capacity(80_005);
+    seq.push(b'C');
+    seq.extend(std::iter::repeat_n(b'A', 75_000));
+    seq.extend_from_slice(b"GTAC");
+    for chunk in seq.chunks(60) {
+        long_fa.extend_from_slice(chunk);
+        long_fa.push(b'\n');
+    }
+    let long_fai = FaiIndex::build(Cursor::new(&long_fa)).expect("build long fai");
+    let mut long_fai_bytes = Vec::new();
+    long_fai.write(&mut long_fai_bytes).unwrap();
+
+    // Deletion at the far right end of the 75,000-bp poly-A tract must shift all the way to POS=1!
+    let long_vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrLong\t74999\tlong_del\tAAA\tA\t90\tPASS\t.\n";
+    let mut full_long = Vec::new();
+    let full_long_rep = normalize_vcf(
+        long_vcf.as_slice(),
+        long_fa.as_slice(),
+        &mut full_long,
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap();
+    let mut idx_long = Vec::new();
+    let idx_long_rep = normalize_vcf_indexed(
+        long_vcf.as_slice(),
+        Cursor::new(&long_fa),
+        Cursor::new(&long_fai_bytes),
+        &mut idx_long,
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(idx_long, full_long);
+    assert_eq!(idx_long_rep, full_long_rep);
+    assert!(std::str::from_utf8(&idx_long)
+        .unwrap()
+        .contains("chrLong\t1\tlong_del\tCAA\tC\t90\tPASS\t.\n"));
+
+    // 3. Guardrail parity (ChromNamingMismatch)
+    let err = normalize_vcf_indexed(
+        VARIANTS_CHROM_MISMATCH,
+        Cursor::new(REF_FA),
+        Cursor::new(&fai_bytes),
+        &mut Vec::new(),
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::ChromNamingMismatch { .. }));
+}

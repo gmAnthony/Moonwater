@@ -110,6 +110,10 @@ const SEQIO_SOURCES: &[EmbeddedSource] = &[
         contents: include_str!("../../seqio/src/error.rs"),
     },
     EmbeddedSource {
+        rel_path: "src/fai.rs",
+        contents: include_str!("../../seqio/src/fai.rs"),
+    },
+    EmbeddedSource {
         rel_path: "src/fasta.rs",
         contents: include_str!("../../seqio/src/fasta.rs"),
     },
@@ -224,6 +228,10 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
     EmbeddedSource {
         rel_path: "src/error.rs",
         contents: include_str!("../../bamio/src/error.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/index.rs",
+        contents: include_str!("../../bamio/src/index.rs"),
     },
     EmbeddedSource {
         rel_path: "src/push.rs",

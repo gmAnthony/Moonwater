@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 mod error;
+pub mod fai;
 mod fasta;
 mod fastq;
 mod line;
@@ -34,6 +35,7 @@ mod record;
 mod write;
 
 pub use error::{Error, ErrorKind};
+pub use fai::{parse_region, FaiByteRange, FaiEntry, FaiError, FaiIndex, GenomicRegion};
 pub use fasta::FastaReader;
 pub use fastq::FastqReader;
 pub use push::{Format, PushSeqDecoder, PushSeqError, Record};

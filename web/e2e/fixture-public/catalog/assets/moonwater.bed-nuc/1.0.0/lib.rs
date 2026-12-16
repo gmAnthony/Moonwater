@@ -40,14 +40,14 @@
 
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Seek, Write};
 
 use moonwater_bedio::{
     normalize_chrom, BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind,
     Limits as BedIoLimits,
 };
 use moonwater_seqio::{
-    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord,
+    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FaiError, FaiIndex, FastaReader, FastaRecord,
     ReaderLimits as SeqReaderLimits,
 };
 
@@ -244,6 +244,8 @@ pub enum Error {
     },
     /// Invalid scientific configuration JSON or parameter value.
     InvalidConfig(String),
+    /// Malformed `.fai` index or mismatched FASTA slice during indexed reference access.
+    Fai(FaiError),
     /// Underlying output writer I/O error.
     Io(io::Error),
 }
@@ -257,6 +259,7 @@ impl Error {
             | Error::OutputTooLarge { .. } => true,
             Error::SeqIo(err) => matches!(err.kind(), SeqIoErrorKind::RecordTooLarge { .. }),
             Error::BedIo(err) => err.is_limit(),
+            Error::Fai(err) => err.is_limit(),
             Error::EmptyReference
             | Error::InvalidRefChrom { .. }
             | Error::DuplicateChrom { .. }
@@ -274,6 +277,7 @@ impl Error {
             Error::Io(_) => true,
             Error::SeqIo(err) => err.kind() == SeqIoErrorKind::Io,
             Error::BedIo(err) => err.kind() == BedIoErrorKind::Io,
+            Error::Fai(err) => err.is_io(),
             _ => false,
         }
     }
@@ -291,6 +295,15 @@ impl Error {
             Error::ChromNamingMismatch { .. } => "chrom_naming_mismatch",
             Error::UnknownChrom { .. } => "unknown_chrom",
             Error::OutOfBounds { .. } => "out_of_bounds",
+            Error::Fai(err) => {
+                if err.is_io() {
+                    "io_error"
+                } else if err.is_limit() {
+                    "limit_exceeded"
+                } else {
+                    "invalid_fai"
+                }
+            }
             Error::Io(_) => "io_error",
             Error::SeqIo(err) => match err.kind() {
                 SeqIoErrorKind::CompressedInput => "compressed_input",
@@ -329,6 +342,7 @@ impl Error {
     pub fn port(&self) -> Option<&'static str> {
         match self {
             Error::SeqIo(_)
+            | Error::Fai(_)
             | Error::EmptyReference
             | Error::InvalidRefChrom { .. }
             | Error::DuplicateChrom { .. }
@@ -425,6 +439,7 @@ impl fmt::Display for Error {
                 "port `intervals`: interval `{chrom}:{start}-{end}` exceeds reference contig length {chrom_size} (line {line}) (record {record})"
             ),
             Error::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
+            Error::Fai(err) => write!(f, "port `reference`: {err}"),
             Error::Io(err) => write!(f, "output I/O error: {err}"),
         }
     }
@@ -435,6 +450,7 @@ impl std::error::Error for Error {
         match self {
             Error::SeqIo(err) => Some(err),
             Error::BedIo(err) => Some(err),
+            Error::Fai(err) => Some(err),
             Error::Io(err) => Some(err),
             Error::EmptyReference
             | Error::InvalidRefChrom { .. }
@@ -852,6 +868,257 @@ pub fn profile_intervals<RI: BufRead, RF: BufRead, W: Write>(
         }
 
         // Finalize pending mismatch / unknown_chrom error before emitting anything.
+        if let Some((chrom, unk_line, unk_rec)) = first_unknown {
+            if let Some((intervals_chrom, reference_chrom)) = min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    intervals_chrom,
+                    reference_chrom,
+                });
+            }
+            return Err(Error::UnknownChrom {
+                chrom,
+                line: unk_line,
+                record: unk_rec,
+            });
+        }
+
+        bed_reader.records_read()
+    };
+
+    if !output_buf.is_empty() {
+        writer.write_all(&output_buf).map_err(Error::Io)?;
+    }
+    writer.flush().map_err(Error::Io)?;
+
+    Ok(NucReport {
+        reference_contigs,
+        intervals_read,
+        emitted_records,
+        total_bases,
+    })
+}
+
+fn map_fai_err(err: FaiError) -> Error {
+    match err {
+        FaiError::TooManyContigs { limit } => Error::TooManyReferenceContigs { limit },
+        FaiError::DuplicateContig { name, line } => Error::DuplicateChrom {
+            chrom: name,
+            record: line.saturating_sub(1),
+        },
+        other => Error::Fai(other),
+    }
+}
+
+/// Profile exact nucleotide composition of plain-text BED3+ intervals
+/// (`intervals_reader`) against a seekable plain-text FASTA reference
+/// (`reference_fasta`) indexed by a SAMtools `.fai` index (`fai_reader`).
+///
+/// Produces **100% bit-for-bit identical** BED3+ TSV bytes and [`NucReport`]
+/// counts as [`profile_intervals`], while streaming each interval from disk in
+/// bounded 256 KiB slices (`O(1)` reference RAM; ADR-0017 Pillar 5, GRCh38-safe).
+pub fn profile_intervals_indexed<RI: BufRead, RF: Read + Seek, FI: BufRead, W: Write>(
+    intervals_reader: RI,
+    mut reference_fasta: RF,
+    fai_reader: FI,
+    mut writer: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<NucReport, Error> {
+    const CHUNK_BASES: u64 = 262_144;
+
+    let fai =
+        match FaiIndex::parse_with_limits(fai_reader, limits.max_records, limits.max_line_bytes) {
+            Ok(index) => Some(index),
+            Err(FaiError::EmptyIndex) => None,
+            Err(err) => return Err(map_fai_err(err)),
+        };
+    let reference_contigs = fai.as_ref().map_or(0, |idx| idx.len() as u64);
+
+    let check_mismatch =
+        config.chrom_mismatch_policy == ChromMismatchPolicy::Reject && fai.is_some();
+    let ref_norm_to_min_chrom: Option<HashMap<String, String>> = if check_mismatch {
+        let index = fai.as_ref().expect("checked is_some");
+        let mut map: HashMap<String, String> = HashMap::with_capacity(index.len());
+        for entry in index.entries() {
+            let norm = normalize_chrom(&entry.name);
+            match map.get_mut(&norm) {
+                Some(existing) => {
+                    if entry.name.as_bytes() < existing.as_bytes() {
+                        existing.clear();
+                        existing.push_str(&entry.name);
+                    }
+                }
+                None => {
+                    map.insert(norm, entry.name.clone());
+                }
+            }
+        }
+        Some(map)
+    } else {
+        None
+    };
+
+    let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+    let mut bounded_iv = BoundedBufReader::new(intervals_reader, limits.max_input_bytes);
+    let mut output_buf: Vec<u8> = Vec::new();
+    let mut suffix_buf = String::with_capacity(96);
+    let mut slice_buf: Vec<u8> = Vec::new();
+    let mut emitted_records: u64 = 0;
+    let mut total_bases: u64 = 0;
+
+    let intervals_read: u64 = {
+        let mut bed_reader = BedReader::with_limits(&mut bounded_iv, bed_limits);
+        let mut record = BedRecord::default();
+        let mut matched_exact = false;
+        let mut first_unknown: Option<(String, u64, u64)> = None;
+        let mut min_mismatch: Option<(String, String)> = None;
+
+        loop {
+            match bed_reader.read_record(&mut record) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(err) => {
+                    drop(bed_reader);
+                    if bounded_iv.exceeded {
+                        return Err(Error::InputTooLarge {
+                            port: "intervals",
+                            limit: limits.max_input_bytes,
+                        });
+                    }
+                    return Err(Error::BedIo(err));
+                }
+            }
+
+            let line = bed_reader.lines_read();
+            let rec_idx = bed_reader.records_read() - 1;
+
+            let Some(ref index) = fai else {
+                return Err(Error::EmptyReference);
+            };
+
+            let Some(entry) = index.get(record.chrom.as_str()) else {
+                if !check_mismatch || matched_exact {
+                    return Err(Error::UnknownChrom {
+                        chrom: record.chrom.clone(),
+                        line,
+                        record: rec_idx,
+                    });
+                }
+                if first_unknown.is_none() {
+                    first_unknown = Some((record.chrom.clone(), line, rec_idx));
+                }
+                if let Some(ref norm_map) = ref_norm_to_min_chrom {
+                    let norm = normalize_chrom(&record.chrom);
+                    if let Some(ref_chrom) = norm_map.get(&norm) {
+                        update_min_mismatch(&mut min_mismatch, &record.chrom, ref_chrom);
+                    }
+                }
+                continue;
+            };
+
+            if let Some((chrom, unk_line, unk_rec)) = first_unknown {
+                return Err(Error::UnknownChrom {
+                    chrom,
+                    line: unk_line,
+                    record: unk_rec,
+                });
+            }
+            matched_exact = true;
+
+            let chrom_size = entry.length;
+            if record.end > chrom_size {
+                return Err(Error::OutOfBounds {
+                    chrom: record.chrom.clone(),
+                    start: record.start,
+                    end: record.end,
+                    chrom_size,
+                    line,
+                    record: rec_idx,
+                });
+            }
+
+            let seq_len = record.end - record.start;
+            let mut counts = NucCounts::default();
+            let mut pos = record.start;
+            while pos < record.end {
+                let chunk_end = pos.saturating_add(CHUNK_BASES).min(record.end);
+                slice_buf.clear();
+                index
+                    .extract_slice(
+                        &mut reference_fasta,
+                        &entry.name,
+                        pos,
+                        chunk_end,
+                        &mut slice_buf,
+                    )
+                    .map_err(map_fai_err)?;
+                let c = count_slice(&slice_buf);
+                counts.a += c.a;
+                counts.c += c.c;
+                counts.g += c.g;
+                counts.t += c.t;
+                counts.n += c.n;
+                counts.other += c.other;
+                counts.masked += c.masked;
+                pos = chunk_end;
+            }
+            debug_assert_eq!(
+                counts.a + counts.c + counts.g + counts.t + counts.n + counts.other,
+                seq_len
+            );
+
+            let at_count = counts.a + counts.t;
+            let gc_count = counts.g + counts.c;
+            let denom = match config.gc_denominator {
+                GcDenominator::Total => seq_len,
+                GcDenominator::Acgt => at_count + gc_count,
+            };
+
+            suffix_buf.clear();
+            suffix_buf.push('\t');
+            format_fraction_fixed6(at_count, denom, &mut suffix_buf);
+            suffix_buf.push('\t');
+            format_fraction_fixed6(gc_count, denom, &mut suffix_buf);
+            let _ = writeln!(
+                suffix_buf,
+                "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                counts.a,
+                counts.c,
+                counts.g,
+                counts.t,
+                counts.n,
+                counts.other,
+                counts.masked,
+                seq_len
+            );
+
+            let raw_line = bed_reader.current_line();
+            let row_bytes =
+                raw_line
+                    .len()
+                    .checked_add(suffix_buf.len())
+                    .ok_or(Error::OutputTooLarge {
+                        limit: limits.max_output_bytes,
+                    })?;
+            let new_total =
+                output_buf
+                    .len()
+                    .checked_add(row_bytes)
+                    .ok_or(Error::OutputTooLarge {
+                        limit: limits.max_output_bytes,
+                    })?;
+            if new_total > limits.max_output_bytes {
+                return Err(Error::OutputTooLarge {
+                    limit: limits.max_output_bytes,
+                });
+            }
+
+            output_buf.extend_from_slice(raw_line);
+            output_buf.extend_from_slice(suffix_buf.as_bytes());
+            emitted_records += 1;
+            total_bases = total_bases.saturating_add(seq_len);
+        }
+
         if let Some((chrom, unk_line, unk_rec)) = first_unknown {
             if let Some((intervals_chrom, reference_chrom)) = min_mismatch {
                 return Err(Error::ChromNamingMismatch {

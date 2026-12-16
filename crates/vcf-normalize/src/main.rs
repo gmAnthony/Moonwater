@@ -11,7 +11,8 @@ use std::io::{self, BufRead, BufReader, BufWriter};
 use std::process::ExitCode;
 
 use moonwater_vcf_normalize::{
-    normalize_vcf, ChromMismatchPolicy, Config, Error, Limits, RefMismatchPolicy,
+    normalize_vcf, normalize_vcf_indexed, ChromMismatchPolicy, Config, Error, Limits,
+    RefMismatchPolicy,
 };
 
 const USAGE: &str = "\
@@ -32,6 +33,7 @@ Scientific configuration:
   --chrom-mismatch <POLICY>      reject | ignore (default: reject)
 
 Execution settings (never change scientific results):
+  --reference-fai <PATH>         SAMtools .fai index for O(window)-RAM random access (requires file -f)
   --max-records <COUNT>          Maximum records per input stream (default: 50000000)
   --max-line-bytes <BYTES>       Maximum bytes per VCF input line (default: 1048576)
   --max-record-bytes <BYTES>     Maximum bytes per FASTA contig record (default: 1073741824)
@@ -43,6 +45,7 @@ Execution settings (never change scientific results):
 struct CliArgs {
     variants_path: String,
     reference_path: String,
+    reference_fai: Option<String>,
     config: Config,
     limits: Limits,
     report_stderr: bool,
@@ -52,6 +55,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     let mut iter = args.into_iter().skip(1);
     let mut variants_path: Option<String> = None;
     let mut reference_path: Option<String> = None;
+    let mut reference_fai: Option<String> = None;
     let mut config = Config::default();
     let mut limits = Limits::default();
     let mut report_stderr = false;
@@ -76,6 +80,15 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                 reference_path = Some(
                     iter.next()
                         .ok_or_else(|| "-f/--reference requires a file path or `-`".to_string())?,
+                );
+            }
+            "--reference-fai" => {
+                if reference_fai.is_some() {
+                    return Err("duplicate --reference-fai option".to_string());
+                }
+                reference_fai = Some(
+                    iter.next()
+                        .ok_or_else(|| "--reference-fai requires a .fai file path".to_string())?,
                 );
             }
             "--ref-mismatch" => {
@@ -137,10 +150,17 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     if variants_path == "-" && reference_path == "-" {
         return Err("at most one of -v or -f may read from stdin (`-`)".to_string());
     }
+    if reference_fai.is_some() && reference_path == "-" {
+        return Err(
+            "--reference-fai requires a seekable -f/--reference file path, not stdin (`-`)"
+                .to_string(),
+        );
+    }
 
     Ok(Some(CliArgs {
         variants_path,
         reference_path,
+        reference_fai,
         config,
         limits,
         report_stderr,
@@ -163,28 +183,47 @@ fn run() -> Result<ExitCode, (u8, String)> {
     };
 
     let variants_reader = open_input(&args.variants_path)?;
-    let reference_reader = open_input(&args.reference_path)?;
     let stdout = io::stdout();
     let writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
 
-    let report = normalize_vcf(
-        variants_reader,
-        reference_reader,
-        writer,
-        &args.config,
-        &args.limits,
-    )
-    .map_err(|err| {
+    let map_err = |err: Error| {
         let code = match &err {
             Error::InvalidConfig(_) => 3,
             e if e.is_limit() => 4,
             Error::Io(_) => 1,
+            Error::Fai(source) if source.is_io() => 1,
             Error::SeqIo(source) if source.kind() == moonwater_seqio::ErrorKind::Io => 1,
             Error::VcfIo(source) if source.kind() == moonwater_vcfio::ErrorKind::Io => 1,
             _ => 2,
         };
         (code, err.to_string())
-    })?;
+    };
+
+    let report = if let Some(fai_path) = &args.reference_fai {
+        let fasta_file = File::open(&args.reference_path)
+            .map_err(|e| (1, format!("failed to open `{}`: {e}", args.reference_path)))?;
+        let fai_file =
+            File::open(fai_path).map_err(|e| (1, format!("failed to open `{fai_path}`: {e}")))?;
+        normalize_vcf_indexed(
+            variants_reader,
+            fasta_file,
+            BufReader::with_capacity(64 * 1024, fai_file),
+            writer,
+            &args.config,
+            &args.limits,
+        )
+        .map_err(map_err)?
+    } else {
+        let reference_reader = open_input(&args.reference_path)?;
+        normalize_vcf(
+            variants_reader,
+            reference_reader,
+            writer,
+            &args.config,
+            &args.limits,
+        )
+        .map_err(map_err)?
+    };
 
     if args.report_stderr {
         eprintln!(

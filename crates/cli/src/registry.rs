@@ -413,6 +413,10 @@ const SEQIO_FILES: &[EmbeddedFile] = &[
         contents: include_str!("../../seqio/src/error.rs"),
     },
     EmbeddedFile {
+        rel_path: "seqio/src/fai.rs",
+        contents: include_str!("../../seqio/src/fai.rs"),
+    },
+    EmbeddedFile {
         rel_path: "seqio/src/fasta.rs",
         contents: include_str!("../../seqio/src/fasta.rs"),
     },
@@ -423,6 +427,10 @@ const SEQIO_FILES: &[EmbeddedFile] = &[
     EmbeddedFile {
         rel_path: "seqio/src/line.rs",
         contents: include_str!("../../seqio/src/line.rs"),
+    },
+    EmbeddedFile {
+        rel_path: "seqio/src/push.rs",
+        contents: include_str!("../../seqio/src/push.rs"),
     },
     EmbeddedFile {
         rel_path: "seqio/src/record.rs",
@@ -2577,6 +2585,16 @@ fn map_vcf_normalize_err(err: moonwater_vcf_normalize::Error) -> CliError {
                 .with_port("variants")
         }
         moonwater_vcf_normalize::Error::Io(io_err) => CliError::io(io_err.to_string()),
+        moonwater_vcf_normalize::Error::Fai(fai_err) => {
+            if fai_err.is_io() {
+                CliError::io(fai_err.to_string()).with_port("reference")
+            } else if fai_err.is_limit() {
+                CliError::limit("limit_exceeded", fai_err.to_string()).with_port("reference")
+            } else {
+                CliError::input("invalid_fai", fai_err.to_string(), None, None)
+                    .with_port("reference")
+            }
+        }
         moonwater_vcf_normalize::Error::SeqIo(seq_err) => {
             let mut mapped = map_seqio_err(seq_err);
             mapped.message = format!("port `reference`: {}", mapped.message);
@@ -2588,6 +2606,77 @@ fn map_vcf_normalize_err(err: moonwater_vcf_normalize::Error) -> CliError {
             mapped.with_port("variants")
         }
     }
+}
+
+/// Execute `moonwater.vcf-normalize@1.0.0` using a SAMtools `.fai` index for
+/// `O(window)`-RAM GRCh38-safe reference access (ADR-0017 Pillar 5).
+pub fn run_vcf_normalize_indexed<
+    RV: std::io::BufRead,
+    RF: std::io::Read + std::io::Seek,
+    FI: std::io::BufRead,
+    W: Write,
+>(
+    config_json: &[u8],
+    variants_reader: RV,
+    reference_fasta: RF,
+    fai_reader: FI,
+    writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    let cfg = moonwater_vcf_normalize::parse_config(config_json)
+        .map_err(|e| map_vcf_normalize_err(e).with_tool_if_none("moonwater.vcf-normalize"))?;
+    let tool_limits = moonwater_vcf_normalize::Limits::new(
+        limits.max_line_bytes,
+        limits.max_record_bytes,
+        moonwater_vcf_normalize::Limits::DEFAULT_MAX_REFERENCE_BYTES,
+        limits.max_records,
+    );
+    moonwater_vcf_normalize::normalize_vcf_indexed(
+        variants_reader,
+        reference_fasta,
+        fai_reader,
+        writer,
+        &cfg,
+        &tool_limits,
+    )
+    .map(|_| ())
+    .map_err(|e| map_vcf_normalize_err(e).with_tool_if_none("moonwater.vcf-normalize"))
+}
+
+/// Execute `moonwater.bed-nuc@1.0.0` using a SAMtools `.fai` index for
+/// `O(1)`-RAM GRCh38-safe reference access (ADR-0017 Pillar 5).
+pub fn run_bed_nuc_indexed<
+    RI: std::io::BufRead,
+    RF: std::io::Read + std::io::Seek,
+    FI: std::io::BufRead,
+    W: Write,
+>(
+    config_json: &[u8],
+    intervals_reader: RI,
+    reference_fasta: RF,
+    fai_reader: FI,
+    writer: W,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    let cfg = moonwater_bed_nuc::parse_config(config_json)
+        .map_err(|e| map_bed_nuc_err(e).with_tool_if_none("moonwater.bed-nuc"))?;
+    let tool_limits = moonwater_bed_nuc::Limits::new(
+        limits.max_line_bytes,
+        limits.max_record_bytes,
+        limits.max_records,
+        limits.max_input_bytes,
+        limits.max_output_bytes,
+    );
+    moonwater_bed_nuc::profile_intervals_indexed(
+        intervals_reader,
+        reference_fasta,
+        fai_reader,
+        writer,
+        &cfg,
+        &tool_limits,
+    )
+    .map(|_| ())
+    .map_err(|e| map_bed_nuc_err(e).with_tool_if_none("moonwater.bed-nuc"))
 }
 
 fn map_vcf_filter_err(err: moonwater_vcf_filter::Error) -> CliError {

@@ -97,6 +97,18 @@ fn map_error(err: Error) -> AbiError {
         Error::RefMismatch { line, record, .. } => {
             AbiError::input("ref_mismatch", err.to_string(), Some(line), Some(record))
         }
+        Error::Fai(source) => {
+            if source.is_limit() {
+                AbiError::limit("limit_exceeded", format!("port `reference`: {source}"))
+            } else {
+                AbiError::input(
+                    "invalid_fai",
+                    format!("port `reference`: {source}"),
+                    None,
+                    None,
+                )
+            }
+        }
         Error::Io(io_err) => AbiError::input("io_error", io_err.to_string(), None, None),
         Error::SeqIo(source) => match source.kind() {
             SeqIoErrorKind::RecordTooLarge { .. } => {

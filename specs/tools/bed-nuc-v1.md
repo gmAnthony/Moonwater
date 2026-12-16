@@ -144,6 +144,11 @@ Validation rules:
   emitting (default `1 GiB` native; `32 MiB` browser WASM).
 - Exceeding any limit fails closed with exit code `4` (WASM `STATUS_LIMIT = 4`)
   and **0 stdout bytes**.
+- **`--reference-fai <PATH>` (ADR-0017 Pillar 5, execution setting):** Optional
+  SAMtools `.fai` index enabling `O(1)` (256 KiB chunked) GRCh38-safe reference
+  loading via `profile_intervals_indexed`. Strictly an execution setting
+  (Constitution Articles 4 & 5): produces 100% bit-for-bit identical TSV bytes,
+  errors, and ADR-0008 receipts as full-reference execution.
 
 ## 4. Exact Nucleotide Counting, Arithmetic & Guardrails
 

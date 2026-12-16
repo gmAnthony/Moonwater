@@ -11,7 +11,8 @@ use std::io::{self, BufRead, BufReader, BufWriter};
 use std::process::ExitCode;
 
 use moonwater_bed_nuc::{
-    profile_intervals, ChromMismatchPolicy, Config, Error, GcDenominator, Limits,
+    profile_intervals, profile_intervals_indexed, ChromMismatchPolicy, Config, Error,
+    GcDenominator, Limits,
 };
 
 const USAGE: &str = "\
@@ -32,6 +33,7 @@ Scientific configuration:
   --chrom-mismatch-policy <POL>  reject | ignore (default: reject)
 
 Execution settings (never change scientific results):
+  --reference-fai <PATH>         SAMtools .fai index for O(1)-RAM random access (requires file -f)
   --max-input-bytes <BYTES>      Maximum input bytes per port / combined
   --max-output-bytes <BYTES>     Maximum output bytes (default: 1073741824)
   --max-line-bytes <BYTES>       Maximum bytes per BED line (default: 1048576)
@@ -44,6 +46,7 @@ Execution settings (never change scientific results):
 struct CliArgs {
     intervals_path: String,
     reference_path: String,
+    reference_fai: Option<String>,
     config: Config,
     limits: Limits,
     report_stderr: bool,
@@ -53,6 +56,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     let mut iter = args.into_iter().skip(1);
     let mut intervals_path: Option<String> = None;
     let mut reference_path: Option<String> = None;
+    let mut reference_fai: Option<String> = None;
     let mut config = Config::default();
     let mut limits = Limits::default();
     let mut report_stderr = false;
@@ -77,6 +81,15 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                 reference_path = Some(
                     iter.next()
                         .ok_or_else(|| "-f/--reference requires a file path or `-`".to_string())?,
+                );
+            }
+            "--reference-fai" => {
+                if reference_fai.is_some() {
+                    return Err("duplicate --reference-fai option".to_string());
+                }
+                reference_fai = Some(
+                    iter.next()
+                        .ok_or_else(|| "--reference-fai requires a .fai file path".to_string())?,
                 );
             }
             "--gc-denominator" => {
@@ -147,10 +160,17 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
             "at most one of --intervals or --reference may read from stdin (`-`)".to_string(),
         );
     }
+    if reference_fai.is_some() && reference_path == "-" {
+        return Err(
+            "--reference-fai requires a seekable -f/--reference file path, not stdin (`-`)"
+                .to_string(),
+        );
+    }
 
     Ok(Some(CliArgs {
         intervals_path,
         reference_path,
+        reference_fai,
         config,
         limits,
         report_stderr,
@@ -173,18 +193,10 @@ fn run() -> Result<ExitCode, (u8, String)> {
     };
 
     let intervals_reader = open_input(&args.intervals_path)?;
-    let reference_reader = open_input(&args.reference_path)?;
     let stdout = io::stdout();
     let writer = BufWriter::with_capacity(256 * 1024, stdout.lock());
 
-    let report = profile_intervals(
-        intervals_reader,
-        reference_reader,
-        writer,
-        &args.config,
-        &args.limits,
-    )
-    .map_err(|err| {
+    let map_err = |err: Error| {
         let code = match &err {
             Error::InvalidConfig(_) => 3,
             e if e.is_limit() => 4,
@@ -192,7 +204,33 @@ fn run() -> Result<ExitCode, (u8, String)> {
             _ => 2,
         };
         (code, err.to_string())
-    })?;
+    };
+
+    let report = if let Some(fai_path) = &args.reference_fai {
+        let fasta_file = File::open(&args.reference_path)
+            .map_err(|e| (1, format!("failed to open `{}`: {e}", args.reference_path)))?;
+        let fai_file =
+            File::open(fai_path).map_err(|e| (1, format!("failed to open `{fai_path}`: {e}")))?;
+        profile_intervals_indexed(
+            intervals_reader,
+            fasta_file,
+            BufReader::with_capacity(64 * 1024, fai_file),
+            writer,
+            &args.config,
+            &args.limits,
+        )
+        .map_err(map_err)?
+    } else {
+        let reference_reader = open_input(&args.reference_path)?;
+        profile_intervals(
+            intervals_reader,
+            reference_reader,
+            writer,
+            &args.config,
+            &args.limits,
+        )
+        .map_err(map_err)?
+    };
 
     if args.report_stderr {
         eprintln!(

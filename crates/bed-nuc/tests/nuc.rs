@@ -398,3 +398,78 @@ fn strict_config_parsing_accepts_defaults_and_rejects_invalid_json() {
         );
     }
 }
+
+#[test]
+fn fai_indexed_matches_full_reference_and_large_chunked_intervals() {
+    use moonwater_bed_nuc::profile_intervals_indexed;
+    use moonwater_seqio::FaiIndex;
+
+    let fai = FaiIndex::build(Cursor::new(REFERENCE_FA)).expect("build fai");
+    let mut fai_bytes = Vec::new();
+    fai.write(&mut fai_bytes).unwrap();
+
+    for denom in [GcDenominator::Total, GcDenominator::Acgt] {
+        let cfg = Config::new(denom, ChromMismatchPolicy::Reject);
+        let mut full_out = Vec::new();
+        let full_rep = profile_intervals(
+            INTERVALS_BED,
+            REFERENCE_FA,
+            &mut full_out,
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap();
+
+        let mut idx_out = Vec::new();
+        let idx_rep = profile_intervals_indexed(
+            INTERVALS_BED,
+            Cursor::new(REFERENCE_FA),
+            Cursor::new(&fai_bytes),
+            &mut idx_out,
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap();
+
+        assert_eq!(idx_out, full_out);
+        assert_eq!(idx_rep, full_rep);
+    }
+
+    // Large >300 KiB interval crossing the 256 KiB chunk boundary with mixed soft-masked case!
+    let mut large_fa = Vec::from(b">chrBig\n".as_slice());
+    let pattern = b"ACGTacgtNn";
+    let mut seq = Vec::with_capacity(300_000);
+    while seq.len() < 300_000 {
+        seq.extend_from_slice(pattern);
+    }
+    for chunk in seq.chunks(80) {
+        large_fa.extend_from_slice(chunk);
+        large_fa.push(b'\n');
+    }
+    let large_fai = FaiIndex::build(Cursor::new(&large_fa)).unwrap();
+    let mut large_fai_bytes = Vec::new();
+    large_fai.write(&mut large_fai_bytes).unwrap();
+
+    let bed = b"chrBig\t0\t300000\tfull_contig\nchrBig\t10\t299990\tinner\n";
+    let mut full_large = Vec::new();
+    let full_large_rep = profile_intervals(
+        bed.as_slice(),
+        large_fa.as_slice(),
+        &mut full_large,
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap();
+    let mut idx_large = Vec::new();
+    let idx_large_rep = profile_intervals_indexed(
+        bed.as_slice(),
+        Cursor::new(&large_fa),
+        Cursor::new(&large_fai_bytes),
+        &mut idx_large,
+        &Config::default(),
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(idx_large, full_large);
+    assert_eq!(idx_large_rep, full_large_rep);
+}

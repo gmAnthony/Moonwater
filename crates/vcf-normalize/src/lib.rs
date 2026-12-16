@@ -41,10 +41,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Seek, Write};
 
 use moonwater_seqio::{
-    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord,
+    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FaiError, FaiIndex, FastaReader, FastaRecord,
     ReaderLimits as SeqReaderLimits,
 };
 use moonwater_vcfio::{Error as VcfIoError, Limits as VcfIoLimits, VcfReader, VcfRecord};
@@ -241,6 +241,8 @@ pub enum Error {
     InvalidConfig(String),
     /// VCF coordinate arithmetic `(POS - 1) + REF.len()` overflowed `u64`.
     Overflow,
+    /// Malformed `.fai` index or mismatched FASTA slice during indexed reference access.
+    Fai(FaiError),
     /// Underlying output writer I/O error.
     Io(io::Error),
 }
@@ -254,6 +256,7 @@ impl Error {
             | Error::ReferenceTooLarge { .. } => true,
             Error::SeqIo(err) => matches!(err.kind(), SeqIoErrorKind::RecordTooLarge { .. }),
             Error::VcfIo(err) => err.is_limit(),
+            Error::Fai(err) => err.is_limit(),
             Error::EmptyReference
             | Error::InvalidRefChrom { .. }
             | Error::DuplicateChrom { .. }
@@ -333,6 +336,7 @@ impl fmt::Display for Error {
             ),
             Error::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
             Error::Overflow => write!(f, "VCF REF span (POS - 1 + REF.len()) overflowed u64"),
+            Error::Fai(err) => write!(f, "port `reference`: {err}"),
             Error::Io(err) => write!(f, "output I/O error: {err}"),
         }
     }
@@ -343,6 +347,7 @@ impl std::error::Error for Error {
         match self {
             Error::SeqIo(err) => Some(err),
             Error::VcfIo(err) => Some(err),
+            Error::Fai(err) => Some(err),
             Error::Io(err) => Some(err),
             Error::EmptyReference
             | Error::InvalidRefChrom { .. }
@@ -748,6 +753,348 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
 
         let mut pos = vcf_rec.pos;
         normalize_alleles_in_place(&mut pos, &mut alleles, chrom_seq);
+
+        if pos == vcf_rec.pos && alleles_equal_raw(&alleles, &vcf_rec.ref_allele, &vcf_rec.alt_raw)
+        {
+            writer
+                .write_all(vcf_reader.last_line())
+                .map_err(Error::Io)?;
+            writer.write_all(b"\n").map_err(Error::Io)?;
+        } else {
+            write_normalized_record(&mut writer, vcf_reader.last_line(), pos, &alleles)?;
+            records_normalized += 1;
+        }
+        records_emitted += 1;
+    }
+
+    if !header_written {
+        write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
+    }
+
+    writer.flush().map_err(Error::Io)?;
+
+    Ok(NormalizeReport {
+        reference_contigs,
+        records_read: vcf_reader.records_read(),
+        records_emitted,
+        records_normalized,
+        records_skipped,
+    })
+}
+
+/// Bounded single-window uppercase reference cache used by [`normalize_vcf_indexed`]
+/// so GRCh38 (~3.1 GB FASTA) normalizes in `O(window)` RAM (~64 KiB) with zero
+/// whole-genome materialization and bit-for-bit identical output to [`normalize_vcf`].
+struct FaiWindowCache {
+    chrom: String,
+    start: u64,
+    bases: Vec<u8>,
+}
+
+impl FaiWindowCache {
+    const WINDOW_PAD_LEFT: u64 = 4096;
+    const WINDOW_SPAN: u64 = 65_536;
+
+    fn new() -> Self {
+        Self {
+            chrom: String::new(),
+            start: 0,
+            bases: Vec::new(),
+        }
+    }
+
+    fn ensure_range<RF: Read + Seek>(
+        &mut self,
+        fai: &FaiIndex,
+        fasta: &mut RF,
+        chrom: &str,
+        chrom_len: u64,
+        start0: u64,
+        end0: u64,
+    ) -> Result<&[u8], Error> {
+        let cached_end = self.start.saturating_add(self.bases.len() as u64);
+        if self.chrom != chrom || start0 < self.start || end0 > cached_end {
+            let win_start = start0.saturating_sub(Self::WINDOW_PAD_LEFT);
+            let min_end = win_start.saturating_add(Self::WINDOW_SPAN);
+            let win_end = end0.max(min_end).min(chrom_len);
+            self.chrom.clear();
+            self.chrom.push_str(chrom);
+            self.start = win_start;
+            self.bases.clear();
+            fai.extract_slice(fasta, chrom, win_start, win_end, &mut self.bases)
+                .map_err(map_fai_err)?;
+            self.bases.make_ascii_uppercase();
+        }
+        let rel_start = (start0 - self.start) as usize;
+        let rel_end = (end0 - self.start) as usize;
+        Ok(&self.bases[rel_start..rel_end])
+    }
+
+    fn base_at<RF: Read + Seek>(
+        &mut self,
+        fai: &FaiIndex,
+        fasta: &mut RF,
+        chrom: &str,
+        chrom_len: u64,
+        pos0: u64,
+    ) -> Result<u8, Error> {
+        let cached_end = self.start.saturating_add(self.bases.len() as u64);
+        if self.chrom != chrom || pos0 < self.start || pos0 >= cached_end {
+            // Left-alignment moves backward in coordinates, so fetch a 64 KiB
+            // block ending just past `pos0`.
+            let win_start = pos0.saturating_sub(Self::WINDOW_SPAN - 1);
+            let win_end = (pos0 + 1).min(chrom_len);
+            self.chrom.clear();
+            self.chrom.push_str(chrom);
+            self.start = win_start;
+            self.bases.clear();
+            fai.extract_slice(fasta, chrom, win_start, win_end, &mut self.bases)
+                .map_err(map_fai_err)?;
+            self.bases.make_ascii_uppercase();
+        }
+        Ok(self.bases[(pos0 - self.start) as usize])
+    }
+}
+
+fn map_fai_err(err: FaiError) -> Error {
+    match err {
+        FaiError::EmptyIndex => Error::EmptyReference,
+        FaiError::TooManyContigs { limit } => Error::TooManyReferenceContigs { limit },
+        FaiError::DuplicateContig { name, line } => Error::DuplicateChrom {
+            chrom: name,
+            record: line.saturating_sub(1),
+        },
+        FaiError::Overflow => Error::Overflow,
+        other => Error::Fai(other),
+    }
+}
+
+fn normalize_alleles_in_place_indexed<RF: Read + Seek>(
+    pos: &mut u64,
+    alleles: &mut [VecDeque<u8>],
+    chrom: &str,
+    chrom_len: u64,
+    fai: &FaiIndex,
+    fasta: &mut RF,
+    cache: &mut FaiWindowCache,
+) -> Result<(), Error> {
+    debug_assert!(alleles.len() >= 2);
+    if alleles[1..].iter().all(|a| a == &alleles[0]) {
+        return Ok(());
+    }
+
+    while let Some(&last_base) = alleles[0].back() {
+        if !alleles[1..].iter().all(|a| a.back() == Some(&last_base)) {
+            break;
+        }
+        for allele in alleles.iter_mut() {
+            allele.pop_back();
+        }
+        if alleles.iter().any(VecDeque::is_empty) {
+            if *pos == 1 {
+                for allele in alleles.iter_mut() {
+                    allele.push_back(last_base);
+                }
+                break;
+            }
+            *pos -= 1;
+            let left_base = cache.base_at(fai, fasta, chrom, chrom_len, *pos - 1)?;
+            for allele in alleles.iter_mut() {
+                allele.push_front(left_base);
+            }
+        }
+    }
+
+    while let Some(&first_base) = alleles[0].front() {
+        if !alleles
+            .iter()
+            .all(|a| a.len() >= 2 && a.front() == Some(&first_base))
+        {
+            break;
+        }
+        for allele in alleles.iter_mut() {
+            allele.pop_front();
+        }
+        *pos += 1;
+    }
+    Ok(())
+}
+
+/// Normalize plain-text VCF 4.x variants (`variants_reader`) against a seekable
+/// plain-text FASTA reference (`reference_fasta`) indexed by a SAMtools `.fai`
+/// index (`fai_reader`).
+///
+/// Produces **100% bit-for-bit identical** normalized VCF bytes and
+/// [`NormalizeReport`] counts as [`normalize_vcf`], while holding only a
+/// bounded `O(window)` (~64 KiB) reference cache in RAM rather than
+/// materializing the full FASTA (ADR-0017 Pillar 5; GRCh38-safe).
+pub fn normalize_vcf_indexed<RV: BufRead, RF: Read + Seek, RI: BufRead, W: Write>(
+    variants_reader: RV,
+    mut reference_fasta: RF,
+    fai_reader: RI,
+    mut writer: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<NormalizeReport, Error> {
+    let fai = FaiIndex::parse_with_limits(fai_reader, limits.max_records, limits.max_line_bytes)
+        .map_err(map_fai_err)?;
+    let reference_contigs = fai.len() as u64;
+
+    let ref_norm_to_min_chrom: Option<HashMap<String, String>> =
+        if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject {
+            let mut map: HashMap<String, String> = HashMap::with_capacity(fai.len());
+            for entry in fai.entries() {
+                let norm = normalize_chrom(&entry.name);
+                match map.get_mut(&norm) {
+                    Some(existing) => {
+                        if entry.name.as_bytes() < existing.as_bytes() {
+                            existing.clear();
+                            existing.push_str(&entry.name);
+                        }
+                    }
+                    None => {
+                        map.insert(norm, entry.name.clone());
+                    }
+                }
+            }
+            Some(map)
+        } else {
+            None
+        };
+
+    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
+    let mut vcf_reader =
+        VcfReader::with_limits(variants_reader, vcf_limits).map_err(Error::VcfIo)?;
+    let mut vcf_rec = VcfRecord::default();
+
+    let mut cache = FaiWindowCache::new();
+    let mut header_written = false;
+    let mut matched_exact = false;
+    let mut records_emitted: u64 = 0;
+    let mut records_normalized: u64 = 0;
+    let mut records_skipped: u64 = 0;
+    let mut alleles: Vec<VecDeque<u8>> = Vec::new();
+
+    while vcf_reader.read_record(&mut vcf_rec).map_err(Error::VcfIo)? {
+        let line = vcf_reader.lines_read();
+        let rec_idx = vcf_reader.records_read() - 1;
+
+        let Some(entry) = fai.get(vcf_rec.chrom.as_str()) else {
+            if !matched_exact {
+                if let Some(ref norm_map) = ref_norm_to_min_chrom {
+                    let norm = normalize_chrom(&vcf_rec.chrom);
+                    if let Some(ref_chrom) = norm_map.get(&norm) {
+                        return Err(Error::ChromNamingMismatch {
+                            vcf_chrom: vcf_rec.chrom.clone(),
+                            reference_chrom: ref_chrom.clone(),
+                        });
+                    }
+                }
+            }
+            return Err(Error::UnknownChrom {
+                chrom: vcf_rec.chrom.clone(),
+                line,
+                record: rec_idx,
+            });
+        };
+        matched_exact = true;
+
+        let start0 = vcf_rec.pos - 1;
+        let ref_len = vcf_rec.ref_allele.len() as u64;
+        let end0 = start0.checked_add(ref_len).ok_or(Error::Overflow)?;
+        let chrom_size = entry.length;
+        if end0 > chrom_size {
+            return Err(Error::CoordinateOutOfBounds {
+                chrom: vcf_rec.chrom.clone(),
+                pos: vcf_rec.pos,
+                ref_len,
+                chrom_size,
+                line,
+                record: rec_idx,
+            });
+        }
+
+        let ref_slice = cache.ensure_range(
+            &fai,
+            &mut reference_fasta,
+            &entry.name,
+            chrom_size,
+            start0,
+            end0,
+        )?;
+        let mismatch_offset = vcf_rec
+            .ref_allele
+            .bytes()
+            .zip(ref_slice.iter())
+            .position(|(v, &r)| v.to_ascii_uppercase() != r);
+        if let Some(offset) = mismatch_offset {
+            match config.ref_mismatch_policy {
+                RefMismatchPolicy::Reject => {
+                    return Err(Error::RefMismatch {
+                        chrom: vcf_rec.chrom.clone(),
+                        pos: vcf_rec.pos,
+                        ref_len,
+                        first_mismatch_offset: offset as u64,
+                        line,
+                        record: rec_idx,
+                    });
+                }
+                RefMismatchPolicy::Skip => {
+                    records_skipped += 1;
+                    continue;
+                }
+            }
+        }
+
+        if !header_written {
+            write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
+            header_written = true;
+        }
+
+        let all_nucleotide = vcf_rec.alt_raw != "."
+            && is_nucleotide_allele(&vcf_rec.ref_allele)
+            && vcf_rec.alt_alleles().all(is_nucleotide_allele);
+
+        if !all_nucleotide {
+            writer
+                .write_all(vcf_reader.last_line())
+                .map_err(Error::Io)?;
+            writer.write_all(b"\n").map_err(Error::Io)?;
+            records_emitted += 1;
+            continue;
+        }
+
+        alleles.clear();
+        alleles.push(
+            vcf_rec
+                .ref_allele
+                .bytes()
+                .map(|b| b.to_ascii_uppercase())
+                .collect(),
+        );
+        for alt in vcf_rec.alt_alleles() {
+            alleles.push(alt.bytes().map(|b| b.to_ascii_uppercase()).collect());
+        }
+
+        if alleles[1..].iter().all(|a| a == &alleles[0]) {
+            writer
+                .write_all(vcf_reader.last_line())
+                .map_err(Error::Io)?;
+            writer.write_all(b"\n").map_err(Error::Io)?;
+            records_emitted += 1;
+            continue;
+        }
+
+        let mut pos = vcf_rec.pos;
+        normalize_alleles_in_place_indexed(
+            &mut pos,
+            &mut alleles,
+            &entry.name,
+            chrom_size,
+            &fai,
+            &mut reference_fasta,
+            &mut cache,
+        )?;
 
         if pos == vcf_rec.pos && alleles_equal_raw(&alleles, &vcf_rec.ref_allele, &vcf_rec.alt_raw)
         {

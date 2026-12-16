@@ -372,6 +372,7 @@ class Moonwater:
         input_ports: Mapping[str, PortInput],
         output_path: str | Path | None = None,
         receipt_path: str | Path | None = None,
+        reference_fai: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
         """Execute a multi-input microtool with named ``input_ports`` bindings (ADR-0007)."""
@@ -380,6 +381,8 @@ class Moonwater:
         with contextlib.ExitStack() as stack:
             port_args, stdin_payload = _prepare_input_ports(input_ports, stack)
             args: list[str] = ["run", tool_id, "--config", config_json, *port_args]
+            if reference_fai is not None:
+                args.extend(("--reference-fai", os.fspath(reference_fai)))
             if output_path is not None:
                 args.extend(("--output", os.fspath(output_path)))
             if receipt_path is not None:
@@ -1074,6 +1077,7 @@ class Moonwater:
         *,
         ref_mismatch_policy: RefMismatchPolicy = "reject",
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        reference_fai: str | Path | None = None,
         limits: ExecLimits | None = None,
         receipt_path: str | Path | None = None,
     ) -> bytes:
@@ -1087,6 +1091,7 @@ class Moonwater:
                 "chromMismatchPolicy": chrom_mismatch_policy,
             },
             input_ports={"variants": variants, "reference": reference},
+            reference_fai=reference_fai,
             receipt_path=receipt_path,
             limits=limits,
         )
@@ -1606,6 +1611,7 @@ class Moonwater:
         *,
         gc_denominator: BedNucGcDenominator = "total",
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        reference_fai: str | Path | None = None,
         output_path: str | Path | None = None,
         max_input_bytes: int | None = None,
         receipt: str | Path | None = None,
@@ -1624,6 +1630,7 @@ class Moonwater:
                 "chromMismatchPolicy": chrom_mismatch_policy,
             },
             input_ports={"intervals": intervals, "reference": reference},
+            reference_fai=reference_fai,
             output_path=output_path,
             receipt_path=effective_receipt,
             limits=effective_limits,
@@ -1853,6 +1860,61 @@ class Moonwater:
             receipt_path=effective_receipt,
             limits=limits,
         )
+
+    def slice_region(
+        self,
+        input_path: str | Path,
+        index_path: str | Path,
+        region: str,
+        *,
+        include_header: bool = True,
+        threads: int = 1,
+        output_path: str | Path | None = None,
+        max_decompressed_bytes: int | None = None,
+    ) -> bytes:
+        """Random-access slice an indexed BAM (`.bai`/`.csi`) or Tabix (`.tbi`/`.csi`) file via ``moonwater slice``."""
+        args: list[str] = [
+            "slice",
+            "--input",
+            os.fspath(input_path),
+            "--index",
+            os.fspath(index_path),
+            "--region",
+            region,
+        ]
+        if not include_header:
+            args.append("--no-header")
+        if threads != 1:
+            args.extend(("--threads", str(threads)))
+        if output_path is not None:
+            args.extend(("--output", os.fspath(output_path)))
+        if max_decompressed_bytes is not None:
+            args.extend(("--max-decompressed-bytes", str(max_decompressed_bytes)))
+        return self._exec(args)
+
+    def faidx(
+        self,
+        fasta_path: str | Path,
+        *,
+        fai_path: str | Path | None = None,
+        region: str | None = None,
+        build_fai: bool = False,
+        line_width: int = 60,
+        output_path: str | Path | None = None,
+    ) -> bytes:
+        """Build a SAMtools `.fai` index or extract an `O(window)` FASTA region via ``moonwater faidx``."""
+        args: list[str] = ["faidx", "--fasta", os.fspath(fasta_path)]
+        if build_fai:
+            args.append("--build-fai")
+        if fai_path is not None:
+            args.extend(("--fai", os.fspath(fai_path)))
+        if region is not None:
+            args.extend(("--region", region))
+        if line_width != 60:
+            args.extend(("--line-width", str(line_width)))
+        if output_path is not None:
+            args.extend(("--output", os.fspath(output_path)))
+        return self._exec(args)
 
 
 __all__ = [
