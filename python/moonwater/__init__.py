@@ -672,6 +672,7 @@ def vcf_normalize(
     *,
     ref_mismatch_policy: RefMismatchPolicy = "reject",
     chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    reference_fai: str | Path | None = None,
     limits: ExecLimits | None = None,
     receipt_path: str | Path | None = None,
 ) -> bytes:
@@ -681,6 +682,7 @@ def vcf_normalize(
         reference,
         ref_mismatch_policy=ref_mismatch_policy,
         chrom_mismatch_policy=chrom_mismatch_policy,
+        reference_fai=reference_fai,
         limits=limits,
         receipt_path=receipt_path,
     )
@@ -1050,6 +1052,7 @@ def bed_nuc(
     *,
     gc_denominator: BedNucGcDenominator = "total",
     chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    reference_fai: str | Path | None = None,
     output_path: str | Path | None = None,
     max_input_bytes: int | None = None,
     receipt: str | Path | None = None,
@@ -1062,6 +1065,7 @@ def bed_nuc(
         reference,
         gc_denominator=gc_denominator,
         chrom_mismatch_policy=chrom_mismatch_policy,
+        reference_fai=reference_fai,
         output_path=output_path,
         max_input_bytes=max_input_bytes,
         receipt=receipt,
@@ -1378,6 +1382,7 @@ __all__ = [
     "check_recipe",
     "chrom_rename",
     "describe",
+    "faidx",
     "fastq_pair_check",
     "gff_stats",
     "gff_to_bed",
@@ -1397,6 +1402,7 @@ __all__ = [
     "seq_revcomp",
     "seq_stats",
     "seq_trim",
+    "slice_region",
     "vcf_bed_intersect",
     "vcf_concordance",
     "vcf_filter",
@@ -1406,3 +1412,45 @@ __all__ = [
     "vendor_list",
     "verify_receipt",
 ]
+
+
+def slice_region(
+    input_path: str | Path,
+    index_path: str | Path,
+    region: str,
+    *,
+    include_header: bool = True,
+    threads: int = 1,
+    output_path: str | Path | None = None,
+    max_decompressed_bytes: int | None = None,
+) -> bytes:
+    """Random-access slice an indexed BAM (`.bai`/`.csi`) or Tabix (`.tbi`/`.csi`) file."""
+    return _DEFAULT_CLIENT.slice_region(
+        input_path,
+        index_path,
+        region,
+        include_header=include_header,
+        threads=threads,
+        output_path=output_path,
+        max_decompressed_bytes=max_decompressed_bytes,
+    )
+
+
+def faidx(
+    fasta_path: str | Path,
+    *,
+    fai_path: str | Path | None = None,
+    region: str | None = None,
+    build_fai: bool = False,
+    line_width: int = 60,
+    output_path: str | Path | None = None,
+) -> bytes:
+    """Build a SAMtools `.fai` index or extract an `O(window)` FASTA region."""
+    return _DEFAULT_CLIENT.faidx(
+        fasta_path,
+        fai_path=fai_path,
+        region=region,
+        build_fai=build_fai,
+        line_width=line_width,
+        output_path=output_path,
+    )

@@ -37,12 +37,17 @@
 #![forbid(unsafe_code)]
 
 mod error;
+pub mod index;
 mod push;
 mod reader;
 mod record;
 mod writer;
 
 pub use error::BamError;
+pub use index::{
+    slice_bam_region, slice_tabix_region, BaiIndex, BamSliceReport, BgzfSeekReader, Chunk,
+    CsiIndex, GenomicIndex, IndexError, TabixHeader, TabixSliceReport, TbiIndex, VirtualOffset,
+};
 pub use push::{PushBamDecoder, PushBamError};
 pub use reader::BamReader;
 pub use record::{

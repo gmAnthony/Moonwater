@@ -360,6 +360,7 @@ dependencies = [
  "moonwater-bam-mod-pileup",
  "moonwater-bam-redact",
  "moonwater-bam-stats",
+ "moonwater-bamio",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
  "moonwater-bed-map",

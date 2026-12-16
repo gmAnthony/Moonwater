@@ -5061,6 +5061,43 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
             moonwater.bam_redact(sample_bam, seed=42, limits=ExecLimits(threads=4)),
         )
 
+    def test_wave3e_indexing_fai_slice_and_reference_fai(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ref_fa = CRATES_DIR / "vcf-normalize" / "fixtures" / "reference.fa"
+            var_vcf = CRATES_DIR / "vcf-normalize" / "fixtures" / "variants.vcf"
+
+            # 1. Build .fai and extract region via moonwater.faidx
+            fai_bytes = moonwater.faidx(ref_fa, build_fai=True)
+            fai_path = tmp_path / "ref.fa.fai"
+            fai_path.write_bytes(fai_bytes)
+            sub_fa = moonwater.faidx(ref_fa, fai_path=fai_path, region="chr1:1-10")
+            self.assertTrue(sub_fa.startswith(b">chr1:1-10\n"))
+
+            # 2. vcf_normalize with reference_fai matches full-reference output byte-for-byte
+            norm_full = moonwater.vcf_normalize(var_vcf, ref_fa)
+            norm_idx = moonwater.vcf_normalize(var_vcf, ref_fa, reference_fai=fai_path)
+            self.assertEqual(norm_idx, norm_full)
+
+            # 3. bed_nuc with reference_fai matches full-reference output byte-for-byte
+            bn_ref = CRATES_DIR / "bed-nuc" / "fixtures" / "reference.fa"
+            bn_bed = CRATES_DIR / "bed-nuc" / "fixtures" / "intervals.bed"
+            bn_fai = tmp_path / "bn.fa.fai"
+            bn_fai.write_bytes(moonwater.faidx(bn_ref, build_fai=True))
+            bn_full = moonwater.bed_nuc(bn_bed, bn_ref)
+            bn_idx = moonwater.bed_nuc(bn_bed, bn_ref, reference_fai=bn_fai)
+            self.assertEqual(bn_idx, bn_full)
+
+            # 4. slice_region rejects invalid index magic fail-closed (exit 2)
+            bad_idx = tmp_path / "bad.bai"
+            bad_idx.write_bytes(b"NOT_AN_INDEX")
+            with self.assertRaises(MoonwaterInputError):
+                moonwater.slice_region(
+                    CRATES_DIR / "bam-stats" / "fixtures" / "sample.bam",
+                    bad_idx,
+                    "chr1:1-100",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

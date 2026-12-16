@@ -35,9 +35,10 @@ use moonwater_cli::sha256::{
     DEFAULT_IO_BUFFER_BYTES,
 };
 use moonwater_cli::{
-    check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json, run_recipe,
-    run_recipe_multi, run_tool, run_tool_multi, tool_input_ports, validate_tool_config,
-    validated_recipe_json, CliError, ExecLimits, EXIT_OK,
+    check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json,
+    run_bed_nuc_indexed, run_recipe, run_recipe_multi, run_tool, run_tool_multi,
+    run_vcf_normalize_indexed, tool_input_ports, validate_tool_config, validated_recipe_json,
+    CliError, ExecLimits, EXIT_OK,
 };
 
 const USAGE: &str = "\
@@ -67,6 +68,7 @@ Commands:
         --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
         --decompress-port <NAME>=gzip  Explicit opt-in per-port gzip/BGZF decompression (repeatable; supported on multi-input and single-input tools)
+        --reference-fai <FILE>         SAMtools .fai index for O(window)-RAM GRCh38-safe reference loading (vcf-normalize, bed-nuc; never alters output)
         --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-*, vcf-filter, vcf-stats, bgzf-compress, and bam-*)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF/GFF line (default: 1048576)
@@ -76,6 +78,14 @@ Commands:
         --max-input-bytes <BYTES>      Execution limit on input bytes (bed-nuc, bed-windows)
         --max-output-bytes <BYTES>     Execution limit on output / decompressed bytes
         --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-allele-counts, bam-depth, bam-mod-pileup, bam-stats; default: 4294967296)
+
+  slice --input <FILE> --index <BAI|TBI|CSI> --region <CHR[:START-END]> [OPTIONS]
+      Pure-Rust BGZF random-access region slicer for indexed BAM (.bai/.csi) and Tabix (.tbi/.csi) files (ADR-0017 Pillar 5).
+      Options: --input/-i <FILE>, --index/-x <FILE>, --region/-r <REGION>, --no-header, --threads <N>, --output/-o <FILE>, --max-decompressed-bytes <N>
+
+  faidx --fasta <FASTA> (--fai <FAI> --region <CHR[:START-END]> | --build-fai) [OPTIONS]
+      Pure-Rust SAMtools .fai FASTA index builder and O(window)-RAM subsequence extractor (ADR-0017 Pillar 5).
+      Options: --fasta/-f <FILE>, --fai <FILE>, --region/-r <REGION>, --build-fai, --line-width <N>, --output/-o <FILE>
 
   bam-allele-counts --alignments <BAM> --sites <VCF> [OPTIONS]
       Compute exact per-site base and deletion allele counts (A/C/G/T/N/del, depth, altFraction, maf) at VCF 4.x biallelic SNP sites.
@@ -99,6 +109,7 @@ Commands:
       Options:
         --intervals <FILE>             Input BED3+ intervals file (or `-` for stdin; alias: -b)
         --reference <FILE>             Reference FASTA file (or `-` for stdin; alias: -f)
+        --reference-fai <FILE>         SAMtools .fai index for O(1)-RAM GRCh38-safe reference loading
         --gc-denominator <MODE>        total | acgt (default: total)
         --chrom-mismatch-policy <POL>  reject | ignore (default: reject)
         --decompress <CODEC>           Optional opt-in gzip/BGZF decompression of gzip-magic inputs (supported: gzip)
@@ -178,7 +189,15 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--intervals"
             | "-b"
             | "--reference"
+            | "--reference-fai"
             | "-f"
+            | "--fasta"
+            | "--fai"
+            | "--index"
+            | "-x"
+            | "--region"
+            | "-r"
+            | "--line-width"
             | "--gc-denominator"
             | "--chrom-mismatch-policy"
             | "--output"
@@ -274,6 +293,8 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
         "list" => cmd_list(&args[1..]),
         "describe" => cmd_describe(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "slice" => cmd_slice(&args[1..]),
+        "faidx" => cmd_faidx(&args[1..]),
         "bam-allele-counts" => cmd_bam_allele_counts(&args[1..]),
         "bed-nuc" => cmd_bed_nuc(&args[1..]),
         "bed-windows" => cmd_bed_windows(&args[1..]),
@@ -419,6 +440,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     let mut receipt_path: Option<String> = None;
     let mut decompress: Option<DecompressCodec> = None;
     let mut decompress_ports: BTreeMap<String, DecompressCodec> = BTreeMap::new();
+    let mut reference_fai: Option<String> = None;
     let mut limits = ExecLimits::default();
 
     let mut i = 0;
@@ -471,6 +493,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                         CliError::usage(format!("duplicate --input-port `{port_name}`"))
                             .with_port(port_name),
                     );
+                }
+            }
+            "--reference-fai" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--reference-fai requires a .fai file path"))?;
+                if reference_fai.replace(path.clone()).is_some() {
+                    return Err(CliError::usage("duplicate `--reference-fai` option"));
                 }
             }
             "--output" | "-o" => {
@@ -697,6 +728,183 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
 
         validate_tool_config(tool, &config_bytes)?;
 
+        if let Some(fai_path) = reference_fai.as_deref() {
+            if !matches!(tool.id, "moonwater.vcf-normalize" | "moonwater.bed-nuc") {
+                return Err(CliError::usage(format!(
+                    "--reference-fai is only supported by `moonwater.vcf-normalize` and `moonwater.bed-nuc`, not `{}`",
+                    tool.id
+                ))
+                .with_tool(tool.id));
+            }
+            let ref_path = input_ports
+                .get("reference")
+                .map(String::as_str)
+                .unwrap_or("-");
+            if ref_path == "-" {
+                return Err(CliError::usage(
+                    "--reference-fai requires a seekable file for port `reference`, not stdin (`-`)",
+                )
+                .with_tool(tool.id)
+                .with_port("reference"));
+            }
+            if decompress_ports.contains_key("reference") {
+                return Err(CliError::usage(
+                    "--reference-fai requires an uncompressed FASTA file on port `reference` (cannot combine with `--decompress-port reference=gzip`)",
+                )
+                .with_tool(tool.id)
+                .with_port("reference"));
+            }
+            let secondary_port = if tool.id == "moonwater.vcf-normalize" {
+                "variants"
+            } else {
+                "intervals"
+            };
+            let secondary_path = input_ports.get(secondary_port).ok_or_else(|| {
+                CliError::usage(format!("missing required --input-port `{secondary_port}`"))
+                    .with_tool(tool.id)
+            })?;
+            let secondary_codec = decompress_ports.get(secondary_port).copied();
+            let want_receipt = receipt_path.is_some();
+            let opened_sec = open_port_reader_strict_gzip(
+                tool.id,
+                secondary_port,
+                secondary_path,
+                secondary_codec,
+                &limits,
+                want_receipt,
+            )?;
+            let fasta_file = File::open(ref_path).map_err(|e| {
+                CliError::io(format!("failed to open `{ref_path}`: {e}"))
+                    .with_tool(tool.id)
+                    .with_port("reference")
+            })?;
+            let fai_file = File::open(fai_path).map_err(|e| {
+                CliError::io(format!("failed to open `{fai_path}`: {e}"))
+                    .with_tool(tool.id)
+                    .with_port("reference")
+            })?;
+            let fai_reader = BufReader::with_capacity(64 * 1024, fai_file);
+
+            if let Some(rpath) = receipt_path.as_deref() {
+                let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+                    None | Some("-") => Box::new(io::stdout()),
+                    Some(path) => {
+                        let file = File::create(path).map_err(|e| {
+                            CliError::io(format!("failed to create output `{path}`: {e}"))
+                                .with_tool(tool.id)
+                        })?;
+                        Box::new(file)
+                    }
+                };
+                let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
+                if tool.id == "moonwater.vcf-normalize" {
+                    run_vcf_normalize_indexed(
+                        &config_bytes,
+                        opened_sec.reader,
+                        fasta_file,
+                        fai_reader,
+                        &mut hashing_writer,
+                        &limits,
+                    )?;
+                } else {
+                    run_bed_nuc_indexed(
+                        &config_bytes,
+                        opened_sec.reader,
+                        fasta_file,
+                        fai_reader,
+                        &mut hashing_writer,
+                        &limits,
+                    )?;
+                }
+                hashing_writer.flush().map_err(|e| {
+                    CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+                })?;
+                let mut input_digests = BTreeMap::new();
+                if let Some(d) = opened_sec.pre_digest {
+                    input_digests.insert(secondary_port.to_string(), d);
+                } else if let Some(h) = opened_sec.handle {
+                    let (sha, bytes) = h.snapshot();
+                    input_digests.insert(secondary_port.to_string(), StreamDigest::new(sha, bytes));
+                }
+                let ref_hash_file = File::open(ref_path).map_err(|e| {
+                    CliError::io(format!("failed to hash reference `{ref_path}`: {e}"))
+                        .with_tool(tool.id)
+                        .with_port("reference")
+                })?;
+                let (ref_sha, ref_bytes) = hash_reader(ref_hash_file).map_err(|e| {
+                    CliError::io(format!("failed to hash reference `{ref_path}`: {e}"))
+                        .with_tool(tool.id)
+                        .with_port("reference")
+                })?;
+                input_digests.insert(
+                    "reference".to_string(),
+                    StreamDigest::new(ref_sha, ref_bytes),
+                );
+                let (out_sha256, out_bytes) = hashing_writer.finish().map_err(|e| {
+                    CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+                })?;
+                let config_val = parse_canonical_config(&config_bytes)
+                    .map_err(|e| e.with_tool_if_none(tool.id))?;
+                let receipt_decompress = if decompress_ports.is_empty() {
+                    ReceiptDecompress::None
+                } else {
+                    ReceiptDecompress::Ports(
+                        decompress_ports
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.as_str().to_string()))
+                            .collect(),
+                    )
+                };
+                let receipt = Receipt::for_tool_with_decompress(
+                    tool.id,
+                    tool.version,
+                    config_val,
+                    receipt_decompress,
+                    input_digests,
+                    StreamDigest::new(out_sha256, out_bytes),
+                );
+                write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+
+            let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+                None | Some("-") => Box::new(BufWriter::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdout(),
+                )),
+                Some(path) => {
+                    let file = File::create(path).map_err(|e| {
+                        CliError::io(format!("failed to create output `{path}`: {e}"))
+                            .with_tool(tool.id)
+                    })?;
+                    Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+                }
+            };
+            if tool.id == "moonwater.vcf-normalize" {
+                run_vcf_normalize_indexed(
+                    &config_bytes,
+                    opened_sec.reader,
+                    fasta_file,
+                    fai_reader,
+                    writer.as_mut(),
+                    &limits,
+                )?;
+            } else {
+                run_bed_nuc_indexed(
+                    &config_bytes,
+                    opened_sec.reader,
+                    fasta_file,
+                    fai_reader,
+                    writer.as_mut(),
+                    &limits,
+                )?;
+            }
+            writer.flush().map_err(|e| {
+                CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+            })?;
+            return Ok(ExitCode::from(EXIT_OK));
+        }
+
         if let Some(rpath) = receipt_path.as_deref() {
             let mut readers: BTreeMap<String, Box<dyn io::BufRead + Send>> = BTreeMap::new();
             let mut handles = BTreeMap::new();
@@ -801,6 +1009,13 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
     }
 
     // Single-input tool path (100% backward compatible).
+    if reference_fai.is_some() {
+        return Err(CliError::usage(format!(
+            "--reference-fai is only supported by `moonwater.vcf-normalize` and `moonwater.bed-nuc`, not `{}`",
+            tool.id
+        ))
+        .with_tool(tool.id));
+    }
     if !input_ports.is_empty() {
         if input_path.is_some() {
             return Err(
@@ -1491,6 +1706,7 @@ fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
     let tool = find_tool("moonwater.bed-nuc")?;
     let mut intervals_path: Option<String> = None;
     let mut reference_path: Option<String> = None;
+    let mut reference_fai: Option<String> = None;
     let mut gc_denominator = moonwater_bed_nuc::GcDenominator::default();
     let mut chrom_mismatch_policy = moonwater_bed_nuc::ChromMismatchPolicy::default();
     let mut decompress: Option<DecompressCodec> = None;
@@ -1524,6 +1740,17 @@ fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
                 if reference_path.replace(path.clone()).is_some() {
                     return Err(
                         CliError::usage("duplicate `--reference` option").with_tool(tool.id)
+                    );
+                }
+            }
+            "--reference-fai" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| CliError::usage("--reference-fai requires a .fai file path"))?;
+                if reference_fai.replace(path.clone()).is_some() {
+                    return Err(
+                        CliError::usage("duplicate `--reference-fai` option").with_tool(tool.id)
                     );
                 }
             }
@@ -1649,6 +1876,123 @@ fn cmd_bed_nuc(args: &[String]) -> Result<ExitCode, CliError> {
     );
     let config_bytes = config_json.as_bytes();
     validate_tool_config(tool, config_bytes)?;
+
+    if let Some(fai_path) = reference_fai.as_deref() {
+        if reference_path == "-" {
+            return Err(CliError::usage(
+                "--reference-fai requires a seekable `--reference` file path, not stdin (`-`)",
+            )
+            .with_tool(tool.id)
+            .with_port("reference"));
+        }
+        let want_receipt = receipt_path.is_some();
+        let opened_iv = open_port_reader_with_optional_gzip(
+            tool.id,
+            "intervals",
+            &intervals_path,
+            decompress,
+            &limits,
+            want_receipt,
+        )?;
+        let fasta_file = File::open(&reference_path).map_err(|e| {
+            CliError::io(format!("failed to open `{reference_path}`: {e}"))
+                .with_tool(tool.id)
+                .with_port("reference")
+        })?;
+        let fai_file = File::open(fai_path).map_err(|e| {
+            CliError::io(format!("failed to open `{fai_path}`: {e}"))
+                .with_tool(tool.id)
+                .with_port("reference")
+        })?;
+        let fai_reader = BufReader::with_capacity(64 * 1024, fai_file);
+
+        if let Some(rpath) = receipt_path.as_deref() {
+            let raw_writer: Box<dyn Write + Send> = match output_path.as_deref() {
+                None | Some("-") => Box::new(io::stdout()),
+                Some(path) => {
+                    let file = File::create(path).map_err(|e| {
+                        CliError::io(format!("failed to create output `{path}`: {e}"))
+                            .with_tool(tool.id)
+                    })?;
+                    Box::new(file)
+                }
+            };
+            let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
+            run_bed_nuc_indexed(
+                config_bytes,
+                opened_iv.reader,
+                fasta_file,
+                fai_reader,
+                &mut hashing_writer,
+                &limits,
+            )?;
+            hashing_writer.flush().map_err(|e| {
+                CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+            })?;
+            let mut input_digests = BTreeMap::new();
+            if let Some(d) = opened_iv.pre_digest {
+                input_digests.insert("intervals".to_string(), d);
+            } else if let Some(h) = opened_iv.handle {
+                let (sha, bytes) = h.snapshot();
+                input_digests.insert("intervals".to_string(), StreamDigest::new(sha, bytes));
+            }
+            let ref_hash_file = File::open(&reference_path).map_err(|e| {
+                CliError::io(format!("failed to hash reference `{reference_path}`: {e}"))
+                    .with_tool(tool.id)
+                    .with_port("reference")
+            })?;
+            let (ref_sha, ref_bytes) = hash_reader(ref_hash_file).map_err(|e| {
+                CliError::io(format!("failed to hash reference `{reference_path}`: {e}"))
+                    .with_tool(tool.id)
+                    .with_port("reference")
+            })?;
+            input_digests.insert(
+                "reference".to_string(),
+                StreamDigest::new(ref_sha, ref_bytes),
+            );
+            let (out_sha256, out_bytes) = hashing_writer.finish().map_err(|e| {
+                CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id)
+            })?;
+            let config_val =
+                parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+            let receipt = Receipt::for_tool(
+                tool.id,
+                tool.version,
+                config_val,
+                decompress.map(DecompressCodec::as_str),
+                input_digests,
+                StreamDigest::new(out_sha256, out_bytes),
+            );
+            write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
+            return Ok(ExitCode::from(EXIT_OK));
+        }
+
+        let mut writer: Box<dyn Write + Send> = match output_path.as_deref() {
+            None | Some("-") => Box::new(BufWriter::with_capacity(
+                DEFAULT_IO_BUFFER_BYTES,
+                io::stdout(),
+            )),
+            Some(path) => {
+                let file = File::create(path).map_err(|e| {
+                    CliError::io(format!("failed to create output `{path}`: {e}"))
+                        .with_tool(tool.id)
+                })?;
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            }
+        };
+        run_bed_nuc_indexed(
+            config_bytes,
+            opened_iv.reader,
+            fasta_file,
+            fai_reader,
+            writer.as_mut(),
+            &limits,
+        )?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")).with_tool(tool.id))?;
+        return Ok(ExitCode::from(EXIT_OK));
+    }
 
     let mut input_ports = BTreeMap::new();
     input_ports.insert("intervals".to_string(), intervals_path);
@@ -4134,6 +4478,394 @@ where
             Ok(StreamDigest::new(out_sha256, out_bytes))
         }
     }
+}
+
+const SLICE_USAGE: &str = "\
+Usage: moonwater slice --input <FILE> --index <BAI|TBI|CSI> --region <CHR[:START-END]> [OPTIONS]
+
+Pure-Rust BGZF random-access region slicer for indexed BAM (.bai/.csi) and
+Tabix-indexed (.tbi/.csi) VCF/BED/GFF files (ADR-0017 Pillar 5).
+
+Required options:
+  -i, --input <FILE>             Indexed BGZF BAM or Tabix-compressed text file
+  -x, --index <FILE>             Binary index (.bai, .tbi, or .csi; auto-detected by magic)
+  -r, --region <REGION>          Region (`CHR`, `CHR:POS`, or 1-based inclusive `CHR:START-END`)
+
+Optional flags:
+  --no-header                    Omit leading header lines on Tabix slices (matches `tabix <file> <region>`)
+  --threads <N>                  Parallel BGZF output threads for BAM slices >= 1 (default: 1)
+  -o, --output <FILE>            Output file path (default: stdout, or `-`)
+  --max-decompressed-bytes <N>   Execution limit on decompressed bytes (default: 4294967296)
+  -h, --help                     Show this help text
+";
+
+const FAIDX_USAGE: &str = "\
+Usage: moonwater faidx --fasta <FASTA> (--fai <FAI> --region <CHR[:START-END]> | --build-fai) [OPTIONS]
+
+Pure-Rust SAMtools .fai FASTA index builder and O(window)-RAM subsequence
+extractor (ADR-0017 Pillar 5).
+
+Required options:
+  -f, --fasta <FILE>             Plain-text FASTA file
+
+Mode (choose one):
+  --build-fai                    Build and emit canonical 5-column SAMtools .fai index
+  --fai <FILE> -r <REGION>       Extract subsequence via explicit .fai (`CHR`, `CHR:POS`, or `CHR:START-END`)
+
+Optional flags:
+  --line-width <N>               FASTA sequence wrap width for --region output (default: 60; 0 = unwrapped)
+  -o, --output <FILE>            Output file path (default: stdout, or `-`)
+  -h, --help                     Show this help text
+";
+
+fn map_index_err(err: moonwater_bamio::IndexError) -> CliError {
+    if err.is_io() {
+        CliError::io(err.to_string())
+    } else if err.is_limit() {
+        CliError::limit("limit_exceeded", err.to_string())
+    } else {
+        match err {
+            moonwater_bamio::IndexError::InvalidRegion(msg) => CliError::config(msg),
+            moonwater_bamio::IndexError::UnknownChrom { .. } => {
+                CliError::input("unknown_chrom", err.to_string(), None, None)
+            }
+            moonwater_bamio::IndexError::InvalidMagic(_) => {
+                CliError::input("invalid_index_magic", err.to_string(), None, None)
+            }
+            moonwater_bamio::IndexError::InvalidBgzf(_) => {
+                CliError::input("invalid_bgzf", err.to_string(), None, None)
+            }
+            other => CliError::input("invalid_index", other.to_string(), None, None),
+        }
+    }
+}
+
+fn cmd_slice(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut input_path: Option<String> = None;
+    let mut index_path: Option<String> = None;
+    let mut region_spec: Option<String> = None;
+    let mut include_header = true;
+    let mut output_path: Option<String> = None;
+    let mut limits = ExecLimits::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{SLICE_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--input" | "-i" => {
+                i += 1;
+                input_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--input requires a file path"))?
+                        .clone(),
+                );
+            }
+            "--index" | "-x" => {
+                i += 1;
+                index_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--index requires a file path"))?
+                        .clone(),
+                );
+            }
+            "--region" | "-r" => {
+                i += 1;
+                region_spec = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--region requires a region string"))?
+                        .clone(),
+                );
+            }
+            "--no-header" => {
+                include_header = false;
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            "--threads" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--threads requires a positive integer >= 1")
+                })?;
+                limits.threads = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
+                if limits.threads == 0 {
+                    return Err(CliError::config("--threads must be >= 1"));
+                }
+            }
+            "--max-decompressed-bytes" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--max-decompressed-bytes requires an integer")
+                })?;
+                limits.max_decompressed_bytes = raw.parse::<u64>().map_err(|_| {
+                    CliError::config(format!("invalid --max-decompressed-bytes `{raw}`"))
+                })?;
+            }
+            other => {
+                return Err(CliError::usage(format!(
+                    "unknown option `{other}` for `slice`"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let input_path = input_path
+        .ok_or_else(|| CliError::usage("missing required `--input <FILE>` for `slice`"))?;
+    let index_path = index_path
+        .ok_or_else(|| CliError::usage("missing required `--index <FILE>` for `slice`"))?;
+    let region_spec = region_spec
+        .ok_or_else(|| CliError::usage("missing required `--region <REGION>` for `slice`"))?;
+    let region = moonwater_seqio::parse_region(&region_spec).map_err(CliError::config)?;
+
+    let idx_bytes = std::fs::read(&index_path)
+        .map_err(|e| CliError::io(format!("failed to read index `{index_path}`: {e}")))?;
+    let index = moonwater_bamio::GenomicIndex::parse(&idx_bytes).map_err(map_index_err)?;
+
+    let input_file = File::open(&input_path)
+        .map_err(|e| CliError::io(format!("failed to open input `{input_path}`: {e}")))?;
+    let mut writer: Box<dyn Write> = match output_path.as_deref() {
+        None | Some("-") => Box::new(BufWriter::with_capacity(
+            DEFAULT_IO_BUFFER_BYTES,
+            io::stdout(),
+        )),
+        Some(path) => {
+            let file = File::create(path)
+                .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+            Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+        }
+    };
+
+    let is_tabix = match &index {
+        moonwater_bamio::GenomicIndex::Tbi(_) => true,
+        moonwater_bamio::GenomicIndex::Csi(csi) => csi.tabix_header.is_some(),
+        moonwater_bamio::GenomicIndex::Bai(_) => false,
+    };
+
+    if is_tabix {
+        moonwater_bamio::slice_tabix_region(
+            input_file,
+            &index,
+            &region.chrom,
+            region.span,
+            include_header,
+            writer.as_mut(),
+            limits.max_decompressed_bytes,
+        )
+        .map_err(map_index_err)?;
+    } else {
+        let bam_limits = moonwater_bamio::Limits::new(limits.max_decompressed_bytes)
+            .with_threads(limits.threads);
+        moonwater_bamio::slice_bam_region(
+            input_file,
+            &index,
+            &region.chrom,
+            region.span,
+            writer.as_mut(),
+            &bam_limits,
+        )
+        .map_err(map_index_err)?;
+    }
+    writer
+        .flush()
+        .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn cmd_faidx(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut fasta_path: Option<String> = None;
+    let mut fai_path: Option<String> = None;
+    let mut region_spec: Option<String> = None;
+    let mut build_fai = false;
+    let mut line_width: usize = 60;
+    let mut output_path: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{FAIDX_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--fasta" | "-f" => {
+                i += 1;
+                fasta_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--fasta requires a file path"))?
+                        .clone(),
+                );
+            }
+            "--fai" => {
+                i += 1;
+                fai_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--fai requires a file path"))?
+                        .clone(),
+                );
+            }
+            "--region" | "-r" => {
+                i += 1;
+                region_spec = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--region requires a region string"))?
+                        .clone(),
+                );
+            }
+            "--build-fai" => {
+                build_fai = true;
+            }
+            "--line-width" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| CliError::config("--line-width requires an integer"))?;
+                line_width = raw
+                    .parse::<usize>()
+                    .map_err(|_| CliError::config(format!("invalid --line-width `{raw}`")))?;
+            }
+            "--output" | "-o" => {
+                i += 1;
+                output_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| CliError::usage("--output requires a path"))?
+                        .clone(),
+                );
+            }
+            other => {
+                return Err(CliError::usage(format!(
+                    "unknown option `{other}` for `faidx`"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let fasta_path = fasta_path
+        .ok_or_else(|| CliError::usage("missing required `--fasta <FILE>` for `faidx`"))?;
+
+    let mut writer: Box<dyn Write> = match output_path.as_deref() {
+        None | Some("-") => Box::new(BufWriter::with_capacity(
+            DEFAULT_IO_BUFFER_BYTES,
+            io::stdout(),
+        )),
+        Some(path) => {
+            let file = File::create(path)
+                .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+            Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+        }
+    };
+
+    let map_fai = |err: moonwater_seqio::FaiError| {
+        if err.is_io() {
+            CliError::io(err.to_string())
+        } else if err.is_limit() {
+            CliError::limit("limit_exceeded", err.to_string())
+        } else {
+            CliError::input("invalid_fai", err.to_string(), None, None)
+        }
+    };
+
+    if build_fai {
+        if region_spec.is_some() {
+            return Err(CliError::usage(
+                "cannot combine `--build-fai` with `--region`",
+            ));
+        }
+        let fasta_file = File::open(&fasta_path)
+            .map_err(|e| CliError::io(format!("failed to open FASTA `{fasta_path}`: {e}")))?;
+        let fai = moonwater_seqio::FaiIndex::build(BufReader::with_capacity(
+            DEFAULT_IO_BUFFER_BYTES,
+            fasta_file,
+        ))
+        .map_err(map_fai)?;
+        fai.write(writer.as_mut()).map_err(map_fai)?;
+        writer
+            .flush()
+            .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+        return Ok(ExitCode::from(EXIT_OK));
+    }
+
+    let region_spec = region_spec.ok_or_else(|| {
+        CliError::usage("`faidx` requires either `--build-fai` or `--fai <FAI> --region <REGION>`")
+    })?;
+    let fai_path = fai_path.ok_or_else(|| {
+        CliError::usage("`faidx --region` requires explicit `--fai <FILE>` (Constitution Art. 4)")
+    })?;
+    let region = moonwater_seqio::parse_region(&region_spec).map_err(CliError::config)?;
+    let fai_file = File::open(&fai_path)
+        .map_err(|e| CliError::io(format!("failed to open FAI `{fai_path}`: {e}")))?;
+    let fai = moonwater_seqio::FaiIndex::parse(BufReader::with_capacity(64 * 1024, fai_file))
+        .map_err(map_fai)?;
+    let entry = fai.get(&region.chrom).ok_or_else(|| {
+        CliError::input(
+            "unknown_chrom",
+            format!("contig `{}` not found in `.fai` index", region.chrom),
+            None,
+            None,
+        )
+    })?;
+    let (start0, end0, header_label) = match region.span {
+        Some((s, e)) => {
+            if s >= entry.length {
+                return Err(CliError::input(
+                    "out_of_bounds",
+                    format!(
+                        "region `{region_spec}` start exceeds contig length {}",
+                        entry.length
+                    ),
+                    None,
+                    None,
+                ));
+            }
+            let clamped_end = e.min(entry.length);
+            (
+                s,
+                clamped_end,
+                format!("{}:{}-{}", entry.name, s + 1, clamped_end),
+            )
+        }
+        None => (0, entry.length, entry.name.clone()),
+    };
+
+    let mut fasta_file = File::open(&fasta_path)
+        .map_err(|e| CliError::io(format!("failed to open FASTA `{fasta_path}`: {e}")))?;
+    let mut seq = Vec::new();
+    fai.extract_slice(&mut fasta_file, &entry.name, start0, end0, &mut seq)
+        .map_err(map_fai)?;
+
+    writeln!(writer, ">{header_label}")
+        .map_err(|e| CliError::io(format!("failed to write header: {e}")))?;
+    if line_width == 0 {
+        writer
+            .write_all(&seq)
+            .map_err(|e| CliError::io(format!("failed to write sequence: {e}")))?;
+        writer
+            .write_all(b"\n")
+            .map_err(|e| CliError::io(format!("failed to write newline: {e}")))?;
+    } else {
+        for chunk in seq.chunks(line_width) {
+            writer
+                .write_all(chunk)
+                .map_err(|e| CliError::io(format!("failed to write sequence: {e}")))?;
+            writer
+                .write_all(b"\n")
+                .map_err(|e| CliError::io(format!("failed to write newline: {e}")))?;
+        }
+    }
+    writer
+        .flush()
+        .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+    Ok(ExitCode::from(EXIT_OK))
 }
 
 fn main() -> ExitCode {

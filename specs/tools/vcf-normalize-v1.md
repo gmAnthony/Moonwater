@@ -118,6 +118,11 @@ Validation rules:
   native; `500_000` browser WASM).
 - Exceeding any limit returns a structured limit error (exit code `4`, WASM
   `STATUS_LIMIT = 4`) rather than silently truncating or OOMing.
+- **`--reference-fai <PATH>` (ADR-0017 Pillar 5, execution setting):** Optional
+  SAMtools `.fai` index enabling `O(window)` (~64 KiB) GRCh38-safe reference
+  loading via `normalize_vcf_indexed`. Strictly an execution setting
+  (Constitution Articles 4 & 5): produces 100% bit-for-bit identical normalized
+  VCF bytes, errors, and ADR-0008 receipts as full-reference execution.
 
 ## 4. Exact Normalization Semantics (Tan, Abecasis & Kang 2015, Algorithm 1)
 

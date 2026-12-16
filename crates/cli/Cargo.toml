@@ -25,6 +25,7 @@ moonwater-bam-filter = { path = "../bam-filter" }
 moonwater-bam-mod-pileup = { path = "../bam-mod-pileup" }
 moonwater-bam-redact = { path = "../bam-redact" }
 moonwater-bam-stats = { path = "../bam-stats" }
+moonwater-bamio = { path = "../bamio" }
 moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
 moonwater-bed-map = { path = "../bed-map" }
