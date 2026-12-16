@@ -479,6 +479,9 @@ pub fn redact<R: Read, W: Write>(
     limits: Limits,
 ) -> Result<(), Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
     let mut bam_reader = BamReader::new_with_header_text(reader, limits)?;
     let raw_header = bam_reader.header().header_text.as_deref().unwrap_or(b"");
     let (header_text, rg_map) = if config.scrub_headers {
@@ -487,11 +490,12 @@ pub fn redact<R: Read, W: Write>(
         (raw_header.to_vec(), BTreeMap::new())
     };
 
-    let mut bam_writer = BamWriter::new(
+    let mut bam_writer = BamWriter::with_threads(
         writer,
         &header_text,
         &bam_reader.header().references,
         config.compression_level,
+        limits.threads,
     )?;
 
     let mut rec = BamRecordBuf::new();

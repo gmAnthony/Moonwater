@@ -85,22 +85,26 @@ Strict JSON object with explicit defaults. Unknown keys, duplicate keys, wrong J
 ## Determinism & Privacy Guarantees (Articles 3, 4 & 5)
 
 - **Zero ambient metadata:** `MTIME = 0`, `XFL = 0`, `OS = 255`, no `FNAME`, no `FCOMMENT`, no clock or environment variable reads.
-- **Cross-target byte identity:** Identical inputs and configuration produce bit-for-bit identical `.bgz`/`.gz` output bytes across Linux, macOS, `wasm32-wasip1`, and browser `wasm32-unknown-unknown` (backed by pinned pure-Rust `miniz_oxide 0.9.1`).
+- **Cross-target & thread-count byte identity:** Identical inputs and configuration produce bit-for-bit identical `.bgz`/`.gz` output bytes across `--threads 1, 2, 4, 8, ...`, Linux, macOS, `wasm32-wasip1`, and browser `wasm32-unknown-unknown` (backed by pinned pure-Rust `miniz_oxide 0.9.1`).
 - **Round-trip identity:** For every input `x` and valid config, `moonwater.gzip-decompress(moonwater.bgzf-compress(x)) == x`, `bgzip -dc` succeeds on `"bgzf"` outputs (`bgzip -t` passes), and `gzip -dc` succeeds on both `"bgzf"` and `"gzip"` outputs (`gzip -t` passes).
+
+## Execution Settings (`Limits` — never alter output bytes)
+
+- `threads: usize` — explicit worker thread count `>= 1` (default `1` single-threaded fast path; ADR-0006 Pattern 2 / ADR-0017 Pillar 4 parallel BGZF block deflation in `"bgzf"` mode on native targets; single-threaded on `wasm32` and in single-member `"gzip"` mode). `threads == 0` fails closed with `Error::InvalidConfig` (CLI exit code `3`).
 
 ## Error Semantics
 
 | Condition | Rust `Error` | Machine `kind` | CLI Exit | WASM Status |
 | --- | --- | --- | ---: | ---: |
-| Malformed JSON, unknown/duplicate key, wrong type, or `compressionLevel` outside `0..=9` | `Error::InvalidConfig` | `invalid_config` | `3` | `3` |
+| Malformed JSON, unknown/duplicate key, wrong type, `compressionLevel` outside `0..=9`, or `threads == 0` | `Error::InvalidConfig` | `invalid_config` | `3` | `3` |
 | Underlying read/write I/O failure | `Error::Io` | `io_error` | `1` | `4` |
 
 Empty 0-byte input is **valid** (not an error) and produces the canonical 28-byte BGZF EOF block (`"bgzf"`) or canonical 20-byte empty gzip member (`"gzip"`).
 
 ## Analytical Complexity
 
-- **Time:** `O(B_in)` where `B_in` is uncompressed input bytes (linear streaming compression; constant-factor dependent on `compressionLevel`).
-- **Space:** `O(1)` streaming auxiliary memory (fixed `65,280`-byte input chunk buffer + bounded per-block output buffer `<= 65,536` bytes + `miniz_oxide` compressor state). Browser WASM (`moonwater-abi-v1`) linear memory holds the input and compressed output buffers.
+- **Time:** `O(B_in)` where `B_in` is uncompressed input bytes (linear streaming compression; constant-factor dependent on `compressionLevel`, parallelized across BGZF blocks with `--threads <N>`).
+- **Space:** `O(1)` streaming auxiliary memory for `--threads 1` (fixed `65,280`-byte input chunk buffer + bounded per-block output buffer `<= 65,536` bytes + `miniz_oxide` compressor state), or bounded `O(threads * 65,536)` in-flight block memory for `--threads > 1`. Browser WASM (`moonwater-abi-v1`) linear memory holds the input and compressed output buffers.
 
 ## Dependency & Safety Classification
 

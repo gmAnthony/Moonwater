@@ -214,6 +214,8 @@ pub struct Limits {
     pub max_ref_name_bytes: usize,
     /// Maximum byte length (`l_text`) permitted for the SAM header text.
     pub max_header_text_bytes: usize,
+    /// Explicit worker thread count (`>= 1`) for deterministic parallel BGZF inflation.
+    pub threads: usize,
 }
 
 impl Default for Limits {
@@ -225,6 +227,7 @@ impl Default for Limits {
             max_references: DEFAULT_MAX_REFERENCES,
             max_ref_name_bytes: DEFAULT_MAX_REF_NAME_BYTES,
             max_header_text_bytes: DEFAULT_MAX_HEADER_TEXT_BYTES,
+            threads: moonwater_bamio::DEFAULT_THREADS,
         }
     }
 }
@@ -243,7 +246,14 @@ impl Limits {
             max_references: DEFAULT_MAX_REFERENCES,
             max_ref_name_bytes: DEFAULT_MAX_REF_NAME_BYTES,
             max_header_text_bytes: DEFAULT_MAX_HEADER_TEXT_BYTES,
+            threads: moonwater_bamio::DEFAULT_THREADS,
         }
+    }
+
+    /// Return a copy of these limits with an explicit worker thread count (`>= 1`).
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
     }
 
     fn to_bamio(self) -> moonwater_bamio::Limits {
@@ -252,6 +262,7 @@ impl Limits {
             max_references: self.max_references,
             max_ref_name_bytes: self.max_ref_name_bytes,
             max_header_text_bytes: self.max_header_text_bytes,
+            threads: self.threads,
         }
     }
 
@@ -1238,6 +1249,9 @@ pub fn compute_allele_counts<RB: Read, RS: BufRead>(
     limits: &Limits,
 ) -> Result<AlleleCountsSummary, Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
 
     // 1. Parse all VCF 4.x sites in exact input order while enforcing biallelic SNP policy.
     let (sites, skipped_non_snp_count) = parse_sites(sites_reader, config, limits)?;

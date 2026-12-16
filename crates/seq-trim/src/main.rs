@@ -22,8 +22,11 @@ Scientific configuration:
   --phred-offset <33|64>        Required Phred ASCII offset (never auto-guessed)
   --trim-left <N>               Fixed 5' bases to crop (default: 0)
   --trim-right <N>              Fixed 3' bases to crop (default: 0)
-  --adapter-3-prime <SEQ>       Optional exact 3' adapter sequence (A/C/G/T/U/N)
-  --adapter-min-overlap <N>     Min exact 3' suffix-prefix overlap >= 1 (default: 5)
+  --poly-g-min-len <N>          Optional two-color 3' poly-G tail min length >= 1 (default: off)
+  --poly-g-max-mismatches <N>   Max non-G bases inside trimmed 3' poly-G tail (default: 0)
+  --adapter-3-prime <SEQ>       Optional 3' adapter sequence (A/C/G/T/U/N)
+  --adapter-min-overlap <N>     Min 3' suffix-prefix overlap >= 1 (default: 5)
+  --adapter-max-edits <N>       Max Levenshtein edits for Myers 3' adapter matching 0..=63 (default: 0)
   --quality-trim-mode <MODE>    none | tail_threshold | mott (default: none)
   --quality-threshold <Q>       Phred quality threshold 0..=93 (default: 20)
   --trim-5-prime-quality        Also trim 5' bases < threshold (tail_threshold only)
@@ -82,6 +85,24 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .parse::<u64>()
                     .map_err(|_| format!("invalid --trim-right `{value}`"))?;
             }
+            "--poly-g-min-len" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--poly-g-min-len requires an integer >= 1".to_string())?;
+                config.poly_g_min_len = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| format!("invalid --poly-g-min-len `{value}`"))?,
+                );
+            }
+            "--poly-g-max-mismatches" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--poly-g-max-mismatches requires an integer".to_string())?;
+                config.poly_g_max_mismatches = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --poly-g-max-mismatches `{value}`"))?;
+            }
             "--adapter-3-prime" => {
                 let value = iter.next().ok_or_else(|| {
                     "--adapter-3-prime requires a nucleotide sequence".to_string()
@@ -95,6 +116,14 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                 config.adapter_min_overlap = value
                     .parse::<u64>()
                     .map_err(|_| format!("invalid --adapter-min-overlap `{value}`"))?;
+            }
+            "--adapter-max-edits" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--adapter-max-edits requires an integer 0..=63".to_string())?;
+                config.adapter_max_edits = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --adapter-max-edits `{value}`"))?;
             }
             "--quality-trim-mode" => {
                 let value = iter.next().ok_or_else(|| {

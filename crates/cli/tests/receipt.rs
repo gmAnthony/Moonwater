@@ -768,3 +768,139 @@ fn receipts_are_deterministic_and_privacy_safe_across_different_paths() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn parallel_bgzf_and_bam_tools_verify_receipts_across_threads() {
+    let dir = temp_dir("parallel_bgzf_bam");
+
+    // 1. Multi-block payload (> 200 KiB) through bgzf-compress at 1T vs 4T.
+    let raw_path = dir.join("multi.fq");
+    let raw_payload: Vec<u8> = b"@r1\nACGTACGTNNTTGGCCAA\n+\nIIIIIIIIIIIIIIIIII\n".repeat(5000);
+    fs::write(&raw_path, &raw_payload).unwrap();
+
+    let bgz_1t = dir.join("out_1t.bgz");
+    let bgz_4t = dir.join("out_4t.bgz");
+    let rec_bgz = dir.join("bgz.receipt.json");
+    let r1 = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bgzf-compress",
+            "--config",
+            r#"{"format":"bgzf","compressionLevel":6}"#,
+            "--threads",
+            "1",
+            "--input",
+        ])
+        .arg(&raw_path)
+        .arg("--output")
+        .arg(&bgz_1t)
+        .arg("--receipt")
+        .arg(&rec_bgz)
+        .output()
+        .unwrap();
+    assert!(
+        r1.status.success(),
+        "bgzf 1T failed: {}",
+        String::from_utf8_lossy(&r1.stderr)
+    );
+
+    let r4 = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bgzf-compress",
+            "--config",
+            r#"{"format":"bgzf","compressionLevel":6}"#,
+            "--threads",
+            "4",
+            "--input",
+        ])
+        .arg(&raw_path)
+        .arg("--output")
+        .arg(&bgz_4t)
+        .output()
+        .unwrap();
+    assert!(
+        r4.status.success(),
+        "bgzf 4T failed: {}",
+        String::from_utf8_lossy(&r4.stderr)
+    );
+    assert_eq!(fs::read(&bgz_1t).unwrap(), fs::read(&bgz_4t).unwrap());
+
+    let verify_bgz = moonwater_bin()
+        .arg("verify-receipt")
+        .arg(&rec_bgz)
+        .arg("--input")
+        .arg(&raw_path)
+        .arg("--output")
+        .arg(&bgz_4t)
+        .args(["--threads", "4", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        verify_bgz.status.success(),
+        "bgzf verify-receipt 4T failed: {}",
+        String::from_utf8_lossy(&verify_bgz.stderr)
+    );
+    let report = parse_json_object(&verify_bgz.stdout);
+    assert_eq!(report.get("verified"), Some(&JsonValue::Bool(true)));
+
+    // 2. BAM tools (bam-stats, bam-redact, bam-filter) 1T == 4T byte & receipt parity.
+    let bam_path = repo_root().join("crates/bam-stats/fixtures/sample.bam");
+    for (tool, cfg) in [
+        ("moonwater.bam-stats", r#"{}"#),
+        ("moonwater.bam-redact", r#"{"seed":42}"#),
+        ("moonwater.bam-filter", r#"{"minMapq":10}"#),
+    ] {
+        let out1 = dir.join(format!("{tool}_1t.out"));
+        let out4 = dir.join(format!("{tool}_4t.out"));
+        let rec = dir.join(format!("{tool}.receipt.json"));
+        let s1 = moonwater_bin()
+            .args(["run", tool, "--config", cfg, "--threads", "1", "--input"])
+            .arg(&bam_path)
+            .arg("--output")
+            .arg(&out1)
+            .arg("--receipt")
+            .arg(&rec)
+            .output()
+            .unwrap();
+        assert!(
+            s1.status.success(),
+            "{tool} 1T failed: {}",
+            String::from_utf8_lossy(&s1.stderr)
+        );
+
+        let s4 = moonwater_bin()
+            .args(["run", tool, "--config", cfg, "--threads", "4", "--input"])
+            .arg(&bam_path)
+            .arg("--output")
+            .arg(&out4)
+            .output()
+            .unwrap();
+        assert!(
+            s4.status.success(),
+            "{tool} 4T failed: {}",
+            String::from_utf8_lossy(&s4.stderr)
+        );
+        assert_eq!(
+            fs::read(&out1).unwrap(),
+            fs::read(&out4).unwrap(),
+            "{tool} 1T != 4T output mismatch"
+        );
+
+        let ver = moonwater_bin()
+            .arg("verify-receipt")
+            .arg(&rec)
+            .arg("--input")
+            .arg(&bam_path)
+            .arg("--output")
+            .arg(&out4)
+            .args(["--threads", "4", "--json"])
+            .output()
+            .unwrap();
+        assert!(ver.status.success(), "{tool} verify-receipt 4T failed");
+        let rep = parse_json_object(&ver.stdout);
+        assert_eq!(rep.get("verified"), Some(&JsonValue::Bool(true)));
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

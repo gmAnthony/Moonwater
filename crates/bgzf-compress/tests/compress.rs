@@ -463,3 +463,105 @@ fn matches_golden_fixtures_bit_for_bit() {
     let (empty_bgz, _) = compress_to_vec(EMPTY_TXT, &Config::default()).unwrap();
     assert_eq!(empty_bgz, EXPECTED_EMPTY_BGZ);
 }
+
+#[test]
+fn parallel_bgzf_compression_matches_single_thread_bit_for_bit() {
+    use moonwater_bgzf_compress::{compress_with_limits, Limits};
+    use std::io::Write;
+
+    // 1. Mix compressible FASTQ-like blocks + high-entropy incompressible blocks (> 9 BGZF blocks).
+    let mut state: u64 = 0xDEAD_BEEF_CAFE_0123;
+    let mut payload = Vec::with_capacity(BGZF_MAX_ISIZE * 9 + 4321);
+    for blk in 0..9 {
+        if blk % 2 == 0 {
+            let pat = b"@r1\nACGTACGTNNTTGGCCAA\n+\nIIIIIIIIIIIIIIIIII\n";
+            while payload.len() < (blk + 1) * BGZF_MAX_ISIZE {
+                payload.extend_from_slice(pat);
+            }
+            payload.truncate((blk + 1) * BGZF_MAX_ISIZE);
+        } else {
+            for _ in 0..BGZF_MAX_ISIZE {
+                state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                payload.push((z ^ (z >> 31)) as u8);
+            }
+        }
+    }
+    payload.extend_from_slice(&[b'A'; 4321]);
+
+    for level in [0u32, 1, 6, 9] {
+        let cfg = Config {
+            format: Format::Bgzf,
+            compression_level: level,
+        };
+        let mut baseline = Vec::new();
+        let stats_1t =
+            compress_with_limits(payload.as_slice(), &mut baseline, &cfg, &Limits::new(1)).unwrap();
+
+        for threads in [2usize, 4, 8] {
+            let mut out = Vec::new();
+            let stats_nt =
+                compress_with_limits(payload.as_slice(), &mut out, &cfg, &Limits::new(threads))
+                    .unwrap();
+            assert_eq!(
+                out, baseline,
+                "BGZF level={level} 1T != {threads}T byte mismatch"
+            );
+            assert_eq!(
+                stats_nt, stats_1t,
+                "BGZF level={level} 1T != {threads}T stats mismatch"
+            );
+        }
+    }
+
+    // 2. Empty input + gzip mode parity under threads=4.
+    let mut empty_4t = Vec::new();
+    let empty_stats =
+        compress_with_limits(&b""[..], &mut empty_4t, &Config::default(), &Limits::new(4)).unwrap();
+    assert_eq!(empty_4t, BGZF_EOF_BLOCK);
+    assert_eq!(empty_stats.blocks, 1);
+
+    let gz_cfg = Config {
+        format: Format::Gzip,
+        compression_level: 6,
+    };
+    let mut gz_1t = Vec::new();
+    let mut gz_4t = Vec::new();
+    compress_with_limits(SAMPLE_BED, &mut gz_1t, &gz_cfg, &Limits::new(1)).unwrap();
+    compress_with_limits(SAMPLE_BED, &mut gz_4t, &gz_cfg, &Limits::new(4)).unwrap();
+    assert_eq!(gz_1t, gz_4t);
+
+    // 3. threads == 0 fails with exit code 3 (invalid_config).
+    let mut dummy = Vec::new();
+    let err = compress_with_limits(SAMPLE_FA, &mut dummy, &Config::default(), &Limits::new(0))
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidConfig(_)));
+    assert_eq!(err.exit_code(), 3);
+
+    // 4. Downstream BrokenPipe cleanly shuts down worker pool without deadlock.
+    struct FailAfterFirstWrite {
+        writes: usize,
+    }
+    impl Write for FailAfterFirstWrite {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            if self.writes > 1 {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let err = compress_with_limits(
+        payload.as_slice(),
+        FailAfterFirstWrite { writes: 0 },
+        &Config::default(),
+        &Limits::new(4),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Io(_)));
+}

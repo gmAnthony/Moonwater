@@ -428,6 +428,9 @@ pub fn filter<R: Read, W: Write>(
     limits: Limits,
 ) -> Result<(), Error> {
     config.validate()?;
+    if limits.threads == 0 {
+        return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+    }
     let mut bam_reader = BamReader::new_with_header_text(reader, limits)?;
     let region_index = match &config.regions {
         Some(regs) => Some(RegionIndex::build(
@@ -439,11 +442,12 @@ pub fn filter<R: Read, W: Write>(
     };
 
     let raw_header = bam_reader.header().header_text.as_deref().unwrap_or(b"");
-    let mut bam_writer = BamWriter::new(
+    let mut bam_writer = BamWriter::with_threads(
         writer,
         raw_header,
         &bam_reader.header().references,
         config.compression_level,
+        limits.threads,
     )?;
 
     let mut rec = BamRecordBuf::new();

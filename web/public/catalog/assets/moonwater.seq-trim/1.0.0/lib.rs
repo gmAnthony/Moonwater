@@ -73,10 +73,22 @@ pub struct Config {
     pub trim_left: u64,
     /// Fixed number of bases to crop from the 3' end.
     pub trim_right: u64,
+    /// Optional minimum 3' poly-G tail length for two-color chemistry trimming
+    /// (Illumina NextSeq/NovaSeq, Element Aviti; `None` disables poly-G trimming).
+    pub poly_g_min_len: Option<u64>,
+    /// Maximum non-G mismatch bases permitted inside a trimmed 3' poly-G tail
+    /// (`0` = strictly contiguous `G` run; must be `< poly_g_min_len` when enabled,
+    /// and `0` when `poly_g_min_len` is `None`).
+    pub poly_g_max_mismatches: u64,
     /// Optional explicit 3' adapter sequence (non-empty ASCII `A/C/G/T/U/N`, case-insensitive).
     pub adapter_3_prime: Option<String>,
-    /// Minimum exact suffix-prefix overlap length when matching a partial 3' adapter (`>= 1`).
+    /// Minimum suffix-prefix overlap length when matching a partial 3' adapter (`>= 1`).
     pub adapter_min_overlap: u64,
+    /// Maximum Levenshtein edit distance permitted for 3' adapter matching (`0` = exact
+    /// 1.0.0 matching; `1..=63` enables pure-Rust Myers bit-vector semi-global matching
+    /// for adapters of length `<= 64`, with proportional `floor(k * p / m)` cap on partial
+    /// 3' overlaps).
+    pub adapter_max_edits: u64,
     /// Quality trimming algorithm (`none`, `tail_threshold`, or `mott`).
     pub quality_trim_mode: QualityTrimMode,
     /// Phred quality threshold `T` (`0..=93`).
@@ -87,22 +99,53 @@ pub struct Config {
     pub min_length: u64,
 }
 
+/// Precompiled 3' adapter matcher (exact or `u64` Myers bit-vector for `m <= 64`).
+#[derive(Debug, Clone)]
+struct AdapterMatcher {
+    upper: Vec<u8>,
+    max_edits: usize,
+    peq_fwd: [u64; 256],
+    peq_rev: [u64; 256],
+}
+
+impl AdapterMatcher {
+    fn new(upper: Vec<u8>, max_edits: usize) -> Self {
+        let mut peq_fwd = [0u64; 256];
+        let mut peq_rev = [0u64; 256];
+        if max_edits > 0 {
+            let m = upper.len();
+            debug_assert!((1..=Config::MAX_MYERS_ADAPTER_LEN).contains(&m));
+            for (i, &b) in upper.iter().enumerate() {
+                peq_fwd[usize::from(b)] |= 1u64 << i;
+                peq_rev[usize::from(b)] |= 1u64 << (m - 1 - i);
+            }
+        }
+        Self {
+            upper,
+            max_edits,
+            peq_fwd,
+            peq_rev,
+        }
+    }
+}
+
 impl Config {
-    /// Maximum declared bound for fixed crop and minimum-length parameters.
+    /// Maximum declared bound for fixed crop, poly-G length, and minimum-length parameters.
     pub const MAX_BOUND: u64 = 1_000_000_000;
     /// Maximum declared 3' adapter length (and `adapterMinOverlap` bound).
     pub const MAX_ADAPTER_LEN: usize = 256;
+    /// Maximum 3' adapter length supported by single-word `u64` Myers bit-vector matching.
+    pub const MAX_MYERS_ADAPTER_LEN: usize = 64;
     /// Maximum valid Phred quality score under ASCII 33..=126 (`126 - 33 = 93`).
     pub const MAX_QUALITY_THRESHOLD: u8 = 93;
 
-    /// Validate all scientific configuration invariants and return the uppercase
-    /// 3' adapter bytes when `adapter_3_prime` is `Some`.
+    /// Validate all scientific configuration invariants.
     pub fn validate(&self) -> Result<(), Error> {
-        let _ = self.validate_and_normalize_adapter()?;
+        let _ = self.validate_and_compile_adapter()?;
         Ok(())
     }
 
-    fn validate_and_normalize_adapter(&self) -> Result<Option<Vec<u8>>, Error> {
+    fn validate_and_compile_adapter(&self) -> Result<Option<AdapterMatcher>, Error> {
         if self.phred_offset != 33 && self.phred_offset != 64 {
             return Err(Error::InvalidConfig(format!(
                 "phredOffset must be 33 or 64, got {}",
@@ -127,10 +170,45 @@ impl Config {
                 Self::MAX_BOUND
             )));
         }
+        match self.poly_g_min_len {
+            None => {
+                if self.poly_g_max_mismatches > 0 {
+                    return Err(Error::InvalidConfig(
+                        "polyGMaxMismatches > 0 requires polyGMinLen to be set".to_string(),
+                    ));
+                }
+            }
+            Some(min_len) => {
+                if !(1..=Self::MAX_BOUND).contains(&min_len) {
+                    return Err(Error::InvalidConfig(format!(
+                        "polyGMinLen must be from 1 through {}",
+                        Self::MAX_BOUND
+                    )));
+                }
+                if self.poly_g_max_mismatches > Self::MAX_ADAPTER_LEN as u64 {
+                    return Err(Error::InvalidConfig(format!(
+                        "polyGMaxMismatches must be from 0 through {}",
+                        Self::MAX_ADAPTER_LEN
+                    )));
+                }
+                if self.poly_g_max_mismatches >= min_len {
+                    return Err(Error::InvalidConfig(format!(
+                        "polyGMaxMismatches ({}) must be strictly less than polyGMinLen ({min_len})",
+                        self.poly_g_max_mismatches
+                    )));
+                }
+            }
+        }
         if self.adapter_min_overlap < 1 || self.adapter_min_overlap > Self::MAX_ADAPTER_LEN as u64 {
             return Err(Error::InvalidConfig(format!(
                 "adapterMinOverlap must be from 1 through {}",
                 Self::MAX_ADAPTER_LEN
+            )));
+        }
+        if self.adapter_max_edits >= Self::MAX_MYERS_ADAPTER_LEN as u64 {
+            return Err(Error::InvalidConfig(format!(
+                "adapterMaxEdits must be from 0 through {}",
+                Self::MAX_MYERS_ADAPTER_LEN - 1
             )));
         }
         if self.quality_threshold > Self::MAX_QUALITY_THRESHOLD {
@@ -147,7 +225,14 @@ impl Config {
         }
 
         match &self.adapter_3_prime {
-            None => Ok(None),
+            None => {
+                if self.adapter_max_edits > 0 {
+                    return Err(Error::InvalidConfig(
+                        "adapterMaxEdits > 0 requires adapter3Prime to be set".to_string(),
+                    ));
+                }
+                Ok(None)
+            }
             Some(raw) => {
                 if raw.is_empty() {
                     return Err(Error::InvalidConfig(
@@ -161,6 +246,22 @@ impl Config {
                         Self::MAX_ADAPTER_LEN
                     )));
                 }
+                if self.adapter_max_edits > 0 {
+                    if raw.len() > Self::MAX_MYERS_ADAPTER_LEN {
+                        return Err(Error::InvalidConfig(format!(
+                            "adapterMaxEdits > 0 supports adapter3Prime lengths up to {} bp (got {})",
+                            Self::MAX_MYERS_ADAPTER_LEN,
+                            raw.len()
+                        )));
+                    }
+                    if self.adapter_max_edits >= raw.len() as u64 {
+                        return Err(Error::InvalidConfig(format!(
+                            "adapterMaxEdits ({}) must be strictly less than adapter3Prime length ({})",
+                            self.adapter_max_edits,
+                            raw.len()
+                        )));
+                    }
+                }
                 let mut upper = Vec::with_capacity(raw.len());
                 for (pos, &b) in raw.as_bytes().iter().enumerate() {
                     let u = b.to_ascii_uppercase();
@@ -171,7 +272,10 @@ impl Config {
                     }
                     upper.push(u);
                 }
-                Ok(Some(upper))
+                Ok(Some(AdapterMatcher::new(
+                    upper,
+                    self.adapter_max_edits as usize,
+                )))
             }
         }
     }
@@ -183,8 +287,11 @@ impl Default for Config {
             phred_offset: 33,
             trim_left: 0,
             trim_right: 0,
+            poly_g_min_len: None,
+            poly_g_max_mismatches: 0,
             adapter_3_prime: None,
             adapter_min_overlap: 5,
+            adapter_max_edits: 0,
             quality_trim_mode: QualityTrimMode::None,
             quality_threshold: 20,
             trim_5_prime_quality: false,
@@ -322,7 +429,7 @@ impl From<SeqIoError> for Error {
     }
 }
 
-/// Evaluate all 5 deterministic trimming stages on one FASTQ record.
+/// Evaluate all deterministic trimming stages on one FASTQ record.
 ///
 /// Returns `Ok(Some((start, end)))` when the trimmed slice `seq[start..end]`
 /// satisfies `minLength`, `Ok(None)` when the read is dropped by `minLength`,
@@ -334,7 +441,7 @@ pub fn trim_read_bounds(
     config: &Config,
     record: u64,
 ) -> Result<Option<(usize, usize)>, Error> {
-    let adapter_upper = config.validate_and_normalize_adapter()?;
+    let adapter = config.validate_and_compile_adapter()?;
     if seq.len() != qual.len() {
         return Err(Error::InvalidConfig(format!(
             "sequence length ({}) does not match quality length ({})",
@@ -342,7 +449,7 @@ pub fn trim_read_bounds(
             qual.len()
         )));
     }
-    trim_read_bounds_validated(seq, qual, config, adapter_upper.as_deref(), record)
+    trim_read_bounds_validated(seq, qual, config, adapter.as_ref(), record)
 }
 
 #[inline]
@@ -360,10 +467,42 @@ fn validate_phred_bytes(qual: &[u8], phred_offset: u8, record: u64) -> Result<()
     Ok(())
 }
 
-/// Stage 3: exact 3' adapter cut (leftmost full exact occurrence; else longest
-/// exact suffix-prefix overlap `>= min_overlap`). Returns the new length `<= seq.len()`.
+/// Stage 2b: two-color chemistry 3' poly-G tail trimming (Illumina NextSeq/NovaSeq,
+/// Element Aviti).
+///
+/// Finds the longest 3' suffix starting on a `G`/`g` base of length `>= min_len`
+/// containing at most `max_mismatches` non-`G` bases, and returns the new length
+/// `<= seq.len()`.
 #[inline]
-fn find_adapter_cut_len(seq: &[u8], adapter_upper: &[u8], min_overlap: usize) -> usize {
+fn trim_poly_g_tail_len(seq: &[u8], min_len: u64, max_mismatches: u64) -> usize {
+    let n = seq.len();
+    if (n as u64) < min_len {
+        return n;
+    }
+    let mut mismatches: u64 = 0;
+    let mut best_cut = n;
+    let mut idx = n;
+    while idx > 0 {
+        idx -= 1;
+        if seq[idx].eq_ignore_ascii_case(&b'G') {
+            let tail_len = (n - idx) as u64;
+            if tail_len >= min_len {
+                best_cut = idx;
+            }
+        } else {
+            mismatches += 1;
+            if mismatches > max_mismatches {
+                break;
+            }
+        }
+    }
+    best_cut
+}
+
+/// Stage 3 (exact `adapterMaxEdits == 0`): exact 3' adapter cut (leftmost full exact
+/// occurrence; else longest exact suffix-prefix overlap `>= min_overlap`).
+#[inline]
+fn find_adapter_cut_len_exact(seq: &[u8], adapter_upper: &[u8], min_overlap: usize) -> usize {
     let n = seq.len();
     let m = adapter_upper.len();
     debug_assert!(m >= 1);
@@ -412,12 +551,157 @@ fn find_adapter_cut_len(seq: &[u8], adapter_upper: &[u8], min_overlap: usize) ->
     n
 }
 
+/// Global Myers (1999) `u64` bit-vector reverse scan finding the largest suffix length
+/// `L in 1..=min(end_pos, prefix_len + target_dist)` such that
+/// `edit_dist(A[0..prefix_len], seq[end_pos - L .. end_pos]) == target_dist`.
+///
+/// Reuses `matcher.peq_rev` shifted right by `m - prefix_len` with zero heap allocations.
+#[inline]
+fn myers_reverse_global_max_len(
+    seq: &[u8],
+    end_pos: usize,
+    matcher: &AdapterMatcher,
+    prefix_len: usize,
+    target_dist: i64,
+) -> Option<usize> {
+    let m = matcher.upper.len();
+    debug_assert!(prefix_len >= 1 && prefix_len <= m && m <= 64);
+    let shift = m - prefix_len;
+    let mask = if prefix_len == 64 {
+        !0u64
+    } else {
+        (1u64 << prefix_len) - 1
+    };
+    let high_bit = 1u64 << (prefix_len - 1);
+
+    let mut pv = !0u64;
+    let mut mv = 0u64;
+    let mut score = prefix_len as i64;
+    let max_len = end_pos.min(prefix_len + target_dist as usize);
+    let mut best_len: Option<usize> = None;
+
+    for l in 1..=max_len {
+        let b = seq[end_pos - l].to_ascii_uppercase();
+        let eq = (matcher.peq_rev[usize::from(b)] >> shift) & mask;
+        let xv = eq | mv;
+        let xh = (((eq & pv).wrapping_add(pv)) ^ pv) | eq;
+        let mut ph = mv | !(xh | pv);
+        let mut mh = pv & xh;
+        if (ph & high_bit) != 0 {
+            score += 1;
+        } else if (mh & high_bit) != 0 {
+            score -= 1;
+        }
+        if score == target_dist {
+            best_len = Some(l);
+        }
+        // Global recurrence D(0, l) = l => horizontal delta +1 at row 0.
+        ph = (ph << 1) | 1;
+        mh <<= 1;
+        pv = mh | !(xv | ph);
+        mv = ph & xv;
+    }
+
+    best_len
+}
+
+/// Stage 3 (approximate `1 <= adapterMaxEdits < m <= 64`): pure-Rust Myers (1999)
+/// `u64` bit-vector semi-global 3' adapter matching in `O(n)` integer operations.
+///
+/// - **Stage 3a (Full adapter):** finds the minimum Levenshtein edit distance
+///   `d = D(m, end_pos) <= max_edits` across all `end_pos in 1..=n` (ties broken by
+///   leftmost `end_pos`), then locates the leftmost start `cut = end_pos - L` achieving
+///   `edit_dist(A[0..m], seq[cut..end_pos]) == d`.
+/// - **Stage 3b (Partial 3' overlap):** if Stage 3a found no match, extracts exact
+///   `D(p, n) = min_start edit_dist(A[0..p], seq[start..n])` directly from the final
+///   `(pv, mv)` column for `p` from `m - 1` down to `min_overlap`, accepting the longest
+///   adapter prefix `p` satisfying `D(p, n) <= floor(max_edits * p / m)` whose leftmost
+///   achieving 3' suffix length `L` satisfies `L >= min_overlap`.
+#[inline]
+fn find_adapter_cut_len_myers(seq: &[u8], matcher: &AdapterMatcher, min_overlap: usize) -> usize {
+    let n = seq.len();
+    let m = matcher.upper.len();
+    let k = matcher.max_edits as i64;
+    debug_assert!((1..=Config::MAX_MYERS_ADAPTER_LEN).contains(&m) && (k as usize) < m);
+
+    let high_bit = 1u64 << (m - 1);
+    let mut pv = !0u64;
+    let mut mv = 0u64;
+    let mut score = m as i64;
+
+    let mut best_dist = k + 1;
+    let mut best_end = 0usize;
+
+    for (j, &raw_b) in seq.iter().enumerate() {
+        let eq = matcher.peq_fwd[usize::from(raw_b.to_ascii_uppercase())];
+        let xv = eq | mv;
+        let xh = (((eq & pv).wrapping_add(pv)) ^ pv) | eq;
+        let mut ph = mv | !(xh | pv);
+        let mut mh = pv & xh;
+        if (ph & high_bit) != 0 {
+            score += 1;
+        } else if (mh & high_bit) != 0 {
+            score -= 1;
+        }
+        if score < best_dist {
+            best_dist = score;
+            best_end = j + 1;
+        }
+        // Semi-global recurrence D(0, j) = 0 => horizontal delta 0 at row 0.
+        ph <<= 1;
+        mh <<= 1;
+        pv = mh | !(xv | ph);
+        mv = ph & xv;
+    }
+
+    // Stage 3a: full adapter match with edit distance <= max_edits.
+    if best_dist <= k {
+        if let Some(best_len) = myers_reverse_global_max_len(seq, best_end, matcher, m, best_dist) {
+            return best_end - best_len;
+        }
+    }
+
+    // Stage 3b: partial 3' suffix-prefix overlap with proportional integer edit cap.
+    if n >= min_overlap && min_overlap < m {
+        let mut d_col = [0i64; Config::MAX_MYERS_ADAPTER_LEN + 1];
+        for p in 1..=m {
+            let bit = 1u64 << (p - 1);
+            let delta = i64::from((pv & bit) != 0) - i64::from((mv & bit) != 0);
+            d_col[p] = d_col[p - 1] + delta;
+        }
+        let k_u64 = matcher.max_edits as u64;
+        let m_u64 = m as u64;
+        for p in (min_overlap..m).rev() {
+            let budget = ((k_u64 * (p as u64)) / m_u64) as i64;
+            let dist = d_col[p];
+            if dist <= budget {
+                if let Some(best_len) = myers_reverse_global_max_len(seq, n, matcher, p, dist) {
+                    if best_len >= min_overlap {
+                        return n - best_len;
+                    }
+                }
+            }
+        }
+    }
+
+    n
+}
+
+#[inline]
+fn find_adapter_cut_len(seq: &[u8], matcher: &AdapterMatcher, min_overlap: usize) -> usize {
+    if matcher.max_edits == 0 {
+        find_adapter_cut_len_exact(seq, &matcher.upper, min_overlap)
+    } else {
+        find_adapter_cut_len_myers(seq, matcher, min_overlap)
+    }
+}
+
 #[inline]
 fn trim_read_bounds_validated(
     seq: &[u8],
     qual: &[u8],
     config: &Config,
-    adapter_upper: Option<&[u8]>,
+    adapter: Option<&AdapterMatcher>,
     record: u64,
 ) -> Result<Option<(usize, usize)>, Error> {
     // Stage 1: fail-closed Phred validation across the ENTIRE original read.
@@ -437,11 +721,23 @@ fn trim_read_bounds_validated(
         (left, n - right)
     };
 
-    // Stage 3: exact 3' adapter trimming (full leftmost match, else longest partial 3' suffix overlap).
-    if let Some(adapter) = adapter_upper {
+    // Stage 2b: optional two-color chemistry 3' poly-G tail trimming.
+    if let Some(poly_g_min_len) = config.poly_g_min_len {
+        if end > start {
+            let cut = trim_poly_g_tail_len(
+                &seq[start..end],
+                poly_g_min_len,
+                config.poly_g_max_mismatches,
+            );
+            end = start + cut;
+        }
+    }
+
+    // Stage 3: 3' adapter trimming (exact or Myers bit-vector approximate).
+    if let Some(matcher) = adapter {
         if end > start {
             let min_ov = usize::try_from(config.adapter_min_overlap).unwrap_or(usize::MAX);
-            let cut = find_adapter_cut_len(&seq[start..end], adapter, min_ov);
+            let cut = find_adapter_cut_len(&seq[start..end], matcher, min_ov);
             end = start + cut;
         }
     }
@@ -574,7 +870,7 @@ struct FormattedBatch {
 fn process_trim_batch(
     batch: &TrimWorkBatch,
     config: &Config,
-    adapter_upper: Option<&[u8]>,
+    adapter: Option<&AdapterMatcher>,
     out_buf: &mut Vec<u8>,
 ) -> Result<TrimReport, Error> {
     out_buf.clear();
@@ -599,8 +895,7 @@ fn process_trim_batch(
         report.records_read += 1;
         report.bases_read += seq.len() as u64;
 
-        if let Some((lo, hi)) =
-            trim_read_bounds_validated(seq, qual, config, adapter_upper, record_idx)?
+        if let Some((lo, hi)) = trim_read_bounds_validated(seq, qual, config, adapter, record_idx)?
         {
             let trimmed_seq = &seq[lo..hi];
             let trimmed_qual = &qual[lo..hi];
@@ -689,7 +984,7 @@ fn trim_reads_parallel<R: BufRead, W: Write>(
     reader: R,
     mut writer: W,
     config: &Config,
-    adapter_upper: Option<&[u8]>,
+    adapter: Option<&AdapterMatcher>,
     limits: &Limits,
 ) -> Result<TrimReport, Error> {
     use std::collections::BTreeMap;
@@ -744,8 +1039,7 @@ fn trim_reads_parallel<R: BufRead, W: Write>(
                     continue;
                 }
 
-                let outcome = match process_trim_batch(&batch, config, adapter_upper, &mut out_buf)
-                {
+                let outcome = match process_trim_batch(&batch, config, adapter, &mut out_buf) {
                     Ok(report) => Ok(FormattedBatch {
                         bytes: out_buf,
                         report,
@@ -922,7 +1216,7 @@ fn trim_fastq_record<W: Write>(
     seq: &[u8],
     qual: &[u8],
     config: &Config,
-    adapter_upper: Option<&[u8]>,
+    adapter: Option<&AdapterMatcher>,
     max_records: usize,
     writer: &mut FastqWriter<W>,
     report: &mut TrimReport,
@@ -934,9 +1228,7 @@ fn trim_fastq_record<W: Write>(
     report.records_read += 1;
     report.bases_read += seq.len() as u64;
 
-    if let Some((lo, hi)) =
-        trim_read_bounds_validated(seq, qual, config, adapter_upper, record_idx)?
-    {
+    if let Some((lo, hi)) = trim_read_bounds_validated(seq, qual, config, adapter, record_idx)? {
         let trimmed_seq = &seq[lo..hi];
         let trimmed_qual = &qual[lo..hi];
         writer.write_record(header, trimmed_seq, trimmed_qual)?;
@@ -956,14 +1248,14 @@ pub fn trim_reads<R: BufRead, W: Write>(
     config: &Config,
     limits: &Limits,
 ) -> Result<TrimReport, Error> {
-    let adapter_upper = config.validate_and_normalize_adapter()?;
+    let adapter = config.validate_and_compile_adapter()?;
     if limits.threads == 0 {
         return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     if limits.threads > 1 {
-        return trim_reads_parallel(reader, writer, config, adapter_upper.as_deref(), limits);
+        return trim_reads_parallel(reader, writer, config, adapter.as_ref(), limits);
     }
 
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
@@ -978,7 +1270,7 @@ pub fn trim_reads<R: BufRead, W: Write>(
             &rec.seq,
             &rec.qual,
             config,
-            adapter_upper.as_deref(),
+            adapter.as_ref(),
             limits.max_records,
             &mut w,
             &mut report,
@@ -998,12 +1290,12 @@ fn map_push_error(err: PushSeqError<Error>) -> Error {
 
 /// Push-based incremental FASTQ trimming session (`moonwater-stream-v1`).
 ///
-/// Shares all 5 deterministic trimming stages and canonical FASTQ formatting with
+/// Shares all deterministic trimming stages and canonical FASTQ formatting with
 /// [`trim_reads`], emitting kept reads incrementally on each [`Self::push`] call
 /// so peak memory remains `O(1)` in record count.
 pub struct TrimStream {
     config: Config,
-    adapter_upper: Option<Vec<u8>>,
+    adapter: Option<AdapterMatcher>,
     max_records: usize,
     decoder: PushSeqDecoder,
     report: TrimReport,
@@ -1012,11 +1304,11 @@ pub struct TrimStream {
 impl TrimStream {
     /// Validate `config` and construct a push-streaming FASTQ trimming session.
     pub fn new(config: Config, limits: &Limits) -> Result<Self, Error> {
-        let adapter_upper = config.validate_and_normalize_adapter()?;
+        let adapter = config.validate_and_compile_adapter()?;
         let reader_limits = ReaderLimits::new(limits.max_record_bytes);
         Ok(Self {
             config,
-            adapter_upper,
+            adapter,
             max_records: limits.max_records,
             decoder: PushSeqDecoder::with_limits(PushFormat::Fastq, reader_limits),
             report: TrimReport::default(),
@@ -1026,7 +1318,7 @@ impl TrimStream {
     /// Push the next FASTQ byte chunk, appending newly trimmed records directly to `out`.
     pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         let config = &self.config;
-        let adapter_upper = self.adapter_upper.as_deref();
+        let adapter = self.adapter.as_ref();
         let max_records = self.max_records;
         let report = &mut self.report;
         let mut writer = FastqWriter::new(out);
@@ -1040,7 +1332,7 @@ impl TrimStream {
                     &fq.seq,
                     &fq.qual,
                     config,
-                    adapter_upper,
+                    adapter,
                     max_records,
                     &mut writer,
                     report,
@@ -1052,7 +1344,7 @@ impl TrimStream {
     /// Signal EOF, flush any trailing pending record into `out`, and return [`TrimReport`].
     pub fn finish(mut self, out: &mut Vec<u8>) -> Result<TrimReport, Error> {
         let config = &self.config;
-        let adapter_upper = self.adapter_upper.as_deref();
+        let adapter = self.adapter.as_ref();
         let max_records = self.max_records;
         let report = &mut self.report;
         let mut writer = FastqWriter::new(out);
@@ -1066,7 +1358,7 @@ impl TrimStream {
                     &fq.seq,
                     &fq.qual,
                     config,
-                    adapter_upper,
+                    adapter,
                     max_records,
                     &mut writer,
                     report,
@@ -1080,10 +1372,11 @@ impl TrimStream {
 /// Parse scientific configuration JSON for `moonwater.seq-trim`.
 ///
 /// Requires explicit `phredOffset` (`33` or `64`). Optional scientific fields
-/// (`trimLeft`, `trimRight`, `adapter3Prime`, `adapterMinOverlap`,
-/// `qualityTrimMode`, `qualityThreshold`, `trim5PrimeQuality`, `minLength`)
-/// take their documented contract defaults when omitted. Rejects unknown keys,
-/// duplicate keys, wrong JSON types, invalid UTF-8, and trailing bytes.
+/// (`trimLeft`, `trimRight`, `polyGMinLen`, `polyGMaxMismatches`, `adapter3Prime`,
+/// `adapterMinOverlap`, `adapterMaxEdits`, `qualityTrimMode`, `qualityThreshold`,
+/// `trim5PrimeQuality`, `minLength`) take their documented contract defaults when
+/// omitted. Rejects unknown keys, duplicate keys, wrong JSON types, invalid UTF-8,
+/// and trailing bytes.
 pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Error::InvalidConfig("config is not valid UTF-8".to_string()))?;
@@ -1100,8 +1393,11 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let mut phred_offset: Option<u8> = None;
     let mut trim_left: Option<u64> = None;
     let mut trim_right: Option<u64> = None;
+    let mut poly_g_min_len: Option<Option<u64>> = None;
+    let mut poly_g_max_mismatches: Option<u64> = None;
     let mut adapter_3_prime: Option<Option<String>> = None;
     let mut adapter_min_overlap: Option<u64> = None;
+    let mut adapter_max_edits: Option<u64> = None;
     let mut quality_trim_mode: Option<QualityTrimMode> = None;
     let mut quality_threshold: Option<u8> = None;
     let mut trim_5_prime_quality: Option<bool> = None;
@@ -1141,6 +1437,26 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                 }
                 trim_right = Some(p.parse_u64()?);
             }
+            "polyGMinLen" => {
+                if poly_g_min_len.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `polyGMinLen`".to_string(),
+                    ));
+                }
+                if p.try_parse_null() {
+                    poly_g_min_len = Some(None);
+                } else {
+                    poly_g_min_len = Some(Some(p.parse_u64()?));
+                }
+            }
+            "polyGMaxMismatches" => {
+                if poly_g_max_mismatches.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `polyGMaxMismatches`".to_string(),
+                    ));
+                }
+                poly_g_max_mismatches = Some(p.parse_u64()?);
+            }
             "adapter3Prime" => {
                 if adapter_3_prime.is_some() {
                     return Err(Error::InvalidConfig(
@@ -1160,6 +1476,14 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                     ));
                 }
                 adapter_min_overlap = Some(p.parse_u64()?);
+            }
+            "adapterMaxEdits" => {
+                if adapter_max_edits.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `adapterMaxEdits`".to_string(),
+                    ));
+                }
+                adapter_max_edits = Some(p.parse_u64()?);
             }
             "qualityTrimMode" => {
                 if quality_trim_mode.is_some() {
@@ -1245,8 +1569,11 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
         phred_offset,
         trim_left: trim_left.unwrap_or(defaults.trim_left),
         trim_right: trim_right.unwrap_or(defaults.trim_right),
+        poly_g_min_len: poly_g_min_len.unwrap_or(defaults.poly_g_min_len),
+        poly_g_max_mismatches: poly_g_max_mismatches.unwrap_or(defaults.poly_g_max_mismatches),
         adapter_3_prime: adapter_3_prime.unwrap_or(defaults.adapter_3_prime),
         adapter_min_overlap: adapter_min_overlap.unwrap_or(defaults.adapter_min_overlap),
+        adapter_max_edits: adapter_max_edits.unwrap_or(defaults.adapter_max_edits),
         quality_trim_mode: quality_trim_mode.unwrap_or(defaults.quality_trim_mode),
         quality_threshold: quality_threshold.unwrap_or(defaults.quality_threshold),
         trim_5_prime_quality: trim_5_prime_quality.unwrap_or(defaults.trim_5_prime_quality),

@@ -5011,6 +5011,56 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
         self.assertEqual(bundle["outputs"]["panel_depth"]["dropoutDepth"], 100)
         self.assertIn("verdict", bundle["outputs"]["identity_check"])
 
+    def test_wave3d_parallel_bgzf_and_seq_trim_chemistry(self) -> None:
+        # 1. seq_trim additive poly-G + Myers approximate 3' adapter matching
+        fq = (
+            b"@r1\nACGTACGTAGTTCGGAAGAGCGGGGGGGGGG\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"
+            b"@r2\nTTTTCCCCAGACGGAAGAGCGGGGAGGGG\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n"
+        )
+        out_1t = moonwater.seq_trim(
+            fq,
+            phred_offset=33,
+            poly_g_min_len=8,
+            poly_g_max_mismatches=1,
+            adapter_3prime="AGATCGGAAGAGC",
+            adapter_min_overlap=5,
+            adapter_max_edits=2,
+            min_length=4,
+            threads=1,
+        )
+        out_4t = moonwater.seq_trim(
+            fq,
+            phred_offset=33,
+            poly_g_min_len=8,
+            poly_g_max_mismatches=1,
+            adapter_3prime="AGATCGGAAGAGC",
+            adapter_min_overlap=5,
+            adapter_max_edits=2,
+            min_length=4,
+            threads=4,
+        )
+        self.assertEqual(out_1t, out_4t)
+        self.assertEqual(
+            out_1t,
+            b"@r1\nACGTACGT\n+\nIIIIIIII\n@r2\nTTTTCCCC\n+\nIIIIIIII\n",
+        )
+
+        # 2. Parallel BGZF compression and BAM reading/writing (1T == 4T)
+        multi_payload = b"@x\nACGTACGTNNTTGGCC\n+\nIIIIIIIIIIIIIIII\n" * 4000
+        bgz_1t = moonwater.bgzf_compress(multi_payload, limits=ExecLimits(threads=1))
+        bgz_4t = moonwater.bgzf_compress(multi_payload, limits=ExecLimits(threads=4))
+        self.assertEqual(bgz_1t, bgz_4t)
+
+        sample_bam = CRATES_DIR / "bam-stats" / "fixtures" / "sample.bam"
+        self.assertEqual(
+            moonwater.bam_stats(sample_bam, limits=ExecLimits(threads=1)),
+            moonwater.bam_stats(sample_bam, limits=ExecLimits(threads=4)),
+        )
+        self.assertEqual(
+            moonwater.bam_redact(sample_bam, seed=42, limits=ExecLimits(threads=1)),
+            moonwater.bam_redact(sample_bam, seed=42, limits=ExecLimits(threads=4)),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

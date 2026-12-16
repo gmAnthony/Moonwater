@@ -40,6 +40,7 @@ Execution limits (never alter valid scientific output):
   --max-total-target-bases <BASES>   Maximum total BED target bases (default: 33554432)
   --max-line-bytes <BYTES>           Maximum single BED line length (default: 1048576)
   --max-records <COUNT>              Maximum BED target count (default: 50000000)
+  --threads <N>                      Explicit BGZF worker threads >= 1 (default: 1)
 
   -h, --help                         Show this help message
 
@@ -73,6 +74,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     let mut targets: Option<PathBuf> = None;
     let mut config = Config::default();
     let mut max_decompressed_bytes = DEFAULT_MAX_DECOMPRESSED_BYTES;
+    let mut threads: usize = 1;
     let mut max_total_target_bases = DEFAULT_MAX_TOTAL_TARGET_BASES;
     let mut max_line_bytes = moonwater_bedio::Limits::DEFAULT_MAX_LINE_BYTES;
     let mut max_records = moonwater_bedio::Limits::DEFAULT_MAX_RECORDS;
@@ -164,6 +166,17 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --max-records `{val}`"))?;
             }
+            "--threads" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                threads = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{val}`"))?;
+                if threads == 0 {
+                    return Err("--threads must be >= 1".to_string());
+                }
+            }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -185,7 +198,8 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             max_total_target_bases,
             max_line_bytes,
             max_records,
-        ),
+        )
+        .with_threads(threads),
     }))
 }
 

@@ -32,6 +32,7 @@ Scientific options:
 
 Execution limits (never alter valid scientific output):
   --max-decompressed-bytes <BYTES>   Maximum decompressed BAM bytes (default: 4294967296)
+  --threads <N>                      Explicit BGZF worker threads >= 1 (default: 1)
 
   -h, --help                         Show this help message
 
@@ -54,6 +55,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     let mut compression_level = 6u32;
     let mut require_bgzf_eof = false;
     let mut max_decompressed_bytes = DEFAULT_MAX_DECOMPRESSED_BYTES;
+    let mut threads: usize = 1;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -98,6 +100,17 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                     .parse::<u64>()
                     .map_err(|_| format!("invalid --max-decompressed-bytes `{val}`"))?;
             }
+            "--threads" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                threads = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{val}`"))?;
+                if threads == 0 {
+                    return Err("--threads must be >= 1".to_string());
+                }
+            }
             "-" => {
                 if input.is_some() {
                     return Err("only one INPUT path may be specified".to_string());
@@ -129,7 +142,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     Ok(Some(CliArgs {
         input,
         config,
-        limits: Limits::new(max_decompressed_bytes),
+        limits: Limits::new(max_decompressed_bytes).with_threads(threads),
     }))
 }
 

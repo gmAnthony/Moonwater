@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use moonwater_bgzf_compress::{
-    compress, Config, Error, Format, DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL,
+    compress_with_limits, Config, Error, Format, Limits, DEFAULT_COMPRESSION_LEVEL,
+    MAX_COMPRESSION_LEVEL,
 };
 
 const USAGE: &str = "\
@@ -21,6 +22,7 @@ Options:
   --format <bgzf|gzip>          Output format (default: bgzf)
   --compression-level <0..=9>   DEFLATE compression level (default: 6)
   -l <0..=9>                    Shorthand for --compression-level
+  --threads <N>                 Explicit worker threads >= 1 for parallel BGZF (default: 1)
   --report-stderr               Emit canonical JSON byte/block stats report to stderr on success
   -h, --help                    Show this help message
 
@@ -30,6 +32,7 @@ Exit codes: 0=ok, 1=io_error, 3=invalid_config.
 struct CliArgs {
     input: Option<PathBuf>,
     config: Config,
+    limits: Limits,
     report_stderr: bool,
 }
 
@@ -37,6 +40,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     let mut input: Option<PathBuf> = None;
     let mut format = Format::Bgzf;
     let mut compression_level = DEFAULT_COMPRESSION_LEVEL;
+    let mut threads = Limits::DEFAULT_THREADS;
     let mut report_stderr = false;
 
     let mut args = std::env::args().skip(1);
@@ -66,6 +70,18 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                 }
                 compression_level = parsed;
             }
+            "--threads" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
+                let parsed = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads `{val}`"))?;
+                if parsed == 0 {
+                    return Err("--threads must be >= 1".to_string());
+                }
+                threads = parsed;
+            }
             "-" => {
                 if input.is_some() {
                     return Err("at most one input file path may be given".to_string());
@@ -90,6 +106,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             format,
             compression_level,
         },
+        limits: Limits::new(threads),
         report_stderr,
     }))
 }
@@ -106,15 +123,16 @@ fn run() -> Result<(), Error> {
     let stats = match cli.input {
         Some(path) => {
             let file = File::open(&path).map_err(Error::Io)?;
-            compress(
+            compress_with_limits(
                 BufReader::with_capacity(256 * 1024, file),
                 &mut writer,
                 &cli.config,
+                &cli.limits,
             )?
         }
         None => {
             let stdin = io::stdin();
-            compress(stdin.lock(), &mut writer, &cli.config)?
+            compress_with_limits(stdin.lock(), &mut writer, &cli.config, &cli.limits)?
         }
     };
 
