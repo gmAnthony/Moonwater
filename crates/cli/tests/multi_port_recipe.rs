@@ -968,3 +968,87 @@ fn multi_port_midstream_vcf_error_takes_upstream_precedence_under_tight_pipe() {
     assert_eq!(err.step.as_deref(), Some("filter_vcf"));
     assert_eq!(err.tool.as_deref(), Some("moonwater.vcf-filter"));
 }
+
+#[test]
+fn streaming_external_port_fanout_streams_without_buffering_and_cancels_on_error() {
+    let recipe = check_recipe(
+        &std::fs::read_to_string(repo_root().join("recipes/nanopore-multimodal-bam-prep.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let bam_bytes =
+        std::fs::read(repo_root().join("crates/bam-allele-counts/fixtures/sample.bam")).unwrap();
+    assert!(
+        bam_bytes.len() > 128,
+        "fixture BAM must exceed tight max_input_bytes cap to prove non-buffered streaming"
+    );
+    let sites_bytes =
+        std::fs::read(repo_root().join("crates/bam-allele-counts/fixtures/sites-with-indels.vcf"))
+            .unwrap();
+    let mismatch_sites_bytes = std::fs::read(
+        repo_root().join("crates/bam-allele-counts/fixtures/sites-chrom-mismatch.vcf"),
+    )
+    .unwrap();
+    let genome_bytes: &'static [u8] = b"chr1\t250000\nchr2\t150000\nchrM\t16569\n";
+    let repeats_bytes: &'static [u8] = b"chr1\t150000\t160000\trepeat_centromere\n";
+
+    let build_readers = |sites: Vec<u8>| -> BTreeMap<String, Box<dyn std::io::BufRead + Send>> {
+        let mut readers: BTreeMap<String, Box<dyn std::io::BufRead + Send>> = BTreeMap::new();
+        readers.insert(
+            "alignments".to_string(),
+            Box::new(Cursor::new(bam_bytes.clone())),
+        );
+        readers.insert("genome".to_string(), Box::new(Cursor::new(genome_bytes)));
+        readers.insert("repeats".to_string(), Box::new(Cursor::new(repeats_bytes)));
+        readers.insert("sites".to_string(), Box::new(Cursor::new(sites)));
+        readers
+    };
+
+    // 1. Baseline default run vs tight-pipe streaming fan-out with max_input_bytes smaller
+    //    than the BAM file (proves `alignments` is never buffered into `ext_buffers`).
+    let mut default_out = Vec::new();
+    run_recipe_multi(
+        &recipe,
+        &mut build_readers(sites_bytes.clone()),
+        &mut default_out,
+        &ExecLimits::default(),
+    )
+    .unwrap();
+
+    for threads in [1usize, 4usize] {
+        let mut tight_out = Vec::new();
+        run_recipe_multi_with_pipe(
+            &recipe,
+            &mut build_readers(sites_bytes.clone()),
+            &mut tight_out,
+            &ExecLimits {
+                threads,
+                max_input_bytes: 64,
+                ..ExecLimits::default()
+            },
+            64,
+            2,
+        )
+        .unwrap();
+        assert_eq!(default_out, tight_out);
+    }
+
+    // 2. Early consumer failure (chrom_naming_mismatch in allele_counts) cancels sibling
+    //    fan-out readers cleanly without deadlock under tight backpressure.
+    let err = run_recipe_multi_with_pipe(
+        &recipe,
+        &mut build_readers(mismatch_sites_bytes),
+        &mut Vec::new(),
+        &ExecLimits {
+            threads: 4,
+            max_input_bytes: 64,
+            ..ExecLimits::default()
+        },
+        64,
+        2,
+    )
+    .expect_err("chrom mismatch in fan-out consumer must fail closed");
+    assert_eq!(err.exit_code, EXIT_INPUT);
+    assert_eq!(err.kind, "chrom_naming_mismatch");
+    assert_eq!(err.step.as_deref(), Some("allele_counts"));
+}

@@ -4896,6 +4896,9 @@ fn run_component_step<R: BufRead + Send, W2: Write>(
                             .with_tool_if_none(step.tool.id)
                     });
                     let saw_aborted = sr.saw_aborted_eof();
+                    if res.is_ok() {
+                        let _ = std::io::copy(&mut sr, &mut std::io::sink());
+                    }
                     drop(sr);
                     return (res, saw_aborted);
                 }
@@ -5021,9 +5024,62 @@ fn execute_recipe_waves_native<R: BufRead + Send, W: Write>(
         .map(|s| Ok(tool_input_ports(s.tool)?.len()))
         .collect::<Result<Vec<_>, CliError>>()?;
 
+    // Identify external input ports consumed by >=2 terminal singleton sinks.
+    // Rather than buffering the entire input (e.g. a multi-GB BAM) into
+    // `ext_buffers` and running each sink sequentially, align those sinks to
+    // the latest wave among them and stream the external port once through
+    // `bounded_fanout` to all consumers concurrently.
+    struct ExtFanoutGroup<'a> {
+        ext_name: String,
+        aligned_wave: usize,
+        consumers: Vec<(usize, &'a str)>,
+    }
+    let mut ext_fanout_groups: Vec<ExtFanoutGroup<'_>> = Vec::new();
+    let mut ext_fanout_member = vec![false; n];
+    if ext_readers.is_some() {
+        let mut consumers_by_ext: BTreeMap<&str, Vec<(usize, &str)>> = BTreeMap::new();
+        for (idx, bindings) in external_bindings.iter().enumerate() {
+            for &(ext_name, to_port) in bindings {
+                consumers_by_ext
+                    .entry(ext_name)
+                    .or_default()
+                    .push((idx, to_port));
+            }
+        }
+        for (ext_name, consumers) in consumers_by_ext {
+            if consumers.len() < 2 {
+                continue;
+            }
+            let mut seen_steps = std::collections::HashSet::with_capacity(consumers.len());
+            let eligible = consumers.iter().all(|&(idx, _)| {
+                seen_steps.insert(idx)
+                    && !ext_fanout_member[idx]
+                    && stream_in[idx].is_none()
+                    && stream_children[idx].is_empty()
+                    && recipe.children[idx].is_empty()
+            });
+            if !eligible {
+                continue;
+            }
+            let aligned_wave = consumers
+                .iter()
+                .map(|&(idx, _)| wave_plan.wave_of_step[idx])
+                .max()
+                .unwrap_or(0);
+            for &(idx, _) in &consumers {
+                ext_fanout_member[idx] = true;
+            }
+            ext_fanout_groups.push(ExtFanoutGroup {
+                ext_name: ext_name.to_string(),
+                aligned_wave,
+                consumers,
+            });
+        }
+    }
+
     for wave_idx in 0..wave_plan.num_waves {
         let wave_steps: Vec<usize> = (0..n)
-            .filter(|&idx| wave_plan.wave_of_step[idx] == wave_idx)
+            .filter(|&idx| wave_plan.wave_of_step[idx] == wave_idx && !ext_fanout_member[idx])
             .collect();
         let mut visited = vec![false; n];
 
@@ -5359,6 +5415,181 @@ fn execute_recipe_waves_native<R: BufRead + Send, W: Write>(
                     stage_cut_buffers[idx] = Some(Arc::from(bytes));
                 }
             }
+        }
+
+        // Execute any external-port fan-out groups aligned to this wave,
+        // streaming the external input once through `bounded_fanout` to all
+        // terminal sinks concurrently without materializing the input in RAM.
+        for ExtFanoutGroup {
+            ext_name,
+            aligned_wave,
+            consumers,
+        } in &ext_fanout_groups
+        {
+            if *aligned_wave != wave_idx {
+                continue;
+            }
+            let mut raw_ext_reader = ext_readers
+                .as_mut()
+                .expect("external readers present for ext fan-out group")
+                .remove(ext_name.as_str())
+                .expect("validated external recipe input");
+            if let Some(rem) = remaining_ext_consumers.get_mut(ext_name.as_str()) {
+                *rem = 0;
+            }
+
+            let k = consumers.len();
+            let (mut fw, fanout_readers, _flags) =
+                crate::pipe::bounded_fanout(k, base_chunk_bytes, base_max_chunks);
+            let consumer_tools: Vec<&ToolEntry> = consumers
+                .iter()
+                .map(|&(idx, _)| recipe.ordered_steps[idx].tool)
+                .collect();
+            let thread_budgets = partition_wave_threads(limits.threads, &consumer_tools);
+
+            let mut prepared_inputs: Vec<ComponentStepInput<R>> = Vec::with_capacity(k);
+            for (&(idx, fanout_port), fr) in consumers.iter().zip(fanout_readers) {
+                let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+                if let Some(ref mut raw_ext) = ext_readers {
+                    for &(other_ext, to_port) in &external_bindings[idx] {
+                        if other_ext == ext_name.as_str() {
+                            continue;
+                        }
+                        let r = acquire_ext_reader(
+                            other_ext,
+                            raw_ext,
+                            &mut remaining_ext_consumers,
+                            &mut ext_buffers,
+                            limits,
+                        )?;
+                        static_readers.insert(to_port.to_string(), r);
+                    }
+                }
+                for &(from_idx, to_port) in &stage_cut_in[idx] {
+                    let buf = stage_cut_buffers[from_idx]
+                        .as_ref()
+                        .expect("StageCut upstream buffer populated in prior wave");
+                    static_readers
+                        .insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(buf))));
+                    remaining_stage_cut_consumers[from_idx] -= 1;
+                    if remaining_stage_cut_consumers[from_idx] == 0 {
+                        stage_cut_buffers[from_idx] = None;
+                    }
+                }
+                prepared_inputs.push(ComponentStepInput::StepPorts {
+                    static_readers,
+                    stream_port: Some(fanout_port.to_string()),
+                    stream_reader: Some(StageReader::Fanout(fr)),
+                    single_ext_port_name: (declared_ports_by_step[idx] == 1)
+                        .then(|| ext_name.clone()),
+                });
+            }
+
+            let (pump_err, outcomes) = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(k);
+                for (pos, (&(idx, _), step_input)) in
+                    consumers.iter().zip(prepared_inputs).enumerate()
+                {
+                    let step = &recipe.ordered_steps[idx];
+                    let decl_ports = declared_ports_by_step[idx];
+                    let step_limits = ExecLimits {
+                        threads: thread_budgets[pos],
+                        ..*limits
+                    };
+                    handles.push((
+                        idx,
+                        scope.spawn(move || {
+                            let mut out_buf = Vec::new();
+                            let (res, saw_aborted_eof) = run_component_step(
+                                step,
+                                step_input,
+                                decl_ports,
+                                &mut out_buf,
+                                &step_limits,
+                            );
+                            (res, saw_aborted_eof, out_buf)
+                        }),
+                    ));
+                }
+
+                // Pump external input once into `FanoutWriter` on the calling thread.
+                let mut pump_err: Option<CliError> = None;
+                let mut copy_buf = vec![0u8; base_chunk_bytes.max(1)];
+                loop {
+                    match std::io::Read::read(&mut raw_ext_reader, &mut copy_buf) {
+                        Ok(0) => {
+                            let _ = fw.flush();
+                            break;
+                        }
+                        Ok(n_read) => {
+                            if fw.write_all(&copy_buf[..n_read]).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            fw.abort();
+                            pump_err = Some(
+                                CliError::io(format!(
+                                    "failed to read recipe input `{ext_name}`: {e}"
+                                ))
+                                .with_port(ext_name),
+                            );
+                            break;
+                        }
+                    }
+                }
+                drop(fw);
+
+                let mut joined = Vec::with_capacity(k);
+                for (idx, handle) in handles {
+                    let outcome = match handle.join() {
+                        Ok(o) => o,
+                        Err(_) => (
+                            Err(CliError::io(
+                                "internal recipe stage thread panicked unexpectedly",
+                            )),
+                            false,
+                            Vec::new(),
+                        ),
+                    };
+                    joined.push((idx, outcome));
+                }
+                (pump_err, joined)
+            });
+
+            // Deterministic error selection: prefer the first consumer error
+            // that was not caused by upstream abort, then any pump read error,
+            // then any remaining consumer error.
+            let mut primary_err: Option<CliError> = None;
+            let mut fallback_err: Option<CliError> = None;
+            let mut ready_outputs: Vec<(usize, Vec<u8>)> = Vec::with_capacity(k);
+            for (idx, (res, saw_aborted_eof, out_buf)) in outcomes {
+                match res {
+                    Ok(()) => ready_outputs.push((idx, out_buf)),
+                    Err(e) => {
+                        let e = if declared_ports_by_step[idx] == 1 {
+                            e.with_port_if_none(ext_name)
+                        } else {
+                            e
+                        };
+                        if !saw_aborted_eof && primary_err.is_none() {
+                            primary_err = Some(e);
+                        } else if fallback_err.is_none() {
+                            fallback_err = Some(e);
+                        }
+                    }
+                }
+            }
+            if let Some(e) = primary_err {
+                return Err(e);
+            }
+            if let Some(e) = pump_err {
+                return Err(e);
+            }
+            if let Some(e) = fallback_err {
+                return Err(e);
+            }
+            sink_outputs.extend(ready_outputs);
         }
     }
 
