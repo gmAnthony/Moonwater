@@ -4,10 +4,69 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Moonwater Catalog</title>
+    <title>Moonwater Catalog — Open-Source Rust &amp; WebAssembly Bioinformatics Microtools</title>
+    <meta
+      name="description"
+      content="Small, versioned, zero-dependency Rust and WebAssembly bioinformatics microtools and DAG recipes. Inspect contracts and source code, verify provenance receipts, and run tools locally offline in your browser."
+    />
+    <meta
+      name="keywords"
+      content="bioinformatics, genomics, Rust, WebAssembly, WASM, FASTA, FASTQ, BED, VCF, GFF, BAM, open source, microtools, scientific computing"
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://moonwater.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Project Moonwater" />
+    <meta
+      property="og:title"
+      content="Moonwater Catalog — Open-Source Rust &amp; WebAssembly Bioinformatics Microtools"
+    />
+    <meta
+      property="og:description"
+      content="Small, versioned, zero-dependency Rust and WebAssembly bioinformatics microtools and DAG recipes. Read the contract, inspect the source, and run locally offline in your browser."
+    />
+    <meta property="og:url" content="https://moonwater.dev/" />
+    <meta name="twitter:card" content="summary" />
+    <meta
+      name="twitter:title"
+      content="Moonwater Catalog — Open-Source Rust &amp; WebAssembly Bioinformatics Microtools"
+    />
+    <meta
+      name="twitter:description"
+      content="Small, versioned, zero-dependency Rust and WebAssembly bioinformatics microtools and DAG recipes running 100% locally in your browser."
+    />
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>Project Moonwater</h1>
+        <p>
+          Open-source, zero-dependency, dual-licensed (MIT OR Apache-2.0) Rust bioinformatics
+          microtools and streaming WebAssembly modules for FASTA, FASTQ, BED, VCF, GFF3/GTF, and
+          BAM pipelines. All browser runs execute 100% locally and offline with zero data upload.
+        </p>
+        <p>
+          Source code:
+          <a href="https://github.com/gmAnthony/Moonwater">github.com/gmAnthony/Moonwater</a>.
+          Machine-readable index: <a href="/llms.txt">/llms.txt</a>.
+        </p>
+        <nav aria-label="Moonwater sections">
+          <ul>
+            <li><a href="/tools">Tool Catalog</a></li>
+            <li><a href="/recipes">DAG Recipes</a></li>
+            <li><a href="/recipes/composer">Visual Recipe Composer</a></li>
+            <li><a href="/about/constitution">Constitution</a></li>
+            <li><a href="/about/roadmap">Roadmap</a></li>
+            <li><a href="/about/decisions">Architecture Decisions</a></li>
+            <li><a href="/about/validation">Validation &amp; Conformance</a></li>
+            <li><a href="/about/validation/formal">Lean 4 Formal Verification</a></li>
+            <li><a href="/about/privacy">Privacy &amp; Offline Execution</a></li>
+            <li><a href="/about/agents">Guide for AI Agents</a></li>
+          </ul>
+        </nav>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
