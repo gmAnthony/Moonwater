@@ -1,0 +1,277 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bam-umi-stats",
+      "version": "0.1.0"
+    },
+    "name": "BAM UMI family-size & duplex QC",
+    "summary": "Exact streaming SAMv1 BAM UMI (RX/MI) family-size histogram, duplication fraction, and duplex molecule QC summary adapter reusing moonwater-bamio with zero new external crates.",
+    "domain": "alignments",
+    "kind": "reducer",
+    "maturity": "experimental",
+    "tags": [
+      "alignments",
+      "bam",
+      "bgzf",
+      "umi",
+      "duplex",
+      "ctdna",
+      "oncology",
+      "qc",
+      "streaming",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "alignments",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.bam-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "summary",
+        "type": {
+          "id": "moonwater.bam-umi-stats.summary",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.alignments.umi-family-stats-v1"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bam-umi-stats.0.1.0",
+    "configSchemaRef": "schema.moonwater.bam-umi-stats.v1",
+    "resolvedDefaults": {
+      "excludeUnmapped": false,
+      "groupBy": "tag_only",
+      "minMapq": 0,
+      "primaryOnly": true,
+      "requireBgzfEof": false,
+      "umiTag": "RX"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bam-umi-stats.0.1.0",
+    "title": "BAM UMI family-size & duplex QC 0.1.0",
+    "whenToUse": "Use it to stream BGZF/gzip SAMv1 BAM alignments carrying SAMtags RX:Z: or MI:Z: UMI tags and verify molecular family sizes, singleton rate, duplication rate, and duplex molecule recovery (MI <stem>/A + <stem>/B or RX <u1>-<u2> + <u2>-<u1>) offline in browser WASM or native CLI before consensus calling.",
+    "whenNotToUse": "Do not feed plain-text SAM, uncompressed BAM, or CRAM streams (rejected fail-closed with exit code 2). Do not use it to construct consensus BAM reads or as a clinically validated ctDNA assay gate (scientificValidation: not-provided).",
+    "assumptions": [
+      "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream starting with BAM\\x01.",
+      "Under primaryOnly=true (default), secondary (0x100), QC-fail (0x200), and supplementary (0x800) alignments are excluded while PCR duplicates (0x400) are retained so UMI family sizes reflect true family depth.",
+      "umiTag selects `RX` (default), `MI`, or `auto` (prefers non-empty `MI:Z:`, else `RX:Z:`); groupBy selects `tag_only` (default) or `coord_and_tag` (`(ref_id, pos, is_reverse, tag)`).",
+      "Duplex molecules pair `<stem>/A` with `<stem>/B` (MI) or `<u1>-<u2>` with `<u2>-<u1>` (`u1 != u2`, RX) at the same coordinate locus (ignoring strand polarity on the duplex stem) when both strands have >= 1 eligible read.",
+      "All mean, median, duplication, singleton, and tagged rates use exact zero-float `u128` 6-decimal round-half-to-even arithmetic and emit JSON `null` when denominators are zero."
+    ],
+    "limitations": [
+      "Experimental 0.1.0 optional format adapter reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0019 Phase 2B.",
+      "Tracks distinct UMI families in a bounded map capped by `max_families` (5,000,000 native / 500,000 browser WASM), failing closed with exit code 4 (`too_many_families`) if exceeded.",
+      "Component conformance is verified against an independent Python + samtools view oracle on synthetic fixtures; `scientificValidation` is `not-provided`."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bam-umi-stats-v1.md",
+        "note": "Approved scientific contract for moonwater.bam-umi-stats 0.1.0 (ADR-0019 Phase 2B)."
+      },
+      {
+        "label": "validation/bam-umi-stats/verify_reference.py",
+        "note": "Independent pure-Python + samtools view oracle verifying RX/MI/auto grouping, duplex molecule recovery, exact rational ratios, and native/WASM byte parity."
+      }
+    ],
+    "complexity": {
+      "summary": "Single streaming pass over BGZF BAM records accumulating bounded UMI family counts and duplex strand masks",
+      "time": "O(B_in + B_out + R_rec + F log H)",
+      "space": "O(F + D)",
+      "variables": [
+        "B_in, B_out = compressed and decompressed BAM bytes",
+        "R_rec = alignment records scanned",
+        "F = distinct UMI families (bounded by max_families)",
+        "D = distinct duplex molecule stems (<= F)",
+        "H = distinct family sizes in sparse histogram"
+      ],
+      "note": "Streams in O(F) family-table memory via moonwater-stream-v1 (`[\"alignments\"]`) and supports deterministic parallel BGZF inflation (`--threads N`)."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "alignments",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "summary-at-finish",
+      "pipelineBreaker": false,
+      "volumeProfile": "fixed-summary",
+      "computeWeight": "moderate",
+      "hostGuidance": "Streams BAM alignments chunk-by-chunk and emits a compact canonical JSON family-size summary at EOF."
+    },
+    "markdown": "Exact streaming SAMv1 BAM UMI (`RX:Z:` / `MI:Z:`) family-size and duplex QC summary (`moonwater-bam-umi-stats`, ADR-0019 Phase 2B).\n\n- **Zero new external dependencies**: reuses `moonwater-bamio` / ADR-0004 pure-Rust `flate2` (`#![forbid(unsafe_code)]`, 0 C dependencies, 0 WASM host imports).\n- **Duplicate-aware UMI accounting**: retains `0x400` PCR duplicates while filtering `0x100|0x200|0x800` under `primaryOnly: true`.\n- **Duplex molecule recovery**: detects both `MI` (`<stem>/A` + `<stem>/B`) and `RX` (`<u1>-<u2>` + `<u2>-<u1>`) duplex pairs deterministically."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bam-umi-stats.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "umiTag",
+        "kind": "enum",
+        "values": [
+          "RX",
+          "MI",
+          "auto"
+        ],
+        "default": "RX"
+      },
+      {
+        "name": "groupBy",
+        "kind": "enum",
+        "values": [
+          "tag_only",
+          "coord_and_tag"
+        ],
+        "default": "tag_only"
+      },
+      {
+        "name": "primaryOnly",
+        "kind": "boolean",
+        "default": true
+      },
+      {
+        "name": "excludeUnmapped",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "minMapq",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0
+      },
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.alignments.bam-v1",
+      "summary": "BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM alignment stream starting with decompressed magic BAM\\x01."
+    },
+    {
+      "id": "semantic.alignments.umi-family-stats-v1",
+      "summary": "Canonical JSON UMI family-size histogram, exact integer counts, duplex molecule count, and exact 6-decimal round-half-to-even summary rates."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    },
+    {
+      "id": "moonwater.bam-umi-stats.summary",
+      "version": "1",
+      "name": "BAM UMI family-size summary",
+      "summary": "Canonical JSON object summarizing UMI tag coverage, family-size distribution, duplication fraction, and duplex molecule counts."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bam-umi-stats-v1",
+    "markdown": "Run locally with `moonwater run moonwater.bam-umi-stats --config '{\"umiTag\":\"RX\",\"groupBy\":\"coord_and_tag\"}' --input panel.bam` or `cargo run -p moonwater-bam-umi-stats -- --umi-tag MI panel.bam`, or verify via `python3 validation/bam-umi-stats/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bam-umi-stats-v1",
+    "version": "1",
+    "name": "bam-umi-stats v1 independent reference suite",
+    "note": "Cross-checked byte-for-byte against validation/bam-umi-stats/verify_reference.py (independent Python + samtools view oracle) and WASM parity tests. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bam-umi-stats/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bam-umi-stats-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bam_umi_stats_wasm.wasm",
+    "assetName": "moonwater_bam_umi_stats_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bam-umi-stats-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bam-umi-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2B). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bam-umi-stats-sample",
+      "label": "Duplex-tagged BGZF BAM with RX/MI tags, PCR duplicates (0x400), untagged read, and secondary read",
+      "inputPath": "fixtures/sample.bam",
+      "assetName": "sample.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "excludeUnmapped": false,
+        "groupBy": "tag_only",
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false,
+        "umiTag": "RX"
+      },
+      "expectedPath": "fixtures/expected-sample.json",
+      "expectedAssetName": "expected-sample.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-umi-stats-sample",
+        "detailsAssetName": "evidence-sample.json",
+        "referenceName": "python-and-samtools-view-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against independent pure-Python + samtools view oracle in validation/bam-umi-stats/verify_reference.py. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bam-umi-stats-empty",
+      "label": "Header-only BGZF BAM with zero alignment records",
+      "inputPath": "fixtures/empty.bam",
+      "assetName": "empty.bam",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "excludeUnmapped": false,
+        "groupBy": "tag_only",
+        "minMapq": 0,
+        "primaryOnly": true,
+        "requireBgzfEof": false,
+        "umiTag": "RX"
+      },
+      "expectedPath": "fixtures/expected-empty.json",
+      "expectedAssetName": "expected-empty.json",
+      "expectedMediaType": "application/json",
+      "comparisonPolicyRef": "policy.exact.canonical-json",
+      "evidence": {
+        "id": "ev-bam-umi-stats-empty",
+        "detailsAssetName": "evidence-empty.json",
+        "referenceName": "python-and-samtools-view-oracle",
+        "referenceVersion": "1.19.2",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified exact zero counts and null rates/extrema on empty BAM. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": []
+}

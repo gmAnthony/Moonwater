@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 38,
+  totalTools: 39,
   releasedTools: 32,
-  experimentalTools: 6,
-  streamingTools: 25,
+  experimentalTools: 7,
+  streamingTools: 26,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -171,6 +171,17 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bam-umi-stats': {
+    standards: ['GA4GH SAMv1 §4.2 (BAM)', 'SAMtags RX/MI UMI tags'],
+    differential: {
+      reference: 'samtools view 1.19.2 + Python oracle',
+      summary: '90 randomized BAM checks across RX/MI/auto, coord_and_tag, duplex recovery & exact u128 ratios',
+      fuzzed: false,
+    },
+    oracle: 'Independent Python + samtools view oracle (validation/bam-umi-stats/verify_reference.py) + WASM parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

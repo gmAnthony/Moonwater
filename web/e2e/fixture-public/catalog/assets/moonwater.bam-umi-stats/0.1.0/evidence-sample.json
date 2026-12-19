@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against independent pure-Python + samtools view oracle in validation/bam-umi-stats/verify_reference.py. Component conformance only."}

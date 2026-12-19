@@ -342,6 +342,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bam-stats/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bam-umi-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-umi-stats",
+        lib_name: "moonwater_bam_umi_stats",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo],
+        cargo_toml: include_str!("../../bam-umi-stats/Cargo.toml"),
+        lib_rs: include_str!("../../bam-umi-stats/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bed-complement",
         version: "1.0.0",
         crate_name: "moonwater-bed-complement",
