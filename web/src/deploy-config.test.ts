@@ -36,4 +36,23 @@ describe('Vercel deploy config', () => {
     expect(pattern.test('/catalog/snapshot.json')).toBe(false);
     expect(pattern.test('/assets/index.js')).toBe(false);
   });
+
+  it('publishes crawlable metadata, robots.txt, and sitemap.xml without inline scripts', () => {
+    const html = read('../index.html');
+    expect(html).toContain('name="description"');
+    expect(html).toContain('rel="canonical" href="https://moonwater.dev/"');
+    expect(html).toContain('property="og:title"');
+    expect(html).toContain('<noscript>');
+    // CSP forbids inline scripts (`script-src 'self' 'wasm-unsafe-eval'`).
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
+
+    const robots = read('../public/robots.txt');
+    expect(robots).toContain('User-agent: *');
+    expect(robots).toContain('Sitemap: https://moonwater.dev/sitemap.xml');
+
+    const sitemap = read('../public/sitemap.xml');
+    expect(sitemap).toContain('<loc>https://moonwater.dev/</loc>');
+    expect(sitemap).toContain('<loc>https://moonwater.dev/tools</loc>');
+    expect(sitemap).toContain('<loc>https://moonwater.dev/recipes</loc>');
+  });
 });
