@@ -1059,6 +1059,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                 | "moonwater.bam-mod-pileup"
                 | "moonwater.bam-redact"
                 | "moonwater.bam-filter"
+                | "moonwater.bcf-to-vcf"
         )
     {
         return Err(
@@ -1592,6 +1593,7 @@ fn port_forbids_gzip_decompress(tool_id: &str, port_name: &str) -> bool {
             | ("moonwater.bam-mod-pileup", _)
             | ("moonwater.bam-redact", _)
             | ("moonwater.bam-filter", _)
+            | ("moonwater.bcf-to-vcf", _)
     )
 }
 

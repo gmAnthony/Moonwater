@@ -938,6 +938,46 @@ def bam_filter(
     )
 
 
+def bcf_to_vcf(
+    input_data: DataInput,
+    *,
+    require_bgzf_eof: bool = False,
+    strip_idx_attributes: bool = True,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Convert a BGZF/gzip GA4GH BCFv2.2 stream to plain-text VCF 4.x."""
+    return _DEFAULT_CLIENT.bcf_to_vcf(
+        input_data,
+        require_bgzf_eof=require_bgzf_eof,
+        strip_idx_attributes=strip_idx_attributes,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def vcf_to_bcf(
+    input_data: DataInput,
+    *,
+    compression_level: int = 6,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Convert a plain-text VCF 4.x stream to deterministic BGZF GA4GH BCFv2.2."""
+    return _DEFAULT_CLIENT.vcf_to_bcf(
+        input_data,
+        compression_level=compression_level,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def bam_depth(
     alignments: DataInput,
     targets: DataInput,
@@ -1369,6 +1409,7 @@ __all__ = [
     "bam_mod_pileup",
     "bam_redact",
     "bam_stats",
+    "bcf_to_vcf",
     "bed_complement",
     "bed_intersect",
     "bed_map",
@@ -1408,6 +1449,7 @@ __all__ = [
     "vcf_filter",
     "vcf_normalize",
     "vcf_stats",
+    "vcf_to_bcf",
     "vendor",
     "vendor_list",
     "verify_receipt",

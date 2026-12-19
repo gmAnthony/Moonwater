@@ -869,6 +869,20 @@ const ALLELE_CONCORDANCE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 
 const ALLELE_CONCORDANCE_TESTS: &[EmbeddedFile] = &[];
 
+const BCF_TO_VCF_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bcf_to_vcf.rs",
+    contents: include_str!("../../bcf-to-vcf/src/lib.rs"),
+}];
+
+const BCF_TO_VCF_TESTS: &[EmbeddedFile] = &[];
+
+const VCF_TO_BCF_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "vcf_to_bcf.rs",
+    contents: include_str!("../../vcf-to-bcf/src/lib.rs"),
+}];
+
+const VCF_TO_BCF_TESTS: &[EmbeddedFile] = &[];
+
 pub static TOOLS: &[ToolEntry] = &[
     ToolEntry {
         id: "moonwater.allele-concordance",
@@ -973,6 +987,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-stats/moonwater-tool.json"),
         source_files: BAM_STATS_SOURCES,
         test_files: BAM_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bcf-to-vcf",
+        version: "0.1.0",
+        crate_name: "moonwater-bcf-to-vcf",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bcf-to-vcf/moonwater-tool.json"),
+        source_files: BCF_TO_VCF_SOURCES,
+        test_files: BCF_TO_VCF_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-complement",
@@ -1364,6 +1391,19 @@ pub static TOOLS: &[ToolEntry] = &[
         source_files: VCF_STATS_SOURCES,
         test_files: VCF_STATS_TESTS,
     },
+    ToolEntry {
+        id: "moonwater.vcf-to-bcf",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-to-bcf",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../vcf-to-bcf/moonwater-tool.json"),
+        source_files: VCF_TO_BCF_SOURCES,
+        test_files: VCF_TO_BCF_TESTS,
+    },
 ];
 
 /// Look up a tool by `"id"` or `"id@version"`.
@@ -1566,6 +1606,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bam-stats", "1.0.0") => moonwater_bam_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bcf-to-vcf", "0.1.0") => moonwater_bcf_to_vcf::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-complement", "1.0.0") => {
             moonwater_bed_complement::parse_config(config_json)
                 .map(|_| ())
@@ -1668,6 +1711,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.vcf-stats", "1.0.0") => moonwater_vcf_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.vcf-to-bcf", "0.1.0") => moonwater_vcf_to_bcf::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         _ => Err(CliError::config(format!(
             "no validator wired for {}@{}",
             tool.id, tool.version
@@ -1749,6 +1795,15 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.bcf-to-vcf", "0.1.0") => {
+            let config = moonwater_bcf_to_vcf::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bcf_limits = moonwater_bcf_to_vcf::Limits::new(limits.max_decompressed_bytes)
+                .with_threads(limits.threads);
+            moonwater_bcf_to_vcf::convert_reader(reader, writer, &config, bcf_limits)
+                .map(|_| ())
+                .map_err(map_bcf_to_vcf_err)
         }
         ("moonwater.bed-complement", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-complement requires multiple named input ports (`intervals`, `genome`); pass `--input-port intervals=<BED> --input-port genome=<CHROM_SIZES>`",
@@ -1988,6 +2043,16 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .and_then(|()| writer.write_all(b"\n"))
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.vcf-to-bcf", "0.1.0") => {
+            let config = moonwater_vcf_to_bcf::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bcf_limits =
+                moonwater_vcf_to_bcf::Limits::new(limits.max_line_bytes, limits.max_records as u64)
+                    .with_threads(limits.threads);
+            moonwater_vcf_to_bcf::convert_reader(reader, writer, &config, bcf_limits)
+                .map(|_| ())
+                .map_err(map_vcf_to_bcf_err)
         }
         _ => Err(CliError::config(format!(
             "no runner wired for {}@{}",
@@ -2903,6 +2968,24 @@ fn map_bam_filter_err(err: moonwater_bam_filter::Error) -> CliError {
 fn map_bam_redact_err(err: moonwater_bam_redact::Error) -> CliError {
     match &err {
         moonwater_bam_redact::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    }
+}
+
+fn map_bcf_to_vcf_err(err: moonwater_bcf_to_vcf::Error) -> CliError {
+    match &err {
+        moonwater_bcf_to_vcf::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    }
+}
+
+fn map_vcf_to_bcf_err(err: moonwater_vcf_to_bcf::Error) -> CliError {
+    match &err {
+        moonwater_vcf_to_bcf::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
         _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
         _ if err.exit_code() == 1 => CliError::io(err.to_string()),
         _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
@@ -4520,6 +4603,7 @@ fn is_parallel_capable_tool(tool_id: &str) -> bool {
             | "moonwater.bam-mod-pileup"
             | "moonwater.bam-redact"
             | "moonwater.bam-stats"
+            | "moonwater.bcf-to-vcf"
             | "moonwater.bgzf-compress"
             | "moonwater.seq-filter"
             | "moonwater.seq-kmer"
@@ -4529,6 +4613,7 @@ fn is_parallel_capable_tool(tool_id: &str) -> bool {
             | "moonwater.seq-trim"
             | "moonwater.vcf-filter"
             | "moonwater.vcf-stats"
+            | "moonwater.vcf-to-bcf"
     )
 }
 
@@ -6785,8 +6870,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_38_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 38);
+    fn all_40_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 40);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

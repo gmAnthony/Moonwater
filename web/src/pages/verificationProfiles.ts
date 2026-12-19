@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 38,
+  totalTools: 40,
   releasedTools: 32,
-  experimentalTools: 6,
-  streamingTools: 25,
+  experimentalTools: 8,
+  streamingTools: 27,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -171,6 +171,28 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.bcf-to-vcf': {
+    standards: ['GA4GH BCFv2.2', 'GA4GH VCF 4.x', 'GA4GH SAMv1 §4.1 (BGZF)'],
+    differential: {
+      reference: 'bcftools 1.19 view -Ob / -Ov',
+      summary: 'Bidirectional 88/88 live bcftools 1.19 differential parity & deterministic --threads 1 == 4 verified',
+      fuzzed: false,
+    },
+    oracle: 'Live bcftools 1.19 bidirectional differential verifier + native/WASM chunk-invariant parity',
+    streamingInvariant: true,
+    zeroHostImports: true,
+  },
+  'moonwater.vcf-to-bcf': {
+    standards: ['GA4GH VCF 4.x', 'GA4GH BCFv2.2', 'GA4GH SAMv1 §4.1 (BGZF)'],
+    differential: {
+      reference: 'bcftools 1.19 view -Ov',
+      summary: 'Bidirectional 88/88 live bcftools 1.19 differential parity & deterministic --threads 1 == 4 verified',
+      fuzzed: false,
+    },
+    oracle: 'Live bcftools 1.19 bidirectional differential verifier + native/WASM chunk-invariant parity',
     streamingInvariant: true,
     zeroHostImports: true,
   },

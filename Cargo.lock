@@ -175,6 +175,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bcf-to-vcf"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bcfio",
+]
+
+[[package]]
+name = "moonwater-bcf-to-vcf-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bcf-to-vcf",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bcfio"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "moonwater-bamio",
+]
+
+[[package]]
 name = "moonwater-bed-complement"
 version = "1.0.0"
 dependencies = [
@@ -361,6 +384,7 @@ dependencies = [
  "moonwater-bam-redact",
  "moonwater-bam-stats",
  "moonwater-bamio",
+ "moonwater-bcf-to-vcf",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
  "moonwater-bed-map",
@@ -394,6 +418,7 @@ dependencies = [
  "moonwater-vcf-filter",
  "moonwater-vcf-normalize",
  "moonwater-vcf-stats",
+ "moonwater-vcf-to-bcf",
  "moonwater-vcfio",
 ]
 
@@ -701,6 +726,21 @@ version = "1.0.0"
 dependencies = [
  "moonwater-vcf-stats",
  "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-to-bcf"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-to-bcf-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-to-bcf",
  "moonwater-wasm-abi",
 ]
 

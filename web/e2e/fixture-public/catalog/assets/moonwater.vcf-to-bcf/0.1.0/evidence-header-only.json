@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified header-only BGZF BCFv2.2 (with canonical 28-byte EOF block) via live bcftools 1.19 view -Ov. Component conformance only."}
