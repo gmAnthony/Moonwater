@@ -174,13 +174,15 @@ jobs:
         working-directory: web
         run: npm test
 
-      - name: Build and test @moonwater/wasm SDK & browser starter
+      - name: Build and test @moonwater/wasm SDK & browser starters
         if: steps.changes.outputs.web == 'true'
         run: |
           web/node_modules/.bin/tsc -p packages/moonwater-wasm/tsconfig.json
           node --test packages/moonwater-wasm/test/*.test.mjs
           web/node_modules/.bin/tsc --noEmit -p examples/browser-pipeline-starter/tsconfig.json
           node --test examples/browser-pipeline-starter/test/*.test.mjs
+          web/node_modules/.bin/tsc --noEmit -p examples/oncology-preflight-portal/tsconfig.json
+          node --test examples/oncology-preflight-portal/test/*.test.mjs
 
       - name: Web type-check and build
         if: steps.changes.outputs.web == 'true'
