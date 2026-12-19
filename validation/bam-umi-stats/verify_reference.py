@@ -1,19 +1,179 @@
 #!/usr/bin/env python3
-"""Independent pure-Python + samtools reference oracle for moonwater.bam-umi-stats@0.1.0."""
+"""Independent pure-Python + optional samtools reference oracle for moonwater.bam-umi-stats@0.1.0."""
 
 from __future__ import annotations
 
+import argparse
 from collections import Counter, defaultdict
 from fractions import Fraction
 import json
 from pathlib import Path
 import random
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+BGZF_EOF_BLOCK = bytes(
+    [
+        0x1F, 0x8B, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0xFF, 0x06, 0x00, 0x42, 0x43, 0x02, 0x00,
+        0x1B, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ]
+)
+
+CIGAR_CODE = {ch: i for i, ch in enumerate("MIDNSHP=X")}
+CIGAR_TOKEN_RE = re.compile(r"([0-9]+)([MIDNSHP=X])")
+BASE_CODE = {
+    "=": 0, "A": 1, "C": 2, "M": 3, "G": 4, "R": 5, "S": 6, "V": 7,
+    "T": 8, "W": 9, "Y": 10, "H": 11, "K": 12, "D": 13, "B": 14, "N": 15,
+}
+
+
+def encode_bgzf(raw: bytes) -> bytes:
+    """Wrap raw BAM bytes in valid SAMv1 §4.1 BGZF blocks + 28-byte EOF block."""
+    out = bytearray()
+    block_size = 65280
+    for off in range(0, len(raw), block_size):
+        chunk = raw[off : off + block_size]
+        comp = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
+        cdata = comp.compress(chunk) + comp.flush()
+        bsize = 18 + len(cdata) + 8 - 1
+        crc = zlib.crc32(chunk) & 0xFFFFFFFF
+        header = struct.pack(
+            "<BBBBIBBH2sHH",
+            0x1F, 0x8B, 0x08, 0x04, 0, 0, 0xFF, 6, b"BC", 2, bsize,
+        )
+        trailer = struct.pack("<II", crc, len(chunk))
+        out.extend(header)
+        out.extend(cdata)
+        out.extend(trailer)
+    out.extend(BGZF_EOF_BLOCK)
+    return bytes(out)
+
+
+def encode_cigar(cigar_str: str) -> list[int]:
+    if cigar_str == "*":
+        return []
+    words: list[int] = []
+    pos = 0
+    for m in CIGAR_TOKEN_RE.finditer(cigar_str):
+        assert m.start() == pos, f"bad cigar {cigar_str}"
+        pos = m.end()
+        words.append((int(m.group(1)) << 4) | CIGAR_CODE[m.group(2)])
+    assert pos == len(cigar_str), f"bad cigar {cigar_str}"
+    return words
+
+
+def encode_seq(seq_str: str) -> bytes:
+    out = bytearray()
+    n = len(seq_str)
+    for i in range(0, n, 2):
+        hi = BASE_CODE[seq_str[i].upper()]
+        lo = BASE_CODE[seq_str[i + 1].upper()] if i + 1 < n else 0
+        out.append((hi << 4) | lo)
+    return bytes(out)
+
+
+def sam_lines_to_bam(sam_lines: list[str]) -> bytes:
+    """Pure-Python SAMv1 §4.2 binary BAM encoder for test fixture synthesis."""
+    header_lines: list[str] = []
+    refs: list[tuple[str, int]] = []
+    align_lines: list[str] = []
+    for line in sam_lines:
+        if not line:
+            continue
+        if line.startswith("@"):
+            header_lines.append(line)
+            if line.startswith("@SQ\t"):
+                sn = None
+                ln = None
+                for tok in line.split("\t")[1:]:
+                    if tok.startswith("SN:"):
+                        sn = tok[3:]
+                    elif tok.startswith("LN:"):
+                        ln = int(tok[3:])
+                assert sn is not None and ln is not None
+                refs.append((sn, ln))
+        else:
+            align_lines.append(line)
+
+    raw = bytearray()
+    header_text = ("\n".join(header_lines) + "\n").encode("ascii")
+    raw.extend(b"BAM\x01")
+    raw.extend(struct.pack("<I", len(header_text)))
+    raw.extend(header_text)
+    raw.extend(struct.pack("<I", len(refs)))
+    for name, length in refs:
+        name_z = name.encode("ascii") + b"\x00"
+        raw.extend(struct.pack("<I", len(name_z)))
+        raw.extend(name_z)
+        raw.extend(struct.pack("<I", length))
+
+    ref_to_id = {name: idx for idx, (name, _) in enumerate(refs)}
+    for line in align_lines:
+        fields = line.split("\t")
+        qname = fields[0].encode("ascii") + b"\x00"
+        flag = int(fields[1])
+        rname = fields[2]
+        ref_id = -1 if rname == "*" else ref_to_id[rname]
+        pos = int(fields[3]) - 1
+        mapq = int(fields[4])
+        cigar_words = encode_cigar(fields[5])
+        seq_str = fields[9]
+        qual_str = fields[10]
+        l_seq = 0 if seq_str == "*" else len(seq_str)
+        seq_packed = b"" if l_seq == 0 else encode_seq(seq_str)
+        qual_bytes = (
+            b""
+            if l_seq == 0
+            else (
+                bytes([0xFF]) * l_seq
+                if qual_str == "*"
+                else bytes(ord(c) - 33 for c in qual_str)
+            )
+        )
+        aux = bytearray()
+        for tok in fields[11:]:
+            parts = tok.split(":", 2)
+            assert len(parts) == 3 and parts[1] == "Z", f"unsupported aux tag: {tok}"
+            aux.extend(parts[0].encode("ascii"))
+            aux.append(ord("Z"))
+            aux.extend(parts[2].encode("ascii"))
+            aux.append(0)
+        body = bytearray()
+        body.extend(
+            struct.pack(
+                "<iiBBHHHIiii",
+                ref_id,
+                pos,
+                len(qname),
+                mapq,
+                4680,
+                len(cigar_words),
+                flag,
+                l_seq,
+                -1,
+                -1,
+                0,
+            )
+        )
+        body.extend(qname)
+        for w in cigar_words:
+            body.extend(struct.pack("<I", w))
+        body.extend(seq_packed)
+        body.extend(qual_bytes)
+        body.extend(aux)
+        raw.extend(struct.pack("<I", len(body)))
+        raw.extend(body)
+
+    return encode_bgzf(bytes(raw))
 
 
 def format_ratio_6dp(num: int, den: int) -> str:
@@ -137,10 +297,20 @@ def oracle_from_sam_lines(
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--require-samtools",
+        action="store_true",
+        help="Fail if samtools is not on PATH (default: synthesize BAMs in pure Python when absent).",
+    )
+    args = parser.parse_args()
+
     samtools = shutil.which("samtools")
-    if not samtools:
-        print("samtools required for BAM fixture synthesis", file=sys.stderr)
+    if args.require_samtools and not samtools:
+        print("FAIL: --require-samtools passed, but samtools not found on PATH", file=sys.stderr)
         return 1
+    if not samtools:
+        print("NOTE: samtools not on PATH; synthesizing SAMv1 §4.2 BAM fixtures in pure Python")
 
     cli_bin = REPO_ROOT / "target" / "debug" / "moonwater-bam-umi-stats"
     if not cli_bin.exists():
@@ -153,6 +323,7 @@ def main() -> int:
     rng = random.Random(20261219)
     um_pairs = [("ACGT", "TGCA"), ("GCTA", "ATCG"), ("CCGG", "GGCC"), ("AAAA", "CCCC")]
     checks = 0
+    samtools_checks = 0
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         for trial in range(15):
@@ -184,13 +355,33 @@ def main() -> int:
                 sam_lines.append(
                     f"r{trial}_{idx}\t{flag}\t{chrom}\t{pos}\t{mapq}\t{cigar}\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII{tail}"
                 )
-            sam_path = tmp / f"t{trial}.sam"
+
             bam_path = tmp / f"t{trial}.bam"
-            sam_path.write_text("\n".join(sam_lines) + "\n", encoding="utf-8")
-            subprocess.run(
-                [samtools, "view", "-bS", "-o", str(bam_path), str(sam_path)],
-                check=True,
-            )
+            bam_path.write_bytes(sam_lines_to_bam(sam_lines))
+
+            # If samtools is installed, verify our pure-Python BAM parses identically through htslib
+            # AND also test against samtools-encoded BAMs.
+            bam_variants = [bam_path]
+            if samtools:
+                sam_path = tmp / f"t{trial}.sam"
+                sam_path.write_text("\n".join(sam_lines) + "\n", encoding="utf-8")
+                st_bam = tmp / f"t{trial}_st.bam"
+                subprocess.run(
+                    [samtools, "view", "-bS", "-o", str(st_bam), str(sam_path)],
+                    check=True,
+                )
+                view_out = subprocess.run(
+                    [samtools, "view", "-h", "--no-PG", str(bam_path)],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                assert view_out.stdout.splitlines() == sam_lines, (
+                    f"pure-Python BAM diverged from SAM on trial {trial}"
+                )
+                samtools_checks += 1
+                bam_variants.append(st_bam)
+
             for umi_tag in ("RX", "MI", "auto"):
                 for group_by in ("tag_only", "coord_and_tag"):
                     min_mapq = rng.choice([0, 20])
@@ -203,30 +394,36 @@ def main() -> int:
                         exclude_unmapped=exclude_unmapped,
                         min_mapq=min_mapq,
                     )
-                    cmd = [
-                        str(cli_bin),
-                        "--umi-tag",
-                        umi_tag,
-                        "--group-by",
-                        group_by,
-                        "--min-mapq",
-                        str(min_mapq),
-                        "--threads",
-                        str(rng.choice([1, 2])),
-                    ]
-                    if exclude_unmapped:
-                        cmd.append("--exclude-unmapped")
-                    cmd.append(str(bam_path))
-                    proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
-                    got = json.loads(proc.stdout)
-                    if got != expected:
-                        print(f"MISMATCH trial={trial} tag={umi_tag} group={group_by}", file=sys.stderr)
-                        print("GOT:", json.dumps(got, sort_keys=True), file=sys.stderr)
-                        print("EXP:", json.dumps(expected, sort_keys=True), file=sys.stderr)
-                        return 1
+                    threads = str(rng.choice([1, 2]))
+                    for candidate_bam in bam_variants:
+                        cmd = [
+                            str(cli_bin),
+                            "--umi-tag",
+                            umi_tag,
+                            "--group-by",
+                            group_by,
+                            "--min-mapq",
+                            str(min_mapq),
+                            "--threads",
+                            threads,
+                        ]
+                        if exclude_unmapped:
+                            cmd.append("--exclude-unmapped")
+                        cmd.append(str(candidate_bam))
+                        proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+                        got = json.loads(proc.stdout)
+                        if got != expected:
+                            print(
+                                f"MISMATCH trial={trial} bam={candidate_bam.name} tag={umi_tag} group={group_by}",
+                                file=sys.stderr,
+                            )
+                            print("GOT:", json.dumps(got, sort_keys=True), file=sys.stderr)
+                            print("EXP:", json.dumps(expected, sort_keys=True), file=sys.stderr)
+                            return 1
                     checks += 1
 
-    print(f"bam-umi-stats reference verification passed ({checks} randomized BAM checks vs samtools/Python oracle).")
+    st_note = f" + {samtools_checks} live samtools cross-checks" if samtools else " (pure-Python BAM mode)"
+    print(f"PASS validation/bam-umi-stats/verify_reference.py ({checks} randomized checks{st_note}).")
     return 0
 
 
