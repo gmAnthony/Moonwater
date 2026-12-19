@@ -33,7 +33,7 @@ export const VERIFICATION_COUNTS = {
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
-  leanTheorems: 24,
+  leanTheorems: 40,
   mlpEquivalenceSuites: 4,
 } as const;
 
