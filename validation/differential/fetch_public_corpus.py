@@ -41,7 +41,7 @@ from typing import Any, Iterator
 SUITE_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = SUITE_DIR / "public_corpus.json"
 DEFAULT_SEED = 20261210
-USER_AGENT = "Moonwater-Differential-Corpus/0.5.0 (https://moonwater.dev)"
+USER_AGENT = "Moonwater-Differential-Corpus/1.2.0 (https://moonwater.dev)"
 
 
 # ---------------------------------------------------------------------------

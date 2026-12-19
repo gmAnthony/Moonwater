@@ -5,7 +5,7 @@ Zero-dependency (Python 3.10+ stdlib only) same-machine manifest updater for
 ``crates/*/moonwater-tool.json`` manifests.
 
 Usage:
-  # 1. Measure all 11 tools on one quiet machine (e.g., Apple M1)
+  # 1. Measure all 38 tools on one quiet machine (e.g., Apple M1)
   python3 benchmarks/run_benchmarks.py --preset standard --out benchmarks/results/local-standard.json
 
   # 2. Preview validation without writing files
