@@ -1,0 +1,16 @@
+[package]
+name = "moonwater-bed-liftover-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly (moonwater-abi-v2 + moonwater-stream-v1, zero host imports) wrapper for moonwater.bed-liftover."
+
+[lib]
+name = "moonwater_bed_liftover_wasm"
+crate-type = ["cdylib", "rlib"]
+
+# Strictly zero external dependencies.
+[dependencies]
+moonwater-bed-liftover = { path = "../bed-liftover" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

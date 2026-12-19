@@ -1,0 +1,13 @@
+# Synthetic hg19 -> hg38 UCSC .chain fixture (zero PHI)
+chain 50000 chr1 1000 + 100 350 chr1 2000 + 1100 1360 1
+100 10 20
+140
+
+chain 30000 chr2 1000 + 200 400 chr2 1000 - 100 300 2
+200
+
+chain 15000 chr1 1000 + 500 600 chr1 2000 + 1500 1600 3
+100
+
+chain 45000 chr1 1000 + 500 600 chr19 2000 + 500 600 4
+100

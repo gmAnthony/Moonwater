@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-liftover/verify_reference.py covering plus-strand block mapping, minus-strand inversion + BED6 strand flip, highest-score multi-chain selection, and dropping low-coverage/unmapped intervals. Component conformance only."}
