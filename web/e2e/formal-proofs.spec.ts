@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('inspects all four Lean 4 proof files on /about/validation/formal with GitHub source and CI links', async ({ page }) => {
+test('inspects all seven Lean 4 proof files on /about/validation/formal with GitHub source and CI links', async ({ page }) => {
   await page.goto('/about/validation/formal');
 
   await expect(page.getByRole('heading', { level: 1, name: 'Formal Verification Pilot (Lean 4)' })).toBeVisible();
@@ -41,11 +41,30 @@ test('inspects all four Lean 4 proof files on /about/validation/formal with GitH
   await expect(dagSource).toBeVisible();
   await expect(dagSource).toContainText('theorem stagedEval_all_inputs_ready');
 
+  // Switch to ModPileupMonoid.lean
+  await proofTabs.getByRole('tab', { name: 'ModPileupMonoid.lean' }).click();
+  const modSource = page.getByLabel('Lean 4 proof source for ModPileupMonoid.lean');
+  await expect(modSource).toBeVisible();
+  await expect(modSource).toContainText('theorem mergeChunked_eq_mergeBatches');
+
+  // Switch to GenomicIndex.lean
+  await proofTabs.getByRole('tab', { name: 'GenomicIndex.lean' }).click();
+  const idxSource = page.getByLabel('Lean 4 proof source for GenomicIndex.lean');
+  await expect(idxSource).toBeVisible();
+  await expect(idxSource).toContainText('theorem reg2bins_overlap_sound');
+
+  // Switch to ParallelBgzf.lean
+  await proofTabs.getByRole('tab', { name: 'ParallelBgzf.lean' }).click();
+  const bgzfSource = page.getByLabel('Lean 4 proof source for ParallelBgzf.lean');
+  await expect(bgzfSource).toBeVisible();
+  await expect(bgzfSource).toContainText('theorem compressParallel_eq_compressSerial');
+
   // Switch to VerifyAxioms.lean
   await proofTabs.getByRole('tab', { name: 'VerifyAxioms.lean' }).click();
   const axiomsSource = page.getByLabel('Lean 4 proof source for VerifyAxioms.lean');
   await expect(axiomsSource).toBeVisible();
   await expect(axiomsSource).toContainText('#print axioms');
+  await expect(proofTabs).toContainText('40 / 40 theorems audited');
 });
 
 test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normalize validation tab and expands source', async ({ page }) => {
@@ -81,13 +100,20 @@ test('shows collapsed Lean 4 specification proofs card on moonwater.vcf-normaliz
   );
 });
 
-test('shows Lean 4 specification proofs for moonwater.bed-merge and omits them honestly for moonwater.seq-detect', async ({ page }) => {
+test('shows Lean 4 specification proofs for moonwater.bed-merge and moonwater.mod-pileup-merge, and omits them honestly for moonwater.seq-detect', async ({ page }) => {
   await page.goto('/tools/moonwater.bed-merge?tab=validation');
 
   const bedMergeCard = page.getByTestId('tool-formal-proof-card');
   await expect(bedMergeCard).toBeVisible();
   await expect(bedMergeCard).toContainText('mergeSorted_canonical');
   await expect(bedMergeCard).toContainText('IntervalAlgebra.lean');
+
+  // New v1.2.0 intraoperative methylation monoid proof card
+  await page.goto('/tools/moonwater.mod-pileup-merge?tab=validation');
+  const modCard = page.getByTestId('tool-formal-proof-card');
+  await expect(modCard).toBeVisible();
+  await expect(modCard).toContainText('mergeChunked_eq_mergeBatches');
+  await expect(modCard).toContainText('ModPileupMonoid.lean');
 
   // Honest silence for tools without Lean 4 specification proofs yet
   await page.goto('/tools/moonwater.seq-detect?tab=validation');

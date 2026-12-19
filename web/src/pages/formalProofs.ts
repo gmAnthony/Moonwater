@@ -1,4 +1,7 @@
+import genomicIndexSource from '../../../formal/lean/Moonwater/GenomicIndex.lean?raw';
 import intervalAlgebraSource from '../../../formal/lean/Moonwater/IntervalAlgebra.lean?raw';
+import modPileupMonoidSource from '../../../formal/lean/Moonwater/ModPileupMonoid.lean?raw';
+import parallelBgzfSource from '../../../formal/lean/Moonwater/ParallelBgzf.lean?raw';
 import parallelMonoidSource from '../../../formal/lean/Moonwater/ParallelMonoid.lean?raw';
 import recipeDagSource from '../../../formal/lean/Moonwater/RecipeDag.lean?raw';
 import vcfNormalizeSource from '../../../formal/lean/Moonwater/VcfNormalize.lean?raw';
@@ -11,7 +14,15 @@ export type FormalTheorem = {
   readonly axioms: readonly string[];
 };
 
-export type FormalModuleId = 'VcfNormalize' | 'IntervalAlgebra' | 'ParallelMonoid' | 'RecipeDag' | 'VerifyAxioms';
+export type FormalModuleId =
+  | 'VcfNormalize'
+  | 'IntervalAlgebra'
+  | 'ParallelMonoid'
+  | 'RecipeDag'
+  | 'ModPileupMonoid'
+  | 'GenomicIndex'
+  | 'ParallelBgzf'
+  | 'VerifyAxioms';
 
 export type FormalModule = {
   readonly id: FormalModuleId;
@@ -218,12 +229,131 @@ const RECIPE_DAG_MODULE: FormalModule = {
   ],
 };
 
+const MOD_PILEUP_MONOID_MODULE: FormalModule = {
+  id: 'ModPileupMonoid',
+  filename: 'ModPileupMonoid.lean',
+  repoPath: 'formal/lean/Moonwater/ModPileupMonoid.lean',
+  summary:
+    'ADR-0018 intraoperative methylation pileup commutative monoid: keyed per-CpG (modCount, unmodCount) tables satisfy identity, associativity, commutativity, validCov conservation, and arbitrary batch-partition invariance.',
+  source: modPileupMonoidSource,
+  lineCount: countLines(modPileupMonoidSource),
+  tools: ['moonwater.mod-pileup-merge'],
+  theorems: [
+    {
+      name: 'merge_empty_left',
+      summary: 'PileupTable.empty.merge a = a.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'merge_empty_right',
+      summary: 'a.merge PileupTable.empty = a.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'merge_assoc',
+      summary: '(a.merge b).merge c = a.merge (b.merge c).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'merge_comm',
+      summary: 'a.merge b = b.merge a (intraoperative batch arrival order cannot alter merged counts).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'merge_validCov_add',
+      summary: '((a.merge b) k).validCov = (a k).validCov + (b k).validCov (exact coverage conservation & minValidCov monotonicity).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mergeBatches_append',
+      summary: 'mergeBatches (xs ++ ys) = (mergeBatches xs).merge (mergeBatches ys).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'mergeChunked_eq_mergeBatches',
+      summary: 'For every partition of real-time Nanopore sequencing batches chunks, mergeChunked chunks = mergeBatches chunks.flatten.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+  ],
+};
+
+const GENOMIC_INDEX_MODULE: FormalModule = {
+  id: 'GenomicIndex',
+  filename: 'GenomicIndex.lean',
+  repoPath: 'formal/lean/Moonwater/GenomicIndex.lean',
+  summary:
+    'ADR-0017 Pillar 5 SAMv1/CSIv1 genomic index soundness: 64-bit BGZF VirtualOffset round-trip and lexicographic order isomorphism, disjoint CSIv1/BAI bin levels, interval containment, and reg2bins overlap soundness (indexed slicing never silently drops an overlapping record).',
+  source: genomicIndexSource,
+  lineCount: countLines(genomicIndexSource),
+  tools: ['moonwater.bam-stats', 'moonwater.bam-depth', 'moonwater.bam-filter'],
+  theorems: [
+    {
+      name: 'virtualOffset_roundtrip',
+      summary: 'For any u < 65536, unpacking packVirtualOffset c u recovers (c, u) losslessly.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'virtualOffset_order_lex',
+      summary: 'For u1, u2 < 65536, packVirtualOffset c1 u1 < packVirtualOffset c2 u2 iff c1 < c2 or (c1 = c2 and u1 < u2).',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'levelOffset_disjoint',
+      summary: 'Distinct binning levels l1 < l2 occupy strictly disjoint bin-ID ranges (levelOffset l1 + x < levelOffset l2 for x < 2^(3*l1)).',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'reg2bin_covers_interval',
+      summary: 'Every coordinate x in [beg, end) bounded by 2^(minShift + 3*depth) maps to the same bin at reg2binLevel as beg.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+    {
+      name: 'reg2bins_overlap_sound',
+      summary: 'If alignment [alBeg, alEnd) and query [qBeg, qEnd) share any coordinate x, then reg2bin alBeg alEnd lies in InReg2Bins qBeg qEnd.',
+      axioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    },
+  ],
+};
+
+const PARALLEL_BGZF_MODULE: FormalModule = {
+  id: 'ParallelBgzf',
+  filename: 'ParallelBgzf.lean',
+  repoPath: 'formal/lean/Moonwater/ParallelBgzf.lean',
+  summary:
+    'ADR-0017 Pillar 4 deterministic block-parallel BGZF compression: positive-size block splitting preserves byte concatenation, ordered worker-batch reassembly matches single-threaded compression byte-for-byte (--threads N == --threads 1) including the 28-byte EOF marker, and invertible block codecs round-trip losslessly.',
+  source: parallelBgzfSource,
+  lineCount: countLines(parallelBgzfSource),
+  tools: ['moonwater.bgzf-compress', 'moonwater.bam-redact', 'moonwater.bam-filter'],
+  theorems: [
+    {
+      name: 'splitBlocks_concat',
+      summary: 'For any blockSize > 0 and byte stream data, (splitBlocks blockSize hpos data).flatten = data.',
+      axioms: ['propext', 'Quot.sound'],
+    },
+    {
+      name: 'compressParallel_eq_compressSerial',
+      summary: 'For every deterministic block encoder enc and worker batch partition, compressParallel enc workerBatches = compressSerial enc workerBatches.flatten.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'bgzfFrame_deterministic',
+      summary: 'Appending the canonical 28-byte SAMv1 §4.1 BGZF EOF marker preserves exact parallel-vs-serial determinism.',
+      axioms: ['propext'],
+    },
+    {
+      name: 'bgzfBlocks_roundtrip',
+      summary: 'Under any invertible per-block codec (dec (enc b) = b), decoding the encoded blocks recovers blocks.flatten losslessly.',
+      axioms: [],
+    },
+  ],
+};
+
 const VERIFY_AXIOMS_MODULE: FormalModule = {
   id: 'VerifyAxioms',
   filename: 'VerifyAxioms.lean',
   repoPath: 'formal/lean/Moonwater/VerifyAxioms.lean',
   summary:
-    'Axiom audit module importing all formal proof libraries and printing #print axioms for all 24 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
+    'Axiom audit module importing all seven formal proof libraries and printing #print axioms for all 40 headline theorems to enforce zero sorryAx and zero custom axioms in CI.',
   source: verifyAxiomsSource,
   lineCount: countLines(verifyAxiomsSource),
   tools: [
@@ -234,6 +364,12 @@ const VERIFY_AXIOMS_MODULE: FormalModule = {
     'moonwater.seq-stats',
     'moonwater.vcf-bed-intersect',
     'moonwater.bed-intersect',
+    'moonwater.mod-pileup-merge',
+    'moonwater.bgzf-compress',
+    'moonwater.bam-redact',
+    'moonwater.bam-filter',
+    'moonwater.bam-stats',
+    'moonwater.bam-depth',
   ],
   theorems: [],
 };
@@ -243,6 +379,9 @@ export const FORMAL_MODULES: readonly FormalModule[] = [
   INTERVAL_ALGEBRA_MODULE,
   PARALLEL_MONOID_MODULE,
   RECIPE_DAG_MODULE,
+  MOD_PILEUP_MONOID_MODULE,
+  GENOMIC_INDEX_MODULE,
+  PARALLEL_BGZF_MODULE,
   VERIFY_AXIOMS_MODULE,
 ];
 
@@ -295,6 +434,49 @@ const TOOL_FORMAL_PROOFS: Readonly<Record<string, ToolFormalProof>> = {
       'combine_comm',
       'reduceSerial_append',
       'reduceChunked_eq_reduceSerial',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.mod-pileup-merge': {
+    module: MOD_PILEUP_MONOID_MODULE,
+    theorems: selectTheorems(MOD_PILEUP_MONOID_MODULE, [
+      'merge_empty_left',
+      'merge_empty_right',
+      'merge_assoc',
+      'merge_comm',
+      'merge_validCov_add',
+      'mergeBatches_append',
+      'mergeChunked_eq_mergeBatches',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bgzf-compress': {
+    module: PARALLEL_BGZF_MODULE,
+    theorems: selectTheorems(PARALLEL_BGZF_MODULE, [
+      'splitBlocks_concat',
+      'compressParallel_eq_compressSerial',
+      'bgzfFrame_deterministic',
+      'bgzfBlocks_roundtrip',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-redact': {
+    module: PARALLEL_BGZF_MODULE,
+    theorems: selectTheorems(PARALLEL_BGZF_MODULE, [
+      'splitBlocks_concat',
+      'compressParallel_eq_compressSerial',
+      'bgzfFrame_deterministic',
+    ]),
+    toolchain: LEAN_TOOLCHAIN,
+  },
+  'moonwater.bam-filter': {
+    module: GENOMIC_INDEX_MODULE,
+    theorems: selectTheorems(GENOMIC_INDEX_MODULE, [
+      'virtualOffset_roundtrip',
+      'virtualOffset_order_lex',
+      'levelOffset_disjoint',
+      'reg2bin_covers_interval',
+      'reg2bins_overlap_sound',
     ]),
     toolchain: LEAN_TOOLCHAIN,
   },
