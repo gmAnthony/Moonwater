@@ -64,11 +64,39 @@ impl QualityTrimMode {
     }
 }
 
+/// Read end from which inline UMI bases are extracted when `umi_length > 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UmiReadEnd {
+    /// Extract the UMI from the 5' start of the read (default).
+    FivePrime,
+    /// Extract the UMI from the 3' end of the read.
+    ThreePrime,
+}
+
+impl UmiReadEnd {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            UmiReadEnd::FivePrime => "5prime",
+            UmiReadEnd::ThreePrime => "3prime",
+        }
+    }
+}
+
 /// Scientific configuration for `moonwater.seq-trim`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Explicit Phred ASCII quality offset (`33` or `64`). Never auto-guessed.
     pub phred_offset: u8,
+    /// Inline UMI length in bases (`0` = disabled; `1..=64` extracts UMI into the read header
+    /// before fixed/poly-G/adapter/quality trimming, ADR-0019 Phase 2B).
+    pub umi_length: u64,
+    /// Optional fixed spacer bases skipped immediately interior to the extracted UMI (`0..=64`).
+    pub umi_skip: u64,
+    /// Read end for inline UMI extraction (`5prime` or `3prime`; default `5prime`).
+    pub umi_read_end: UmiReadEnd,
+    /// Non-empty printable non-whitespace ASCII separator (1..=8 bytes) inserted between read ID
+    /// and extracted UMI token (default `"_"`).
+    pub umi_header_separator: String,
     /// Fixed number of bases to crop from the 5' end.
     pub trim_left: u64,
     /// Fixed number of bases to crop from the 3' end.
@@ -132,6 +160,10 @@ impl AdapterMatcher {
 impl Config {
     /// Maximum declared bound for fixed crop, poly-G length, and minimum-length parameters.
     pub const MAX_BOUND: u64 = 1_000_000_000;
+    /// Maximum declared inline UMI length or spacer skip length in bases.
+    pub const MAX_UMI_LEN: u64 = 64;
+    /// Maximum length in bytes of `umiHeaderSeparator`.
+    pub const MAX_UMI_SEPARATOR_LEN: usize = 8;
     /// Maximum declared 3' adapter length (and `adapterMinOverlap` bound).
     pub const MAX_ADAPTER_LEN: usize = 256;
     /// Maximum 3' adapter length supported by single-word `u64` Myers bit-vector matching.
@@ -151,6 +183,41 @@ impl Config {
                 "phredOffset must be 33 or 64, got {}",
                 self.phred_offset
             )));
+        }
+        if self.umi_length > Self::MAX_UMI_LEN {
+            return Err(Error::InvalidConfig(format!(
+                "umiLength must be from 0 through {}",
+                Self::MAX_UMI_LEN
+            )));
+        }
+        if self.umi_skip > Self::MAX_UMI_LEN {
+            return Err(Error::InvalidConfig(format!(
+                "umiSkip must be from 0 through {}",
+                Self::MAX_UMI_LEN
+            )));
+        }
+        if self.umi_skip > 0 && self.umi_length == 0 {
+            return Err(Error::InvalidConfig(
+                "umiSkip > 0 requires umiLength >= 1".to_string(),
+            ));
+        }
+        if self.umi_header_separator.is_empty()
+            || self.umi_header_separator.len() > Self::MAX_UMI_SEPARATOR_LEN
+        {
+            return Err(Error::InvalidConfig(format!(
+                "umiHeaderSeparator length must be from 1 through {}",
+                Self::MAX_UMI_SEPARATOR_LEN
+            )));
+        }
+        if !self
+            .umi_header_separator
+            .bytes()
+            .all(|b| (0x21..=0x7E).contains(&b))
+        {
+            return Err(Error::InvalidConfig(
+                "umiHeaderSeparator must contain only printable non-whitespace ASCII bytes (0x21..=0x7E)"
+                    .to_string(),
+            ));
         }
         if self.trim_left > Self::MAX_BOUND {
             return Err(Error::InvalidConfig(format!(
@@ -285,6 +352,10 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             phred_offset: 33,
+            umi_length: 0,
+            umi_skip: 0,
+            umi_read_end: UmiReadEnd::FivePrime,
+            umi_header_separator: "_".to_string(),
             trim_left: 0,
             trim_right: 0,
             poly_g_min_len: None,
@@ -449,7 +520,10 @@ pub fn trim_read_bounds(
             qual.len()
         )));
     }
-    trim_read_bounds_validated(seq, qual, config, adapter.as_ref(), record)
+    Ok(
+        trim_read_bounds_validated(seq, qual, config, adapter.as_ref(), record)?
+            .map(|b| (b.start, b.end)),
+    )
 }
 
 #[inline]
@@ -696,6 +770,35 @@ fn find_adapter_cut_len(seq: &[u8], matcher: &AdapterMatcher, min_overlap: usize
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrimBounds {
+    start: usize,
+    end: usize,
+    umi: Option<(usize, usize)>,
+}
+
+/// Append `<separator><umi>` to the read identifier (before the first ASCII space or tab,
+/// preserving any trailing description / Casava suffix verbatim).
+#[inline]
+fn format_umi_header<'a>(
+    header: &'a [u8],
+    separator: &[u8],
+    umi: &[u8],
+    buf: &'a mut Vec<u8>,
+) -> &'a [u8] {
+    buf.clear();
+    let split = header
+        .iter()
+        .position(|&b| b == b' ' || b == b'\t')
+        .unwrap_or(header.len());
+    buf.reserve(header.len() + separator.len() + umi.len());
+    buf.extend_from_slice(&header[..split]);
+    buf.extend_from_slice(separator);
+    buf.extend_from_slice(umi);
+    buf.extend_from_slice(&header[split..]);
+    buf.as_slice()
+}
+
 #[inline]
 fn trim_read_bounds_validated(
     seq: &[u8],
@@ -703,22 +806,39 @@ fn trim_read_bounds_validated(
     config: &Config,
     adapter: Option<&AdapterMatcher>,
     record: u64,
-) -> Result<Option<(usize, usize)>, Error> {
+) -> Result<Option<TrimBounds>, Error> {
     // Stage 1: fail-closed Phred validation across the ENTIRE original read.
     validate_phred_bytes(qual, config.phred_offset, record)?;
 
-    // Stage 2: fixed 5'/3' end cropping.
+    // Stage 1b: optional inline UMI extraction (ADR-0019 Phase 2B).
     let n = seq.len();
+    let (body_lo, body_hi, umi) = if config.umi_length > 0 {
+        let umi_len = config.umi_length as usize;
+        let umi_skip = config.umi_skip as usize;
+        let consumed = umi_len.saturating_add(umi_skip);
+        if n < consumed {
+            return Ok(None);
+        }
+        match config.umi_read_end {
+            UmiReadEnd::FivePrime => (consumed, n, Some((0usize, umi_len))),
+            UmiReadEnd::ThreePrime => (0usize, n - consumed, Some((n - umi_len, n))),
+        }
+    } else {
+        (0usize, n, None)
+    };
+
+    // Stage 2: fixed 5'/3' end cropping on the post-UMI read body.
+    let body_len = body_hi - body_lo;
     let left = usize::try_from(config.trim_left)
         .unwrap_or(usize::MAX)
-        .min(n);
+        .min(body_len);
     let right = usize::try_from(config.trim_right)
         .unwrap_or(usize::MAX)
-        .min(n);
-    let (mut start, mut end) = if left.saturating_add(right) >= n {
-        (0usize, 0usize)
+        .min(body_len);
+    let (mut start, mut end) = if left.saturating_add(right) >= body_len {
+        (body_lo, body_lo)
     } else {
-        (left, n - right)
+        (body_lo + left, body_hi - right)
     };
 
     // Stage 2b: optional two-color chemistry 3' poly-G tail trimming.
@@ -784,7 +904,7 @@ fn trim_read_bounds_validated(
     // Stage 5: minimum length filter.
     let trimmed_len = (end - start) as u64;
     if trimmed_len >= config.min_length {
-        Ok(Some((start, end)))
+        Ok(Some(TrimBounds { start, end, umi }))
     } else {
         Ok(None)
     }
@@ -876,6 +996,8 @@ fn process_trim_batch(
     out_buf.clear();
     let mut w = FastqWriter::new(out_buf);
     let mut report = TrimReport::default();
+    let mut header_buf = Vec::new();
+    let umi_sep = config.umi_header_separator.as_bytes();
 
     let mut h_start = 0usize;
     let mut s_start = 0usize;
@@ -895,11 +1017,16 @@ fn process_trim_batch(
         report.records_read += 1;
         report.bases_read += seq.len() as u64;
 
-        if let Some((lo, hi)) = trim_read_bounds_validated(seq, qual, config, adapter, record_idx)?
-        {
-            let trimmed_seq = &seq[lo..hi];
-            let trimmed_qual = &qual[lo..hi];
-            w.write_record(header, trimmed_seq, trimmed_qual)?;
+        if let Some(bounds) = trim_read_bounds_validated(seq, qual, config, adapter, record_idx)? {
+            let trimmed_seq = &seq[bounds.start..bounds.end];
+            let trimmed_qual = &qual[bounds.start..bounds.end];
+            let out_header = match bounds.umi {
+                Some((u_lo, u_hi)) => {
+                    format_umi_header(header, umi_sep, &seq[u_lo..u_hi], &mut header_buf)
+                }
+                None => header,
+            };
+            w.write_record(out_header, trimmed_seq, trimmed_qual)?;
             report.records_kept += 1;
             report.bases_kept += trimmed_seq.len() as u64;
         } else {
@@ -1219,6 +1346,7 @@ fn trim_fastq_record<W: Write>(
     adapter: Option<&AdapterMatcher>,
     max_records: usize,
     writer: &mut FastqWriter<W>,
+    header_buf: &mut Vec<u8>,
     report: &mut TrimReport,
 ) -> Result<(), Error> {
     if report.records_read >= max_records as u64 {
@@ -1228,10 +1356,19 @@ fn trim_fastq_record<W: Write>(
     report.records_read += 1;
     report.bases_read += seq.len() as u64;
 
-    if let Some((lo, hi)) = trim_read_bounds_validated(seq, qual, config, adapter, record_idx)? {
-        let trimmed_seq = &seq[lo..hi];
-        let trimmed_qual = &qual[lo..hi];
-        writer.write_record(header, trimmed_seq, trimmed_qual)?;
+    if let Some(bounds) = trim_read_bounds_validated(seq, qual, config, adapter, record_idx)? {
+        let trimmed_seq = &seq[bounds.start..bounds.end];
+        let trimmed_qual = &qual[bounds.start..bounds.end];
+        let out_header = match bounds.umi {
+            Some((u_lo, u_hi)) => format_umi_header(
+                header,
+                config.umi_header_separator.as_bytes(),
+                &seq[u_lo..u_hi],
+                header_buf,
+            ),
+            None => header,
+        };
+        writer.write_record(out_header, trimmed_seq, trimmed_qual)?;
         report.records_kept += 1;
         report.bases_kept += trimmed_seq.len() as u64;
     } else {
@@ -1262,6 +1399,7 @@ pub fn trim_reads<R: BufRead, W: Write>(
     let mut fq = FastqReader::with_limits(reader, reader_limits);
     let mut w = FastqWriter::new(writer);
     let mut rec = FastqRecord::default();
+    let mut header_buf = Vec::new();
     let mut report = TrimReport::default();
 
     while fq.read_record(&mut rec)? {
@@ -1273,6 +1411,7 @@ pub fn trim_reads<R: BufRead, W: Write>(
             adapter.as_ref(),
             limits.max_records,
             &mut w,
+            &mut header_buf,
             &mut report,
         )?;
     }
@@ -1298,6 +1437,7 @@ pub struct TrimStream {
     adapter: Option<AdapterMatcher>,
     max_records: usize,
     decoder: PushSeqDecoder,
+    header_buf: Vec<u8>,
     report: TrimReport,
 }
 
@@ -1311,6 +1451,7 @@ impl TrimStream {
             adapter,
             max_records: limits.max_records,
             decoder: PushSeqDecoder::with_limits(PushFormat::Fastq, reader_limits),
+            header_buf: Vec::new(),
             report: TrimReport::default(),
         })
     }
@@ -1320,6 +1461,7 @@ impl TrimStream {
         let config = &self.config;
         let adapter = self.adapter.as_ref();
         let max_records = self.max_records;
+        let header_buf = &mut self.header_buf;
         let report = &mut self.report;
         let mut writer = FastqWriter::new(out);
         self.decoder
@@ -1335,6 +1477,7 @@ impl TrimStream {
                     adapter,
                     max_records,
                     &mut writer,
+                    header_buf,
                     report,
                 )
             })
@@ -1346,6 +1489,7 @@ impl TrimStream {
         let config = &self.config;
         let adapter = self.adapter.as_ref();
         let max_records = self.max_records;
+        let header_buf = &mut self.header_buf;
         let report = &mut self.report;
         let mut writer = FastqWriter::new(out);
         self.decoder
@@ -1361,6 +1505,7 @@ impl TrimStream {
                     adapter,
                     max_records,
                     &mut writer,
+                    header_buf,
                     report,
                 )
             })
@@ -1391,6 +1536,10 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     }
 
     let mut phred_offset: Option<u8> = None;
+    let mut umi_length: Option<u64> = None;
+    let mut umi_skip: Option<u64> = None;
+    let mut umi_read_end: Option<UmiReadEnd> = None;
+    let mut umi_header_separator: Option<String> = None;
     let mut trim_left: Option<u64> = None;
     let mut trim_right: Option<u64> = None;
     let mut poly_g_min_len: Option<Option<u64>> = None;
@@ -1420,6 +1569,47 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                 phred_offset = Some(u8::try_from(val).map_err(|_| {
                     Error::InvalidConfig(format!("phredOffset must be 33 or 64, got {val}"))
                 })?);
+            }
+            "umiLength" => {
+                if umi_length.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `umiLength`".to_string(),
+                    ));
+                }
+                umi_length = Some(p.parse_u64()?);
+            }
+            "umiSkip" => {
+                if umi_skip.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `umiSkip`".to_string(),
+                    ));
+                }
+                umi_skip = Some(p.parse_u64()?);
+            }
+            "umiReadEnd" => {
+                if umi_read_end.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `umiReadEnd`".to_string(),
+                    ));
+                }
+                let val = p.parse_string()?;
+                umi_read_end = Some(match val.as_str() {
+                    "5prime" => UmiReadEnd::FivePrime,
+                    "3prime" => UmiReadEnd::ThreePrime,
+                    other => {
+                        return Err(Error::InvalidConfig(format!(
+                            "unsupported umiReadEnd `{other}`; expected `5prime` or `3prime`"
+                        )));
+                    }
+                });
+            }
+            "umiHeaderSeparator" => {
+                if umi_header_separator.is_some() {
+                    return Err(Error::InvalidConfig(
+                        "duplicate field `umiHeaderSeparator`".to_string(),
+                    ));
+                }
+                umi_header_separator = Some(p.parse_string()?);
             }
             "trimLeft" => {
                 if trim_left.is_some() {
@@ -1567,6 +1757,10 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let defaults = Config::default();
     let config = Config {
         phred_offset,
+        umi_length: umi_length.unwrap_or(defaults.umi_length),
+        umi_skip: umi_skip.unwrap_or(defaults.umi_skip),
+        umi_read_end: umi_read_end.unwrap_or(defaults.umi_read_end),
+        umi_header_separator: umi_header_separator.unwrap_or(defaults.umi_header_separator),
         trim_left: trim_left.unwrap_or(defaults.trim_left),
         trim_right: trim_right.unwrap_or(defaults.trim_right),
         poly_g_min_len: poly_g_min_len.unwrap_or(defaults.poly_g_min_len),

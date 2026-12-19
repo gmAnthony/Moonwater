@@ -56,19 +56,23 @@
       "qualityTrimMode": "none",
       "trim5PrimeQuality": false,
       "trimLeft": 0,
-      "trimRight": 0
+      "trimRight": 0,
+      "umiHeaderSeparator": "_",
+      "umiLength": 0,
+      "umiReadEnd": "5prime",
+      "umiSkip": 0
     }
   },
   "documentation": {
     "id": "doc.moonwater.seq-trim.1.0.0",
     "title": "FASTQ trimmer 1.0.0",
-    "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing\u2014fixed 5'/3' cropping, optional two-color chemistry poly-G tail trimming (Illumina NextSeq/NovaSeq, Element Aviti), exact or Myers bit-vector error-tolerant 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering\u2014before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
+    "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing\u2014optional inline 5'/3' UMI extraction into read headers, fixed 5'/3' cropping, optional two-color chemistry poly-G tail trimming (Illumina NextSeq/NovaSeq, Element Aviti), exact or Myers bit-vector error-tolerant 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering\u2014before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
     "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when paired-end overlap consensus trimming or approximate matching on adapters longer than 64 bp is required.",
     "assumptions": [
       "Input is strict four-line unwrapped plain-text FASTQ conforming to moonwater-seqio (matching sequence/quality lengths, printable ASCII 0x21..=0x7E, compressed inputs rejected).",
-      "phredOffset (33 or 64) is explicit and never auto-guessed; every quality byte in every input read is validated against phredOffset..=126 before any cropping or trimming (fail-closed).",
-      "Stages execute in strict order: (1) full-read Phred validation, (2) fixed trimLeft/trimRight crop, (2b) optional two-color 3' poly-G tail trim (polyGMinLen, polyGMaxMismatches), (3) case-insensitive 3' adapter cut (exact when adapterMaxEdits=0; pure-Rust u64 Myers bit-vector semi-global matching for 1 <= adapterMaxEdits < len(adapter) <= 64 with floor(k*p/m) partial-overlap cap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
-      "Output preserves original read order, verbatim headers, and original ASCII sequence case while normalizing line breaks to LF and FASTQ separator lines to bare `+`."
+      "phredOffset (33 or 64) is explicit and never auto-guessed; every quality byte in every input read is validated against phredOffset..=126 before any UMI extraction, cropping, or trimming (fail-closed).",
+      "Stages execute in strict order: (1) full-read Phred validation, (1b) optional inline UMI extraction (umiLength, umiSkip, umiReadEnd, umiHeaderSeparator — default umiLength=0 disabled; drops reads shorter than umiLength + umiSkip and appends <umiHeaderSeparator><UMI> to the read identifier before any space/tab description), (2) fixed trimLeft/trimRight crop, (2b) optional two-color 3' poly-G tail trim (polyGMinLen, polyGMaxMismatches), (3) case-insensitive 3' adapter cut (exact when adapterMaxEdits=0; pure-Rust u64 Myers bit-vector semi-global matching for 1 <= adapterMaxEdits < len(adapter) <= 64 with floor(k*p/m) partial-overlap cap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
+      "Output preserves original read order, verbatim headers (plus appended UMI token when umiLength > 0), and original ASCII sequence case while normalizing line breaks to LF and FASTQ separator lines to bare `+`."
     ],
     "limitations": [
       "O(1) record memory in single-threaded mode (single reused FastqRecord buffer bounded by max_record_bytes) and bounded O(threads * batch_bytes + L_max) memory with --threads N.",
@@ -78,11 +82,11 @@
     "references": [
       {
         "label": "specs/tools/seq-trim-v1.md",
-        "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile, including additive ADR-0017 Pillar 4 poly-G and Myers adapter matching)."
+        "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile, including additive ADR-0017 Pillar 4 poly-G/Myers and ADR-0019 Phase 2B inline UMI extraction)."
       },
       {
         "label": "validation/seq-trim/verify_reference.py",
-        "note": "Independent pure-Python reference verifier cross-checking every trimming stage (including poly-G and 2D DP Levenshtein oracle for Myers), Phred+33/64 validation, and multi-thread equivalence."
+        "note": "Independent pure-Python reference verifier cross-checking every trimming stage (including UMI extraction, poly-G, and 2D DP Levenshtein oracle for Myers), Phred+33/64 validation, and multi-thread equivalence."
       }
     ],
     "complexity": {
@@ -110,7 +114,7 @@
       "computeWeight": "moderate",
       "hostGuidance": "Streams FASTQ reads incrementally in O(1) memory per read, trimming or dropping low-quality/adapter reads; pair with 256 KiB BufReader/BufWriter."
     },
-    "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across fixed cropping, optional two-color chemistry poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`), exact or `u64` Myers bit-vector error-tolerant 3' adapter removal (`adapterMaxEdits`), `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
+    "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across optional inline 5'/3' UMI extraction (`umiLength`, `umiSkip`, `umiReadEnd`, `umiHeaderSeparator`), fixed cropping, optional two-color chemistry poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`), exact or `u64` Myers bit-vector error-tolerant 3' adapter removal (`adapterMaxEdits`), `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
   },
   "configSchema": {
     "id": "schema.moonwater.seq-trim.v1",
@@ -122,6 +126,36 @@
         "minimum": 33,
         "maximum": 64,
         "default": 33
+      },
+      {
+        "name": "umiLength",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 64,
+        "default": 0
+      },
+      {
+        "name": "umiSkip",
+        "kind": "integer",
+        "minimum": 0,
+        "maximum": 64,
+        "default": 0
+      },
+      {
+        "name": "umiReadEnd",
+        "kind": "enum",
+        "values": [
+          "5prime",
+          "3prime"
+        ],
+        "default": "5prime"
+      },
+      {
+        "name": "umiHeaderSeparator",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 8,
+        "default": "_"
       },
       {
         "name": "trimLeft",

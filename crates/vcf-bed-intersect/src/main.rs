@@ -29,6 +29,7 @@ Required inputs:
 Scientific configuration:
   --mode <MODE>                  keep | exclude (default: keep)
   --chrom-mismatch <POLICY>      reject | ignore (default: reject)
+  --use-sv-end                   Expand SV INFO/END spans and test VCF 4.x BND mate breakends (default: off)
 
 Execution settings (never change scientific results):
   --max-records <COUNT>          Maximum records per input stream (default: 50000000)
@@ -87,6 +88,9 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .ok_or_else(|| "--chrom-mismatch requires reject or ignore".to_string())?;
                 config.chrom_mismatch_policy =
                     ChromMismatchPolicy::parse(&value).map_err(|e| e.to_string())?;
+            }
+            "--use-sv-end" => {
+                config.use_sv_end = true;
             }
             "--max-records" => {
                 let value = iter

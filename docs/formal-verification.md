@@ -18,19 +18,19 @@ To keep claims strictly honest under [Constitution Article 2](../CONSTITUTION.md
 | Tier | What it establishes | Current status for pilot tools |
 | --- | --- | --- |
 | **Tier 1: Unit & golden tests** | Determinism, error contracts, and ABI parity across native Rust, `wasm32-unknown-unknown`, and `wasm32-wasip1` | Passed in CI |
-| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`) | **24 / 24 theorems kernel-checked** (this pilot) |
+| **Tier 2a: Specification proofs (Lean 4)** | Universal mathematical properties of the formal core algorithms (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`, `ModPileupMonoid`, `GenomicIndex`, `ParallelBgzf`) | **40 / 40 theorems kernel-checked** |
 | **Tier 2b: Implementation verification & differential testing** | Live comparison against `seqkit`/`bedtools`/`bcftools` ([Differential Characterization Report](differential-characterization.md)); formal Rust-to-spec equivalence (Aeneas/Kani) | Differential suite passed; Rust extraction/bounded model checking is a **future milestone** |
 | **Tier 3: Scientific / clinical validation** | Fitness for a specific wet-lab assay, reference build, or medical decision on real samples | **`not-provided`** (belongs to the laboratory or study) |
 
 ### What this pilot proves vs. does not prove
 
-- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, commutative-monoid chunk invariance, staged topological DAG deadlock freedom & total termination, and wave-decomposed stage-cut streaming readiness & acyclicity).
-- **Not yet proved formally:** Byte-level FASTA/FASTQ/BED/VCF parsing, UTF-8/ASCII framing, `u64` checked arithmetic overflow paths, OS/WASM thread scheduling, and Rust-to-Lean code equivalence. Those boundaries remain covered by Tier 1/2b Rust tests, differential tests, and `#![forbid(unsafe_code)]`.
+- **Proved:** Termination (well-founded, kernel-checked with zero `partial` functions), algebraic invariants (canonicity, exact point-set membership, idempotency, complement set-difference, chromosome-bound clamping, reference preservation, mutated DNA haplotype preservation, joint parsimony/left-alignment, commutative-monoid chunk invariance, staged topological DAG deadlock freedom & total termination, wave-decomposed stage-cut streaming readiness & acyclicity, intraoperative CpG pileup commutative-monoid batch invariance, SAMv1/CSIv1 virtual-offset order isomorphism & `reg2bins` interval-overlap soundness, and ordered block-parallel BGZF determinism & lossless round-trip).
+- **Not yet proved formally:** Byte-level FASTA/FASTQ/BED/VCF/BAM binary parsing, UTF-8/ASCII framing, `u64` checked arithmetic overflow paths, OS/WASM thread scheduling, `flate2` DEFLATE internals, and Rust-to-Lean code equivalence. Those boundaries remain covered by Tier 1/2b Rust tests, differential tests, and `#![forbid(unsafe_code)]`.
 
 ## Verified Modules and Theorems
 
 Toolchain: `leanprover/lean4:v4.36.0` (Lake `5.0.0`, zero external dependencies).
-All 24 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion or classical decidability is elaborated; `wavePlan_no_cross_wave_cycle` uses zero axioms) with zero `sorryAx` and zero custom axioms.
+All 40 headline theorems depend strictly on Lean 4's standard foundational axioms (`propext`, `Quot.sound`, and `Classical.choice` where well-founded recursion or classical decidability is elaborated; `wavePlan_no_cross_wave_cycle` and `bgzfBlocks_roundtrip` use zero axioms) with zero `sorryAx` and zero custom axioms.
 
 ### 1. `Moonwater.IntervalAlgebra` — Half-Open Genomic Interval Algebra
 
@@ -93,6 +93,49 @@ All 24 headline theorems depend strictly on Lean 4's standard foundational axiom
 | `wavePlan_no_cross_wave_cycle` | Under `ValidWavePlan`, no path in `plan.edges` can return from the destination of any `stageCut` edge back to its source. | *(none)* |
 | `wavePlan_completes_all` | Under `ValidWavePlan`, evaluating all `numWaves` waves completes every step in `plan.steps` in `plan.numWaves` wave dispatches. | `propext`, `Classical.choice`, `Quot.sound` |
 
+### 5. `Moonwater.ModPileupMonoid` — Intraoperative Methylation Pileup Monoid (ADR-0018)
+
+- **Source:** `formal/lean/Moonwater/ModPileupMonoid.lean`
+- **Corresponding contract & decision:** [`moonwater.mod-pileup-merge`](../specs/tools/mod-pileup-merge-v1.md), [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md)
+- **Model:** Per-site exact counts `SiteCounts` (`modCount`, `unmodCount`, `validCov = modCount + unmodCount`), keyed pileup tables `PileupTable κ := κ → SiteCounts`, pointwise `merge`, serial batch fold `mergeBatches`, and hierarchical chunked fold `mergeChunked`.
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `merge_empty_left` | `PileupTable.empty.merge a = a`. | `propext`, `Quot.sound` |
+| `merge_empty_right` | `a.merge PileupTable.empty = a`. | `propext`, `Quot.sound` |
+| `merge_assoc` | `(a.merge b).merge c = a.merge (b.merge c)`. | `propext`, `Quot.sound` |
+| `merge_comm` | `a.merge b = b.merge a` (intraoperative batch arrival order cannot alter merged counts). | `propext`, `Quot.sound` |
+| `merge_validCov_add` | `((a.merge b) k).validCov = (a k).validCov + (b k).validCov` (exact coverage conservation & `minValidCov` monotonicity). | `propext`, `Quot.sound` |
+| `mergeBatches_append` | `mergeBatches (xs ++ ys) = (mergeBatches xs).merge (mergeBatches ys)`. | `propext`, `Quot.sound` |
+| `mergeChunked_eq_mergeBatches` | For every partition of real-time Nanopore sequencing batches `chunks`, `mergeChunked chunks = mergeBatches chunks.flatten`. | `propext`, `Quot.sound` |
+
+### 6. `Moonwater.GenomicIndex` — SAMv1/CSIv1 Virtual Offsets & `reg2bins` Soundness (ADR-0017)
+
+- **Source:** `formal/lean/Moonwater/GenomicIndex.lean`
+- **Corresponding implementation & decision:** `crates/bamio/src/index.rs`, `packages/moonwater-wasm/src/indexing.ts`, [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md)
+- **Model:** SAMv1 §4.1.1 64-bit packed BGZF `VirtualOffset` (`packVirtualOffset`, `voffsetCoffset`, `voffsetUoffset`) and generalized CSIv1 §3 / SAMv1 §5.3 hierarchical binning (`levelOffset`, `levelShift`, `coordBin`, `reg2binLevel`, `reg2bin`, `InReg2Bins`).
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `virtualOffset_roundtrip` | For any `u < 65536`, unpacking `packVirtualOffset c u` recovers `(c, u)` losslessly. | `propext`, `Classical.choice`, `Quot.sound` |
+| `virtualOffset_order_lex` | For `u1, u2 < 65536`, `packVirtualOffset c1 u1 < packVirtualOffset c2 u2 ↔ c1 < c2 ∨ (c1 = c2 ∧ u1 < u2)`. | `propext`, `Classical.choice`, `Quot.sound` |
+| `levelOffset_disjoint` | Distinct binning levels `l1 < l2` occupy strictly disjoint bin-ID ranges (`levelOffset l1 + x < levelOffset l2` for `x < 2^(3*l1)`). | `propext`, `Quot.sound` |
+| `reg2bin_covers_interval` | Every coordinate `x ∈ [beg, end)` bounded by `2^(minShift + 3*depth)` maps to the exact same bucket at `reg2binLevel` as `beg`. | `propext`, `Classical.choice`, `Quot.sound` |
+| `reg2bins_overlap_sound` | If alignment `[alBeg, alEnd)` and query `[qBeg, qEnd)` share any coordinate `x`, then `reg2bin alBeg alEnd` is guaranteed to lie in `InReg2Bins qBeg qEnd` (indexed slicing never silently drops an overlapping record). | `propext`, `Classical.choice`, `Quot.sound` |
+
+### 7. `Moonwater.ParallelBgzf` — Deterministic Block-Parallel BGZF Compression (ADR-0017)
+
+- **Source:** `formal/lean/Moonwater/ParallelBgzf.lean`
+- **Corresponding implementation & decision:** [`moonwater.bgzf-compress`](../specs/tools/bgzf-compress-v1.md), `crates/bamio/src/writer.rs`, [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md)
+- **Model:** Fixed positive-size BGZF block chunking (`splitBlocks`), serial compression (`compressSerial`), arbitrary worker-batch compression with ordered reassembly (`compressParallel`), canonical 28-byte EOF framing (`withEofMarker`), and multi-block decoding (`decodeBlocks`).
+
+| Theorem | Mathematical statement | Axioms |
+| --- | --- | --- |
+| `splitBlocks_concat` | For any `blockSize > 0` and byte stream `data`, `(splitBlocks blockSize hpos data).flatten = data`. | `propext`, `Quot.sound` |
+| `compressParallel_eq_compressSerial` | For every deterministic block encoder `enc` and worker batch partition `workerBatches`, `compressParallel enc workerBatches = compressSerial enc workerBatches.flatten` (`--threads N` equals `--threads 1` byte-for-byte). | `propext` |
+| `bgzfFrame_deterministic` | Appending the canonical 28-byte EOF marker preserves exact parallel-vs-serial determinism. | `propext` |
+| `bgzfBlocks_roundtrip` | Under any invertible per-block codec (`dec (enc b) = b`), decoding the encoded block list recovers `blocks.flatten` losslessly. | *(none)* |
+
 ## Reproducing Locally
 
 Install `elan` and the pinned toolchain in `formal/lean/lean-toolchain` (`leanprover/lean4:v4.36.0`), then run the verification gate from the repository root:
@@ -105,7 +148,7 @@ The script checks that:
 
 1. No proof file contains `sorry`, `admit`, `partial`, or custom `axiom` declarations.
 2. `lake build` compiles all modules in `formal/lean/` with zero errors and zero warnings.
-3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 24 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
+3. `lake env lean Moonwater/VerifyAxioms.lean` prints axioms for all 40 headline theorems and confirms zero `sorryAx` and zero non-standard axioms.
 
 ## Future Milestones
 

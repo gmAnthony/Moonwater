@@ -127,10 +127,34 @@ immediately with `Error::InvalidQualityScore { phred_offset, byte, record, posit
 would have been removed by Stages 2–4**. Corrupt FASTQ encodings are never
 silently hidden by trimming.
 
+### Stage 1b: Optional inline UMI extraction (`umiLength`, `umiSkip`, `umiReadEnd`, `umiHeaderSeparator`)
+Additive ADR-0019 Phase 2B feature, disabled by default (`umiLength == 0`) so all
+`1.0.0` invocations remain bit-for-bit identical:
+- `umiLength`: integer `0..=64` (default `0`).
+- `umiSkip`: integer `0..=64` (default `0`); rejected with exit `3` if
+  `umiSkip > 0 && umiLength == 0`.
+- `umiReadEnd`: `"5prime"` (default) | `"3prime"`.
+- `umiHeaderSeparator`: printable non-whitespace ASCII string of length `1..=8`
+  (`0x21..=0x7E`, default `"_"`).
+
+When `umiLength > 0`:
+1. If `seq.len() < umiLength + umiSkip`, the read cannot supply a complete UMI
+   plus spacer and is dropped (`records_dropped += 1`).
+2. Otherwise:
+   - For `"5prime"`, the extracted UMI slice is `seq[0..umiLength]` (exact
+     original case) and the post-UMI body is `[umiLength + umiSkip, n)`.
+   - For `"3prime"`, the extracted UMI slice is `seq[n - umiLength..n]` and the
+     post-UMI body is `[0, n - umiLength - umiSkip)`.
+3. If the read survives Stage 5 (`minLength`), `<umiHeaderSeparator><UMI>` is
+   appended immediately to the read identifier (before the first ASCII space `' '`
+   or tab `'\t'` in the header line, preserving any Casava/description suffix
+   verbatim).
+
 ### Stage 2: Fixed end cropping (`trimLeft`, `trimRight`)
-Let `n = seq.len()`, `left = min(trimLeft, n)`, `right = min(trimRight, n)`.
-- If `left + right >= n`, the remaining slice is empty (`start = 0, end = 0`).
-- Otherwise, `start = left` and `end = n - right`.
+Applied to the post-UMI read body `[body_lo, body_hi)` of length `body_len = body_hi - body_lo`.
+Let `left = min(trimLeft, body_len)`, `right = min(trimRight, body_len)`.
+- If `left + right >= body_len`, the remaining slice is empty (`start = body_lo, end = body_lo`).
+- Otherwise, `start = body_lo + left` and `end = body_hi - right`.
 
 ### Stage 2b: Two-color chemistry 3' poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`)
 If `polyGMinLen` is `Some(min_len)` and `end > start`:

@@ -44,17 +44,20 @@
     ],
     "documentationRef": "doc.moonwater.vcf-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-stats.v1",
-    "resolvedDefaults": {}
+    "resolvedDefaults": {
+      "includeSvBreakdown": false
+    }
   },
   "documentation": {
     "id": "doc.moonwater.vcf-stats.1.0.0",
     "title": "VCF variant statistics 1.0.0",
-    "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or copy crates/vcf-stats/src/lib.rs directly into your Rust codebase.",
+    "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or enable opt-in `includeSvBreakdown: true` to emit additive `bndCount` and `svTypeCounts` structural-variant summaries.",
     "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) streams directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, genotype-level allele frequencies, or variant normalization/left-alignment.",
     "assumptions": [
       "Input is plain-text VCF 4.x conforming to moonwater-vcfio: compressed signatures rejected at byte 0, 0-byte input rejected, first non-empty line declares ##fileformat=VCFv..., and #CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO header precedes all data lines.",
       "Each comma-separated ALT allele is classified deterministically (case-insensitive for standard A/C/G/T): 1-base substitutions into SNP (Ts: A<->G or C<->T; Tv: other), unequal-length A/C/G/T alleles into INDEL, equal-length (>1) A/C/G/T substitutions into MNP, and non-variant '.', symbolic '<...>', '*', breakends, IUPAC/N bases, or REF==ALT into OTHER.",
       "Records with more than one comma-separated ALT allele increment multiallelicCount by 1; records with exact FILTER == \"PASS\" increment passCount by 1.",
+      "When `includeSvBreakdown: true` (opt-in, ADR-0019 Phase 2D), additive `bndCount` and sorted `svTypeCounts` are emitted from `INFO/SVTYPE`, symbolic `<TYPE>` alleles, and VCF 4.x bracketed `BND` alleles; when `false` (default), canonical JSON is byte-identical to 1.0.0 with zero extra keys.",
       "Canonical JSON emits exact integers only (no floats); callers derive Ti/Tv = tsCount / tvCount and passRate = passCount / recordCount with zero floating-point drift."
     ],
     "limitations": [
@@ -97,12 +100,18 @@
       "computeWeight": "light",
       "hostGuidance": "Streams VCF 4.x variant rows in O(1) memory per site and emits one canonical JSON summary at finish; pass 256 KiB BufReader on native file boundaries."
     },
-    "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+    "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON & opt-in SV/BND breakdown**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns; set `includeSvBreakdown: true` to include `bndCount` and `svTypeCounts`."
   },
   "configSchema": {
     "id": "schema.moonwater.vcf-stats.v1",
     "version": "1",
-    "fields": []
+    "fields": [
+      {
+        "name": "includeSvBreakdown",
+        "kind": "boolean",
+        "default": false
+      }
+    ]
   },
   "semanticContracts": [
     {

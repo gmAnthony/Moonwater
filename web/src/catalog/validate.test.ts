@@ -66,6 +66,7 @@ describe('shipped catalog', () => {
       'moonwater.bam-chimeric@0.1.0',
       'moonwater.bam-filter@0.1.0',
       'moonwater.bam-redact@0.1.0',
+      'moonwater.bam-umi-stats@0.1.0',
       'moonwater.bed-liftover@0.1.0',
       'moonwater.mlp-infer@0.1.0',
       'moonwater.mod-pileup-merge@0.1.0',
@@ -306,11 +307,11 @@ describe('catalog base URL helpers', () => {
     expect(() => catalogAssetUrl('https://example.test/a.wasm', '/')).toThrow(/Unsafe catalog path/);
   });
 
-  it('seals valid documentation.dataFlow profiles onto all 39 tools in public catalog', async () => {
+  it('seals valid documentation.dataFlow profiles onto all 40 tools in public catalog', async () => {
     type DocEntry = { id: string; dataFlow?: { inputPorts: Array<{ port: string }> } };
     type ToolEntry = { documentationRef: string; inputs: Array<{ name: string }> };
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.tools.length).toBe(39);
+    expect(snapshot.tools.length).toBe(40);
     const docs = (documents.documentation ?? []) as DocEntry[];
     const docById = new Map<string, DocEntry>(docs.map((doc) => [doc.id, doc]));
     for (const tool of snapshot.tools as ToolEntry[]) {

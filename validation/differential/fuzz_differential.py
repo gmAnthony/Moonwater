@@ -102,10 +102,10 @@ def run_mw(
     return run_cmd(argv, stdin_bytes=stdin_bytes)
 
 
-def probe_tool_version(name: str, args: list[str]) -> tuple[str, str]:
+def probe_tool_version(name: str, args: list[str]) -> tuple[str | None, str]:
     path = shutil.which(name)
     if not path:
-        raise FileNotFoundError(f"Required community reference tool `{name}` not found on PATH")
+        return None, "not installed"
     proc = run_cmd([path, *args])
     text = (proc.stdout + proc.stderr).decode("utf-8", errors="replace").strip()
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -1351,6 +1351,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=str(REPO_ROOT / "target" / "debug" / "moonwater"),
         help="Path to `moonwater` CLI binary (default: target/debug/moonwater).",
     )
+    parser.add_argument(
+        "--require-all-refs",
+        action="store_true",
+        help="Exit non-zero if any community reference tool is missing from PATH.",
+    )
     return parser.parse_args(argv)
 
 
@@ -1367,32 +1372,55 @@ def main(argv: list[str] | None = None) -> int:
     samtools_bin, samtools_ver = probe_tool_version("samtools", ["--version"])
     bgzip_bin, bgzip_ver = probe_tool_version("bgzip", ["--version"])
 
+    missing_refs = [
+        name
+        for name, path in [
+            ("seqkit", seqkit_bin),
+            ("bedtools", bedtools_bin),
+            ("bcftools", bcftools_bin),
+            ("samtools", samtools_bin),
+            ("bgzip", bgzip_bin),
+        ]
+        if path is None
+    ]
+    if missing_refs and args.require_all_refs:
+        print(
+            f"ERROR: Missing required reference tools on PATH: {', '.join(missing_refs)}",
+            file=sys.stderr,
+        )
+        return 2
+
     print("=== Project Moonwater Property-Based Differential Fuzzer ===")
     print(f"  Seed             : {args.seed}")
     print(f"  Cases per suite  : {args.cases}")
     print(f"  Moonwater binary : {cli_bin}")
-    print(f"  seqkit           : {seqkit_ver} ({seqkit_bin})")
-    print(f"  bedtools         : {bedtools_ver} ({bedtools_bin})")
-    print(f"  bcftools         : {bcftools_ver} ({bcftools_bin})")
-    print(f"  samtools         : {samtools_ver} ({samtools_bin})")
-    print(f"  bgzip            : {bgzip_ver} ({bgzip_bin})")
+    print(f"  seqkit           : {seqkit_ver} ({seqkit_bin or 'not installed'})")
+    print(f"  bedtools         : {bedtools_ver} ({bedtools_bin or 'not installed'})")
+    print(f"  bcftools         : {bcftools_ver} ({bcftools_bin or 'not installed'})")
+    print(f"  samtools         : {samtools_ver} ({samtools_bin or 'not installed'})")
+    print(f"  bgzip            : {bgzip_ver} ({bgzip_bin or 'not installed'})")
     print("  Scientific validation: not-provided (Tier 2 component differential fuzzing)")
     print()
 
     t_start = time.monotonic()
     suite_results: list[dict[str, Any]] = []
+    skipped_suites: list[str] = []
 
     with tempfile.TemporaryDirectory(prefix="moonwater-fuzz-diff-") as tmp:
         tmp_path = Path(tmp)
         suite_specs = [
-            ("sequence", lambda r, d: fuzz_sequence_suite(cli_bin, seqkit_bin, r, args.cases, d)),
-            ("intervals", lambda r, d: fuzz_intervals_suite(cli_bin, bedtools_bin, r, args.cases, d)),
-            ("variants", lambda r, d: fuzz_variants_suite(cli_bin, bcftools_bin, r, args.cases, d)),
-            ("alignments", lambda r, d: fuzz_alignments_suite(cli_bin, samtools_bin, r, args.cases, d)),
-            ("compression", lambda r, d: fuzz_compression_suite(cli_bin, bgzip_bin, r, args.cases, d)),
+            ("sequence", seqkit_bin, lambda r, d: fuzz_sequence_suite(cli_bin, seqkit_bin or "", r, args.cases, d)),
+            ("intervals", bedtools_bin, lambda r, d: fuzz_intervals_suite(cli_bin, bedtools_bin or "", r, args.cases, d)),
+            ("variants", bcftools_bin, lambda r, d: fuzz_variants_suite(cli_bin, bcftools_bin or "", r, args.cases, d)),
+            ("alignments", samtools_bin, lambda r, d: fuzz_alignments_suite(cli_bin, samtools_bin or "", r, args.cases, d)),
+            ("compression", bgzip_bin, lambda r, d: fuzz_compression_suite(cli_bin, bgzip_bin or "", r, args.cases, d)),
         ]
 
-        for s_idx, (sname, runner) in enumerate(suite_specs):
+        for s_idx, (sname, ref_bin, runner) in enumerate(suite_specs):
+            if ref_bin is None:
+                skipped_suites.append(sname)
+                print(f"  [SKIP] {sname:<11} (incumbent binary not found on PATH)", flush=True)
+                continue
             sub_dir = tmp_path / sname
             sub_dir.mkdir(parents=True, exist_ok=True)
             # Independent deterministic per-suite RNG derived from master seed
