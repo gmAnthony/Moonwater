@@ -695,6 +695,8 @@ class VcfStatsResult:
     mnp_count: int
     multiallelic_count: int
     other_count: int
+    bnd_count: int | None = None
+    sv_type_counts: dict[str, int] | None = None
 
     @property
     def ti_tv_ratio(self) -> float | None:
@@ -715,6 +717,15 @@ class VcfStatsResult:
         raw_chroms = data["chromosomes"]
         if not isinstance(raw_chroms, list):
             raise TypeError(f"expected list for 'chromosomes', got {type(raw_chroms).__name__}")
+        bnd_count = _require_int(data, "bndCount") if "bndCount" in data else None
+        sv_type_counts: dict[str, int] | None = None
+        if "svTypeCounts" in data:
+            raw_sv = data["svTypeCounts"]
+            if not isinstance(raw_sv, Mapping):
+                raise TypeError(
+                    f"expected mapping for 'svTypeCounts', got {type(raw_sv).__name__}"
+                )
+            sv_type_counts = {str(k): int(v) for k, v in raw_sv.items()}
         return cls(
             sample_count=_require_int(data, "sampleCount"),
             chrom_count=_require_int(data, "chromCount"),
@@ -728,10 +739,12 @@ class VcfStatsResult:
             mnp_count=_require_int(data, "mnpCount"),
             multiallelic_count=_require_int(data, "multiallelicCount"),
             other_count=_require_int(data, "otherCount"),
+            bnd_count=bnd_count,
+            sv_type_counts=sv_type_counts,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "chromCount": self.chrom_count,
             "chromosomes": [entry.to_dict() for entry in self.chromosomes],
             "indelCount": self.indel_count,
@@ -745,6 +758,11 @@ class VcfStatsResult:
             "tsCount": self.ts_count,
             "tvCount": self.tv_count,
         }
+        if self.bnd_count is not None:
+            out["bndCount"] = self.bnd_count
+        if self.sv_type_counts is not None:
+            out["svTypeCounts"] = dict(self.sv_type_counts)
+        return out
 
 
 @dataclass(frozen=True)

@@ -530,3 +530,71 @@ fn randomized_coordinate_set_oracle_matches_keep_and_exclude_exactly() {
         );
     }
 }
+
+#[test]
+fn use_sv_end_expands_symbolic_info_end_and_tests_bnd_mates_opt_in() {
+    let bed: &[u8] = b"chr1\t500\t600\texon_target\n\
+chr7\t1490\t1510\tfusion_partner\n\
+HLA-A:01:01\t200\t250\thla_target\n";
+    let vcf: &[u8] = b"##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr1\t100\tdel_spanning\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=550\n\
+chr1\t100\tdel_bookend_miss\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=500\n\
+chr2\t300\tbnd_mate_hit\tG\tG[chr7:1500[\t.\tPASS\tSVTYPE=BND\n\
+chr2\t300\tbnd_colon_contig\tT\t]HLA-A:01:01:220]T\t.\tPASS\tSVTYPE=BND\n\
+chr2\t300\tbnd_miss\tC\tC]chr9:900]\t.\tPASS\tSVTYPE=BND\n";
+
+    // Default 1.0.0 behavior (useSvEnd=false): none of these have local REF overlapping BED.
+    let default_cfg = parse_config(br#"{"mode":"keep","chromMismatchPolicy":"reject"}"#).unwrap();
+    assert!(!default_cfg.use_sv_end);
+    let mut default_out = Vec::new();
+    let default_rep =
+        intersect_vcf_bed(vcf, bed, &mut default_out, &default_cfg, &Limits::default()).unwrap();
+    assert_eq!(default_rep.vcf_records_kept, 0);
+
+    // Opt-in useSvEnd=true catches del_spanning (END=550 overlaps [500,600)),
+    // keeps bookend END=500 disjoint ([99,500) vs [500,600)), and catches both BND mates.
+    let sv_cfg =
+        parse_config(br#"{"mode":"keep","chromMismatchPolicy":"reject","useSvEnd":true}"#).unwrap();
+    assert!(sv_cfg.use_sv_end);
+    let mut sv_out = Vec::new();
+    let sv_rep = intersect_vcf_bed(vcf, bed, &mut sv_out, &sv_cfg, &Limits::default()).unwrap();
+    assert_eq!(sv_rep.vcf_records_kept, 3);
+    let sv_text = String::from_utf8(sv_out.clone()).unwrap();
+    assert!(sv_text.contains("del_spanning"));
+    assert!(!sv_text.contains("del_bookend_miss"));
+    assert!(sv_text.contains("bnd_mate_hit"));
+    assert!(sv_text.contains("bnd_colon_contig"));
+    assert!(!sv_text.contains("bnd_miss"));
+
+    // Streaming chunk invariance with useSvEnd=true.
+    let mut stream =
+        moonwater_vcf_bed_intersect::VcfBedIntersectStream::new(sv_cfg, Limits::default());
+    let mut streamed_out = Vec::new();
+    for chunk in bed.chunks(7) {
+        stream.push_regions(chunk).unwrap();
+    }
+    stream.end_regions().unwrap();
+    for chunk in vcf.chunks(7) {
+        stream.push_variants(chunk, &mut streamed_out).unwrap();
+    }
+    stream.end_variants(&mut streamed_out).unwrap();
+    let streamed_rep = stream.finish().unwrap();
+    assert_eq!(streamed_rep.vcf_records_kept, 3);
+    assert_eq!(streamed_out, sv_out);
+
+    // Mismatch guardrail catches UCSC vs Ensembl mismatch even on BND mate contig.
+    let mismatch_bed: &[u8] = b"7\t1490\t1510\tfusion_partner\n";
+    let bnd_only_vcf: &[u8] = b"##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr2\t300\tbnd_mate\tG\tG[chr7:1500[\t.\tPASS\tSVTYPE=BND\n";
+    let err = intersect_vcf_bed(
+        bnd_only_vcf,
+        mismatch_bed,
+        &mut Vec::new(),
+        &sv_cfg,
+        &Limits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::ChromNamingMismatch { .. }));
+}

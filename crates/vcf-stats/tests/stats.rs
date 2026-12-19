@@ -152,18 +152,72 @@ fn rejects_malformed_vcf_compressed_empty_and_limits() {
 }
 
 #[test]
-fn config_parser_accepts_only_empty_object() {
-    assert_eq!(parse_config(b"{}").unwrap(), Config {});
-    assert_eq!(parse_config(b"  { \n\t } \r\n").unwrap(), Config {});
+fn config_parser_accepts_empty_and_opt_in_sv_breakdown() {
+    assert_eq!(parse_config(b"{}").unwrap(), Config::default());
+    assert_eq!(parse_config(b"  { \n\t } \r\n").unwrap(), Config::default());
+    assert_eq!(
+        parse_config(b"{\"includeSvBreakdown\":false}").unwrap(),
+        Config::default()
+    );
+    assert_eq!(
+        parse_config(b"{\"includeSvBreakdown\":true}").unwrap(),
+        Config::default().with_sv_breakdown(true)
+    );
     for bad in [
         &b""[..],
         &b"[]"[..],
         &b"{\"passOnly\":true}"[..],
+        &b"{\"includeSvBreakdown\":1}"[..],
+        &b"{\"includeSvBreakdown\":true,\"includeSvBreakdown\":false}"[..],
         &b"{} extra"[..],
         &[0xff, 0xfe],
     ] {
         assert!(matches!(parse_config(bad), Err(Error::InvalidConfig(_))));
     }
+}
+
+#[test]
+fn sv_and_bnd_breakdown_is_opt_in_and_deterministic_across_threads_and_stream() {
+    let vcf: &[u8] = b"##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr1\t100\t.\tA\tG\t50\tPASS\t.\n\
+chr1\t200\tsv1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=500\n\
+chr1\t600\tsv2\tN\t<DUP:TANDEM>\t.\tPASS\tEND=900\n\
+chr2\t300\tbnd1\tG\tG[chr7:1500[\t.\tPASS\tSVTYPE=BND\n\
+chr7\t1500\tbnd2\tT\t]chr2:300]T\t.\tPASS\t.\n\
+chr9\t400\tsv3\tN\t<INV>\t.\tLowQual\tSVTYPE=INV;END=800\n";
+
+    // Default 1.0.0 config emits zero SV keys (strict backward compatibility).
+    let default_stats = compute_vcf_stats(vcf, &Config::default(), &Limits::default()).unwrap();
+    let default_json = String::from_utf8(default_stats.to_canonical_json()).unwrap();
+    assert!(!default_json.contains("bndCount"));
+    assert!(!default_json.contains("svTypeCounts"));
+
+    // Opt-in includeSvBreakdown=true emits sorted bndCount + svTypeCounts.
+    let sv_cfg = Config::default().with_sv_breakdown(true);
+    let sv_stats = compute_vcf_stats(vcf, &sv_cfg, &Limits::default()).unwrap();
+    assert_eq!(sv_stats.bnd_count, 2);
+    assert_eq!(sv_stats.sv_type_counts.get("BND"), Some(&2));
+    assert_eq!(sv_stats.sv_type_counts.get("DEL"), Some(&1));
+    assert_eq!(sv_stats.sv_type_counts.get("DUP"), Some(&1));
+    assert_eq!(sv_stats.sv_type_counts.get("INV"), Some(&1));
+
+    let sv_json = String::from_utf8(sv_stats.to_canonical_json()).unwrap();
+    assert!(sv_json.starts_with("{\"bndCount\":2,\"chromCount\":"));
+    assert!(
+        sv_json.contains("\"svTypeCounts\":{\"BND\":2,\"DEL\":1,\"DUP\":1,\"INV\":1},\"tsCount\":")
+    );
+
+    // Parallel (--threads 4) and push-stream parity.
+    let par = compute_vcf_stats(vcf, &sv_cfg, &Limits::default().with_threads(4)).unwrap();
+    assert_eq!(par.to_canonical_json(), sv_stats.to_canonical_json());
+
+    let mut stream = moonwater_vcf_stats::VcfStatsStream::new(&sv_cfg, &Limits::default());
+    for chunk in vcf.chunks(7) {
+        stream.push(chunk).unwrap();
+    }
+    let streamed = stream.finish().unwrap();
+    assert_eq!(streamed.to_canonical_json(), sv_stats.to_canonical_json());
 }
 
 struct Rng(u64);

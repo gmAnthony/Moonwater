@@ -115,6 +115,10 @@ impl ChromMismatchPolicy {
 pub struct Config {
     pub mode: Mode,
     pub chrom_mismatch_policy: ChromMismatchPolicy,
+    /// When `true`, expand symbolic/SV records using `INFO/END` (`[POS - 1, END)`)
+    /// and test both local and mate breakends for VCF 4.x `BND` bracketed alleles.
+    /// Defaults to `false` (preserving exact `1.0.0` `REF`-span behavior).
+    pub use_sv_end: bool,
 }
 
 impl Config {
@@ -122,7 +126,14 @@ impl Config {
         Self {
             mode,
             chrom_mismatch_policy,
+            use_sv_end: false,
         }
+    }
+
+    /// Return a copy of this configuration with opt-in SV `INFO/END` and `BND` mate overlap enabled/disabled.
+    pub const fn with_use_sv_end(mut self, use_sv_end: bool) -> Self {
+        self.use_sv_end = use_sv_end;
+        self
     }
 }
 
@@ -392,22 +403,95 @@ impl IntersectEngine {
         }
         Ok(())
     }
+}
 
-    fn observe_record<W: Write>(
+fn extract_info_field(raw_line: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(raw_line).ok()?;
+    text.split('\t').nth(7)
+}
+
+fn parse_info_end(info: &str) -> Option<u64> {
+    if info == "." {
+        return None;
+    }
+    for entry in info.split(';') {
+        if let Some(val) = entry.strip_prefix("END=") {
+            if let Ok(end_pos) = val.parse::<u64>() {
+                return Some(end_pos);
+            }
+        }
+    }
+    None
+}
+
+fn has_info_svtype(info: &str) -> bool {
+    if info == "." {
+        return false;
+    }
+    info.split(';').any(|entry| {
+        entry
+            .strip_prefix("SVTYPE=")
+            .is_some_and(|v| !v.is_empty() && v != ".")
+    })
+}
+
+fn is_symbolic_allele(alt: &str) -> bool {
+    alt.len() >= 3 && alt.starts_with('<') && alt.ends_with('>')
+}
+
+/// Parse a VCF 4.x §5.4 bracketed breakend (BND) mate coordinate (`t[chr:pos[`,
+/// `t]chr:pos]`, `[chr:pos[t`, `]chr:pos]t`), splitting on the last `:` so contigs
+/// containing colons are handled safely. Returns `Some((mate_chrom, mate_pos_1based))`.
+pub fn parse_bnd_mate(alt: &str) -> Option<(&str, u64)> {
+    let bracket = if alt.contains('[') {
+        '['
+    } else if alt.contains(']') {
+        ']'
+    } else {
+        return None;
+    };
+    let other = if bracket == '[' { ']' } else { '[' };
+    if alt.contains(other) {
+        return None;
+    }
+    let first = alt.find(bracket)?;
+    let rest = &alt[first + 1..];
+    let rel_second = rest.find(bracket)?;
+    let second = first + 1 + rel_second;
+    // Reject extra bracket occurrences.
+    if alt[second + 1..].contains(bracket) {
+        return None;
+    }
+    let prefix = &alt[..first];
+    let suffix = &alt[second + 1..];
+    // VCF 4.x BND requires tether sequence on one side only (`t[p[` or `[p[t`).
+    if prefix.is_empty() == suffix.is_empty() {
+        return None;
+    }
+    let interior = &alt[first + 1..second];
+    let (mate_chrom, pos_str) = interior.rsplit_once(':')?;
+    if mate_chrom.is_empty() {
+        return None;
+    }
+    let mate_pos = pos_str.parse::<u64>().ok()?;
+    if mate_pos == 0 {
+        return None;
+    }
+    Some((mate_chrom, mate_pos))
+}
+
+impl IntersectEngine {
+    fn check_interval_overlap<W: Write>(
         &mut self,
         header_lines: &[Vec<u8>],
-        vcf_rec: &VcfRecord,
-        raw_line: &[u8],
+        chrom: &str,
+        start: u64,
+        end: u64,
         writer: &mut W,
-    ) -> Result<(), Error> {
-        // Exact 1-based VCF POS + REF.len() -> 0-based half-open [v_start, v_end).
-        let v_start = vcf_rec.pos - 1;
-        let v_end = v_start
-            .checked_add(vcf_rec.ref_allele.len() as u64)
-            .ok_or(Error::Overflow)?;
-
-        let overlaps = match self.bed_by_chrom.get(vcf_rec.chrom.as_str()) {
+    ) -> Result<bool, Error> {
+        match self.bed_by_chrom.get(chrom) {
             Some(union) => {
+                let hit = overlaps_union(union, start, end);
                 if self.check_mismatch && !self.shared_exact {
                     self.shared_exact = true;
                     self.min_mismatch = None;
@@ -423,17 +507,76 @@ impl IntersectEngine {
                         self.buffered_excluded.shrink_to_fit();
                     }
                 }
-                overlaps_union(union, v_start, v_end)
+                Ok(hit)
             }
             None => {
                 if self.check_mismatch && !self.shared_exact {
-                    let norm = normalize_chrom(&vcf_rec.chrom);
+                    let norm = normalize_chrom(chrom);
                     if let Some(bed_chrom) = self.bed_norm_to_min_chrom.get(&norm) {
-                        update_min_mismatch(&mut self.min_mismatch, &vcf_rec.chrom, bed_chrom);
+                        update_min_mismatch(&mut self.min_mismatch, chrom, bed_chrom);
                     }
                 }
-                false
+                Ok(false)
             }
+        }
+    }
+
+    fn observe_record<W: Write>(
+        &mut self,
+        header_lines: &[Vec<u8>],
+        vcf_rec: &VcfRecord,
+        raw_line: &[u8],
+        writer: &mut W,
+    ) -> Result<(), Error> {
+        // Exact 1-based VCF POS + REF.len() -> 0-based half-open [v_start, v_end).
+        let v_start = vcf_rec.pos - 1;
+        let default_end = v_start
+            .checked_add(vcf_rec.ref_allele.len() as u64)
+            .ok_or(Error::Overflow)?;
+
+        let overlaps = if !self.config.use_sv_end {
+            self.check_interval_overlap(header_lines, &vcf_rec.chrom, v_start, default_end, writer)?
+        } else {
+            let info = extract_info_field(raw_line).unwrap_or(".");
+            let mut any_symbolic = false;
+            let mut bnd_mates: Vec<(&str, u64)> = Vec::new();
+            if vcf_rec.alt_raw != "." {
+                for alt in vcf_rec.alt_raw.split(',') {
+                    if is_symbolic_allele(alt) {
+                        any_symbolic = true;
+                    } else if let Some(mate) = parse_bnd_mate(alt) {
+                        bnd_mates.push(mate);
+                    }
+                }
+            }
+
+            let local_end = if any_symbolic || (has_info_svtype(info) && bnd_mates.is_empty()) {
+                match parse_info_end(info) {
+                    Some(end_pos) if end_pos >= vcf_rec.pos => end_pos,
+                    _ => default_end,
+                }
+            } else {
+                default_end
+            };
+
+            let mut hit = self.check_interval_overlap(
+                header_lines,
+                &vcf_rec.chrom,
+                v_start,
+                local_end,
+                writer,
+            )?;
+            for (mate_chrom, mate_pos) in bnd_mates {
+                let mate_hit = self.check_interval_overlap(
+                    header_lines,
+                    mate_chrom,
+                    mate_pos - 1,
+                    mate_pos,
+                    writer,
+                )?;
+                hit = hit || mate_hit;
+            }
+            hit
         };
 
         let keep = match self.config.mode {
@@ -1113,6 +1256,7 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
 
     let mut mode: Option<Mode> = None;
     let mut chrom_mismatch_policy: Option<ChromMismatchPolicy> = None;
+    let mut use_sv_end: Option<bool> = None;
 
     if p.peek() != Some(b'}') {
         loop {
@@ -1137,6 +1281,12 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                     }
                     let raw = p.parse_string()?;
                     chrom_mismatch_policy = Some(ChromMismatchPolicy::parse(&raw)?);
+                }
+                "useSvEnd" => {
+                    if use_sv_end.is_some() {
+                        return Err(Error::InvalidConfig("duplicate key `useSvEnd`".to_string()));
+                    }
+                    use_sv_end = Some(p.parse_bool("useSvEnd")?);
                 }
                 other => {
                     return Err(Error::InvalidConfig(format!(
@@ -1172,7 +1322,7 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let chrom_mismatch_policy = chrom_mismatch_policy.ok_or_else(|| {
         Error::InvalidConfig("missing required key `chromMismatchPolicy`".to_string())
     })?;
-    Ok(Config::new(mode, chrom_mismatch_policy))
+    Ok(Config::new(mode, chrom_mismatch_policy).with_use_sv_end(use_sv_end.unwrap_or(false)))
 }
 
 struct JsonParser<'a> {
@@ -1258,5 +1408,19 @@ impl<'a> JsonParser<'a> {
         Err(Error::InvalidConfig(
             "unterminated string in config".to_string(),
         ))
+    }
+
+    fn parse_bool(&mut self, key: &str) -> Result<bool, Error> {
+        if self.bytes[self.pos..].starts_with(b"true") {
+            self.pos += 4;
+            Ok(true)
+        } else if self.bytes[self.pos..].starts_with(b"false") {
+            self.pos += 5;
+            Ok(false)
+        } else {
+            Err(Error::InvalidConfig(format!(
+                "key `{key}` must be a JSON boolean"
+            )))
+        }
     }
 }
