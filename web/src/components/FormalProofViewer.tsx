@@ -174,7 +174,7 @@ export function FormalProofTabs() {
                           <p className="leading-5 text-muted-foreground">{theorem.summary}</p>
                         </div>
                         <Badge variant="muted" className="shrink-0">
-                          [{theorem.axioms.join(', ')}]
+                          [{theorem.axioms.length > 0 ? theorem.axioms.join(', ') : 'none'}]
                         </Badge>
                       </li>
                     ))}
@@ -187,7 +187,7 @@ export function FormalProofTabs() {
                     {FORMAL_MODULES.reduce((sum, item) => sum + item.theorems.length, 0)} theorems audited
                   </Badge>
                   <span>
-                    Runs <Mono>#print axioms</Mono> across all four proof modules in{' '}
+                    Runs <Mono>#print axioms</Mono> across all seven proof modules in{' '}
                     <Mono>scripts/ci/check-formal.sh</Mono> to reject <Mono>sorryAx</Mono> and custom axioms.
                   </span>
                 </div>
@@ -251,7 +251,9 @@ export function ToolFormalProofCard({ toolId }: { toolId: string }) {
                   {theorem.summary}
                 </TableCell>
                 <TableCell className="align-top">
-                  <Badge variant="muted">[{theorem.axioms.join(', ')}]</Badge>
+                  <Badge variant="muted">
+                    [{theorem.axioms.length > 0 ? theorem.axioms.join(', ') : 'none'}]
+                  </Badge>
                 </TableCell>
               </TableRow>
             ))}

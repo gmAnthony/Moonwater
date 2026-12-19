@@ -19,6 +19,9 @@ Computes exact streaming genome-wide and per-chromosome variant summary
 statistics over plain-text VCF 4.x input. Reads from stdin when FILE is
 omitted or `-`.
 
+Scientific configuration:
+  --include-sv-breakdown       Emit additive bndCount and svTypeCounts fields (default: off)
+
 Execution settings (never change scientific results):
   --max-records <COUNT>        Maximum input VCF records (default: 50000000)
   --max-line-bytes <BYTES>     Maximum bytes per input line (default: 1048576)
@@ -30,6 +33,7 @@ Display:
 ";
 
 struct CliArgs {
+    config: Config,
     limits: Limits,
     human: bool,
     path: Option<String>,
@@ -37,6 +41,7 @@ struct CliArgs {
 
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>, String> {
     let mut iter = args.into_iter().skip(1);
+    let mut config = Config::default();
     let mut limits = Limits::default();
     let mut human = false;
     let mut path: Option<String> = None;
@@ -45,6 +50,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
             "--human" => human = true,
+            "--include-sv-breakdown" => config.include_sv_breakdown = true,
             "--max-records" => {
                 let value = iter
                     .next()
@@ -92,6 +98,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     }
 
     Ok(Some(CliArgs {
+        config,
         limits,
         human,
         path,
@@ -127,6 +134,12 @@ fn format_human(s: &VcfStats) -> String {
         s.multiallelic_count,
         s.other_count,
     );
+    if s.include_sv_breakdown {
+        let _ = writeln!(out, "bnds:          {}", s.bnd_count);
+        for (sv_type, count) in &s.sv_type_counts {
+            let _ = writeln!(out, "sv[{sv_type}]:     {count}");
+        }
+    }
     if !s.chromosomes.is_empty() {
         out.push_str("\nCHROM\tRECORDS\tPASS\tSNPS\tTS\tTV\tINDELS\tMNPS\tMULTIALLELIC\tOTHER\n");
         for c in &s.chromosomes {
@@ -158,14 +171,14 @@ fn run() -> Result<ExitCode, (u8, String)> {
     let stats = match args.path.as_deref() {
         None | Some("-") => {
             let stdin = io::stdin();
-            compute_vcf_stats(stdin.lock(), &Config::default(), &args.limits)
+            compute_vcf_stats(stdin.lock(), &args.config, &args.limits)
         }
         Some(file_path) => {
             let file = File::open(file_path)
                 .map_err(|e| (1, format!("failed to open `{file_path}`: {e}")))?;
             compute_vcf_stats(
                 BufReader::with_capacity(256 * 1024, file),
-                &Config::default(),
+                &args.config,
                 &args.limits,
             )
         }

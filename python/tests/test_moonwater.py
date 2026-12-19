@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 40)
+            self.assertEqual(len(client.list_tools()), 41)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -137,6 +137,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.bam-mod-pileup",
                 "moonwater.bam-redact",
                 "moonwater.bam-stats",
+                "moonwater.bam-umi-stats",
                 "moonwater.bcf-to-vcf",
                 "moonwater.bed-complement",
                 "moonwater.bed-intersect",
@@ -179,7 +180,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 40)
+        self.assertEqual(len(entries), 41)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -5130,7 +5131,76 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
                     "chr1:1-100",
                 )
 
+    def test_sv_bnd_opt_in_vcf_bed_intersect_and_vcf_stats(self) -> None:
+        bed = b"chr1\t500\t600\texon\nchr7\t1490\t1510\tfusion\n"
+        vcf = (
+            b"##fileformat=VCFv4.2\n"
+            b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            b"chr1\t100\tdel1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=550\n"
+            b"chr2\t300\tbnd1\tG\tG[chr7:1500[\t.\tPASS\tSVTYPE=BND\n"
+            b"chr2\t400\tsnp1\tA\tG\t50\tPASS\t.\n"
+        )
+        default_hits = moonwater.vcf_bed_intersect(vcf, bed)
+        self.assertNotIn(b"del1", default_hits)
+        self.assertNotIn(b"bnd1", default_hits)
+
+        sv_hits = moonwater.vcf_bed_intersect(vcf, bed, use_sv_end=True)
+        self.assertIn(b"del1", sv_hits)
+        self.assertIn(b"bnd1", sv_hits)
+        self.assertNotIn(b"snp1", sv_hits)
+
+        default_stats = moonwater.vcf_stats(vcf)
+        self.assertIsNone(default_stats.bnd_count)
+        self.assertIsNone(default_stats.sv_type_counts)
+
+        sv_stats = moonwater.vcf_stats(vcf, include_sv_breakdown=True)
+        self.assertEqual(sv_stats.bnd_count, 1)
+        self.assertEqual(sv_stats.sv_type_counts, {"BND": 1, "DEL": 1})
+
+
+class BamUmiStatsAndSeqTrimUmiTests(unittest.TestCase):
+    def test_seq_trim_inline_umi_extraction_5prime_and_3prime(self) -> None:
+        fq = b"@read1 1:N:0:ATCACG\nACGTTTGCTAGCTAAGATCGG\n+\nIIIIIIIIIIIIIIIIIIIII\n"
+        out = moonwater.seq_trim(
+            fq,
+            phred_offset=33,
+            umi_length=4,
+            umi_skip=2,
+            umi_read_end="5prime",
+            umi_header_separator="_",
+            adapter_3prime="AGATCGGAAG",
+            min_length=4,
+        )
+        self.assertEqual(out, b"@read1_ACGT 1:N:0:ATCACG\nGCTAGCTA\n+\nIIIIIIII\n")
+
+        fq3 = b"@rA desc\nGCTAGCTANACGT\n+\nIIIIIIIIIIIII\n"
+        out3 = moonwater.seq_trim(
+            fq3,
+            phred_offset=33,
+            umi_length=4,
+            umi_skip=1,
+            umi_read_end="3prime",
+            umi_header_separator=":UMI:",
+            min_length=4,
+        )
+        self.assertEqual(out3, b"@rA:UMI:ACGT desc\nGCTAGCTA\n+\nIIIIIIII\n")
+
+    def test_bam_umi_stats_rx_mi_and_threads_parity(self) -> None:
+        sample = CRATES_DIR / "bam-umi-stats" / "fixtures" / "sample.bam"
+        rx = moonwater.bam_umi_stats(sample, umi_tag="RX", group_by="tag_only")
+        self.assertEqual(rx["totalRecords"], 8)
+        self.assertEqual(rx["eligibleRecords"], 7)
+        self.assertEqual(rx["taggedRecords"], 6)
+        self.assertEqual(rx["distinctFamilies"], 3)
+        self.assertEqual(rx["duplexFamilies"], 1)
+        self.assertEqual(rx["meanFamilySize"], "2.000000")
+        self.assertEqual(rx["medianFamilySize"], "2.000000")
+
+        mi = moonwater.bam_umi_stats(sample, umi_tag="MI", threads=2)
+        self.assertEqual(mi, rx)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

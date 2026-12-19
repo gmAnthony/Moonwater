@@ -77,6 +77,7 @@ const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.bam-mod-pileup': ['moonwater-bamio'],
   'moonwater.bam-redact': ['moonwater-bamio'],
   'moonwater.bam-stats': ['moonwater-bamio'],
+  'moonwater.bam-umi-stats': ['moonwater-bamio'],
   'moonwater.bcf-to-vcf': ['moonwater-bcfio', 'moonwater-bamio'],
   'moonwater.bed-complement': ['moonwater-bedio'],
   'moonwater.bed-intersect': ['moonwater-bedio'],

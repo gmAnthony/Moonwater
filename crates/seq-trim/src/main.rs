@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
 
-use moonwater_seq_trim::{trim_reads, Config, Error, Limits, QualityTrimMode};
+use moonwater_seq_trim::{trim_reads, Config, Error, Limits, QualityTrimMode, UmiReadEnd};
 
 const USAGE: &str = "\
 Usage: moonwater-seq-trim --phred-offset <33|64> [OPTIONS] [FILE]
@@ -20,6 +20,10 @@ Reads from stdin when FILE is omitted or `-`; writes trimmed FASTQ to stdout.
 
 Scientific configuration:
   --phred-offset <33|64>        Required Phred ASCII offset (never auto-guessed)
+  --umi-length <N>              Inline UMI length 0..=64 (default: 0, off)
+  --umi-skip <N>                Spacer bases skipped interior to UMI 0..=64 (default: 0)
+  --umi-read-end <5prime|3prime> Read end for inline UMI extraction (default: 5prime)
+  --umi-header-separator <STR>  Header separator before extracted UMI (default: _)
   --trim-left <N>               Fixed 5' bases to crop (default: 0)
   --trim-right <N>              Fixed 3' bases to crop (default: 0)
   --poly-g-min-len <N>          Optional two-color 3' poly-G tail min length >= 1 (default: off)
@@ -68,6 +72,42 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .parse::<u8>()
                     .map_err(|_| format!("invalid --phred-offset `{value}`"))?;
                 phred_offset = Some(parsed);
+            }
+            "--umi-length" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--umi-length requires an integer 0..=64".to_string())?;
+                config.umi_length = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --umi-length `{value}`"))?;
+            }
+            "--umi-skip" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--umi-skip requires an integer 0..=64".to_string())?;
+                config.umi_skip = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --umi-skip `{value}`"))?;
+            }
+            "--umi-read-end" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--umi-read-end requires `5prime` or `3prime`".to_string())?;
+                config.umi_read_end = match value.as_str() {
+                    "5prime" => UmiReadEnd::FivePrime,
+                    "3prime" => UmiReadEnd::ThreePrime,
+                    other => {
+                        return Err(format!(
+                            "unsupported --umi-read-end `{other}`; expected `5prime` or `3prime`"
+                        ));
+                    }
+                };
+            }
+            "--umi-header-separator" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "--umi-header-separator requires a string".to_string())?;
+                config.umi_header_separator = value;
             }
             "--trim-left" => {
                 let value = iter

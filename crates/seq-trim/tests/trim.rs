@@ -978,3 +978,99 @@ fn rejects_invalid_poly_g_and_myers_configs_and_preserves_parallel_and_stream_pa
     assert_eq!(stream_out, sync_out);
     assert_eq!(stream_rep, sync_rep);
 }
+
+#[test]
+fn umi_extraction_5prime_3prime_spacer_headers_and_parallel_parity() {
+    // 1. 5' UMI (len=4) + spacer (skip=2) + Casava description preservation + adapter trim.
+    let cfg_5p = parse_config(
+        br#"{
+            "phredOffset":33,
+            "umiLength":4,
+            "umiSkip":2,
+            "umiReadEnd":"5prime",
+            "umiHeaderSeparator":"_",
+            "adapter3Prime":"AGATCGGAAG",
+            "minLength":4
+        }"#,
+    )
+    .unwrap();
+    let fq = b"@read1 1:N:0:ATCACG\nACGTTTGCTAGCTAAGATCGG\n+\nIIIIIIIIIIIIIIIIIIIII\n\
+@read2\tcomment\nCCCAA\n+\nIIIII\n\
+@read3\nTTTTGGACGTACGT\n+\nIIIIIIIIIIIIII\n";
+    let mut out = Vec::new();
+    let rep = trim_reads(&fq[..], &mut out, &cfg_5p, &Limits::default()).unwrap();
+    assert_eq!(rep.records_read, 3);
+    assert_eq!(rep.records_kept, 2);
+    assert_eq!(rep.records_dropped, 1);
+    assert_eq!(
+        out,
+        b"@read1_ACGT 1:N:0:ATCACG\nGCTAGCTA\n+\nIIIIIIII\n\
+@read3_TTTT\nACGTACGT\n+\nIIIIIIII\n"
+    );
+
+    // 2. 3' UMI (len=4) + spacer (skip=1) + custom separator ":UMI:".
+    let cfg_3p = parse_config(
+        br#"{
+            "phredOffset":33,
+            "umiLength":4,
+            "umiSkip":1,
+            "umiReadEnd":"3prime",
+            "umiHeaderSeparator":":UMI:",
+            "minLength":4
+        }"#,
+    )
+    .unwrap();
+    let fq3 = b"@rA desc\nGCTAGCTANACGT\n+\nIIIIIIIIIIIII\n";
+    let mut out3 = Vec::new();
+    trim_reads(&fq3[..], &mut out3, &cfg_3p, &Limits::default()).unwrap();
+    assert_eq!(out3, b"@rA:UMI:ACGT desc\nGCTAGCTA\n+\nIIIIIIII\n");
+
+    // 3. Invalid Phred byte inside extracted UMI still fails closed (Stage 1 runs first).
+    let bad_umi_q = b"@r1\nACGTACGTACGT\n+\n!IIIIIIIIIII\n";
+    let mut dummy = Vec::new();
+    let err = trim_reads(
+        &bad_umi_q[..],
+        &mut dummy,
+        &parse_config(br#"{"phredOffset":64,"umiLength":4}"#).unwrap(),
+        &Limits::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        Error::InvalidQualityScore { position: 0, .. }
+    ));
+
+    // 4. Multi-thread and push-streaming byte parity with UMI enabled.
+    let mut many = Vec::new();
+    for i in 0..1000usize {
+        many.extend_from_slice(
+            format!("@r{i} 1:N:0:AA\nACGTTTGCTAGCTAGATCGG\n+\nIIIIIIIIIIIIIIIIIIII\n").as_bytes(),
+        );
+    }
+    let mut out_1t = Vec::new();
+    trim_reads(&many[..], &mut out_1t, &cfg_5p, &Limits::default()).unwrap();
+    let mut out_4t = Vec::new();
+    trim_reads(
+        &many[..],
+        &mut out_4t,
+        &cfg_5p,
+        &Limits::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(out_4t, out_1t);
+
+    let mut stream = moonwater_seq_trim::TrimStream::new(cfg_5p, &Limits::default()).unwrap();
+    let mut stream_out = Vec::new();
+    for chunk in fq.chunks(3) {
+        stream.push(chunk, &mut stream_out).unwrap();
+    }
+    stream.finish(&mut stream_out).unwrap();
+    assert_eq!(stream_out, out);
+
+    // 5. Invalid UMI configs fail closed.
+    assert!(parse_config(br#"{"phredOffset":33,"umiSkip":2}"#).is_err());
+    assert!(parse_config(br#"{"phredOffset":33,"umiLength":65}"#).is_err());
+    assert!(parse_config(br#"{"phredOffset":33,"umiReadEnd":"middle"}"#).is_err());
+    assert!(parse_config(br#"{"phredOffset":33,"umiHeaderSeparator":" "}"#).is_err());
+    assert!(parse_config(br#"{"phredOffset":33,"umiHeaderSeparator":""}"#).is_err());
+}

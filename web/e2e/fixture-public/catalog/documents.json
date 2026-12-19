@@ -34,6 +34,10 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.bam-umi-stats",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bcf-to-vcf",
       "defaultVersion": "0.1.0"
     },
@@ -672,6 +676,62 @@
         "hostGuidance": "Streams binary BAM records incrementally in O(1) memory per read with a single JSON summary emitted at finish; pass 256 KiB BufReader for optimal BGZF block decoding."
       },
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
+    },
+    {
+      "id": "doc.moonwater.bam-umi-stats.0.1.0",
+      "title": "BAM UMI family-size & duplex QC 0.1.0",
+      "whenToUse": "Use it to stream BGZF/gzip SAMv1 BAM alignments carrying SAMtags RX:Z: or MI:Z: UMI tags and verify molecular family sizes, singleton rate, duplication rate, and duplex molecule recovery (MI <stem>/A + <stem>/B or RX <u1>-<u2> + <u2>-<u1>) offline in browser WASM or native CLI before consensus calling.",
+      "whenNotToUse": "Do not feed plain-text SAM, uncompressed BAM, or CRAM streams (rejected fail-closed with exit code 2). Do not use it to construct consensus BAM reads or as a clinically validated ctDNA assay gate (scientificValidation: not-provided).",
+      "assumptions": [
+        "Input is a BGZF-compressed (SAMv1 §4.1) or RFC 1952 gzip-compressed SAMv1 §4.2 binary BAM stream starting with BAM\\x01.",
+        "Under primaryOnly=true (default), secondary (0x100), QC-fail (0x200), and supplementary (0x800) alignments are excluded while PCR duplicates (0x400) are retained so UMI family sizes reflect true family depth.",
+        "umiTag selects `RX` (default), `MI`, or `auto` (prefers non-empty `MI:Z:`, else `RX:Z:`); groupBy selects `tag_only` (default) or `coord_and_tag` (`(ref_id, pos, is_reverse, tag)`).",
+        "Duplex molecules pair `<stem>/A` with `<stem>/B` (MI) or `<u1>-<u2>` with `<u2>-<u1>` (`u1 != u2`, RX) at the same coordinate locus (ignoring strand polarity on the duplex stem) when both strands have >= 1 eligible read.",
+        "All mean, median, duplication, singleton, and tagged rates use exact zero-float `u128` 6-decimal round-half-to-even arithmetic and emit JSON `null` when denominators are zero."
+      ],
+      "limitations": [
+        "Experimental 0.1.0 optional format adapter reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0019 Phase 2B.",
+        "Tracks distinct UMI families in a bounded map capped by `max_families` (5,000,000 native / 500,000 browser WASM), failing closed with exit code 4 (`too_many_families`) if exceeded.",
+        "Component conformance is verified against an independent Python + samtools view oracle on synthetic fixtures; `scientificValidation` is `not-provided`."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-umi-stats-v1.md",
+          "note": "Approved scientific contract for moonwater.bam-umi-stats 0.1.0 (ADR-0019 Phase 2B)."
+        },
+        {
+          "label": "validation/bam-umi-stats/verify_reference.py",
+          "note": "Independent pure-Python + samtools view oracle verifying RX/MI/auto grouping, duplex molecule recovery, exact rational ratios, and native/WASM byte parity."
+        }
+      ],
+      "complexity": {
+        "summary": "Single streaming pass over BGZF BAM records accumulating bounded UMI family counts and duplex strand masks",
+        "time": "O(B_in + B_out + R_rec + F log H)",
+        "space": "O(F + D)",
+        "variables": [
+          "B_in, B_out = compressed and decompressed BAM bytes",
+          "R_rec = alignment records scanned",
+          "F = distinct UMI families (bounded by max_families)",
+          "D = distinct duplex molecule stems (<= F)",
+          "H = distinct family sizes in sparse histogram"
+        ],
+        "note": "Streams in O(F) family-table memory via moonwater-stream-v1 (`[\"alignments\"]`) and supports deterministic parallel BGZF inflation (`--threads N`)."
+      },
+      "dataFlow": {
+        "memoryClass": "O(targets)-bounded-state",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "moderate",
+        "hostGuidance": "Streams BAM alignments chunk-by-chunk and emits a compact canonical JSON family-size summary at EOF."
+      },
+      "markdown": "Exact streaming SAMv1 BAM UMI (`RX:Z:` / `MI:Z:`) family-size and duplex QC summary (`moonwater-bam-umi-stats`, ADR-0019 Phase 2B).\n\n- **Zero new external dependencies**: reuses `moonwater-bamio` / ADR-0004 pure-Rust `flate2` (`#![forbid(unsafe_code)]`, 0 C dependencies, 0 WASM host imports).\n- **Duplicate-aware UMI accounting**: retains `0x400` PCR duplicates while filtering `0x100|0x200|0x800` under `primaryOnly: true`.\n- **Duplex molecule recovery**: detects both `MI` (`<stem>/A` + `<stem>/B`) and `RX` (`<u1>-<u2>` + `<u2>-<u1>`) duplex pairs deterministically."
     },
     {
       "id": "doc.moonwater.bcf-to-vcf.0.1.0",
@@ -2078,13 +2138,13 @@
     {
       "id": "doc.moonwater.seq-trim.1.0.0",
       "title": "FASTQ trimmer 1.0.0",
-      "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing—fixed 5'/3' cropping, optional two-color chemistry poly-G tail trimming (Illumina NextSeq/NovaSeq, Element Aviti), exact or Myers bit-vector error-tolerant 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering—before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
+      "whenToUse": "Use it for explicit, deterministic FASTQ preprocessing—optional inline 5'/3' UMI extraction into read headers, fixed 5'/3' cropping, optional two-color chemistry poly-G tail trimming (Illumina NextSeq/NovaSeq, Element Aviti), exact or Myers bit-vector error-tolerant 3' adapter trimming, tail-threshold or full right-to-left Mott quality trimming, and minimum-length filtering—before moonwater.seq-qual, moonwater.seq-stats, moonwater.seq-kmer, moonwater.seq-filter, or moonwater.seq-revcomp.",
       "whenNotToUse": "Do not feed FASTA files or compressed (.gz/.bz2/.xz/.zst) streams directly without decompressing first, and do not use it when paired-end overlap consensus trimming or approximate matching on adapters longer than 64 bp is required.",
       "assumptions": [
         "Input is strict four-line unwrapped plain-text FASTQ conforming to moonwater-seqio (matching sequence/quality lengths, printable ASCII 0x21..=0x7E, compressed inputs rejected).",
-        "phredOffset (33 or 64) is explicit and never auto-guessed; every quality byte in every input read is validated against phredOffset..=126 before any cropping or trimming (fail-closed).",
-        "Stages execute in strict order: (1) full-read Phred validation, (2) fixed trimLeft/trimRight crop, (2b) optional two-color 3' poly-G tail trim (polyGMinLen, polyGMaxMismatches), (3) case-insensitive 3' adapter cut (exact when adapterMaxEdits=0; pure-Rust u64 Myers bit-vector semi-global matching for 1 <= adapterMaxEdits < len(adapter) <= 64 with floor(k*p/m) partial-overlap cap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
-        "Output preserves original read order, verbatim headers, and original ASCII sequence case while normalizing line breaks to LF and FASTQ separator lines to bare `+`."
+        "phredOffset (33 or 64) is explicit and never auto-guessed; every quality byte in every input read is validated against phredOffset..=126 before any UMI extraction, cropping, or trimming (fail-closed).",
+        "Stages execute in strict order: (1) full-read Phred validation, (1b) optional inline UMI extraction (umiLength, umiSkip, umiReadEnd, umiHeaderSeparator — default umiLength=0 disabled; drops reads shorter than umiLength + umiSkip and appends <umiHeaderSeparator><UMI> to the read identifier before any space/tab description), (2) fixed trimLeft/trimRight crop, (2b) optional two-color 3' poly-G tail trim (polyGMinLen, polyGMaxMismatches), (3) case-insensitive 3' adapter cut (exact when adapterMaxEdits=0; pure-Rust u64 Myers bit-vector semi-global matching for 1 <= adapterMaxEdits < len(adapter) <= 64 with floor(k*p/m) partial-overlap cap), (4) quality trim (none, tail_threshold, or exact i64 full right-to-left global argmax Mott with strict > tie-breaking), and (5) minLength filter.",
+        "Output preserves original read order, verbatim headers (plus appended UMI token when umiLength > 0), and original ASCII sequence case while normalizing line breaks to LF and FASTQ separator lines to bare `+`."
       ],
       "limitations": [
         "O(1) record memory in single-threaded mode (single reused FastqRecord buffer bounded by max_record_bytes) and bounded O(threads * batch_bytes + L_max) memory with --threads N.",
@@ -2094,11 +2154,11 @@
       "references": [
         {
           "label": "specs/tools/seq-trim-v1.md",
-          "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile, including additive ADR-0017 Pillar 4 poly-G and Myers adapter matching)."
+          "note": "Approved scientific contract for moonwater.seq-trim 1.0.0 (Exact numerical profile, including additive ADR-0017 Pillar 4 poly-G/Myers and ADR-0019 Phase 2B inline UMI extraction)."
         },
         {
           "label": "validation/seq-trim/verify_reference.py",
-          "note": "Independent pure-Python reference verifier cross-checking every trimming stage (including poly-G and 2D DP Levenshtein oracle for Myers), Phred+33/64 validation, and multi-thread equivalence."
+          "note": "Independent pure-Python reference verifier cross-checking every trimming stage (including UMI extraction, poly-G, and 2D DP Levenshtein oracle for Myers), Phred+33/64 validation, and multi-thread equivalence."
         }
       ],
       "complexity": {
@@ -2126,17 +2186,18 @@
         "computeWeight": "moderate",
         "hostGuidance": "Streams FASTQ reads incrementally in O(1) memory per read, trimming or dropping low-quality/adapter reads; pair with 256 KiB BufReader/BufWriter."
       },
-      "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across fixed cropping, optional two-color chemistry poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`), exact or `u64` Myers bit-vector error-tolerant 3' adapter removal (`adapterMaxEdits`), `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
+      "markdown": "Explicit, deterministic plain-text FASTQ trimmer (`moonwater-seq-trim`).\n\n- **Zero external dependencies** (`moonwater-seqio` internal only) and `#![forbid(unsafe_code)]`.\n- **Zero hidden heuristics**: 100% closed-form integer arithmetic across optional inline 5'/3' UMI extraction (`umiLength`, `umiSkip`, `umiReadEnd`, `umiHeaderSeparator`), fixed cropping, optional two-color chemistry poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`), exact or `u64` Myers bit-vector error-tolerant 3' adapter removal (`adapterMaxEdits`), `tail_threshold`, and full right-to-left global argmax `mott` quality trimming.\n- **Fail-closed Phred validation**: validates every input quality byte against `phredOffset..=126` before trimming.\n- **Composable contract**: consumes and emits `semantic.sequence.plain-text-fastq`, connecting directly into `moonwater.seq-qual`, `moonwater.seq-stats`, `moonwater.seq-kmer`, `moonwater.seq-filter`, and `moonwater.seq-revcomp`."
     },
     {
       "id": "doc.moonwater.vcf-bed-intersect.1.0.0",
       "title": "VCF × BED interval intersect 1.0.0",
-      "whenToUse": "Use it to restrict plain-text VCF 4.x variants to a clinical gene panel or capture BED3+ target set (mode=keep) or remove variants overlapping a blacklist BED3+ mask (mode=exclude), while automatically rejecting silent chromosome-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT/M) before they silently produce empty or unfiltered output.",
-      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bed.gz, .bz2, .xz, .zst) or binary BCF streams directly (decompress at the pipeline boundary first). Do not use it when you require INFO/END structural-variant span parsing or automatic contig renaming.",
+      "whenToUse": "Use it to restrict plain-text VCF 4.x variants to a clinical gene panel or capture BED3+ target set (mode=keep) or remove variants overlapping a blacklist BED3+ mask (mode=exclude), while automatically rejecting silent chromosome-naming mismatches (chr1 vs 1, chrX vs X, chrM vs MT/M) before they silently produce empty or unfiltered output. Enable opt-in `useSvEnd: true` to expand symbolic/SV `INFO/END` spans and test both local and mate breakends of VCF 4.x `BND` records.",
+      "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bed.gz, .bz2, .xz, .zst) or binary BCF streams directly (decompress at the pipeline boundary first). Do not use it for automatic contig renaming (use moonwater.chrom-rename first).",
       "assumptions": [
         "Port `regions` is a plain-text BED3+ stream in arbitrary unsorted order conforming to moonwater-bedio (0-based half-open [start, end) with start < end, UCSC/comment headers skipped, compressed input rejected).",
         "Port `variants` is a plain-text VCF 4.x stream conforming to moonwater-vcfio (##fileformat=VCFv... + #CHROM header, >=8 columns matching header width, 1-based positive POS, compressed/empty input rejected).",
-        "Each VCF record spans exact 0-based half-open coordinates [POS - 1, POS - 1 + REF.len()); overlap with canonical disjoint union(regions) holds iff max(v_start, b_start) < min(v_end, b_end).",
+        "By default (`useSvEnd=false`), each VCF record spans exact 0-based half-open coordinates [POS - 1, POS - 1 + REF.len()); overlap with canonical disjoint union(regions) holds iff max(v_start, b_start) < min(v_end, b_end).",
+        "When `useSvEnd=true` (opt-in, ADR-0019 Phase 2D), symbolic alleles (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, etc.) or `INFO/SVTYPE` records with integer `INFO/END >= POS` span `[POS - 1, END)`, and VCF 4.x bracketed `BND` records test both local `[POS - 1, POS - 1 + REF.len())` and mate `[mate_pos - 1, mate_pos)` breakends.",
         "Under chromMismatchPolicy=reject (default), if VCF and BED are both non-empty and share 0 exact chromosomes while at least one pair matches after canonical contig normalization (case-insensitive leading 'chr' strip + 'mt'->'m'), execution fails with exit code 2 (chrom_naming_mismatch) and 0 bytes written.",
         "Matching output preserves the verbatim VCF 4.x header and verbatim matching data lines in original VCF input order (normalized to LF)."
       ],
@@ -2189,7 +2250,7 @@
         "computeWeight": "moderate",
         "hostGuidance": "Drain BED `regions` to EOF first (merged O(num_regions) intervals), then stream VCF `variants` record-by-record into filtered VCF output using 32-256 KiB I/O buffers."
       },
-      "markdown": "Exact 2-input VCF 4.x × BED3+ interval filter (`moonwater-vcf-bed-intersect`) with silent chromosome-mismatch protection.\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `regions` (BED3+) and `variants` (VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` + `moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact VCF 4.x `REF`-span overlap**: maps `POS` and `REF.len()` to 0-based half-open `[POS - 1, POS - 1 + REF.len())`, accurately catching multi-base deletions spanning into an exon boundary while keeping book-ended intervals disjoint.\n- **Silent-mismatch guardrail (`chromMismatchPolicy`)**: rejects `chr1` vs `1`, `chrX` vs `X`, and `chrM` vs `MT`/`M` mismatches with exit code `2` and 0 output bytes by default, or bypasses explicitly with `ignore`."
+      "markdown": "Exact 2-input VCF 4.x × BED3+ interval filter (`moonwater-vcf-bed-intersect`) with silent chromosome-mismatch protection.\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `regions` (BED3+) and `variants` (VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` + `moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact VCF 4.x `REF`-span overlap & opt-in SV/BND mode**: maps `POS` and `REF.len()` to 0-based half-open `[POS - 1, POS - 1 + REF.len())` by default; setting `useSvEnd: true` expands symbolic/SV `INFO/END` spans to `[POS - 1, END)` and checks both local and mate breakends for VCF 4.x `BND` translocations.\n- **Silent-mismatch guardrail (`chromMismatchPolicy`)**: rejects `chr1` vs `1`, `chrX` vs `X`, and `chrM` vs `MT`/`M` mismatches with exit code `2` and 0 output bytes by default, or bypasses explicitly with `ignore`."
     },
     {
       "id": "doc.moonwater.vcf-concordance.1.0.0",
@@ -2380,12 +2441,13 @@
     {
       "id": "doc.moonwater.vcf-stats.1.0.0",
       "title": "VCF variant statistics 1.0.0",
-      "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or copy crates/vcf-stats/src/lib.rs directly into your Rust codebase.",
+      "whenToUse": "Use it to stream plain-text VCF 4.x files (sites-only or multi-sample) in bounded O(L_max + C) memory and compute exact integer variant counts (recordCount, passCount, sampleCount, snpCount, tsCount, tvCount, indelCount, mnpCount, multiallelicCount, otherCount, and ASCII-sorted per-chromosome breakdowns), or enable opt-in `includeSvBreakdown: true` to emit additive `bndCount` and `svTypeCounts` structural-variant summaries.",
       "whenNotToUse": "Do not feed compressed (.vcf.gz, BGZF, .bz2, .xz, .zst) streams directly without decompressing first (for example with moonwater.gzip-decompress), and do not use it for binary BCF files, genotype-level allele frequencies, or variant normalization/left-alignment.",
       "assumptions": [
         "Input is plain-text VCF 4.x conforming to moonwater-vcfio: compressed signatures rejected at byte 0, 0-byte input rejected, first non-empty line declares ##fileformat=VCFv..., and #CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO header precedes all data lines.",
         "Each comma-separated ALT allele is classified deterministically (case-insensitive for standard A/C/G/T): 1-base substitutions into SNP (Ts: A<->G or C<->T; Tv: other), unequal-length A/C/G/T alleles into INDEL, equal-length (>1) A/C/G/T substitutions into MNP, and non-variant '.', symbolic '<...>', '*', breakends, IUPAC/N bases, or REF==ALT into OTHER.",
         "Records with more than one comma-separated ALT allele increment multiallelicCount by 1; records with exact FILTER == \"PASS\" increment passCount by 1.",
+        "When `includeSvBreakdown: true` (opt-in, ADR-0019 Phase 2D), additive `bndCount` and sorted `svTypeCounts` are emitted from `INFO/SVTYPE`, symbolic `<TYPE>` alleles, and VCF 4.x bracketed `BND` alleles; when `false` (default), canonical JSON is byte-identical to 1.0.0 with zero extra keys.",
         "Canonical JSON emits exact integers only (no floats); callers derive Ti/Tv = tsCount / tvCount and passRate = passCount / recordCount with zero floating-point drift."
       ],
       "limitations": [
@@ -2428,7 +2490,7 @@
         "computeWeight": "light",
         "hostGuidance": "Streams VCF 4.x variant rows in O(1) memory per site and emits one canonical JSON summary at finish; pass 256 KiB BufReader on native file boundaries."
       },
-      "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns with zero floating-point drift."
+      "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON & opt-in SV/BND breakdown**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns; set `includeSvBreakdown: true` to include `bndCount` and `svTypeCounts`."
     },
     {
       "id": "doc.moonwater.vcf-to-bcf.0.1.0",
@@ -3013,6 +3075,53 @@
       "id": "schema.moonwater.bam-stats.v1",
       "version": "1",
       "fields": [
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bam-umi-stats.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "umiTag",
+          "kind": "enum",
+          "values": [
+            "RX",
+            "MI",
+            "auto"
+          ],
+          "default": "RX"
+        },
+        {
+          "name": "groupBy",
+          "kind": "enum",
+          "values": [
+            "tag_only",
+            "coord_and_tag"
+          ],
+          "default": "tag_only"
+        },
+        {
+          "name": "primaryOnly",
+          "kind": "boolean",
+          "default": true
+        },
+        {
+          "name": "excludeUnmapped",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "minMapq",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
         {
           "name": "requireBgzfEof",
           "kind": "boolean",
@@ -3845,6 +3954,36 @@
           "default": 33
         },
         {
+          "name": "umiLength",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        {
+          "name": "umiSkip",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        {
+          "name": "umiReadEnd",
+          "kind": "enum",
+          "values": [
+            "5prime",
+            "3prime"
+          ],
+          "default": "5prime"
+        },
+        {
+          "name": "umiHeaderSeparator",
+          "kind": "string",
+          "minLength": 1,
+          "maxLength": 8,
+          "default": "_"
+        },
+        {
           "name": "trimLeft",
           "kind": "integer",
           "minimum": 0,
@@ -3947,6 +4086,11 @@
             "ignore"
           ],
           "default": "reject"
+        },
+        {
+          "name": "useSvEnd",
+          "kind": "boolean",
+          "default": false
         }
       ]
     },
@@ -4111,7 +4255,13 @@
     {
       "id": "schema.moonwater.vcf-stats.v1",
       "version": "1",
-      "fields": []
+      "fields": [
+        {
+          "name": "includeSvBreakdown",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
     },
     {
       "id": "schema.moonwater.vcf-to-bcf.v1",
@@ -7693,6 +7843,12 @@
       "note": "Cross-checked byte-for-byte against an independent pure-Python SAMv1 binary parser and live samtools 1.19.2 flagstat/idxstats in validation/bam-stats/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.bam-umi-stats-v1",
+      "version": "1",
+      "name": "bam-umi-stats v1 independent reference suite",
+      "note": "Cross-checked byte-for-byte against validation/bam-umi-stats/verify_reference.py (independent Python + samtools view oracle) and WASM parity tests. Component conformance only."
+    },
+    {
       "id": "suite.bcf-to-vcf-v1",
       "version": "1",
       "name": "bcf-to-vcf v1 live bcftools differential suite",
@@ -7931,6 +8087,10 @@
       "summary": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bam-umi-stats-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-umi-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2B). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bcf-to-vcf-wasm.0.1.0",
       "summary": "Release build of moonwater-bcf-to-vcf-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2C). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -8125,6 +8285,10 @@
       "summary": "Exact canonical JSON alignment summary from moonwater.bam-stats v1.0.0 (header metadata, samtools-1.19.2-compatible qcPass/qcFail flagstat, per-reference mapped/unmapped counts, unplacedUnmapped, readLength, mapq, and cigarOps)."
     },
     {
+      "id": "semantic.alignments.umi-family-stats-v1",
+      "summary": "Canonical JSON UMI family-size histogram, exact integer counts, duplex molecule count, and exact 6-decimal round-half-to-even summary rates."
+    },
+    {
       "id": "semantic.variants.bcf-v1",
       "summary": "Binary GA4GH BCFv2.1/v2.2 variant stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text VCF and uncompressed streams are rejected fail-closed."
     },
@@ -8275,6 +8439,12 @@
       "summary": "Exact canonical JSON BAM alignment summary emitted by moonwater.bam-stats v1.0.0."
     },
     {
+      "id": "moonwater.bam-umi-stats.summary",
+      "version": "1",
+      "name": "BAM UMI family-size summary",
+      "summary": "Canonical JSON object summarizing UMI tag coverage, family-size distribution, duplication fraction, and duplex molecule counts."
+    },
+    {
       "id": "moonwater.bed-stats.summary",
       "version": "1",
       "name": "moonwater.bed-stats.summary",
@@ -8385,6 +8555,10 @@
     {
       "id": "doc.command.bam-stats-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-stats -- sample.bam` or `moonwater run moonwater.bam-stats --config '{\"requireBgzfEof\":false}' --input sample.bam`, or verify via `python3 validation/bam-stats/verify_reference.py`."
+    },
+    {
+      "id": "doc.command.bam-umi-stats-v1",
+      "markdown": "Run locally with `moonwater run moonwater.bam-umi-stats --config '{\"umiTag\":\"RX\",\"groupBy\":\"coord_and_tag\"}' --input panel.bam` or `cargo run -p moonwater-bam-umi-stats -- --umi-tag MI panel.bam`, or verify via `python3 validation/bam-umi-stats/verify_reference.py`."
     },
     {
       "id": "doc.command.bcf-to-vcf-v1",
@@ -10205,6 +10379,13 @@
       "subject": {
         "id": "moonwater.bam-stats",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bam-umi-stats",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

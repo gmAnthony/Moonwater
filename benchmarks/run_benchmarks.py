@@ -4311,12 +4311,18 @@ CATALOG_TOOL_PREFIXES = (
 
 
 def _format_input_size(tid: str, rec: dict[str, Any]) -> str:
+    if tid == "moonwater.allele-concordance":
+        return f"{rec['inputBytes'] / 1e3:.1f} KB paired JSON allele counts ({rec['inputRecords']:,} sites)"
     if tid == "moonwater.bam-allele-counts":
         return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM + VCF SNP sites ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
+    if tid == "moonwater.bam-chimeric":
+        return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM + BED6 genes ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid == "moonwater.bam-depth":
         return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM + BED4 targets ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
     if tid.startswith("moonwater.bam-"):
         return f"{rec['inputBytes'] / 1e6:.2f} MB BGZF BAM ({rec['inputRecords']:,} alignments, {rec['inputBases']:,} bases)"
+    if tid == "moonwater.mod-pileup-merge":
+        return f"{rec['inputBytes'] / 1e6:.2f} MB paired 8-col pileup TSV ({rec['inputRecords']:,} site rows)"
     if tid == "moonwater.bed-windows":
         return f"{rec['inputBytes']} B .chrom.sizes ({rec['inputRecords']:,} contigs, {rec['inputBases']:,} bp genome)"
     if tid == "moonwater.bed-nuc":
@@ -4689,7 +4695,7 @@ def parse_args() -> argparse.Namespace:
         dest="only",
         type=str,
         default=None,
-        help="Comma-separated subset of suites: bam-allele-counts,bam-depth,bam-mod-pileup,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-nuc,bed-sample,bed-slop,bed-stats,bed-windows,bgzf-compress,chrom-rename,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,mlp-infer,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
+        help="Comma-separated subset of suites: allele-concordance,bam-allele-counts,bam-chimeric,bam-depth,bam-filter,bam-mod-pileup,bam-redact,bam-stats,bed-complement,bed-intersect,bed-map,bed-merge,bed-nuc,bed-sample,bed-slop,bed-stats,bed-windows,bgzf-compress,chrom-rename,fastq-pair-check,gff-stats,gff-to-bed,gzip-decompress,mlp-infer,mod-pileup-merge,redact,seq-detect,seq-filter,seq-kmer,seq-qual,seq-revcomp,seq-stats,seq-trim,vcf-bed-intersect,vcf-concordance,vcf-filter,vcf-normalize,vcf-stats,recipes.",
     )
     p.add_argument(
         "--thread-counts",
@@ -4751,9 +4757,13 @@ def main() -> int:
         {s.strip() for s in args.only.split(",") if s.strip()}
         if args.only
         else {
+            "allele-concordance",
             "bam-allele-counts",
+            "bam-chimeric",
             "bam-depth",
+            "bam-filter",
             "bam-mod-pileup",
+            "bam-redact",
             "bam-stats",
             "bed-complement",
             "bed-intersect",
@@ -4771,6 +4781,7 @@ def main() -> int:
             "gff-to-bed",
             "gzip-decompress",
             "mlp-infer",
+            "mod-pileup-merge",
             "redact",
             "seq-detect",
             "seq-filter",
@@ -4998,7 +5009,10 @@ def main() -> int:
             bgzf_bed_meta = {}
 
         bam_path = tmp_dir / "alignments.bam"
-        if (selected & {"bam-stats", "bam-depth", "bam-allele-counts"}) or args.compare_references:
+        if (
+            selected
+            & {"bam-stats", "bam-depth", "bam-allele-counts", "bam-filter", "bam-redact", "bam-chimeric"}
+        ) or args.compare_references:
             bam_meta = generate_bam(bam_path, cfg["bam_records"], args.seed + 30)
         else:
             bam_meta = {}
@@ -5281,7 +5295,7 @@ def main() -> int:
             else:
                 wasm_gzip_fastq_meta = {}
                 wasm_bgzf_bed_meta = {}
-            if selected & {"bam-stats", "bam-depth", "bam-allele-counts"}:
+            if selected & {"bam-stats", "bam-depth", "bam-allele-counts", "bam-filter", "bam-redact", "bam-chimeric"}:
                 wasm_bam_meta = generate_bam(
                     wasm_bam_path, cfg["wasm_bam_records"], args.seed + 31
                 )
@@ -7820,6 +7834,307 @@ def main() -> int:
                     )
                 )
 
+        # --- moonwater.bam-redact (v1.2.0, ADR-0017 Pillar 2) ---
+        if "bam-redact" in selected:
+            bin_bam_redact = native_dir / "moonwater-bam-redact"
+            bam_redact_note = (
+                f"Streaming BGZF BAM PHI redaction ({bam_meta['records']:,} alignments, "
+                "scrubHeaders+scrubReadNames+scrubSequences, seed=20261214)."
+            )
+            native_results.append(
+                bench_native(
+                    "bam-redact BGZF BAM (headers+qname+seq)",
+                    "moonwater.bam-redact",
+                    [str(bin_bam_redact), "--seed", "20261214", str(bam_path)],
+                    bam_meta,
+                    bin_bam_redact,
+                    warmup,
+                    reps,
+                    note=bam_redact_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bam_redact = wasm_dir / "moonwater_bam_redact_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-redact BGZF BAM (headers+qname+seq)",
+                        "moonwater.bam-redact",
+                        wasm_bam_redact,
+                        wasm_bam_path,
+                        wasm_bam_meta,
+                        {
+                            "auxTagPolicy": "strip_identifying",
+                            "compressionLevel": 6,
+                            "requireBgzfEof": False,
+                            "scrubHeaders": True,
+                            "scrubReadNames": True,
+                            "scrubSequences": True,
+                            "seed": 20261214,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=f"Streaming BGZF BAM PHI redaction ({wasm_bam_meta['records']:,} alignments, moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.bam-filter (v1.2.0, ADR-0017 Pillar 2) ---
+        if "bam-filter" in selected:
+            bin_bam_filter = native_dir / "moonwater-bam-filter"
+            bam_filter_note = (
+                f"Streaming BGZF BAM record filter ({bam_meta['records']:,} alignments, "
+                "minMapq=20, excludeFlags=3844)."
+            )
+            native_results.append(
+                bench_native(
+                    "bam-filter BGZF BAM (minMapq=20, primary mapped)",
+                    "moonwater.bam-filter",
+                    [
+                        str(bin_bam_filter),
+                        "--min-mapq",
+                        "20",
+                        "--exclude-flags",
+                        "3844",
+                        str(bam_path),
+                    ],
+                    bam_meta,
+                    bin_bam_filter,
+                    warmup,
+                    reps,
+                    note=bam_filter_note,
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bam_filter = wasm_dir / "moonwater_bam_filter_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-filter BGZF BAM (minMapq=20, primary mapped)",
+                        "moonwater.bam-filter",
+                        wasm_bam_filter,
+                        wasm_bam_path,
+                        wasm_bam_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "compressionLevel": 6,
+                            "excludeFlags": 3844,
+                            "includeFlags": 0,
+                            "minMapq": 20,
+                            "minReadLength": 0,
+                            "requireBgzfEof": False,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=f"Streaming BGZF BAM record filter ({wasm_bam_meta['records']:,} alignments, moonwater-abi-v1).",
+                    )
+                )
+
+        # --- moonwater.mod-pileup-merge (v1.2.0, ADR-0018 Phase 1) ---
+        if "mod-pileup-merge" in selected:
+            bin_mod_merge = native_dir / "moonwater-mod-pileup-merge"
+            n_sites = 50_000 if args.preset == "standard" else (10_000 if args.preset == "quick" else 150_000)
+            left_pileup = tmp_dir / "pileup_left.bed"
+            right_pileup = tmp_dir / "pileup_right.bed"
+            left_lines = []
+            right_lines = []
+            for idx in range(n_sites):
+                chrom = f"chr{(idx % 22) + 1}"
+                pos = 1000 + (idx // 22) * 50
+                strand = "+" if (idx & 1) == 0 else "-"
+                mc = (idx % 7) + 1
+                uc = 10 - mc
+                left_lines.append(f"{chrom}\t{pos}\t{pos + 1}\t{mc / 10:.6f}\t10\t{mc}\t{uc}\t{strand}\n")
+                mc2 = ((idx + 3) % 7) + 1
+                uc2 = 10 - mc2
+                right_lines.append(f"{chrom}\t{pos}\t{pos + 1}\t{mc2 / 10:.6f}\t10\t{mc2}\t{uc2}\t{strand}\n")
+            left_pileup.write_text("".join(left_lines), encoding="utf-8")
+            right_pileup.write_text("".join(right_lines), encoding="utf-8")
+            mod_merge_meta = {
+                "records": n_sites * 2,
+                "bases": n_sites * 2,
+                "bytes": left_pileup.stat().st_size + right_pileup.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    "mod-pileup-merge paired 8-col CpG pileups",
+                    "moonwater.mod-pileup-merge",
+                    [str(bin_mod_merge), str(left_pileup), str(right_pileup)],
+                    mod_merge_meta,
+                    bin_mod_merge,
+                    warmup,
+                    reps,
+                    note=f"Exact commutative monoid merge of two {n_sites:,}-site 8-col methylation pileups.",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_mod_merge = wasm_dir / "moonwater_mod_pileup_merge_wasm.wasm"
+                wasm_n_sites = max(2_000, n_sites // 5)
+                wl = tmp_dir / "wasm_pileup_left.bed"
+                wr = tmp_dir / "wasm_pileup_right.bed"
+                wl.write_text("".join(left_lines[:wasm_n_sites]), encoding="utf-8")
+                wr.write_text("".join(right_lines[:wasm_n_sites]), encoding="utf-8")
+                wasm_mod_merge_meta = {
+                    "records": wasm_n_sites * 2,
+                    "bases": wasm_n_sites * 2,
+                    "bytes": wl.stat().st_size + wr.stat().st_size,
+                }
+                wasm_results.append(
+                    bench_wasm(
+                        "mod-pileup-merge paired 8-col CpG pileups",
+                        "moonwater.mod-pileup-merge",
+                        wasm_mod_merge,
+                        None,
+                        wasm_mod_merge_meta,
+                        {
+                            "chromMismatchPolicy": "reject",
+                            "chromOrder": "lexicographic",
+                            "duplicateSitePolicy": "reject",
+                            "minValidCov": 1,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=f"Exact commutative monoid merge of two {wasm_n_sites:,}-site pileups (moonwater-abi-v2).",
+                        input_ports={"left": wl, "right": wr},
+                    )
+                )
+
+        # --- moonwater.bam-chimeric (v1.2.0, ADR-0018 Phase 2) ---
+        if "bam-chimeric" in selected:
+            bin_bam_chim = native_dir / "moonwater-bam-chimeric"
+            chim_genes_path = tmp_dir / "chimeric_genes.bed"
+            chim_genes_lines = [
+                f"chr{(i % 4) + 1}\t{1000 + (i // 4) * 10000}\t{6000 + (i // 4) * 10000}\tGENE_{i}\t0\t{'+' if i % 2 == 0 else '-'}\n"
+                for i in range(400)
+            ]
+            chim_genes_path.write_text("".join(chim_genes_lines), encoding="utf-8")
+            chim_meta = {
+                "records": bam_meta["records"],
+                "bases": bam_meta["bases"],
+                "bytes": bam_meta["bytes"] + chim_genes_path.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    "bam-chimeric BGZF BAM x 400 BED6 genes",
+                    "moonwater.bam-chimeric",
+                    [str(bin_bam_chim), "-a", str(bam_path), "-g", str(chim_genes_path)],
+                    chim_meta,
+                    bin_bam_chim,
+                    warmup,
+                    reps,
+                    note=f"Streaming SAMv1 SA:Z: split-alignment scan across {bam_meta['records']:,} BAM records x 400 genes.",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_bam_chim = wasm_dir / "moonwater_bam_chimeric_wasm.wasm"
+                wasm_chim_meta = {
+                    "records": wasm_bam_meta["records"],
+                    "bases": wasm_bam_meta["bases"],
+                    "bytes": wasm_bam_meta["bytes"] + chim_genes_path.stat().st_size,
+                }
+                wasm_results.append(
+                    bench_wasm(
+                        "bam-chimeric BGZF BAM x 400 BED6 genes",
+                        "moonwater.bam-chimeric",
+                        wasm_bam_chim,
+                        None,
+                        wasm_chim_meta,
+                        {
+                            "allowSameGeneItd": True,
+                            "canonicalizeOrientation": True,
+                            "chromMismatchPolicy": "reject",
+                            "clusterDistance": 50,
+                            "minAlignedBases": 25,
+                            "minClipBases": 15,
+                            "minIntrachromDistance": 10000,
+                            "minMapq": 20,
+                            "minSupportingReads": 2,
+                            "primaryOnly": True,
+                            "requireBgzfEof": False,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=f"Streaming SAMv1 SA:Z: scan across {wasm_bam_meta['records']:,} BAM records x 400 genes (moonwater-abi-v2).",
+                        input_ports={"alignments": wasm_bam_path, "genes": chim_genes_path},
+                    )
+                )
+
+        # --- moonwater.allele-concordance (v1.2.0, ADR-0018 Phase 3) ---
+        if "allele-concordance" in selected:
+            bin_ac = native_dir / "moonwater-allele-concordance"
+            n_fp = 500 if args.preset == "standard" else (200 if args.preset == "quick" else 1_000)
+
+            def _make_ac_json(n: int, loh_every: int) -> bytes:
+                sites = []
+                for idx in range(n):
+                    gt_type = idx % 3
+                    if loh_every and idx % loh_every == 0 and gt_type == 1:
+                        gt_type = 2
+                    if gt_type == 0:
+                        rc, ac, af = 50, 0, "0.000000"
+                    elif gt_type == 1:
+                        rc, ac, af = 25, 25, "0.500000"
+                    else:
+                        rc, ac, af = 0, 50, "1.000000"
+                    sites.append(
+                        {
+                            "chrom": f"chr{(idx % 22) + 1}",
+                            "pos": 10000 + idx * 100,
+                            "ref": "A",
+                            "alt": "G",
+                            "depth": 50,
+                            "refCount": rc,
+                            "altCount": ac,
+                            "otherCount": 0,
+                            "altFraction": af,
+                        }
+                    )
+                return json.dumps({"siteCount": n, "sites": sites}, separators=(",", ":")).encode("utf-8")
+
+            ac_a_path = tmp_dir / "allele_sample_a.json"
+            ac_b_path = tmp_dir / "allele_sample_b.json"
+            ac_a_path.write_bytes(_make_ac_json(n_fp, 15))
+            ac_b_path.write_bytes(_make_ac_json(n_fp, 0))
+            ac_meta = {
+                "records": n_fp * 2,
+                "bases": n_fp * 2,
+                "bytes": ac_a_path.stat().st_size + ac_b_path.stat().st_size,
+            }
+            native_results.append(
+                bench_native(
+                    f"allele-concordance {n_fp}-SNP Tumor-Normal pair",
+                    "moonwater.allele-concordance",
+                    [str(bin_ac), str(ac_a_path), str(ac_b_path)],
+                    ac_meta,
+                    bin_ac,
+                    warmup,
+                    reps,
+                    note=f"Zero-dependency LOH-aware SNP identity fingerprinting over {n_fp:,} paired biallelic sites.",
+                )
+            )
+            if not args.skip_wasm:
+                wasm_ac = wasm_dir / "moonwater_allele_concordance_wasm.wasm"
+                wasm_results.append(
+                    bench_wasm(
+                        f"allele-concordance {n_fp}-SNP Tumor-Normal pair",
+                        "moonwater.allele-concordance",
+                        wasm_ac,
+                        None,
+                        ac_meta,
+                        {
+                            "hetMaxAf": "0.75",
+                            "hetMinAf": "0.25",
+                            "homAltMinAf": "0.90",
+                            "homRefMaxAf": "0.10",
+                            "maxOppositeHomSites": 0,
+                            "minConcordance": "0.90",
+                            "minDepth": 20,
+                            "minInformativeSites": 10,
+                        },
+                        wasm_warmup,
+                        reps,
+                        note=f"Zero-dependency LOH-aware SNP identity over {n_fp:,} paired sites (moonwater-abi-v2).",
+                        input_ports={"sampleA": ac_a_path, "sampleB": ac_b_path},
+                    )
+                )
+
         # --- Multi-step recipes via unified `moonwater` CLI ---
         recipe_comparison: list[dict[str, Any]] = []
         fanout_comparison: list[dict[str, Any]] = []
@@ -8150,6 +8465,10 @@ def main() -> int:
             "seq-trim",
             "vcf-stats",
             "vcf-filter",
+            "bgzf-compress",
+            "bam-stats",
+            "bam-filter",
+            "bam-redact",
         }
         if len(thread_counts) >= 2 and (selected & threaded_tools):
             print(
@@ -8342,6 +8661,70 @@ def main() -> int:
                         input_path=vcf_path,
                         input_meta=vcf_meta,
                         binary_path=bin_vcf_filter,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
+            if "bgzf-compress" in selected:
+                bin_bgzf = native_dir / "moonwater-bgzf-compress"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="bgzf-compress FASTA (BGZF level 6, ADR-0017 Pillar 4)",
+                        tool_id="moonwater.bgzf-compress",
+                        base_cmd=[str(bin_bgzf), "--format", "bgzf", "--compression-level", "6"],
+                        input_path=fasta_path,
+                        input_meta=fasta_meta,
+                        binary_path=bin_bgzf,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
+            if "bam-stats" in selected:
+                bin_bam_stats = native_dir / "moonwater-bam-stats"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="bam-stats BGZF BAM (ADR-0017 Pillar 4)",
+                        tool_id="moonwater.bam-stats",
+                        base_cmd=[str(bin_bam_stats)],
+                        input_path=bam_path,
+                        input_meta=bam_meta,
+                        binary_path=bin_bam_stats,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=True,
+                    )
+                )
+            if "bam-filter" in selected:
+                bin_bam_filter = native_dir / "moonwater-bam-filter"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="bam-filter BGZF BAM (minMapq=20, ADR-0017 Pillar 4)",
+                        tool_id="moonwater.bam-filter",
+                        base_cmd=[str(bin_bam_filter), "--min-mapq", "20", "--exclude-flags", "3844"],
+                        input_path=bam_path,
+                        input_meta=bam_meta,
+                        binary_path=bin_bam_filter,
+                        thread_counts=thread_counts,
+                        warmup=warmup,
+                        reps=reps,
+                        check_json_stdout=False,
+                    )
+                )
+            if "bam-redact" in selected:
+                bin_bam_redact = native_dir / "moonwater-bam-redact"
+                threading_scaling.extend(
+                    bench_threading_scaling(
+                        workload="bam-redact BGZF BAM (seed=20261214, ADR-0017 Pillar 4)",
+                        tool_id="moonwater.bam-redact",
+                        base_cmd=[str(bin_bam_redact), "--seed", "20261214"],
+                        input_path=bam_path,
+                        input_meta=bam_meta,
+                        binary_path=bin_bam_redact,
                         thread_counts=thread_counts,
                         warmup=warmup,
                         reps=reps,
