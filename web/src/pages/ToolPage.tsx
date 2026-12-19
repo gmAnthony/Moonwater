@@ -21,6 +21,7 @@ import { BenchmarkTable } from '../components/BenchmarkTable.tsx';
 import { ToolFormalProofCard } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
+import { RegionSlicePanel } from '../components/RegionSlicePanel.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
 import { verificationProfileForTool } from './verificationProfiles.ts';
@@ -60,6 +61,7 @@ import {
   isBinaryUpload,
   portSupportsOptInGzip,
 } from '../workbench/gzipBoundary.ts';
+import { portIndexKind, type LocalRegionSliceResult } from '../workbench/indexing.ts';
 import { capTimeout, sitePolicy } from '../workbench/policy.ts';
 import {
   buildToolReceipt,
@@ -77,6 +79,8 @@ type UploadedToolInput = {
   filename: string;
   size: number;
   file: File;
+  originalFile?: File;
+  regionSlice?: LocalRegionSliceResult;
   isBinary: boolean;
   isGzipMagic: boolean;
   previewText: string;
@@ -270,6 +274,83 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
     dismiss();
   }
 
+  async function handleApplyLocalSlice(sliceResult: LocalRegionSliceResult) {
+    if (!localInput) return;
+    const sourceFile = localInput.originalFile ?? localInput.file;
+    const read = await readUploadedFile(sliceResult.file);
+    if (!read.ok) {
+      setLocalInputError(read.error);
+      return;
+    }
+    setLocalInput({
+      ...read.uploaded,
+      originalFile: sourceFile,
+      regionSlice: sliceResult,
+    });
+    if (sliceResult.kind === 'tabix') {
+      setDecompressGzip(false);
+    }
+    setLocalInputError(null);
+    dismiss();
+  }
+
+  async function handleClearLocalSlice() {
+    if (!localInput?.originalFile) return;
+    const read = await readUploadedFile(localInput.originalFile);
+    if (!read.ok) {
+      setLocalInputError(read.error);
+      return;
+    }
+    setLocalInput(read.uploaded);
+    setLocalInputError(null);
+    dismiss();
+  }
+
+  async function handleApplyPortSlice(portName: string, sliceResult: LocalRegionSliceResult) {
+    const current = localInputs[portName];
+    if (!current) return;
+    const sourceFile = current.originalFile ?? current.file;
+    const read = await readUploadedFile(sliceResult.file);
+    if (!read.ok) {
+      setLocalInputErrors((prev) => ({ ...prev, [portName]: read.error }));
+      return;
+    }
+    setLocalInputs((prev) => ({
+      ...prev,
+      [portName]: {
+        ...read.uploaded,
+        originalFile: sourceFile,
+        regionSlice: sliceResult,
+      },
+    }));
+    if (sliceResult.kind === 'tabix') {
+      setDecompressGzipPorts((prev) => ({ ...prev, [portName]: false }));
+    }
+    setLocalInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    dismiss();
+  }
+
+  async function handleClearPortSlice(portName: string) {
+    const current = localInputs[portName];
+    if (!current?.originalFile) return;
+    const read = await readUploadedFile(current.originalFile);
+    if (!read.ok) {
+      setLocalInputErrors((prev) => ({ ...prev, [portName]: read.error }));
+      return;
+    }
+    setLocalInputs((prev) => ({ ...prev, [portName]: read.uploaded }));
+    setLocalInputErrors((prev) => {
+      const next = { ...prev };
+      delete next[portName];
+      return next;
+    });
+    dismiss();
+  }
+
   function clearLocalPortInput(portName: string) {
     setLocalInputs((prev) => {
       const next = { ...prev };
@@ -403,10 +484,14 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                   localInputError={localInputError}
                   onUploadFile={handleFileUpload}
                   onClearLocalInput={clearLocalInput}
+                  onApplyLocalSlice={handleApplyLocalSlice}
+                  onClearLocalSlice={handleClearLocalSlice}
                   localInputs={localInputs}
                   localInputErrors={localInputErrors}
                   onUploadPortFile={handlePortFileUpload}
                   onClearLocalPortInput={clearLocalPortInput}
+                  onApplyPortSlice={handleApplyPortSlice}
+                  onClearPortSlice={handleClearPortSlice}
                   canOptInGzip={canOptInGzip}
                   decompressGzip={decompressGzip}
                   onDecompressGzipChange={setDecompressGzip}
@@ -853,10 +938,14 @@ function ExamplesPanel(props: {
   localInputError: string | null;
   onUploadFile: (file: File | undefined) => Promise<void>;
   onClearLocalInput: () => void;
+  onApplyLocalSlice: (slice: LocalRegionSliceResult) => Promise<void>;
+  onClearLocalSlice: () => Promise<void>;
   localInputs: Record<string, UploadedToolInput>;
   localInputErrors: Record<string, string>;
   onUploadPortFile: (portName: string, file: File | undefined) => Promise<void>;
   onClearLocalPortInput: (portName: string) => void;
+  onApplyPortSlice: (portName: string, slice: LocalRegionSliceResult) => Promise<void>;
+  onClearPortSlice: (portName: string) => Promise<void>;
   canOptInGzip: boolean;
   decompressGzip: boolean;
   onDecompressGzipChange: (checked: boolean) => void;
@@ -877,6 +966,7 @@ function ExamplesPanel(props: {
     && props.localInput
     && (hasGzipExtension(props.localInput.filename) || props.localInput.isGzipMagic),
   );
+  const singleIndexKind = portIndexKind(props.tool.inputs[0]?.semanticContractRef);
   const multiInputs = props.selected.inputs;
   const orderedPortNames = multiInputs
     ? [
@@ -922,6 +1012,8 @@ function ExamplesPanel(props: {
                   localInputError={props.localInputErrors[portName] ?? null}
                   onUploadFile={(file) => props.onUploadPortFile(portName, file)}
                   onClearLocalInput={() => props.onClearLocalPortInput(portName)}
+                  onApplySlice={(slice) => props.onApplyPortSlice(portName, slice)}
+                  onClearSlice={() => props.onClearPortSlice(portName)}
                   canOptInGzip={canOptInPortGzip}
                   decompressGzip={Boolean(props.decompressGzipPorts[portName])}
                   onDecompressGzipChange={(checked) => props.onDecompressGzipPortChange(portName, checked)}
@@ -1018,6 +1110,18 @@ function ExamplesPanel(props: {
             )}
           </div>
           {!props.localInput && props.selected.input.redistribution !== 'allowed' ? <p className="text-sm text-muted-foreground">Public distribution is disabled until redistribution is reviewed.</p> : null}
+
+          {props.runnable && props.localInput && singleIndexKind ? (
+            <RegionSlicePanel
+              kind={singleIndexKind}
+              sourceFile={props.localInput.originalFile ?? props.localInput.file}
+              activeSlice={props.localInput.regionSlice}
+              disabled={props.busy}
+              testIdPrefix="tool-region-slice"
+              onSliceApplied={props.onApplyLocalSlice}
+              onSliceCleared={props.onClearLocalSlice}
+            />
+          ) : null}
 
           {props.canOptInGzip ? (
             <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
@@ -1435,12 +1539,15 @@ function PortInputCard(props: {
   localInputError: string | null;
   onUploadFile: (file: File | undefined) => Promise<void>;
   onClearLocalInput: () => void;
+  onApplySlice: (slice: LocalRegionSliceResult) => Promise<void>;
+  onClearSlice: () => Promise<void>;
   canOptInGzip: boolean;
   decompressGzip: boolean;
   onDecompressGzipChange: (checked: boolean) => void;
 }) {
   const preview = useAssetText(props.asset);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const indexKind = portIndexKind(props.portDef?.semanticContractRef);
   const showPortGzipHint = Boolean(
     props.canOptInGzip
     && !props.decompressGzip
@@ -1540,6 +1647,19 @@ function PortInputCard(props: {
           </>
         )}
       </div>
+
+      {props.runnable && props.localInput && indexKind ? (
+        <RegionSlicePanel
+          kind={indexKind}
+          sourceFile={props.localInput.originalFile ?? props.localInput.file}
+          activeSlice={props.localInput.regionSlice}
+          disabled={props.busy}
+          portLabel={props.portName}
+          testIdPrefix={`port-region-slice-${props.portName}`}
+          onSliceApplied={props.onApplySlice}
+          onSliceCleared={props.onClearSlice}
+        />
+      ) : null}
 
       {props.canOptInGzip ? (
         <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-2.5">
