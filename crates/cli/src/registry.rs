@@ -862,6 +862,13 @@ const BAM_STATS_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bam-stats/tests/stats.rs"),
 }];
 
+const BAM_UMI_STATS_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_umi_stats.rs",
+    contents: include_str!("../../bam-umi-stats/src/lib.rs"),
+}];
+
+const BAM_UMI_STATS_TESTS: &[EmbeddedFile] = &[];
+
 const ALLELE_CONCORDANCE_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "allele_concordance.rs",
     contents: include_str!("../../allele-concordance/src/lib.rs"),
@@ -973,6 +980,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-stats/moonwater-tool.json"),
         source_files: BAM_STATS_SOURCES,
         test_files: BAM_STATS_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-umi-stats",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-umi-stats",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-umi-stats/moonwater-tool.json"),
+        source_files: BAM_UMI_STATS_SOURCES,
+        test_files: BAM_UMI_STATS_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-complement",
@@ -1566,6 +1586,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bam-stats", "1.0.0") => moonwater_bam_stats::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bam-umi-stats", "0.1.0") => moonwater_bam_umi_stats::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-complement", "1.0.0") => {
             moonwater_bed_complement::parse_config(config_json)
                 .map(|_| ())
@@ -1744,6 +1767,22 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .with_threads(limits.threads);
             let stats = moonwater_bam_stats::analyze(reader, &config, bam_limits)
                 .map_err(map_bam_stats_err)?;
+            writer
+                .write_all(&stats.to_canonical_json())
+                .and_then(|()| writer.write_all(b"\n"))
+                .and_then(|()| writer.flush())
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
+        }
+        ("moonwater.bam-umi-stats", "0.1.0") => {
+            let config = moonwater_bam_umi_stats::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let umi_limits = moonwater_bam_umi_stats::Limits::new(
+                limits.max_decompressed_bytes,
+                moonwater_bam_umi_stats::DEFAULT_MAX_FAMILIES,
+            )
+            .with_threads(limits.threads);
+            let stats = moonwater_bam_umi_stats::analyze(reader, &config, umi_limits)
+                .map_err(map_bam_umi_stats_err)?;
             writer
                 .write_all(&stats.to_canonical_json())
                 .and_then(|()| writer.write_all(b"\n"))
@@ -2936,6 +2975,19 @@ fn map_bam_stats_err(err: moonwater_bam_stats::Error) -> CliError {
         | moonwater_bam_stats::Error::RefNameTooLong { .. }
         | moonwater_bam_stats::Error::Overflow => CliError::limit(err.kind_name(), err.to_string()),
         moonwater_bam_stats::Error::Io(e) => CliError::io(e.to_string()),
+        other => CliError::input(
+            other.kind_name(),
+            other.to_string(),
+            None,
+            other.record_index(),
+        ),
+    }
+}
+
+fn map_bam_umi_stats_err(err: moonwater_bam_umi_stats::Error) -> CliError {
+    match err {
+        moonwater_bam_umi_stats::Error::InvalidConfig(msg) => CliError::config(msg),
+        e if e.is_limit() => CliError::limit(e.kind_name(), e.to_string()),
         other => CliError::input(
             other.kind_name(),
             other.to_string(),
@@ -4520,6 +4572,7 @@ fn is_parallel_capable_tool(tool_id: &str) -> bool {
             | "moonwater.bam-mod-pileup"
             | "moonwater.bam-redact"
             | "moonwater.bam-stats"
+            | "moonwater.bam-umi-stats"
             | "moonwater.bgzf-compress"
             | "moonwater.seq-filter"
             | "moonwater.seq-kmer"
@@ -6786,7 +6839,7 @@ mod fanout_portable_tests {
 
     #[test]
     fn all_38_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 38);
+        assert_eq!(TOOLS.len(), 39);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

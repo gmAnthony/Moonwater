@@ -964,6 +964,10 @@ class Moonwater:
         source: DataInput,
         *,
         phred_offset: PhredOffset,
+        umi_length: int = 0,
+        umi_skip: int = 0,
+        umi_read_end: Literal["5prime", "3prime"] = "5prime",
+        umi_header_separator: str = "_",
         trim_left: int = 0,
         trim_right: int = 0,
         poly_g_min_len: int | None = None,
@@ -980,7 +984,7 @@ class Moonwater:
         limits: ExecLimits | None = None,
         receipt_path: str | Path | None = None,
     ) -> bytes:
-        """Deterministically trim plain-text FASTQ reads (fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
+        """Deterministically trim plain-text FASTQ reads (optional UMI extraction, fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
         effective_limits = limits
         if threads is not None:
             if not isinstance(threads, int) or isinstance(threads, bool):
@@ -1008,6 +1012,14 @@ class Moonwater:
             "trim5PrimeQuality": trim_5prime_quality,
             "minLength": min_length,
         }
+        if umi_length != 0:
+            config["umiLength"] = umi_length
+        if umi_skip != 0:
+            config["umiSkip"] = umi_skip
+        if umi_read_end != "5prime":
+            config["umiReadEnd"] = umi_read_end
+        if umi_header_separator != "_":
+            config["umiHeaderSeparator"] = umi_header_separator
         if poly_g_min_len is not None:
             config["polyGMinLen"] = poly_g_min_len
         if poly_g_max_mismatches != 0:
@@ -1253,6 +1265,49 @@ class Moonwater:
         )
         payload = _decode_json_output(raw, "moonwater.bam-stats")
         return BamStatsResult.from_dict(payload)
+
+    def bam_umi_stats(
+        self,
+        input_data: DataInput,
+        *,
+        umi_tag: Literal["RX", "MI", "auto"] = "RX",
+        group_by: Literal["tag_only", "coord_and_tag"] = "tag_only",
+        primary_only: bool = True,
+        exclude_unmapped: bool = False,
+        min_mapq: int = 0,
+        require_bgzf_eof: bool = False,
+        threads: int | None = None,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> dict[str, Any]:
+        """Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size and duplex QC stats (experimental 0.1.0)."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        if threads is not None:
+            effective_limits = (
+                ExecLimits(threads=threads)
+                if effective_limits is None
+                else replace(effective_limits, threads=threads)
+            )
+        raw = self._run_data(
+            "moonwater.bam-umi-stats",
+            {
+                "umiTag": umi_tag,
+                "groupBy": group_by,
+                "primaryOnly": primary_only,
+                "excludeUnmapped": exclude_unmapped,
+                "minMapq": min_mapq,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        return _decode_json_output(raw, "moonwater.bam-umi-stats")
 
     def bed_map(
         self,
