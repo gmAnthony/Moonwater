@@ -817,14 +817,16 @@ class Moonwater:
         self,
         data: DataInput,
         *,
+        include_sv_breakdown: bool = False,
         decompress: DecompressCodec | None = None,
         receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> VcfStatsResult:
         """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
+        config: dict[str, Any] = {"includeSvBreakdown": True} if include_sv_breakdown else {}
         raw = self._run_data(
             "moonwater.vcf-stats",
-            {},
+            config,
             data,
             decompress=decompress,
             receipt_path=receipt_path,
@@ -840,18 +842,22 @@ class Moonwater:
         *,
         mode: VcfBedIntersectMode = "keep",
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        use_sv_end: bool = False,
         receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
-        """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span overlap."""
+        """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span (or opt-in SV/BND) overlap."""
         _split_data_input(variants)
         _split_data_input(regions)
+        config: dict[str, Any] = {
+            "mode": mode,
+            "chromMismatchPolicy": chrom_mismatch_policy,
+        }
+        if use_sv_end:
+            config["useSvEnd"] = True
         return self.run_multi(
             "moonwater.vcf-bed-intersect",
-            {
-                "mode": mode,
-                "chromMismatchPolicy": chrom_mismatch_policy,
-            },
+            config,
             input_ports={"variants": variants, "regions": regions},
             receipt_path=receipt_path,
             limits=limits,

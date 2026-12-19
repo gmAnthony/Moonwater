@@ -5098,6 +5098,32 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
                     "chr1:1-100",
                 )
 
+    def test_sv_bnd_opt_in_vcf_bed_intersect_and_vcf_stats(self) -> None:
+        bed = b"chr1\t500\t600\texon\nchr7\t1490\t1510\tfusion\n"
+        vcf = (
+            b"##fileformat=VCFv4.2\n"
+            b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            b"chr1\t100\tdel1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=550\n"
+            b"chr2\t300\tbnd1\tG\tG[chr7:1500[\t.\tPASS\tSVTYPE=BND\n"
+            b"chr2\t400\tsnp1\tA\tG\t50\tPASS\t.\n"
+        )
+        default_hits = moonwater.vcf_bed_intersect(vcf, bed)
+        self.assertNotIn(b"del1", default_hits)
+        self.assertNotIn(b"bnd1", default_hits)
+
+        sv_hits = moonwater.vcf_bed_intersect(vcf, bed, use_sv_end=True)
+        self.assertIn(b"del1", sv_hits)
+        self.assertIn(b"bnd1", sv_hits)
+        self.assertNotIn(b"snp1", sv_hits)
+
+        default_stats = moonwater.vcf_stats(vcf)
+        self.assertIsNone(default_stats.bnd_count)
+        self.assertIsNone(default_stats.sv_type_counts)
+
+        sv_stats = moonwater.vcf_stats(vcf, include_sv_breakdown=True)
+        self.assertEqual(sv_stats.bnd_count, 1)
+        self.assertEqual(sv_stats.sv_type_counts, {"BND": 1, "DEL": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

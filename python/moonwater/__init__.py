@@ -465,6 +465,7 @@ def vcf_filter(
 def vcf_stats(
     data: DataInput,
     *,
+    include_sv_breakdown: bool = False,
     decompress: DecompressCodec | None = None,
     receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
@@ -472,6 +473,7 @@ def vcf_stats(
     """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
     return _DEFAULT_CLIENT.vcf_stats(
         data,
+        include_sv_breakdown=include_sv_breakdown,
         decompress=decompress,
         receipt_path=receipt_path,
         limits=limits,
@@ -484,15 +486,17 @@ def vcf_bed_intersect(
     *,
     mode: VcfBedIntersectMode = "keep",
     chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    use_sv_end: bool = False,
     receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
-    """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span overlap."""
+    """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span (or opt-in SV/BND) overlap."""
     return _DEFAULT_CLIENT.vcf_bed_intersect(
         variants,
         regions,
         mode=mode,
         chrom_mismatch_policy=chrom_mismatch_policy,
+        use_sv_end=use_sv_end,
         receipt_path=receipt_path,
         limits=limits,
     )

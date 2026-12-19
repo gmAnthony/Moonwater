@@ -35,16 +35,32 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write as _};
 use std::io::{self, BufRead, Read};
 use std::sync::{Arc, Mutex};
 
 use moonwater_vcfio::{Error as VcfIoError, Limits as VcfIoLimits, VcfReader, VcfRecord};
 
-/// Scientific configuration for `moonwater.vcf-stats` (empty object `{}`).
+/// Scientific configuration for `moonwater.vcf-stats`.
+///
+/// Defaults to `{}` (`include_sv_breakdown: false`), preserving byte-identical
+/// `1.0.0` canonical JSON output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Config {}
+pub struct Config {
+    /// When `true`, emit additive `bndCount` and `svTypeCounts` summary fields
+    /// derived from `INFO/SVTYPE`, symbolic `<TYPE>` ALT alleles, and VCF 4.x
+    /// bracketed breakend (`BND`) alleles. Defaults to `false`.
+    pub include_sv_breakdown: bool,
+}
+
+impl Config {
+    /// Return a copy of this configuration with opt-in SV/BND breakdown enabled/disabled.
+    pub const fn with_sv_breakdown(mut self, include_sv_breakdown: bool) -> Self {
+        self.include_sv_breakdown = include_sv_breakdown;
+        self
+    }
+}
 
 /// Execution limits (Constitution Articles 4 & 6). Bound memory and concurrency
 /// without changing scientific results of valid inputs.
@@ -132,6 +148,12 @@ pub struct VcfStats {
     pub multiallelic_count: u64,
     pub other_count: u64,
     pub chromosomes: Vec<ChromStats>,
+    /// Whether opt-in SV/BND breakdown (`includeSvBreakdown: true`) was requested.
+    pub include_sv_breakdown: bool,
+    /// Exact count of breakend (`BND`) records when `include_sv_breakdown` is `true`.
+    pub bnd_count: u64,
+    /// Exact per-SV-type record counts when `include_sv_breakdown` is `true` (sorted keys).
+    pub sv_type_counts: BTreeMap<String, u64>,
 }
 
 impl VcfStats {
@@ -159,11 +181,11 @@ impl VcfStats {
     /// exact integers only, no insignificant whitespace, no trailing newline).
     pub fn to_canonical_json(&self) -> Vec<u8> {
         let mut out = String::with_capacity(256 + self.chromosomes.len() * 192);
-        let _ = write!(
-            out,
-            "{{\"chromCount\":{},\"chromosomes\":[",
-            self.chrom_count
-        );
+        out.push('{');
+        if self.include_sv_breakdown {
+            let _ = write!(out, "\"bndCount\":{},", self.bnd_count);
+        }
+        let _ = write!(out, "\"chromCount\":{},\"chromosomes\":[", self.chrom_count);
         for (i, c) in self.chromosomes.iter().enumerate() {
             if i > 0 {
                 out.push(',');
@@ -186,7 +208,7 @@ impl VcfStats {
         }
         let _ = write!(
             out,
-            "],\"indelCount\":{},\"mnpCount\":{},\"multiallelicCount\":{},\"otherCount\":{},\"passCount\":{},\"recordCount\":{},\"sampleCount\":{},\"snpCount\":{},\"tsCount\":{},\"tvCount\":{}}}",
+            "],\"indelCount\":{},\"mnpCount\":{},\"multiallelicCount\":{},\"otherCount\":{},\"passCount\":{},\"recordCount\":{},\"sampleCount\":{},\"snpCount\":{}",
             self.indel_count,
             self.mnp_count,
             self.multiallelic_count,
@@ -195,8 +217,22 @@ impl VcfStats {
             self.record_count,
             self.sample_count,
             self.snp_count,
-            self.ts_count,
-            self.tv_count,
+        );
+        if self.include_sv_breakdown {
+            out.push_str(",\"svTypeCounts\":{");
+            for (i, (sv_type, count)) in self.sv_type_counts.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                push_json_string(&mut out, sv_type);
+                let _ = write!(out, ":{count}");
+            }
+            out.push('}');
+        }
+        let _ = write!(
+            out,
+            ",\"tsCount\":{},\"tvCount\":{}}}",
+            self.ts_count, self.tv_count
         );
         out.into_bytes()
     }
@@ -323,6 +359,74 @@ fn add_checked(slot: &mut u64, delta: u64) -> Result<(), Error> {
     Ok(())
 }
 
+fn extract_info_field(raw_line: &[u8]) -> &str {
+    std::str::from_utf8(raw_line)
+        .ok()
+        .and_then(|s| s.split('\t').nth(7))
+        .unwrap_or(".")
+}
+
+fn parse_info_svtype(info: &str) -> Option<&str> {
+    if info == "." {
+        return None;
+    }
+    for entry in info.split(';') {
+        if let Some(val) = entry.strip_prefix("SVTYPE=") {
+            if !val.is_empty() && val != "." {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn is_bnd_alt(alt: &str) -> bool {
+    let bracket = if alt.contains('[') {
+        '['
+    } else if alt.contains(']') {
+        ']'
+    } else {
+        return false;
+    };
+    let other = if bracket == '[' { ']' } else { '[' };
+    if alt.contains(other) {
+        return false;
+    }
+    let Some(first) = alt.find(bracket) else {
+        return false;
+    };
+    let Some(rel_second) = alt[first + 1..].find(bracket) else {
+        return false;
+    };
+    let second = first + 1 + rel_second;
+    if alt[second + 1..].contains(bracket) {
+        return false;
+    }
+    let prefix = &alt[..first];
+    let suffix = &alt[second + 1..];
+    if prefix.is_empty() == suffix.is_empty() {
+        return false;
+    }
+    let interior = &alt[first + 1..second];
+    let Some((mate_chrom, pos_str)) = interior.rsplit_once(':') else {
+        return false;
+    };
+    !mate_chrom.is_empty() && pos_str.parse::<u64>().is_ok_and(|p| p >= 1)
+}
+
+fn symbolic_base_type(alt: &str) -> Option<&str> {
+    if alt.len() < 3 || !alt.starts_with('<') || !alt.ends_with('>') {
+        return None;
+    }
+    let inner = &alt[1..alt.len() - 1];
+    let base = inner.split(':').next().unwrap_or("");
+    if base.is_empty() {
+        None
+    } else {
+        Some(base)
+    }
+}
+
 struct VcfStatsAccumulator {
     chrom_to_idx: HashMap<String, usize>,
     chroms: Vec<ChromStats>,
@@ -335,10 +439,13 @@ struct VcfStatsAccumulator {
     mnp_count: u64,
     multiallelic_count: u64,
     other_count: u64,
+    include_sv_breakdown: bool,
+    bnd_count: u64,
+    sv_type_counts: BTreeMap<String, u64>,
 }
 
 impl VcfStatsAccumulator {
-    fn new() -> Self {
+    fn new(include_sv_breakdown: bool) -> Self {
         Self {
             chrom_to_idx: HashMap::new(),
             chroms: Vec::new(),
@@ -351,6 +458,9 @@ impl VcfStatsAccumulator {
             mnp_count: 0,
             multiallelic_count: 0,
             other_count: 0,
+            include_sv_breakdown,
+            bnd_count: 0,
+            sv_type_counts: BTreeMap::new(),
         }
     }
 
@@ -360,6 +470,7 @@ impl VcfStatsAccumulator {
         ref_allele: &str,
         alt_raw: &str,
         is_pass: bool,
+        info_raw: &str,
     ) -> Result<(), Error> {
         let chrom_idx = if let Some(&idx) = self.chrom_to_idx.get(chrom) {
             idx
@@ -378,6 +489,39 @@ impl VcfStatsAccumulator {
         if is_pass {
             inc(&mut self.pass_count)?;
             inc(&mut cs.pass_count)?;
+        }
+
+        if self.include_sv_breakdown {
+            let info_svtype = parse_info_svtype(info_raw);
+            let mut has_bnd_alt = false;
+            let mut symbolic_types: Vec<&str> = Vec::new();
+            if alt_raw != "." {
+                for alt in alt_raw.split(',') {
+                    if is_bnd_alt(alt) {
+                        has_bnd_alt = true;
+                    } else if let Some(sym) = symbolic_base_type(alt) {
+                        if !symbolic_types.contains(&sym) {
+                            symbolic_types.push(sym);
+                        }
+                    }
+                }
+            }
+            let is_bnd = info_svtype == Some("BND") || has_bnd_alt;
+            if is_bnd {
+                inc(&mut self.bnd_count)?;
+            }
+            if let Some(svtype) = info_svtype {
+                let slot = self.sv_type_counts.entry(svtype.to_owned()).or_insert(0);
+                inc(slot)?;
+            } else if is_bnd {
+                let slot = self.sv_type_counts.entry("BND".to_owned()).or_insert(0);
+                inc(slot)?;
+            } else {
+                for sym in symbolic_types {
+                    let slot = self.sv_type_counts.entry(sym.to_owned()).or_insert(0);
+                    inc(slot)?;
+                }
+            }
         }
 
         if alt_raw == "." {
@@ -437,6 +581,11 @@ impl VcfStatsAccumulator {
         add_checked(&mut self.mnp_count, other.mnp_count)?;
         add_checked(&mut self.multiallelic_count, other.multiallelic_count)?;
         add_checked(&mut self.other_count, other.other_count)?;
+        add_checked(&mut self.bnd_count, other.bnd_count)?;
+        for (k, v) in other.sv_type_counts {
+            let slot = self.sv_type_counts.entry(k).or_insert(0);
+            add_checked(slot, v)?;
+        }
 
         for ocs in other.chroms {
             if let Some(&idx) = self.chrom_to_idx.get(ocs.chrom.as_str()) {
@@ -478,6 +627,9 @@ impl VcfStatsAccumulator {
             multiallelic_count: self.multiallelic_count,
             other_count: self.other_count,
             chromosomes: self.chroms,
+            include_sv_breakdown: self.include_sv_breakdown,
+            bnd_count: self.bnd_count,
+            sv_type_counts: self.sv_type_counts,
         }
     }
 }
@@ -498,6 +650,8 @@ struct VcfStatsBatch {
     ref_ends: Vec<usize>,
     alts: String,
     alt_ends: Vec<usize>,
+    infos: String,
+    info_ends: Vec<usize>,
     is_pass: Vec<bool>,
 }
 
@@ -513,6 +667,8 @@ impl VcfStatsBatch {
             ref_ends: Vec::with_capacity(4096),
             alts: String::with_capacity(32 * 1024),
             alt_ends: Vec::with_capacity(4096),
+            infos: String::new(),
+            info_ends: Vec::new(),
             is_pass: Vec::with_capacity(4096),
         }
     }
@@ -526,18 +682,26 @@ impl VcfStatsBatch {
         self.ref_ends.clear();
         self.alts.clear();
         self.alt_ends.clear();
+        self.infos.clear();
+        self.info_ends.clear();
         self.is_pass.clear();
     }
 
-    fn push(&mut self, record: &VcfRecord, line_bytes: usize) {
+    fn push(&mut self, record: &VcfRecord, raw_line: &[u8], include_sv: bool) {
         self.chroms.push_str(&record.chrom);
         self.chrom_ends.push(self.chroms.len());
         self.refs.push_str(&record.ref_allele);
         self.ref_ends.push(self.refs.len());
         self.alts.push_str(&record.alt_raw);
         self.alt_ends.push(self.alts.len());
+        if include_sv {
+            self.infos.push_str(extract_info_field(raw_line));
+            self.info_ends.push(self.infos.len());
+        }
         self.is_pass.push(record.is_pass());
-        self.source_bytes = self.source_bytes.saturating_add(line_bytes.max(1));
+        self.source_bytes = self
+            .source_bytes
+            .saturating_add(raw_line.len().saturating_add(1).max(1));
     }
 
     fn is_empty(&self) -> bool {
@@ -557,13 +721,18 @@ impl VcfStatsBatch {
 /// a bounded `sync_channel(2 * threads)`. Workers accumulate into thread-local
 /// chromosome maps without lock contention and merge deterministically at EOF.
 #[cfg(not(target_arch = "wasm32"))]
-fn compute_vcf_stats_parallel<R: BufRead>(reader: R, limits: &Limits) -> Result<VcfStats, Error> {
+fn compute_vcf_stats_parallel<R: BufRead>(
+    reader: R,
+    config: &Config,
+    limits: &Limits,
+) -> Result<VcfStats, Error> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
 
     let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
     let sample_count = vcf_reader.header().sample_count as u64;
+    let include_sv = config.include_sv_breakdown;
 
     let threads = limits.threads;
     let channel_cap = threads.saturating_mul(2).max(2);
@@ -580,7 +749,7 @@ fn compute_vcf_stats_parallel<R: BufRead>(reader: R, limits: &Limits) -> Result<
             let rec_tx = recycle_tx.clone();
             let err_fence = Arc::clone(&earliest_error);
             handles.push(scope.spawn(move || {
-                let mut acc = VcfStatsAccumulator::new();
+                let mut acc = VcfStatsAccumulator::new(include_sv);
                 let mut first_err: Option<(u64, Error)> = None;
 
                 loop {
@@ -600,6 +769,7 @@ fn compute_vcf_stats_parallel<R: BufRead>(reader: R, limits: &Limits) -> Result<
                     let mut c_start = 0usize;
                     let mut r_start = 0usize;
                     let mut a_start = 0usize;
+                    let mut i_start = 0usize;
                     let mut hit_err = false;
                     for (offset, &is_pass) in batch.is_pass.iter().enumerate() {
                         let record_idx = batch.first_record + offset as u64;
@@ -613,11 +783,21 @@ fn compute_vcf_stats_parallel<R: BufRead>(reader: R, limits: &Limits) -> Result<
                         let chrom = &batch.chroms[c_start..c_end];
                         let ref_allele = &batch.refs[r_start..r_end];
                         let alt_raw = &batch.alts[a_start..a_end];
+                        let info_raw = if include_sv {
+                            let i_end = batch.info_ends[offset];
+                            let s = &batch.infos[i_start..i_end];
+                            i_start = i_end;
+                            s
+                        } else {
+                            "."
+                        };
                         c_start = c_end;
                         r_start = r_end;
                         a_start = a_end;
 
-                        if let Err(err) = acc.push_fields(chrom, ref_allele, alt_raw, is_pass) {
+                        if let Err(err) =
+                            acc.push_fields(chrom, ref_allele, alt_raw, is_pass, info_raw)
+                        {
                             err_fence.fetch_min(record_idx, Ordering::AcqRel);
                             first_err = Some((record_idx, err));
                             hit_err = true;
@@ -658,8 +838,7 @@ fn compute_vcf_stats_parallel<R: BufRead>(reader: R, limits: &Limits) -> Result<
             }
             match vcf_reader.read_record(&mut record) {
                 Ok(true) => {
-                    let line_bytes = vcf_reader.last_line().len().saturating_add(1);
-                    batch.push(&record, line_bytes);
+                    batch.push(&record, vcf_reader.last_line(), include_sv);
                     next_record += 1;
                     if batch.is_full() {
                         let filled = std::mem::replace(&mut batch, take_batch(next_record));
@@ -732,7 +911,7 @@ fn compute_vcf_stats_parallel<R: BufRead>(reader: R, limits: &Limits) -> Result<
 /// Space: `O(L_max + C)` where `L_max` = maximum line bytes and `C` = distinct chromosomes.
 pub fn compute_vcf_stats<R: BufRead>(
     reader: R,
-    _config: &Config,
+    config: &Config,
     limits: &Limits,
 ) -> Result<VcfStats, Error> {
     if limits.threads == 0 {
@@ -741,21 +920,27 @@ pub fn compute_vcf_stats<R: BufRead>(
 
     #[cfg(not(target_arch = "wasm32"))]
     if limits.threads > 1 {
-        return compute_vcf_stats_parallel(reader, limits);
+        return compute_vcf_stats_parallel(reader, config, limits);
     }
 
     let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut vcf_reader = VcfReader::with_limits(reader, vcf_limits)?;
     let sample_count = vcf_reader.header().sample_count as u64;
     let mut record = VcfRecord::default();
-    let mut acc = VcfStatsAccumulator::new();
+    let mut acc = VcfStatsAccumulator::new(config.include_sv_breakdown);
 
     while vcf_reader.read_record(&mut record)? {
+        let info_raw = if config.include_sv_breakdown {
+            extract_info_field(vcf_reader.last_line())
+        } else {
+            "."
+        };
         acc.push_fields(
             &record.chrom,
             &record.ref_allele,
             &record.alt_raw,
             record.is_pass(),
+            info_raw,
         )?;
     }
 
@@ -857,7 +1042,7 @@ pub struct VcfStatsStream {
 
 impl VcfStatsStream {
     /// Construct a push-streaming VCF statistics session with explicit limits.
-    pub fn new(_config: &Config, limits: &Limits) -> Self {
+    pub fn new(config: &Config, limits: &Limits) -> Self {
         Self {
             vcf_limits: VcfIoLimits::new(limits.max_line_bytes, limits.max_records),
             phase: VcfStatsPhase::Header {
@@ -868,7 +1053,7 @@ impl VcfStatsStream {
                 header_buf: Vec::new(),
                 pending_line: Vec::new(),
             },
-            acc: VcfStatsAccumulator::new(),
+            acc: VcfStatsAccumulator::new(config.include_sv_breakdown),
         }
     }
 
@@ -878,11 +1063,17 @@ impl VcfStatsStream {
         acc: &mut VcfStatsAccumulator,
     ) -> Result<(), Error> {
         while reader.read_record(record)? {
+            let info_raw = if acc.include_sv_breakdown {
+                extract_info_field(reader.last_line())
+            } else {
+                "."
+            };
             acc.push_fields(
                 &record.chrom,
                 &record.ref_allele,
                 &record.alt_raw,
                 record.is_pass(),
+                info_raw,
             )?;
         }
         Ok(())
@@ -1184,27 +1375,122 @@ impl VcfStatsStream {
     }
 }
 
-/// Parse scientific configuration JSON for `moonwater.vcf-stats` v0.1.0.
+/// Parse scientific configuration JSON for `moonwater.vcf-stats`.
 ///
-/// Accepts strictly the empty JSON object `{}` (with optional JSON whitespace)
-/// and rejects unknown keys, non-object JSON, invalid UTF-8, or trailing bytes.
+/// Accepts `{}` (default `includeSvBreakdown: false`) or `{"includeSvBreakdown": true|false}`.
+/// Rejects unknown keys, duplicate keys, non-boolean values, non-object JSON,
+/// invalid UTF-8, or trailing bytes.
 pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Error::InvalidConfig("config is not valid UTF-8".to_string()))?;
-    let trimmed = text.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
-    let Some(inner) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
-        return Err(Error::InvalidConfig(
-            "config must be an empty JSON object `{}`".to_string(),
-        ));
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    let skip_ws = |p: &mut usize| {
+        while matches!(bytes.get(*p), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            *p += 1;
+        }
     };
-    if inner
-        .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
-        .is_empty()
-    {
-        Ok(Config {})
-    } else {
-        Err(Error::InvalidConfig(
-            "moonwater.vcf-stats accepts no configuration fields; expected `{}`".to_string(),
-        ))
+
+    skip_ws(&mut pos);
+    if bytes.get(pos) != Some(&b'{') {
+        return Err(Error::InvalidConfig(
+            "config must be a JSON object `{}`".to_string(),
+        ));
     }
+    pos += 1;
+    skip_ws(&mut pos);
+
+    let mut include_sv_breakdown: Option<bool> = None;
+    if bytes.get(pos) != Some(&b'}') {
+        loop {
+            skip_ws(&mut pos);
+            if bytes.get(pos) != Some(&b'"') {
+                return Err(Error::InvalidConfig(
+                    "expected string key in config object".to_string(),
+                ));
+            }
+            pos += 1;
+            let key_start = pos;
+            while let Some(&b) = bytes.get(pos) {
+                if b == b'"' {
+                    break;
+                }
+                if b == b'\\' || b < 0x20 {
+                    return Err(Error::InvalidConfig(
+                        "invalid character in config key".to_string(),
+                    ));
+                }
+                pos += 1;
+            }
+            if bytes.get(pos) != Some(&b'"') {
+                return Err(Error::InvalidConfig(
+                    "unterminated key string in config".to_string(),
+                ));
+            }
+            let key = &text[key_start..pos];
+            pos += 1;
+            skip_ws(&mut pos);
+            if bytes.get(pos) != Some(&b':') {
+                return Err(Error::InvalidConfig(
+                    "expected `:` after config key".to_string(),
+                ));
+            }
+            pos += 1;
+            skip_ws(&mut pos);
+
+            match key {
+                "includeSvBreakdown" => {
+                    if include_sv_breakdown.is_some() {
+                        return Err(Error::InvalidConfig(
+                            "duplicate key `includeSvBreakdown`".to_string(),
+                        ));
+                    }
+                    if bytes[pos..].starts_with(b"true") {
+                        pos += 4;
+                        include_sv_breakdown = Some(true);
+                    } else if bytes[pos..].starts_with(b"false") {
+                        pos += 5;
+                        include_sv_breakdown = Some(false);
+                    } else {
+                        return Err(Error::InvalidConfig(
+                            "key `includeSvBreakdown` must be a JSON boolean".to_string(),
+                        ));
+                    }
+                }
+                other => {
+                    return Err(Error::InvalidConfig(format!(
+                        "unknown config key `{other}`"
+                    )));
+                }
+            }
+
+            skip_ws(&mut pos);
+            match bytes.get(pos) {
+                Some(&b',') => pos += 1,
+                Some(&b'}') => break,
+                _ => {
+                    return Err(Error::InvalidConfig(
+                        "expected `,` or `}` in config object".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    if bytes.get(pos) != Some(&b'}') {
+        return Err(Error::InvalidConfig(
+            "expected `}` at end of config object".to_string(),
+        ));
+    }
+    pos += 1;
+    skip_ws(&mut pos);
+    if pos != bytes.len() {
+        return Err(Error::InvalidConfig(
+            "unexpected trailing bytes after config object".to_string(),
+        ));
+    }
+
+    Ok(Config {
+        include_sv_breakdown: include_sv_breakdown.unwrap_or(false),
+    })
 }
