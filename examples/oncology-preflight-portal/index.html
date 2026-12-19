@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Moonwater — Zero-Upload Oncology Pre-Flight Portal</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="hero-top">
+        <span class="pill">Zero-upload local WASM</span>
+        <span class="pill pill-muted">0 host imports</span>
+        <span class="pill pill-warn">scientificValidation: "not-provided"</span>
+      </div>
+      <h1>LMIC Oncology Pre-Flight &amp; Edge QC Portal</h1>
+      <p class="subtitle">
+        Catch panel mismatches, exon drop-out, FFPE strand artifacts, and Tumor–Normal swaps locally in the browser
+        before spending clinic bandwidth uploading doomed files — plus local BAM PHI redaction and streaming
+        intraoperative Nanopore methylation accumulation.
+      </p>
+      <p class="notice" id="env-profile">Detecting browser execution profile…</p>
+    </header>
+
+    <main class="container">
+      <nav class="tabs" role="tablist" aria-label="Oncology workflows">
+        <button type="button" role="tab" class="tab active" data-tab="preflight" aria-selected="true">
+          1. Targeted Panel &amp; Tumor–Normal Gate
+        </button>
+        <button type="button" role="tab" class="tab" data-tab="redact" aria-selected="false">
+          2. Local BAM PHI Redaction
+        </button>
+        <button type="button" role="tab" class="tab" data-tab="intraop" aria-selected="false">
+          3. Intraoperative Methylation Stream
+        </button>
+      </nav>
+
+      <!-- TAB 1: Somatic Panel & Tumor-Normal Pre-Flight -->
+      <section class="panel" data-panel="preflight">
+        <div class="panel-head">
+          <div>
+            <h2>Targeted Somatic Panel &amp; Tumor–Normal Pre-Flight Gate</h2>
+            <p class="muted">
+              Runs sealed <code>moonwater.somatic-panel-tumor-normal-qc@0.1.0</code> (<code>bam-depth</code> +
+              <code>bam-allele-counts</code> + <code>allele-concordance</code>) with optional <code>.bai</code>/<code>.csi</code>
+              <code>File.slice()</code> region pre-slicing.
+            </p>
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-preflight-demo" class="btn btn-primary">Run synthetic panel demo</button>
+            <button type="button" id="btn-preflight-run" class="btn">Run with selected files</button>
+          </div>
+        </div>
+
+        <div class="input-grid">
+          <label class="field">
+            <span>Tumor BAM (<code>tumor_alignments</code>)</span>
+            <input type="file" id="in-tumor-bam" accept=".bam" />
+          </label>
+          <label class="field">
+            <span>Matched Normal BAM (<code>normal_alignments</code>)</span>
+            <input type="file" id="in-normal-bam" accept=".bam" />
+          </label>
+          <label class="field">
+            <span>Ordered Panel BED (<code>panel_targets</code>)</span>
+            <input type="file" id="in-panel-bed" accept=".bed,.txt" />
+          </label>
+          <label class="field">
+            <span>Fingerprinting SNP VCF (<code>fingerprint_sites</code>)</span>
+            <input type="file" id="in-sites-vcf" accept=".vcf,.txt" />
+          </label>
+        </div>
+
+        <details class="slice-box">
+          <summary>Optional: random-access Tumor BAM region pre-slice (<code>.bai</code> / <code>.csi</code> via <code>File.slice()</code>)</summary>
+          <div class="input-grid">
+            <label class="field">
+              <span>Tumor BAM index (<code>.bai</code> / <code>.csi</code>)</span>
+              <input type="file" id="in-tumor-index" accept=".bai,.csi" />
+            </label>
+            <label class="field">
+              <span>Genomic region (e.g. <code>chr17:7668402-7687550</code>)</span>
+              <input type="text" id="in-tumor-region" placeholder="chr1:100-200" />
+            </label>
+          </div>
+        </details>
+
+        <div id="preflight-status" class="status" role="status">Ready. Zero bytes leave this browser.</div>
+        <div id="preflight-output" class="output-stack" hidden></div>
+      </section>
+
+      <!-- TAB 2: Local BAM PHI Redaction -->
+      <section class="panel" data-panel="redact" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Local BAM PHI Redaction (<code>moonwater.bam-redact@0.1.0</code>)</h2>
+            <p class="muted">
+              Deterministically scrubs <code>@RG</code>/<code>@PG</code>/<code>@CO</code> headers, read names, sequences,
+              and non-structural tags in O(1) RAM so failing clinical BAMs can be safely shared with engineering.
+            </p>
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-redact-demo" class="btn btn-primary">Redact synthetic PHI BAM</button>
+            <button type="button" id="btn-redact-run" class="btn">Redact selected BAM</button>
+          </div>
+        </div>
+
+        <div class="input-grid">
+          <label class="field">
+            <span>Clinical BAM (<code>alignments</code>)</span>
+            <input type="file" id="in-redact-bam" accept=".bam" />
+          </label>
+          <label class="field">
+            <span>SplitMix64 Seed</span>
+            <input type="number" id="in-redact-seed" value="42" min="0" step="1" />
+          </label>
+        </div>
+
+        <div id="redact-status" class="status" role="status">Ready. Non-cryptographic bug-reproducer redaction only.</div>
+        <div id="redact-output" class="output-stack" hidden></div>
+      </section>
+
+      <!-- TAB 3: Real-Time Intraoperative Methylation Stream -->
+      <section class="panel" data-panel="intraop" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Intraoperative Nanopore Methylation Stream (<code>5m → 45m</code> Simulation)</h2>
+            <p class="muted">
+              Streams sequential BAM batches through <code>bam-mod-pileup</code> → <code>mod-pileup-merge</code>
+              (exact commutative monoid) → <code>bed-map</code> → <code>mlp-infer</code> with bipolar CpG encoding
+              and calibrated abstention gates. Zero clinical weights shipped.
+            </p>
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-intraop-demo" class="btn btn-primary">Run 4-tick demo loop</button>
+          </div>
+        </div>
+
+        <div id="intraop-status" class="status" role="status">Ready. Click to simulate 4 incremental sequencing ticks locally.</div>
+        <div id="intraop-output" class="output-stack" hidden></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      Powered by <strong>@moonwater/wasm</strong> (<code>MIT OR Apache-2.0</code>) · All outputs carry
+      <code>scientificValidation: "not-provided"</code> · Self-certifying ADR-0008 SHA-256 receipts verifiable offline via
+      <code>moonwater verify-receipt</code>.
+    </footer>
+
+    <script type="module" src="./src/main.mjs"></script>
+  </body>
+</html>
