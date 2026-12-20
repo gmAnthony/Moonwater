@@ -1,0 +1,223 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bcf-to-vcf",
+      "version": "0.1.0"
+    },
+    "name": "BCF v2.2 to VCF 4.x converter",
+    "summary": "Deterministic streaming pure-Rust GA4GH BCFv2.2 binary decoder to plain-text VCF 4.x with full typed INFO/FORMAT/GT support and optional parallel BGZF inflation.",
+    "domain": "variants",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "variants",
+      "bcf",
+      "bcf2",
+      "vcf",
+      "bgzf",
+      "streaming",
+      "adapter",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "bcf",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.bcf-v1"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "variants",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.variants.plain-text-vcf4"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bcf-to-vcf.0.1.0",
+    "configSchemaRef": "schema.moonwater.bcf-to-vcf.v1",
+    "resolvedDefaults": {
+      "requireBgzfEof": false,
+      "stripIdxAttributes": true
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bcf-to-vcf.0.1.0",
+    "title": "BCF v2.2 to VCF 4.x converter 0.1.0",
+    "whenToUse": "Use it to stream BGZF/gzip-compressed GA4GH BCFv2.2 cohort or clinical variant files into plain-text VCF 4.x—either in native CLI pipelines (with optional --threads N parallel BGZF inflation) or directly in browser WASM (moonwater-stream-v1) with zero server upload.",
+    "whenNotToUse": "Do not feed plain-text VCF, uncompressed BCF, or BAM files (rejected fail-closed with exit code 2). Do not use it for random-access .csi indexed slicing (streams sequentially from byte 0).",
+    "assumptions": [
+      "Input is a BGZF (SAMv1 §4.1) or RFC 1952 gzip-compressed GA4GH BCFv2.1/v2.2 stream starting with decompressed magic BCF\\x02\\x01 or BCF\\x02\\x02.",
+      "BCFv2.2 §6.2.1 IDX dictionaries are respected verbatim, including implicit IDX=0 => PASS and shared FILTER/INFO/FORMAT string IDs.",
+      "All BCFv2.2 typed values (int8/int16/int32/float32/char/Flag, overflow lengths >= 15, missing/EOV sentinels, and phased/unphased/variable-ploidy FORMAT/GT) are decoded deterministically."
+    ],
+    "limitations": [
+      "Optional format adapter reusing moonwater-bcfio and ADR-0004 pure-Rust flate2 1.1.11 (miniz_oxide + crc32fast; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0019 Phase 2C.",
+      "Ships at 0.1.0 (experimental) during real-world cohort burn-in; scientificValidation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bcf-to-vcf-v1.md",
+        "note": "Approved contract for moonwater.bcf-to-vcf 0.1.0 (ADR-0019 Phase 2C)."
+      },
+      {
+        "label": "validation/bcf/verify_reference.py",
+        "note": "Live bidirectional differential parity suite against bcftools 1.19 view -Ob / view -Ov."
+      }
+    ],
+    "complexity": {
+      "summary": "Single-pass streaming BGZF BCFv2.2 inflate and typed binary decode into VCF 4.x in O(1) per-record RAM",
+      "time": "O(B_in + B_out)",
+      "space": "O(H + L_max)",
+      "variables": [
+        "B_in, B_out = compressed BCF and emitted VCF bytes",
+        "H = VCF/BCF header dictionary size",
+        "L_max = largest single binary BCF record"
+      ],
+      "note": "Emits VCF header and variant lines incrementally during moonwater-stream-v1 push() without buffering the full variant file."
+    },
+    "dataFlow": {
+      "memoryClass": "O(1)-streaming",
+      "inputPorts": [
+        {
+          "port": "bcf",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "expanding",
+      "computeWeight": "heavy",
+      "hostGuidance": "Streams binary BCF records incrementally in O(1) per-record RAM; downstream VCF tools can consume output directly in a streaming pipeline."
+    },
+    "markdown": "Deterministic streaming pure-Rust GA4GH BCFv2.2 to plain-text VCF 4.x converter (`moonwater-bcf-to-vcf`, ADR-0019 Phase 2C).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bcfio` reusing ADR-0004 pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Live `bcftools 1.19` differential parity**: verified bidirectionally against `bcftools view -Ob` / `view -Ov` across SNPs, indels, multiallelics, somatic `QUAL=.`, `Flag`/`Integer`/`Float`/`Character`/`String` INFO, and phased/variable-ploidy `FORMAT/GT`/`AD`/`DP`/`AF`.\n- **Browser-ready streaming**: implements `moonwater-stream-v1 [\"bcf\"]` for zero-upload local BCF inspection."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bcf-to-vcf.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "requireBgzfEof",
+        "kind": "boolean",
+        "default": false
+      },
+      {
+        "name": "stripIdxAttributes",
+        "kind": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.variants.bcf-v1",
+      "summary": "Binary GA4GH BCFv2.1/v2.2 variant stream wrapped in BGZF (SAMv1 §4.1) or RFC 1952 gzip; plain-text VCF and uncompressed streams are rejected fail-closed."
+    },
+    {
+      "id": "semantic.variants.plain-text-vcf4",
+      "summary": "Plain-text VCF 4.x variant call records with ##fileformat and #CHROM header lines."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bcf-to-vcf-v1",
+    "markdown": "Run locally with `moonwater run moonwater.bcf-to-vcf --input sample.bcf --output sample.vcf [--threads 4]` or verify via `python3 validation/bcf/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bcf-to-vcf-v1",
+    "version": "1",
+    "name": "bcf-to-vcf v1 live bcftools differential suite",
+    "note": "Cross-checked live against bcftools 1.19 view -Ob / view -Ov in validation/bcf/verify_reference.py. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bcf-to-vcf/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bcf-to-vcf-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bcf_to_vcf_wasm.wasm",
+    "assetName": "moonwater_bcf_to_vcf_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v1",
+    "demoAdapterId": "moonwater-abi-v1",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bcf-to-vcf-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bcf-to-vcf-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2C). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bcf-to-vcf-sample",
+      "label": "Decode bcftools 1.19 somatic/oncology multi-sample BCFv2.2 to VCF 4.2",
+      "inputPath": "fixtures/sample.bcf",
+      "assetName": "sample.bcf",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "requireBgzfEof": false,
+        "stripIdxAttributes": true
+      },
+      "expectedPath": "fixtures/expected-sample.vcf",
+      "expectedAssetName": "expected-sample.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bcf-to-vcf-sample",
+        "detailsAssetName": "evidence-sample.json",
+        "referenceName": "bcftools-view-differential-oracle",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Input BCF generated by live bcftools 1.19 view -Ob and decoded VCF verified against bcftools 1.19 view -Ov. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bcf-to-vcf-header-only",
+      "label": "Decode header-only 0-record BCFv2.2 file",
+      "inputPath": "fixtures/header-only.bcf",
+      "assetName": "header-only.bcf",
+      "inputMediaType": "application/octet-stream",
+      "config": {
+        "requireBgzfEof": true,
+        "stripIdxAttributes": true
+      },
+      "expectedPath": "fixtures/expected-header-only.vcf",
+      "expectedAssetName": "expected-header-only.vcf",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bcf-to-vcf-header-only",
+        "detailsAssetName": "evidence-header-only.json",
+        "referenceName": "bcftools-view-differential-oracle",
+        "referenceVersion": "bcftools-1.19",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified header-only BCF with canonical BGZF EOF marker against bcftools 1.19. Component conformance only."
+      }
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

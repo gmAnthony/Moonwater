@@ -1,0 +1,636 @@
+//! GA4GH BCFv2.2 / VCFv4.x header parser and dictionary manager.
+//!
+//! Per BCFv2.2 §6.2.1:
+//! - Contigs (`##contig`) occupy an independent integer dictionary starting at `0`.
+//! - `##FILTER`, `##INFO`, and `##FORMAT` share a single unified string dictionary
+//!   where `IDX=0` is implicitly `"PASS"` (`##FILTER=<ID=PASS,...>`).
+//! - Explicit `IDX=<n>` attributes in a BCF header are honored verbatim; when
+//!   omitted, sequential unused integer IDs are assigned in declaration order.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::error::BcfError;
+
+/// VCF 4.x `INFO`/`FORMAT` value type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagType {
+    Integer,
+    Float,
+    Flag,
+    Character,
+    String,
+}
+
+impl TagType {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "Integer" => Some(TagType::Integer),
+            "Float" => Some(TagType::Float),
+            "Flag" => Some(TagType::Flag),
+            "Character" => Some(TagType::Character),
+            "String" => Some(TagType::String),
+            _ => None,
+        }
+    }
+}
+
+/// Parsed metadata for a `##INFO` or `##FORMAT` header entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderTagDef {
+    pub id: String,
+    pub idx: i32,
+    pub tag_type: TagType,
+    pub number: String,
+}
+
+/// Parsed GA4GH BCFv2.2 / VCFv4.x header and IDX dictionaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BcfHeader {
+    /// Original header lines (without trailing `\n` or `\r`), ending with `#CHROM\t...`.
+    pub raw_lines: Vec<String>,
+    /// Sample names from the `#CHROM` header line (empty for 8-column sites-only VCF/BCF).
+    pub samples: Vec<String>,
+    /// Contig dictionary indexed by BCF `chrom` ID (`0..`).
+    contigs_by_idx: Vec<Option<String>>,
+    /// Reverse contig map: contig name -> BCF `chrom` ID.
+    contig_to_idx: BTreeMap<String, i32>,
+    /// Unified string dictionary (`##FILTER`, `##INFO`, `##FORMAT`), with `0 => "PASS"`.
+    strings_by_idx: Vec<Option<String>>,
+    /// Reverse string map: tag ID -> BCF string dictionary ID.
+    string_to_idx: BTreeMap<String, i32>,
+    /// Declared `##INFO` definitions keyed by tag ID.
+    info_defs: BTreeMap<String, HeaderTagDef>,
+    /// Declared `##FORMAT` definitions keyed by tag ID.
+    format_defs: BTreeMap<String, HeaderTagDef>,
+    /// Declared `##FILTER` IDs (always includes `"PASS"`).
+    filter_ids: BTreeSet<String>,
+    /// Whether the source header already included an explicit `##FILTER=<ID=PASS,...>` line.
+    has_explicit_pass_filter: bool,
+}
+
+impl BcfHeader {
+    /// Parse a VCF or BCF header text block (stripping any trailing NUL padding).
+    pub fn parse(raw_text: &str) -> Result<Self, BcfError> {
+        let trimmed = raw_text.trim_end_matches('\0');
+        let mut raw_lines = Vec::new();
+        let mut samples = Vec::new();
+        let mut saw_fileformat = false;
+        let mut saw_chrom_header = false;
+
+        let mut contigs_by_idx: Vec<Option<String>> = Vec::new();
+        let mut contig_to_idx: BTreeMap<String, i32> = BTreeMap::new();
+        let mut next_contig_idx: usize = 0;
+
+        // Per BCFv2.2 §6.2.1, string IDX=0 is ALWAYS implicitly "PASS".
+        let mut strings_by_idx: Vec<Option<String>> = vec![Some("PASS".to_string())];
+        let mut string_to_idx: BTreeMap<String, i32> = BTreeMap::new();
+        string_to_idx.insert("PASS".to_string(), 0);
+        let mut next_string_idx: usize = 1;
+
+        let mut info_defs: BTreeMap<String, HeaderTagDef> = BTreeMap::new();
+        let mut format_defs: BTreeMap<String, HeaderTagDef> = BTreeMap::new();
+        let mut filter_ids: BTreeSet<String> = BTreeSet::new();
+        filter_ids.insert("PASS".to_string());
+        let mut has_explicit_pass_filter = false;
+
+        for raw_line in trimmed.split('\n') {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if line.is_empty() {
+                continue;
+            }
+            if saw_chrom_header {
+                return Err(BcfError::InvalidHeader {
+                    detail: "unexpected header content after #CHROM line".to_string(),
+                });
+            }
+            if let Some(rest) = line.strip_prefix("##") {
+                if let Some(ff) = rest.strip_prefix("fileformat=") {
+                    if !ff.starts_with("VCFv4.") {
+                        return Err(BcfError::InvalidHeader {
+                            detail: format!("unsupported VCF fileformat `{ff}` (expected VCFv4.x)"),
+                        });
+                    }
+                    saw_fileformat = true;
+                } else if let Some(body) = rest
+                    .strip_prefix("contig=<")
+                    .and_then(|s| s.strip_suffix('>'))
+                {
+                    let kv = parse_structured_kv(body)?;
+                    let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
+                        detail: format!("##contig line missing ID: `{line}`"),
+                    })?;
+                    let idx = if let Some(raw_idx) = kv.get("IDX") {
+                        parse_idx(raw_idx, "contig")?
+                    } else {
+                        while next_contig_idx < contigs_by_idx.len()
+                            && contigs_by_idx[next_contig_idx].is_some()
+                        {
+                            next_contig_idx += 1;
+                        }
+                        let assigned = next_contig_idx;
+                        next_contig_idx += 1;
+                        assigned
+                    };
+                    if let Some(&existing) = contig_to_idx.get(id) {
+                        if existing as usize != idx {
+                            return Err(BcfError::InvalidHeader {
+                                detail: format!(
+                                    "conflicting IDX for contig `{id}` ({existing} vs {idx})"
+                                ),
+                            });
+                        }
+                    } else {
+                        ensure_slot(&mut contigs_by_idx, idx, id, "contig")?;
+                        contig_to_idx.insert(id.clone(), idx as i32);
+                    }
+                } else if let Some(body) = rest
+                    .strip_prefix("FILTER=<")
+                    .and_then(|s| s.strip_suffix('>'))
+                {
+                    let kv = parse_structured_kv(body)?;
+                    let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
+                        detail: format!("##FILTER line missing ID: `{line}`"),
+                    })?;
+                    if id == "PASS" {
+                        has_explicit_pass_filter = true;
+                    }
+                    let explicit_idx = kv.get("IDX").map(|s| parse_idx(s, "FILTER")).transpose()?;
+                    let _idx = intern_string(
+                        id,
+                        explicit_idx,
+                        &mut strings_by_idx,
+                        &mut string_to_idx,
+                        &mut next_string_idx,
+                    )?;
+                    filter_ids.insert(id.clone());
+                } else if let Some(body) = rest
+                    .strip_prefix("INFO=<")
+                    .and_then(|s| s.strip_suffix('>'))
+                {
+                    let kv = parse_structured_kv(body)?;
+                    let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
+                        detail: format!("##INFO line missing ID: `{line}`"),
+                    })?;
+                    let type_str = kv.get("Type").ok_or_else(|| BcfError::InvalidHeader {
+                        detail: format!("##INFO=<ID={id}> missing Type"),
+                    })?;
+                    let tag_type =
+                        TagType::parse(type_str).ok_or_else(|| BcfError::InvalidHeader {
+                            detail: format!("##INFO=<ID={id}> unsupported Type `{type_str}`"),
+                        })?;
+                    let number = kv.get("Number").cloned().unwrap_or_else(|| ".".to_string());
+                    let explicit_idx = kv.get("IDX").map(|s| parse_idx(s, "INFO")).transpose()?;
+                    let idx = intern_string(
+                        id,
+                        explicit_idx,
+                        &mut strings_by_idx,
+                        &mut string_to_idx,
+                        &mut next_string_idx,
+                    )?;
+                    info_defs.insert(
+                        id.clone(),
+                        HeaderTagDef {
+                            id: id.clone(),
+                            idx,
+                            tag_type,
+                            number,
+                        },
+                    );
+                } else if let Some(body) = rest
+                    .strip_prefix("FORMAT=<")
+                    .and_then(|s| s.strip_suffix('>'))
+                {
+                    let kv = parse_structured_kv(body)?;
+                    let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
+                        detail: format!("##FORMAT line missing ID: `{line}`"),
+                    })?;
+                    let type_str = kv.get("Type").ok_or_else(|| BcfError::InvalidHeader {
+                        detail: format!("##FORMAT=<ID={id}> missing Type"),
+                    })?;
+                    let tag_type =
+                        TagType::parse(type_str).ok_or_else(|| BcfError::InvalidHeader {
+                            detail: format!("##FORMAT=<ID={id}> unsupported Type `{type_str}`"),
+                        })?;
+                    let number = kv.get("Number").cloned().unwrap_or_else(|| ".".to_string());
+                    let explicit_idx = kv.get("IDX").map(|s| parse_idx(s, "FORMAT")).transpose()?;
+                    let idx = intern_string(
+                        id,
+                        explicit_idx,
+                        &mut strings_by_idx,
+                        &mut string_to_idx,
+                        &mut next_string_idx,
+                    )?;
+                    format_defs.insert(
+                        id.clone(),
+                        HeaderTagDef {
+                            id: id.clone(),
+                            idx,
+                            tag_type,
+                            number,
+                        },
+                    );
+                }
+                raw_lines.push(line.to_string());
+            } else if line.starts_with("#CHROM\t") {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() < 8 {
+                    return Err(BcfError::InvalidHeader {
+                        detail: format!(
+                            "#CHROM header line requires at least 8 tab-separated columns, found {}",
+                            cols.len()
+                        ),
+                    });
+                }
+                if cols[..8] != ["#", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
+                    && cols[..8]
+                        != [
+                            "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO",
+                        ]
+                {
+                    return Err(BcfError::InvalidHeader {
+                        detail: "invalid mandatory #CHROM header columns".to_string(),
+                    });
+                }
+                if cols.len() == 9 {
+                    return Err(BcfError::InvalidHeader {
+                        detail: "#CHROM line declares FORMAT column without any sample names"
+                            .to_string(),
+                    });
+                }
+                if cols.len() > 9 {
+                    if cols[8] != "FORMAT" {
+                        return Err(BcfError::InvalidHeader {
+                            detail: format!(
+                                "expected column 9 to be `FORMAT`, found `{}`",
+                                cols[8]
+                            ),
+                        });
+                    }
+                    samples = cols[9..].iter().map(|s| (*s).to_string()).collect();
+                }
+                saw_chrom_header = true;
+                raw_lines.push(line.to_string());
+            } else {
+                return Err(BcfError::InvalidHeader {
+                    detail: format!("unexpected non-header line in header section: `{line}`"),
+                });
+            }
+        }
+
+        if !saw_fileformat {
+            return Err(BcfError::InvalidHeader {
+                detail: "missing ##fileformat=VCFv4.x header line".to_string(),
+            });
+        }
+        if !saw_chrom_header {
+            return Err(BcfError::InvalidHeader {
+                detail: "missing #CHROM header line".to_string(),
+            });
+        }
+
+        Ok(Self {
+            raw_lines,
+            samples,
+            contigs_by_idx,
+            contig_to_idx,
+            strings_by_idx,
+            string_to_idx,
+            info_defs,
+            format_defs,
+            filter_ids,
+            has_explicit_pass_filter,
+        })
+    }
+
+    /// Number of samples declared in `#CHROM`.
+    pub fn sample_count(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// Look up contig name by BCF integer ID.
+    pub fn contig_name(&self, idx: i32) -> Option<&str> {
+        let u = usize::try_from(idx).ok()?;
+        self.contigs_by_idx.get(u)?.as_deref()
+    }
+
+    /// Look up BCF integer ID for a contig name.
+    pub fn contig_idx(&self, name: &str) -> Option<i32> {
+        self.contig_to_idx.get(name).copied()
+    }
+
+    /// Look up FILTER/INFO/FORMAT tag name by BCF string dictionary ID.
+    pub fn string_name(&self, idx: i32) -> Option<&str> {
+        let u = usize::try_from(idx).ok()?;
+        self.strings_by_idx.get(u)?.as_deref()
+    }
+
+    /// Look up BCF string dictionary ID for a FILTER/INFO/FORMAT tag name.
+    pub fn string_idx(&self, name: &str) -> Option<i32> {
+        self.string_to_idx.get(name).copied()
+    }
+
+    /// Look up a declared `##INFO` definition by tag ID.
+    pub fn info_def(&self, id: &str) -> Option<&HeaderTagDef> {
+        self.info_defs.get(id)
+    }
+
+    /// Look up a declared `##FORMAT` definition by tag ID.
+    pub fn format_def(&self, id: &str) -> Option<&HeaderTagDef> {
+        self.format_defs.get(id)
+    }
+
+    /// True if `id` is a declared `##FILTER` ID (always true for `"PASS"`).
+    pub fn is_declared_filter(&self, id: &str) -> bool {
+        self.filter_ids.contains(id)
+    }
+
+    /// Render the VCF header text for `bcf-to-vcf`, optionally stripping `,IDX=<n>` attributes.
+    pub fn to_vcf_header_text(&self, strip_idx: bool) -> String {
+        let mut out = String::new();
+        for line in &self.raw_lines {
+            if strip_idx
+                && (line.starts_with("##contig=<")
+                    || line.starts_with("##FILTER=<")
+                    || line.starts_with("##INFO=<")
+                    || line.starts_with("##FORMAT=<"))
+            {
+                out.push_str(&strip_idx_attribute(line));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Render the canonical BCFv2.2 header text (with explicit `IDX=<n>` attributes and
+    /// `##FILTER=<ID=PASS,...,IDX=0>` guaranteed), without trailing NUL (caller appends `\0`).
+    pub fn to_bcf_header_text(&self) -> String {
+        let mut out = String::new();
+        let mut inserted_pass = self.has_explicit_pass_filter;
+        for (i, line) in self.raw_lines.iter().enumerate() {
+            if let Some(body) = line
+                .strip_prefix("##contig=<")
+                .and_then(|s| s.strip_suffix('>'))
+            {
+                if let Ok(kv) = parse_structured_kv(body) {
+                    if let Some(id) = kv.get("ID") {
+                        if let Some(idx) = self.contig_idx(id) {
+                            out.push_str(&ensure_idx_attribute(line, idx));
+                            out.push('\n');
+                            continue;
+                        }
+                    }
+                }
+            } else if let Some(body) = line
+                .strip_prefix("##FILTER=<")
+                .and_then(|s| s.strip_suffix('>'))
+            {
+                if let Ok(kv) = parse_structured_kv(body) {
+                    if let Some(id) = kv.get("ID") {
+                        if let Some(idx) = self.string_idx(id) {
+                            out.push_str(&ensure_idx_attribute(line, idx));
+                            out.push('\n');
+                            continue;
+                        }
+                    }
+                }
+            } else if let Some(body) = line
+                .strip_prefix("##INFO=<")
+                .and_then(|s| s.strip_suffix('>'))
+            {
+                if let Ok(kv) = parse_structured_kv(body) {
+                    if let Some(id) = kv.get("ID") {
+                        if let Some(idx) = self.string_idx(id) {
+                            out.push_str(&ensure_idx_attribute(line, idx));
+                            out.push('\n');
+                            continue;
+                        }
+                    }
+                }
+            } else if let Some(body) = line
+                .strip_prefix("##FORMAT=<")
+                .and_then(|s| s.strip_suffix('>'))
+            {
+                if let Ok(kv) = parse_structured_kv(body) {
+                    if let Some(id) = kv.get("ID") {
+                        if let Some(idx) = self.string_idx(id) {
+                            out.push_str(&ensure_idx_attribute(line, idx));
+                            out.push('\n');
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+            if i == 0 && !inserted_pass {
+                out.push_str("##FILTER=<ID=PASS,Description=\"All filters passed\",IDX=0>\n");
+                inserted_pass = true;
+            }
+        }
+        out
+    }
+}
+
+fn parse_idx(raw: &str, kind: &str) -> Result<usize, BcfError> {
+    let v: u32 = raw.parse().map_err(|_| BcfError::InvalidHeader {
+        detail: format!("invalid {kind} IDX value `{raw}`"),
+    })?;
+    if v > 10_000_000 {
+        return Err(BcfError::LimitExceeded {
+            detail: format!("{kind} IDX {v} exceeds defensive ceiling of 10,000,000"),
+        });
+    }
+    Ok(v as usize)
+}
+
+fn ensure_slot(
+    vec: &mut Vec<Option<String>>,
+    idx: usize,
+    name: &str,
+    kind: &str,
+) -> Result<(), BcfError> {
+    if idx >= vec.len() {
+        vec.resize(idx + 1, None);
+    }
+    if let Some(existing) = &vec[idx] {
+        if existing != name {
+            return Err(BcfError::InvalidHeader {
+                detail: format!(
+                    "duplicate {kind} IDX {idx}: already bound to `{existing}`, cannot bind `{name}`"
+                ),
+            });
+        }
+    } else {
+        vec[idx] = Some(name.to_string());
+    }
+    Ok(())
+}
+
+fn intern_string(
+    id: &str,
+    explicit_idx: Option<usize>,
+    strings_by_idx: &mut Vec<Option<String>>,
+    string_to_idx: &mut BTreeMap<String, i32>,
+    next_string_idx: &mut usize,
+) -> Result<i32, BcfError> {
+    if let Some(&existing) = string_to_idx.get(id) {
+        if let Some(explicit) = explicit_idx {
+            if existing as usize != explicit {
+                return Err(BcfError::InvalidHeader {
+                    detail: format!(
+                        "conflicting string dictionary IDX for `{id}` ({existing} vs {explicit})"
+                    ),
+                });
+            }
+        }
+        return Ok(existing);
+    }
+    let idx = if let Some(explicit) = explicit_idx {
+        explicit
+    } else {
+        while *next_string_idx < strings_by_idx.len() && strings_by_idx[*next_string_idx].is_some()
+        {
+            *next_string_idx += 1;
+        }
+        let assigned = *next_string_idx;
+        *next_string_idx += 1;
+        assigned
+    };
+    ensure_slot(strings_by_idx, idx, id, "string dictionary")?;
+    let idx_i32 = i32::try_from(idx).map_err(|_| BcfError::LimitExceeded {
+        detail: "string dictionary index overflowed i32".to_string(),
+    })?;
+    string_to_idx.insert(id.to_string(), idx_i32);
+    Ok(idx_i32)
+}
+
+/// Parse VCF structured meta-line body (`ID=DP,Number=1,Type=Integer,Description="..."`)
+/// respecting double-quoted strings with `\"` and `\\` escapes.
+fn parse_structured_kv(body: &str) -> Result<BTreeMap<String, String>, BcfError> {
+    let mut map = BTreeMap::new();
+    let bytes = body.as_bytes();
+    let mut pos = 0usize;
+    let n = bytes.len();
+
+    while pos < n {
+        // Parse key up to '='
+        let key_start = pos;
+        while pos < n && bytes[pos] != b'=' {
+            pos += 1;
+        }
+        if pos >= n {
+            return Err(BcfError::InvalidHeader {
+                detail: format!("malformed structured header entry (missing `=`): `{body}`"),
+            });
+        }
+        let key = &body[key_start..pos];
+        pos += 1; // skip '='
+
+        let value = if pos < n && bytes[pos] == b'"' {
+            pos += 1; // skip opening '"'
+            let mut val = String::new();
+            let mut closed = false;
+            while pos < n {
+                let b = bytes[pos];
+                if b == b'\\' && pos + 1 < n {
+                    let next = bytes[pos + 1];
+                    if next == b'"' || next == b'\\' {
+                        val.push(next as char);
+                        pos += 2;
+                        continue;
+                    }
+                }
+                if b == b'"' {
+                    pos += 1;
+                    closed = true;
+                    break;
+                }
+                let ch = body[pos..].chars().next().unwrap();
+                val.push(ch);
+                pos += ch.len_utf8();
+            }
+            if !closed {
+                return Err(BcfError::InvalidHeader {
+                    detail: format!("unterminated quoted string in header entry: `{body}`"),
+                });
+            }
+            if pos < n && bytes[pos] == b',' {
+                pos += 1;
+            }
+            val
+        } else {
+            let val_start = pos;
+            while pos < n && bytes[pos] != b',' {
+                pos += 1;
+            }
+            let val = body[val_start..pos].to_string();
+            if pos < n && bytes[pos] == b',' {
+                pos += 1;
+            }
+            val
+        };
+
+        map.insert(key.to_string(), value);
+    }
+
+    Ok(map)
+}
+
+/// Remove `,IDX=<digits>` from a structured `##...=<...>` line outside quoted strings.
+fn strip_idx_attribute(line: &str) -> String {
+    let Some(open) = line.find("=<") else {
+        return line.to_string();
+    };
+    let Some(body) = line[open + 2..].strip_suffix('>') else {
+        return line.to_string();
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    let bytes = body.as_bytes();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_quotes {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_quotes = false;
+            }
+        } else if b == b'"' {
+            in_quotes = true;
+        } else if b == b',' {
+            parts.push(&body[start..i]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start <= body.len() {
+        parts.push(&body[start..]);
+    }
+    let filtered: Vec<&str> = parts
+        .into_iter()
+        .filter(|p| {
+            if let Some(rest) = p.strip_prefix("IDX=") {
+                rest.is_empty() || !rest.bytes().all(|c| c.is_ascii_digit())
+            } else {
+                true
+            }
+        })
+        .collect();
+    format!("{}=<{}>", &line[..open], filtered.join(","))
+}
+
+/// Ensure a structured `##...=<...>` line carries `,IDX=<idx>`.
+fn ensure_idx_attribute(line: &str, idx: i32) -> String {
+    let stripped = strip_idx_attribute(line);
+    if let Some(prefix) = stripped.strip_suffix('>') {
+        format!("{prefix},IDX={idx}>")
+    } else {
+        stripped
+    }
+}

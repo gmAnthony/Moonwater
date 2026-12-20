@@ -4295,6 +4295,7 @@ def _metrics(
 CATALOG_TOOL_PREFIXES = (
     "moonwater.allele-",
     "moonwater.bam-",
+    "moonwater.bcf-",
     "moonwater.bed-",
     "moonwater.bgzf-",
     "moonwater.chrom-",

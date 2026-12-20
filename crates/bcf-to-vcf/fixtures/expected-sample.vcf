@@ -1,0 +1,17 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="All filters passed">
+##FILTER=<ID=LowQual,Description="Low quality">
+##INFO=<ID=DP,Number=1,Type=Integer,Description="Total depth">
+##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency">
+##INFO=<ID=SOMATIC,Number=0,Type=Flag,Description="Somatic call">
+##INFO=<ID=END,Number=1,Type=Integer,Description="SV end position">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Sample depth">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+##FORMAT=<ID=AF,Number=A,Type=Float,Description="Sample VAF">
+##contig=<ID=chr7,length=159345973>
+##contig=<ID=chr17,length=83257441>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR	NORMAL
+chr7	55249071	COSM6224	C	T	.	PASS	DP=420;AF=0.085;SOMATIC	GT:DP:AD:AF	0/1:300:275,25:0.0833	0|0:120:120,0:0
+chr17	7577120	rs28934576	C	T,A	85.5	LowQual	DP=18;AF=0.12,0.05	GT:DP:AD:AF	0/1:18:15,2,1:0.111,0.0556	./.:.:.,.,.:.,.
+chr17	7579000	.	N	<DEL>	.	PASS	END=7580500;SOMATIC	GT	0/1	1
