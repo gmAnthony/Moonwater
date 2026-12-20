@@ -30,6 +30,7 @@ moonwater-bamio = { path = "../bamio" }
 moonwater-bcf-to-vcf = { path = "../bcf-to-vcf" }
 moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
+moonwater-bed-liftover = { path = "../bed-liftover" }
 moonwater-bed-map = { path = "../bed-map" }
 moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-nuc = { path = "../bed-nuc" }

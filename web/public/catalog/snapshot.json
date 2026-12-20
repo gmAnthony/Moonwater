@@ -1043,6 +1043,94 @@
     },
     {
       "ref": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "name": "BED UCSC .chain liftover",
+      "summary": "Zero-dependency deterministic UCSC .chain coordinate liftover for plain-text BED3+ intervals (exact u128 minMatch, BED6 strand flipping, explicit unmapped/ambiguity/contig guardrails).",
+      "domain": "intervals",
+      "kind": "transform",
+      "maturity": "experimental",
+      "tags": [
+        "intervals",
+        "bed",
+        "bed3",
+        "liftover",
+        "chain",
+        "hg19",
+        "hg38",
+        "multi-input",
+        "streaming",
+        "genomics",
+        "wasm"
+      ],
+      "inputs": [
+        {
+          "name": "chains",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.ucsc-chain"
+        },
+        {
+          "name": "intervals",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "lifted",
+          "type": {
+            "id": "bytes",
+            "version": "1"
+          },
+          "required": true,
+          "semanticContractRef": "semantic.intervals.plain-text-bed3"
+        }
+      ],
+      "documentationRef": "doc.moonwater.bed-liftover.0.1.0",
+      "configSchemaRef": "schema.moonwater.bed-liftover.v1",
+      "resolvedDefaults": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "sourceFiles": [
+        {
+          "path": "assets/moonwater.bed-liftover/0.1.0/lib.rs",
+          "sha256": "cd562f0bde2b44a6720fee8b6b1af70d89eeae97ebd86645cb3de8900912302b",
+          "bytes": 61486,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.moonwater-core"
+        }
+      ],
+      "exampleIds": [
+        "ex-bed-liftover-default",
+        "ex-bed-liftover-minmatch60",
+        "ex-bed-liftover-ambiguous-reject",
+        "ex-bed-liftover-chrom-mismatch"
+      ],
+      "evidenceIds": [
+        "ev-bed-liftover-default",
+        "ev-bed-liftover-minmatch60"
+      ],
+      "benchmarkIds": [],
+      "artifactIds": [
+        "art-bed-liftover-wasm"
+      ]
+    },
+    {
+      "ref": {
         "id": "moonwater.bed-map",
         "version": "1.0.0"
       },
@@ -3721,6 +3809,25 @@
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
+      "id": "art-bed-liftover-wasm",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "target": "wasm32-browser",
+      "interface": "moonwater-abi-v2",
+      "asset": {
+        "path": "assets/moonwater.bed-liftover/0.1.0/moonwater_bed_liftover_wasm.wasm",
+        "sha256": "2b0bed7e03d1c663ddc7aff802fd75781b45b7c39c9b13e172ac377eda1b9d54",
+        "bytes": 167904,
+        "mediaType": "application/wasm",
+        "redistribution": "allowed",
+        "licenseRef": "license.moonwater-core"
+      },
+      "buildManifestRef": "manifest.bed-liftover-wasm.0.1.0",
+      "demoAdapterId": "moonwater-abi-v2"
+    },
+    {
       "id": "art-bed-map-wasm",
       "subject": {
         "id": "moonwater.bed-map",
@@ -6075,6 +6182,164 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "executableArtifactId": "art-bed-intersect-wasm"
+    },
+    {
+      "id": "ex-bed-liftover-default",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "label": "Lift BED6 oncology targets with default minMatch=0.95 (plus/minus chains, strand flip, highest-score tie-break)",
+      "inputs": {
+        "chains": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38.chain",
+          "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
+          "bytes": 306,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/panel-hg19.bed",
+          "sha256": "a6d70f7ec8f9dde1b6f410efbb6a1a884fa903ce76d83befe7a6f51f5179fa35",
+          "bytes": 177,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-liftover/0.1.0/expected-default.bed",
+        "sha256": "057913d1183413103e8cda45f463b80b993185796aff699f4471e0716b26d6ae",
+        "bytes": 119,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-liftover-wasm"
+    },
+    {
+      "id": "ex-bed-liftover-minmatch60",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "label": "Lift gap-spanning BED6 interval with minMatch=0.60",
+      "inputs": {
+        "chains": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38-m60.chain",
+          "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
+          "bytes": 306,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/panel-hg19-m60.bed",
+          "sha256": "a6d70f7ec8f9dde1b6f410efbb6a1a884fa903ce76d83befe7a6f51f5179fa35",
+          "bytes": 177,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.60",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "expected": {
+        "path": "assets/moonwater.bed-liftover/0.1.0/expected-minmatch60.bed",
+        "sha256": "945ba55eb910733f39f294df222a7607658232af6a559f88a0792d638c598c0d",
+        "bytes": 148,
+        "mediaType": "text/plain",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "executableArtifactId": "art-bed-liftover-wasm"
+    },
+    {
+      "id": "ex-bed-liftover-ambiguous-reject",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "label": "Ambiguous multi-chain hit rejected under multipleMatchPolicy=reject_ambiguous",
+      "inputs": {
+        "chains": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38-ambig.chain",
+          "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
+          "bytes": 306,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/panel-hg19-ambig.bed",
+          "sha256": "a6d70f7ec8f9dde1b6f410efbb6a1a884fa903ce76d83befe7a6f51f5179fa35",
+          "bytes": 177,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "reject_ambiguous",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-liftover-wasm"
+    },
+    {
+      "id": "ex-bed-liftover-chrom-mismatch",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "label": "Ensembl vs UCSC contig naming mismatch rejected (chr1 vs 1)",
+      "inputs": {
+        "chains": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38-mismatch.chain",
+          "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
+          "bytes": 306,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        },
+        "intervals": {
+          "path": "assets/moonwater.bed-liftover/0.1.0/mismatch-ensembl.bed",
+          "sha256": "a91eba65b5174455925c94f386cc0833de3806a50e758fd959db66b615b14e78",
+          "bytes": 26,
+          "mediaType": "text/plain",
+          "redistribution": "allowed",
+          "licenseRef": "license.fixture-text"
+        }
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "fixtureProvenanceRef": "prov.development-fixtures",
+      "executableArtifactId": "art-bed-liftover-wasm"
     },
     {
       "id": "ex-bed-map-mean",
@@ -11546,6 +11811,72 @@
         "path": "assets/moonwater.bed-intersect/1.0.0/evidence-empty.json",
         "sha256": "4ba6bde1d7165fd6a1253880047574ffb469e6c47f9a6426850c525bd9bed1a2",
         "bytes": 207,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-liftover-default",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "2b0bed7e03d1c663ddc7aff802fd75781b45b7c39c9b13e172ac377eda1b9d54",
+      "configSha256": "e16216f5440f6755eda27ce391f7a435528d5e75aa0d24b34870d37b8c97d6be",
+      "fixtureSha256": "e124c3865599c861e0d3ab05e68b0faa7f72301258e3ee7b287a36a0f353cb15",
+      "expectedSha256": "057913d1183413103e8cda45f463b80b993185796aff699f4471e0716b26d6ae",
+      "reference": {
+        "name": "moonwater-bed-liftover-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-liftover-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-liftover-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-16T18:10:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-liftover/0.1.0/evidence-default.json",
+        "sha256": "666f4d980449cf0b8f77af589c526a2662fcd035c4a8302b234275d137f39ba4",
+        "bytes": 292,
+        "mediaType": "application/json",
+        "redistribution": "allowed",
+        "licenseRef": "license.fixture-text"
+      }
+    },
+    {
+      "id": "ev-bed-liftover-minmatch60",
+      "subject": {
+        "id": "moonwater.bed-liftover",
+        "version": "0.1.0"
+      },
+      "artifactSha256": "2b0bed7e03d1c663ddc7aff802fd75781b45b7c39c9b13e172ac377eda1b9d54",
+      "configSha256": "cdf7f8fac6dc28ecbf6f456f43c28652a04908e9703cea02b6a4b38045bea112",
+      "fixtureSha256": "e124c3865599c861e0d3ab05e68b0faa7f72301258e3ee7b287a36a0f353cb15",
+      "expectedSha256": "945ba55eb910733f39f294df222a7607658232af6a559f88a0792d638c598c0d",
+      "reference": {
+        "name": "moonwater-bed-liftover-python-ref",
+        "version": "1",
+        "commandRef": "doc.command.bed-liftover-v1"
+      },
+      "target": "wasm32-browser",
+      "suite": {
+        "id": "suite.bed-liftover-v1",
+        "version": "1"
+      },
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "observedAt": "2026-12-16T18:10:00.000Z",
+      "outcome": "passed",
+      "provenance": "publisher-recorded",
+      "details": {
+        "path": "assets/moonwater.bed-liftover/0.1.0/evidence-minmatch60.json",
+        "sha256": "aa0d0c9432a2eb40c656f53131acf290b773cae8d70b5d6da0d42c20ff6e657c",
+        "bytes": 200,
         "mediaType": "application/json",
         "redistribution": "allowed",
         "licenseRef": "license.fixture-text"

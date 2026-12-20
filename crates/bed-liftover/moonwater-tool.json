@@ -1,0 +1,334 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "ref": {
+      "id": "moonwater.bed-liftover",
+      "version": "0.1.0"
+    },
+    "name": "BED UCSC .chain liftover",
+    "summary": "Zero-dependency deterministic UCSC .chain coordinate liftover for plain-text BED3+ intervals (exact u128 minMatch, BED6 strand flipping, explicit unmapped/ambiguity/contig guardrails).",
+    "domain": "intervals",
+    "kind": "transform",
+    "maturity": "experimental",
+    "tags": [
+      "intervals",
+      "bed",
+      "bed3",
+      "liftover",
+      "chain",
+      "hg19",
+      "hg38",
+      "multi-input",
+      "streaming",
+      "genomics",
+      "wasm"
+    ],
+    "inputs": [
+      {
+        "name": "chains",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.ucsc-chain"
+      },
+      {
+        "name": "intervals",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "lifted",
+        "type": {
+          "id": "bytes",
+          "version": "1"
+        },
+        "required": true,
+        "semanticContractRef": "semantic.intervals.plain-text-bed3"
+      }
+    ],
+    "documentationRef": "doc.moonwater.bed-liftover.0.1.0",
+    "configSchemaRef": "schema.moonwater.bed-liftover.v1",
+    "resolvedDefaults": {
+      "chromMismatchPolicy": "reject",
+      "minMatch": "0.95",
+      "multipleMatchPolicy": "highest_chain_score",
+      "preserveExtraColumns": true,
+      "unmappedPolicy": "drop"
+    }
+  },
+  "documentation": {
+    "id": "doc.moonwater.bed-liftover.0.1.0",
+    "title": "BED UCSC .chain liftover 0.1.0",
+    "whenToUse": "Use it to deterministically lift plain-text BED3+ target panels or annotations between reference assemblies (such as hg19/GRCh37 to hg38/GRCh38) using a plain-text UCSC .chain file offline in CLI or zero-upload browser WASM, with exact base-10 minMatch thresholds, automatic BED6 strand flipping on minus-strand destination chains, and fail-closed contig-mismatch and ambiguity guardrails.",
+    "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) chain or BED files directly without decompressing first (or passing --decompress-port in moonwater CLI), and do not use it for VCF allele/reference-base liftover (which requires reference-sequence re-anchoring and REF/ALT complementation).",
+    "assumptions": [
+      "Port `chains` is a plain-text UCSC .chain file following the standard UCSC convention where target coordinates (tName, tStart, tEnd, tStrand='+') represent the source assembly lifted FROM and query coordinates (qName, qStart, qEnd, qStrand='+'|'-') represent the destination assembly lifted TO.",
+      "Port `intervals` is a plain-text BED3+ stream conforming to moonwater-bedio (0-based half-open [start, end) with start < end, compressed magic rejected at byte 0).",
+      "minMatch is evaluated using exact u128 base-10 cross-multiplication (matched_bases * den >= interval_len * num) with zero floating-point arithmetic.",
+      "When preserveExtraColumns is true and a BED6+ record lifts onto a minus-strand destination chain (qStrand == '-'), column 6 strand '+' flips to '-' and '-' flips to '+', while '.' or other tokens are preserved verbatim."
+    ],
+    "limitations": [
+      "Materializes the UCSC .chain alignment block index in memory (`O(chains + blocks)`) before streaming `intervals` in O(1) per-record RAM.",
+      "Zero external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
+      "Experimental 0.1.0 tool (ADR-0019 Phase 2A); component conformance is verified against an independent pure-Python reference oracle. Biological or clinical validation is not-provided."
+    ],
+    "references": [
+      {
+        "label": "specs/tools/bed-liftover-v1.md",
+        "note": "Approved scientific contract for moonwater.bed-liftover 0.1.0 (ADR-0019 Phase 2A)."
+      },
+      {
+        "label": "docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md",
+        "note": "ADR-0019 recording clinical and cohort plumbing primitives."
+      },
+      {
+        "label": "validation/bed-liftover/verify_reference.py",
+        "note": "Independent pure-Python exact rational UCSC .chain liftover reference oracle."
+      }
+    ],
+    "complexity": {
+      "summary": "Indexes UCSC .chain blocks per source chromosome and streams BED intervals in O(log C + log B) per lookup",
+      "time": "O(B_c + C log C + N (log C + log B))",
+      "space": "O(C + B_blk)",
+      "variables": [
+        "B_c = chain input bytes",
+        "C = number of chains",
+        "B_blk = total ungapped chain blocks",
+        "N = number of input BED intervals"
+      ],
+      "note": "Materializes chains sorted by source interval with prefix-max-end bounds for fast overlap pruning, then streams BED intervals record-by-record in O(1) per-record RAM."
+    },
+    "dataFlow": {
+      "memoryClass": "O(targets)-bounded-state",
+      "inputPorts": [
+        {
+          "port": "chains",
+          "role": "materialize-index"
+        },
+        {
+          "port": "intervals",
+          "role": "stream-probe"
+        }
+      ],
+      "emission": "incremental-records",
+      "pipelineBreaker": false,
+      "volumeProfile": "filtering",
+      "computeWeight": "light",
+      "hostGuidance": "Feed port `chains` to EOF first (materializing the .chain block index), then stream `intervals` record-by-record with a 256 KiB BufReader/BufWriter."
+    },
+    "markdown": "Zero-dependency deterministic UCSC `.chain` coordinate liftover for plain-text BED3+ intervals (`moonwater-bed-liftover`, ADR-0019 Phase 2A).\n\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.bed-liftover --out <DIR>`.\n- **Exact UCSC `.chain` semantics**: exact `u128` base-10 `minMatch` (default `\"0.95\"`), minus-strand destination coordinate inversion + BED6 strand flipping, deterministic highest-score or fail-closed `reject_ambiguous` multi-chain handling, and fail-closed UCSC/Ensembl contig-mismatch detection.\n- **Streaming WASM (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"chains\",\"intervals\"]` streaming BED records in `O(1)` per-record RAM."
+  },
+  "configSchema": {
+    "id": "schema.moonwater.bed-liftover.v1",
+    "version": "1",
+    "fields": [
+      {
+        "name": "minMatch",
+        "kind": "string",
+        "minLength": 1,
+        "maxLength": 16,
+        "default": "0.95"
+      },
+      {
+        "name": "unmappedPolicy",
+        "kind": "enum",
+        "values": [
+          "drop",
+          "reject"
+        ],
+        "default": "drop"
+      },
+      {
+        "name": "multipleMatchPolicy",
+        "kind": "enum",
+        "values": [
+          "highest_chain_score",
+          "reject_ambiguous"
+        ],
+        "default": "highest_chain_score"
+      },
+      {
+        "name": "chromMismatchPolicy",
+        "kind": "enum",
+        "values": [
+          "reject",
+          "ignore"
+        ],
+        "default": "reject"
+      },
+      {
+        "name": "preserveExtraColumns",
+        "kind": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "semanticContracts": [
+    {
+      "id": "semantic.intervals.ucsc-chain",
+      "summary": "Plain-text UCSC .chain pairwise alignment file (chain headers with tStrand='+', qStrand='+'|'-', ungapped block tuples ending at exact (tEnd, qEnd), compressed input rejected at byte 0)."
+    },
+    {
+      "id": "semantic.intervals.plain-text-bed3",
+      "summary": "Plain-text tab-separated BED3+ genomic intervals conforming to moonwater-bedio (0-based half-open [start, end) with start < end, printable ASCII chrom, blank/UCSC header lines skipped, compressed input rejected)."
+    }
+  ],
+  "typeDocs": [
+    {
+      "id": "bytes",
+      "version": "1",
+      "name": "bytes",
+      "summary": "Opaque byte sequence."
+    }
+  ],
+  "commandDoc": {
+    "id": "doc.command.bed-liftover-v1",
+    "markdown": "Run locally with `cargo run -p moonwater-bed-liftover -- --chains hg19-to-hg38.chain --intervals panel-hg19.bed` or `moonwater run moonwater.bed-liftover --input-port chains=hg19-to-hg38.chain --input-port intervals=panel-hg19.bed`, or verify via `python3 validation/bed-liftover/verify_reference.py`."
+  },
+  "suite": {
+    "id": "suite.bed-liftover-v1",
+    "version": "1",
+    "name": "bed-liftover v1 independent reference suite",
+    "note": "Verified byte-for-byte against validation/bed-liftover/verify_reference.py across plus/minus chain projections, BED6 strand flipping, exact u128 minMatch thresholds, unmapped/ambiguous/contig-mismatch policies, and randomized chain+BED fuzzing. Component conformance only."
+  },
+  "sourceFiles": [
+    {
+      "sourcePath": "crates/bed-liftover/src/lib.rs",
+      "assetName": "lib.rs",
+      "mediaType": "text/plain",
+      "redistribution": "allowed",
+      "licenseRef": "license.moonwater-core"
+    }
+  ],
+  "wasmArtifact": {
+    "id": "art-bed-liftover-wasm",
+    "wasmPath": "target/wasm32-unknown-unknown/release/moonwater_bed_liftover_wasm.wasm",
+    "assetName": "moonwater_bed_liftover_wasm.wasm",
+    "target": "wasm32-browser",
+    "interface": "moonwater-abi-v2",
+    "demoAdapterId": "moonwater-abi-v2",
+    "licenseRef": "license.moonwater-core",
+    "manifestId": "manifest.bed-liftover-wasm.0.1.0",
+    "manifestSummaryTemplate": "Release build of moonwater-bed-liftover-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
+  },
+  "examples": [
+    {
+      "id": "ex-bed-liftover-default",
+      "label": "Lift BED6 oncology targets with default minMatch=0.95 (plus/minus chains, strand flip, highest-score tie-break)",
+      "inputPaths": {
+        "chains": "fixtures/hg19-to-hg38.chain",
+        "intervals": "fixtures/panel-hg19.bed"
+      },
+      "assetNames": {
+        "chains": "hg19-to-hg38.chain",
+        "intervals": "panel-hg19.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "expectedPath": "fixtures/expected-default.bed",
+      "expectedAssetName": "expected-default.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-liftover-default",
+        "detailsAssetName": "evidence-default.json",
+        "referenceName": "moonwater-bed-liftover-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-liftover/verify_reference.py covering plus-strand block mapping, minus-strand inversion + BED6 strand flip, highest-score multi-chain selection, and dropping low-coverage/unmapped intervals. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-liftover-minmatch60",
+      "label": "Lift gap-spanning BED6 interval with minMatch=0.60",
+      "inputPaths": {
+        "chains": "fixtures/hg19-to-hg38.chain",
+        "intervals": "fixtures/panel-hg19.bed"
+      },
+      "assetNames": {
+        "chains": "hg19-to-hg38-m60.chain",
+        "intervals": "panel-hg19-m60.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.60",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "expectedPath": "fixtures/expected-minmatch60.bed",
+      "expectedAssetName": "expected-minmatch60.bed",
+      "expectedMediaType": "text/plain",
+      "comparisonPolicyRef": "policy.exact.raw-bytes",
+      "evidence": {
+        "id": "ev-bed-liftover-minmatch60",
+        "detailsAssetName": "evidence-minmatch60.json",
+        "referenceName": "moonwater-bed-liftover-python-ref",
+        "referenceVersion": "1",
+        "provenance": "publisher-recorded",
+        "outcome": "passed",
+        "divergences": [],
+        "note": "Verified byte-for-byte against validation/bed-liftover/verify_reference.py confirming exact 20/30 >= 0.60 gap-spanning bounding-span projection. Component conformance only."
+      }
+    },
+    {
+      "id": "ex-bed-liftover-ambiguous-reject",
+      "label": "Ambiguous multi-chain hit rejected under multipleMatchPolicy=reject_ambiguous",
+      "inputPaths": {
+        "chains": "fixtures/hg19-to-hg38.chain",
+        "intervals": "fixtures/panel-hg19.bed"
+      },
+      "assetNames": {
+        "chains": "hg19-to-hg38-ambig.chain",
+        "intervals": "panel-hg19-ambig.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "reject_ambiguous",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "expectedStatus": 2
+    },
+    {
+      "id": "ex-bed-liftover-chrom-mismatch",
+      "label": "Ensembl vs UCSC contig naming mismatch rejected (chr1 vs 1)",
+      "inputPaths": {
+        "chains": "fixtures/hg19-to-hg38.chain",
+        "intervals": "fixtures/mismatch-ensembl.bed"
+      },
+      "assetNames": {
+        "chains": "hg19-to-hg38-mismatch.chain",
+        "intervals": "mismatch-ensembl.bed"
+      },
+      "config": {
+        "chromMismatchPolicy": "reject",
+        "minMatch": "0.95",
+        "multipleMatchPolicy": "highest_chain_score",
+        "preserveExtraColumns": true,
+        "unmappedPolicy": "drop"
+      },
+      "expectedStatus": 2
+    }
+  ],
+  "benchmarks": [],
+  "scientificValidation": {
+    "state": "not-provided"
+  }
+}

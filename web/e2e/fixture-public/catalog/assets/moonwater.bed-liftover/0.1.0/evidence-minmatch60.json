@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified byte-for-byte against validation/bed-liftover/verify_reference.py confirming exact 20/30 >= 0.60 gap-spanning bounding-span projection. Component conformance only."}

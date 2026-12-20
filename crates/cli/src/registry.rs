@@ -462,6 +462,13 @@ const BED_INTERSECT_TESTS: &[EmbeddedFile] = &[EmbeddedFile {
     contents: include_str!("../../bed-intersect/tests/intersect.rs"),
 }];
 
+const BED_LIFTOVER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bed_liftover.rs",
+    contents: include_str!("../../bed-liftover/src/lib.rs"),
+}];
+
+const BED_LIFTOVER_TESTS: &[EmbeddedFile] = &[];
+
 const BED_MAP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bed_map.rs",
     contents: include_str!("../../bed-map/src/lib.rs"),
@@ -1046,6 +1053,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bed-intersect/moonwater-tool.json"),
         source_files: BED_INTERSECT_SOURCES,
         test_files: BED_INTERSECT_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bed-liftover",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-liftover",
+        uses_seqio: false,
+        uses_bedio: true,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 0,
+        manifest_json: include_str!("../../bed-liftover/moonwater-tool.json"),
+        source_files: BED_LIFTOVER_SOURCES,
+        test_files: BED_LIFTOVER_TESTS,
     },
     ToolEntry {
         id: "moonwater.bed-map",
@@ -1640,6 +1660,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bed-intersect", "1.0.0") => moonwater_bed_intersect::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bed-liftover", "0.1.0") => moonwater_bed_liftover::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bed-map", "1.0.0") => moonwater_bed_map::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
@@ -1849,6 +1872,9 @@ fn run_tool_inner<R: BufRead, W: Write>(
         )),
         ("moonwater.bed-intersect", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-intersect requires multiple named input ports (`a`, `b`); pass `--input-port a=<PATH> --input-port b=<PATH>`",
+        )),
+        ("moonwater.bed-liftover", "0.1.0") => Err(CliError::usage(
+            "moonwater.bed-liftover requires multiple named input ports (`chains`, `intervals`); pass `--input-port chains=<CHAIN> --input-port intervals=<BED>`",
         )),
         ("moonwater.bed-map", "1.0.0") => Err(CliError::usage(
             "moonwater.bed-map requires multiple named input ports (`targets`, `values`); pass `--input-port targets=<BED> --input-port values=<BED>`",
@@ -2293,6 +2319,33 @@ fn run_tool_multi_inner<W: Write>(
             )
             .map(|_| ())
             .map_err(map_bed_intersect_err)
+        }
+        ("moonwater.bed-liftover", "0.1.0") => {
+            let config = moonwater_bed_liftover::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let lo_limits = moonwater_bed_liftover::Limits::new(
+                limits.max_line_bytes,
+                limits.max_records,
+                moonwater_bed_liftover::Limits::DEFAULT_MAX_CHAINS,
+                moonwater_bed_liftover::Limits::DEFAULT_MAX_CHAIN_BLOCKS,
+            );
+            let chains_reader = inputs.remove("chains").ok_or_else(|| {
+                CliError::usage("missing required input port `chains`").with_port("chains")
+            })?;
+            let intervals_reader = inputs.remove("intervals").ok_or_else(|| {
+                CliError::usage("missing required input port `intervals`").with_port("intervals")
+            })?;
+            moonwater_bed_liftover::liftover_intervals(
+                chains_reader,
+                intervals_reader,
+                &mut writer,
+                &config,
+                &lo_limits,
+            )
+            .map_err(map_bed_liftover_err)?;
+            writer
+                .flush()
+                .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
         ("moonwater.bed-map", "1.0.0") => {
             let config = moonwater_bed_map::parse_config(config_json)
@@ -3274,6 +3327,25 @@ fn map_genome_err(err: moonwater_bedio::GenomeError) -> CliError {
             CliError::input(kind_str, err.to_string(), err.line(), err.record_index())
         }
     }
+}
+
+fn map_bed_liftover_err(err: moonwater_bed_liftover::Error) -> CliError {
+    let mut cli_err = if err.is_io() {
+        CliError::io(err.to_string())
+    } else if err.is_config() {
+        CliError::config(err.to_string())
+    } else if err.is_limit() {
+        let mut e = CliError::limit(err.kind_name(), err.to_string());
+        e.line = err.line();
+        e.record = err.record();
+        e
+    } else {
+        CliError::input(err.kind_name(), err.to_string(), err.line(), err.record())
+    };
+    if let Some(port) = err.port() {
+        cli_err = cli_err.with_port(port);
+    }
+    cli_err
 }
 
 fn map_bed_intersect_err(err: moonwater_bed_intersect::Error) -> CliError {
@@ -6923,8 +6995,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_41_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 41);
+    fn all_42_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 42);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

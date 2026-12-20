@@ -81,6 +81,7 @@ const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.bcf-to-vcf': ['moonwater-bcfio', 'moonwater-bamio'],
   'moonwater.bed-complement': ['moonwater-bedio'],
   'moonwater.bed-intersect': ['moonwater-bedio'],
+  'moonwater.bed-liftover': ['moonwater-bedio'],
   'moonwater.bed-map': ['moonwater-bedio'],
   'moonwater.bed-merge': ['moonwater-bedio'],
   'moonwater.bed-nuc': ['moonwater-bedio', 'moonwater-seqio'],

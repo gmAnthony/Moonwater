@@ -381,6 +381,9 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Oncology Phase 3 — Targeted Somatic Panel & FFPE Hardening (strand-split `bam-allele-counts`, on-target/drop-out `bam-depth`, somatic `FORMAT/AF`/`AD` `vcf-filter`, zero-dep `moonwater.allele-concordance@0.1.0` + 16th curated recipe; 38 tools / 25 streaming WASMs) | [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md) Phase 3, [allele-concordance-v1](specs/tools/allele-concordance-v1.md) | **Shipped** | `v1.2.0` |
 | Deterministic Parallel BGZF (`--threads <N>`) & `seq-trim` Poly-G / Myers 3' Adapter Matching | [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md) Pillar 4 | **Shipped** | `v1.2.0` |
 | Pure-Rust `.fai` / `.bai` / `.tbi` / `.csi` Random-Access Indexing & GRCh38-Safe Reference Streaming | [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md) Pillar 5, [genomic-index-v1](specs/types/genomic-index-v1.md) | **Shipped** | `v1.2.0` |
+| Browser Workbench `.bai`/`.tbi`/`.csi`/`.fai` Slicing UI & Turnkey Oncology Pre-Flight Portal | `PR #120`, `examples/oncology-preflight-portal/` | **Shipped** | `v1.3.0-dev` |
+| Clinical & Cohort Plumbing Phase 2A — Zero-Dep UCSC `.chain` Liftover (`moonwater.bed-liftover@0.1.0`, 39 tools / 26 streaming WASMs) | [ADR-0019](decisions/0019-clinical-and-cohort-plumbing-primitives.md) Phase 2A, [bed-liftover-v1](specs/tools/bed-liftover-v1.md) | **Shipped** | `v1.3.0-dev` |
+| Clinical & Cohort Plumbing Phases 2B–2D — UMI Extraction & `bam-umi-stats`, Pure-Rust BCF2 (`bcf-to-vcf`/`vcf-to-bcf`), Opt-In SV/BND Intervals | [ADR-0019](decisions/0019-clinical-and-cohort-plumbing-primitives.md) Phases 2B–2D | **Approved / In Progress** | `v1.3.0` |
 
 ---
 

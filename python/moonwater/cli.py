@@ -1970,6 +1970,40 @@ class Moonwater:
             limits=limits,
         )
 
+    def bed_liftover(
+        self,
+        chains: DataInput,
+        intervals: DataInput,
+        *,
+        min_match: str = "0.95",
+        unmapped_policy: str = "drop",
+        multiple_match_policy: str = "highest_chain_score",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        preserve_extra_columns: bool = True,
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically lift plain-text BED3+ intervals across builds using a UCSC `.chain` file."""
+        _split_data_input(chains)
+        _split_data_input(intervals)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        return self.run_multi(
+            "moonwater.bed-liftover",
+            {
+                "minMatch": min_match,
+                "unmappedPolicy": unmapped_policy,
+                "multipleMatchPolicy": multiple_match_policy,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "preserveExtraColumns": preserve_extra_columns,
+            },
+            input_ports={"chains": chains, "intervals": intervals},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=limits,
+        )
+
     def slice_region(
         self,
         input_path: str | Path,

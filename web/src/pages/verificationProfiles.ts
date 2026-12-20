@@ -26,10 +26,10 @@ export type StandardTraceabilityRow = {
 };
 
 export const VERIFICATION_COUNTS = {
-  totalTools: 41,
+  totalTools: 42,
   releasedTools: 32,
-  experimentalTools: 9,
-  streamingTools: 28,
+  experimentalTools: 10,
+  streamingTools: 29,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -227,6 +227,12 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
     streamingInvariant: false,
+    zeroHostImports: true,
+  },
+  'moonwater.bed-liftover': {
+    standards: ['UCSC .chain', 'UCSC BED3+', 'Exact u128 base-10 minMatch (ADR-0019)'],
+    oracle: 'Independent Python exact-rational (Fraction) UCSC .chain oracle + 300 randomized checks',
+    streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.bed-map': {

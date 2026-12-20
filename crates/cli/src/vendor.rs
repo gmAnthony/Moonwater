@@ -420,6 +420,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bed-intersect/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bed-liftover",
+        version: "0.1.0",
+        crate_name: "moonwater-bed-liftover",
+        lib_name: "moonwater_bed_liftover",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 0,
+        shared_deps: &[SharedDep::BedIo],
+        cargo_toml: include_str!("../../bed-liftover/Cargo.toml"),
+        lib_rs: include_str!("../../bed-liftover/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bed-map",
         version: "1.0.0",
         crate_name: "moonwater-bed-map",
