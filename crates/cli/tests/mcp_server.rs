@@ -447,19 +447,25 @@ fn mcp_discovery_and_check_recipe_tools() {
         &opts,
     );
     assert!(!err);
-    assert_eq!(priv_tools.get("count"), Some(&JsonValue::Int(1)));
+    assert_eq!(priv_tools.get("count"), Some(&JsonValue::Int(2)));
     let arr = priv_tools
         .get("tools")
         .and_then(JsonValue::as_array)
         .unwrap();
+    let ids: Vec<Option<&str>> = arr
+        .iter()
+        .map(|entry| {
+            entry
+                .as_object()
+                .and_then(|t| t.get("ref"))
+                .and_then(JsonValue::as_object)
+                .and_then(|r| r.get("id"))
+                .and_then(JsonValue::as_str)
+        })
+        .collect();
     assert_eq!(
-        arr[0]
-            .as_object()
-            .and_then(|t| t.get("ref"))
-            .and_then(JsonValue::as_object)
-            .and_then(|r| r.get("id"))
-            .and_then(JsonValue::as_str),
-        Some("moonwater.redact")
+        ids,
+        vec![Some("moonwater.bam-redact"), Some("moonwater.redact")]
     );
 
     let (err, desc) = run_one_tool(
@@ -637,7 +643,7 @@ fn mcp_run_tool_covers_stats_pair_swap_gzip_float_and_truncation() {
     // 4. Float config value (`minMatch: 0.95`) preserved verbatim so tool validator emits invalid_config
     let (err, float_err) = run_one_tool(
         "moonwater_run_tool",
-        r#"{"config":{"minMatch":0.95},"input_ports":{"chains":{"utf8":""},"intervals":{"utf8":""}},"tool":"moonwater.bed-liftover@0.1.0"}"#,
+        r#"{"config":{"minMatch":0.95},"input_ports":{"chains":{"utf8":""},"intervals":{"utf8":""}},"tool":"moonwater.bed-liftover@1.0.0"}"#,
         &opts,
     );
     assert!(err);

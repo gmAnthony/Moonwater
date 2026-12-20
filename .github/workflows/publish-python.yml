@@ -237,10 +237,14 @@ jobs:
 
           resolved = pathlib.Path(resolve_binary())
           assert "_bin" in resolved.parts, f"expected bundled _bin binary, got {resolved}"
-          stats = Moonwater().seq_stats(b">s\nACGT\n", format="fasta")
+          client = Moonwater()
+          doctor = client.doctor()
+          assert doctor.status == "ok", doctor
+          assert doctor.tool_count >= 42, doctor
+          stats = client.seq_stats(b">s\nACGT\n", format="fasta")
           assert stats.record_count == 1, stats
           assert stats.total_bases == 4, stats
-          print(f"PASS import smoke test: resolved={resolved}, record_count={stats.record_count}")
+          print(f"PASS import smoke test: resolved={resolved}, version={doctor.version}, tools={doctor.tool_count}, record_count={stats.record_count}")
           PY
           }
 

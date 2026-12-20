@@ -15,7 +15,7 @@ Never guess flags, port names, or schema fields. Always discover them programmat
   - `GET https://moonwater.dev/catalog/snapshot.json` — full sealed tool versions, WASM asset paths & SHA-256 digests, examples, and evidence.
   - `GET https://moonwater.dev/catalog/documents.json` — full `configSchema`, `semanticContracts`, `recipes`, and `benchmarks`.
 - **CLI / shell agents:**
-  - `moonwater --version` — print CLI distribution version (`1.4.0`).
+  - `moonwater --version` — print CLI distribution version (`1.6.0`).
   - `moonwater doctor [--json]` — offline, privacy-safe self-check (catalog registry, NIST FIPS 180-4 SHA-256 vectors, and in-memory `seq-stats` receipt round-trip).
   - `moonwater list --json` — all 42 built-in tools, ports, defaults, and analytical time/space complexity.
   - `moonwater describe <tool-id> --json` — exact `configSchema`, `resolvedDefaults`, port semantic contracts, and examples.
@@ -144,8 +144,8 @@ Copy-pasteable snippet for Claude Desktop, Cursor, VS Code, or Antigravity (omit
 
 ### Exposed resources (4)
 
-- `moonwater://catalog/tools` — compact directory of all 42 built-in microtools.
-- `moonwater://catalog/recipes` — catalog listing of all 16 curated recipes.
+- `moonwater://catalog/tools` — compact directory of all 42 built-in microtools (`41` `released` `1.0.0`, `1` `experimental` `0.1.0`).
+- `moonwater://catalog/recipes` — catalog listing of all 16 curated recipes (`14` `released` `1.0.0`, `2` `experimental` `0.1.0`).
 - `moonwater://catalog/tool/<id>` — full tool contract (`configSchema`, `resolvedDefaults`, ports, complexity).
 - `moonwater://recipes/<id-or-slug>` — pinned recipe manifest JSON.
 
@@ -183,7 +183,7 @@ Key options and guarantees:
 
 - **Targets & profiles:** `--target native|wasm32-unknown-unknown|wasm32-wasip1`, `--profile release|dev`, `--emit-only` (workspace + manifest without compiling), `--offline` (default), `--target-dir <DIR>`, `--force`, `--json`.
 - **Verification & diagnostics:** `--verify-input <FILE>` and repeatable `--verify-input-port <NAME>=<FILE>` verify compiled output against unfused reference recipe execution. The emitted compiled binary accepts `--inspect-intermediates <DIR>` for diagnostic intermediate inspection without forcing materialization in production runs.
-- **Explicit `StreamEdge` vs `StageCut` reporting:** Generated workspaces and `COMPILED_RECIPE_MANIFEST.json` distinguish intra-wave `StreamEdge` bounded-pipe streaming from `StageCut` buffers required by sorting, global reductions, incompatible layouts, or branching (no claim of universal zero-overhead fusion).
+- **Explicit `StreamEdge`, `ExtFanoutGroup` & `StageCut` reporting:** Generated workspaces and `COMPILED_RECIPE_MANIFEST.json` distinguish intra-wave `StreamEdge` bounded-pipe streaming (including concurrent `ExtFanoutGroup` external-input fan-out across multiple consumer steps) from `StageCut` buffers required by sorting, global reductions, incompatible layouts, or branching (no claim of universal zero-overhead fusion).
 - **Offline crate boundary:** Pure-`std` recipes compile 100% air-gapped with zero external crates. ADR-0004 `flate2`-backed recipes (`gzip-decompress`, `bgzf-compress`, `bam-*`, `bcf-to-vcf`, `vcf-to-bcf`) require only the 6 pre-approved pure-Rust crates (`adler2`, `cfg-if`, `crc32fast`, `flate2`, `miniz_oxide`, `simd-adler32`) in local Cargo cache.
 
 ---

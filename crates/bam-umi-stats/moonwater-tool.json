@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-umi-stats",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM UMI family-size & duplex QC",
     "summary": "Exact streaming SAMv1 BAM UMI (RX/MI) family-size histogram, duplication fraction, and duplex molecule QC summary adapter reusing moonwater-bamio with zero new external crates.",
     "domain": "alignments",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -45,7 +45,7 @@
         "semanticContractRef": "semantic.alignments.umi-family-stats-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-umi-stats.0.1.0",
+    "documentationRef": "doc.moonwater.bam-umi-stats.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-umi-stats.v1",
     "resolvedDefaults": {
       "excludeUnmapped": false,
@@ -57,8 +57,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-umi-stats.0.1.0",
-    "title": "BAM UMI family-size & duplex QC 0.1.0",
+    "id": "doc.moonwater.bam-umi-stats.1.0.0",
+    "title": "BAM UMI family-size & duplex QC 1.0.0",
     "whenToUse": "Use it to stream BGZF/gzip SAMv1 BAM alignments carrying SAMtags RX:Z: or MI:Z: UMI tags and verify molecular family sizes, singleton rate, duplication rate, and duplex molecule recovery (MI <stem>/A + <stem>/B or RX <u1>-<u2> + <u2>-<u1>) offline in browser WASM or native CLI before consensus calling.",
     "whenNotToUse": "Do not feed plain-text SAM, uncompressed BAM, or CRAM streams (rejected fail-closed with exit code 2). Do not use it to construct consensus BAM reads or as a clinically validated ctDNA assay gate (scientificValidation: not-provided).",
     "assumptions": [
@@ -69,14 +69,14 @@
       "All mean, median, duplication, singleton, and tagged rates use exact zero-float `u128` 6-decimal round-half-to-even arithmetic and emit JSON `null` when denominators are zero."
     ],
     "limitations": [
-      "Experimental 0.1.0 optional format adapter reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0019 Phase 2B.",
+      "Released 1.0.0 optional format adapter (ADR-0023); reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0019 Phase 2B.",
       "Tracks distinct UMI families in a bounded map capped by `max_families` (5,000,000 native / 500,000 browser WASM), failing closed with exit code 4 (`too_many_families`) if exceeded.",
       "Component conformance is verified against an independent Python + samtools view oracle on synthetic fixtures; `scientificValidation` is `not-provided`."
     ],
     "references": [
       {
         "label": "specs/tools/bam-umi-stats-v1.md",
-        "note": "Approved scientific contract for moonwater.bam-umi-stats 0.1.0 (ADR-0019 Phase 2B)."
+        "note": "Graduated 1.0.0 scientific contract (ADR-0023) for moonwater.bam-umi-stats 1.0.0 (ADR-0019 Phase 2B)."
       },
       {
         "label": "validation/bam-umi-stats/verify_reference.py",
@@ -210,7 +210,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-umi-stats-wasm.0.1.0",
+    "manifestId": "manifest.bam-umi-stats-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-umi-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2B). {{rustc}}."
   },
   "examples": [

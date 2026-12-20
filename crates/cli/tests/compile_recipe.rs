@@ -775,4 +775,287 @@ mod native {
             std::fs::read_to_string(out_dir.join("COMPILED_RECIPE_MANIFEST.json")).unwrap();
         assert_eq!(stdout.trim_end(), manifest_disk.trim_end());
     }
+
+    #[test]
+    fn compile_recipe_streams_multi_consumer_external_port_fanout_without_buffering() {
+        let tmp = TempDir::new("ext-fanout-stream");
+        let shared_target_dir = tmp.path().join("shared-target");
+        let recipe_json = r#"{
+  "ref": { "id": "test.ext-fanout-seq", "version": "1.0.0" },
+  "inputs": [
+    { "name": "reads", "toStep": "stats", "toPort": "sequences" },
+    { "name": "reads", "toStep": "kmer", "toPort": "sequences" }
+  ],
+  "steps": [
+    {
+      "id": "stats",
+      "tool": { "id": "moonwater.seq-stats", "version": "1.0.0" },
+      "config": { "format": "fastq" }
+    },
+    {
+      "id": "kmer",
+      "tool": { "id": "moonwater.seq-kmer", "version": "1.0.0" },
+      "config": {
+        "alphabet": "dna",
+        "ambiguousBasePolicy": "skip",
+        "canonical": true,
+        "format": "fastq",
+        "k": 5,
+        "minCount": 1
+      }
+    }
+  ],
+  "edges": [],
+  "scientificValidation": "not-provided"
+}"#;
+        let recipe_path = tmp.path().join("ext-fanout.json");
+        std::fs::write(&recipe_path, recipe_json).unwrap();
+
+        // Build a FASTQ payload larger than both `--max-input-bytes 64` and the
+        // 64 KiB pipe chunk size so bounded fan-out streams multiple chunks across
+        // threads without buffering into `ext_buffers`.
+        let unit = std::fs::read(repo_root().join("crates/seq-filter/fixtures/reads.fq")).unwrap();
+        let mut payload = Vec::with_capacity(140 * 1024);
+        while payload.len() < 132 * 1024 {
+            payload.extend_from_slice(&unit);
+        }
+        assert!(payload.len() > 128 * 1024);
+        let input_path = tmp.path().join("reads-large.fq");
+        std::fs::write(&input_path, &payload).unwrap();
+
+        let report = compile_recipe_str(
+            recipe_json,
+            &CompileOptions {
+                out_dir: tmp.path().join("ext-fanout-ws"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let bin = report.artifact_path.unwrap();
+
+        let expected = moonwater_bin()
+            .args([
+                "run-recipe",
+                recipe_path.to_str().unwrap(),
+                "--input-port",
+                &format!("reads={}", input_path.display()),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            expected.status.success(),
+            "moonwater run-recipe failed: {}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+
+        for threads in ["1", "2"] {
+            let run = Command::new(&bin)
+                .args([
+                    "--input-port",
+                    &format!("reads={}", input_path.display()),
+                    "--max-input-bytes",
+                    "64",
+                    "--threads",
+                    threads,
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "compiled ext fan-out (threads={threads}) failed: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            assert_eq!(run.stdout, expected.stdout);
+        }
+
+        // Consumer limit error cancels sibling reader cleanly without deadlock
+        // and reports the failing step's exit code (4 = EXIT_LIMIT).
+        let fail = Command::new(&bin)
+            .args([
+                "--input-port",
+                &format!("reads={}", input_path.display()),
+                "--max-input-bytes",
+                "64",
+                "--max-distinct-kmers",
+                "1",
+                "--threads",
+                "2",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fail.status.code(),
+            Some(4),
+            "expected EXIT_LIMIT (4), got {:?}, stderr={}",
+            fail.status.code(),
+            String::from_utf8_lossy(&fail.stderr)
+        );
+        let err_json = parse_json(std::str::from_utf8(&fail.stderr).unwrap().trim()).unwrap();
+        let err_obj = err_json.as_object().unwrap();
+        assert_eq!(
+            err_obj.get("kind").and_then(JsonValue::as_str),
+            Some("too_many_distinct_kmers")
+        );
+        assert_eq!(
+            err_obj.get("step").and_then(JsonValue::as_str),
+            Some("kmer")
+        );
+    }
+
+    #[test]
+    fn compile_recipe_wasi_target_executes_under_wasi_runner_with_bit_exact_parity() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let tmp = TempDir::new("wasi-e2e");
+        let shared_target_dir = tmp.path().join("shared-target");
+        let root = repo_root();
+        let recipe_path = root.join("recipes/fastq-qc-bundle.json");
+        let recipe_text = std::fs::read_to_string(&recipe_path).unwrap();
+        let input_path = root.join("crates/seq-filter/fixtures/reads.fq");
+        let input_bytes = std::fs::read(&input_path).unwrap();
+
+        let cli_out = moonwater_bin()
+            .args([
+                "run-recipe",
+                recipe_path.to_str().unwrap(),
+                "--input",
+                input_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            cli_out.status.success(),
+            "moonwater run-recipe failed: {}",
+            String::from_utf8_lossy(&cli_out.stderr)
+        );
+
+        let native_report = compile_recipe_str(
+            &recipe_text,
+            &CompileOptions {
+                out_dir: tmp.path().join("native-ws"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let native_bin = native_report.artifact_path.unwrap();
+        let native_out = Command::new(&native_bin)
+            .args(["--input", input_path.to_str().unwrap(), "--output", "-"])
+            .output()
+            .unwrap();
+        assert!(
+            native_out.status.success(),
+            "compiled native binary failed: {}",
+            String::from_utf8_lossy(&native_out.stderr)
+        );
+        assert_eq!(native_out.stdout, cli_out.stdout);
+
+        let wasi_report = compile_recipe_str(
+            &recipe_text,
+            &CompileOptions {
+                out_dir: tmp.path().join("wasi-ws"),
+                target: CompileTarget::Wasm32Wasip1,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let wasm_path = wasi_report.artifact_path.unwrap();
+        assert!(wasm_path.is_file());
+
+        // Inspect WASM imports via Node's WebAssembly API (only wasi_snapshot_preview1 allowed).
+        let import_check = Command::new("node")
+            .args([
+                "-e",
+                r#"
+const fs = require('node:fs');
+const raw = fs.readFileSync(process.argv[1]);
+const mod = new WebAssembly.Module(raw);
+const imports = WebAssembly.Module.imports(mod);
+const bad = imports.filter(i => i.module !== 'wasi_snapshot_preview1');
+if (bad.length > 0) {
+  console.error(JSON.stringify(bad));
+  process.exit(1);
+}
+console.log(JSON.stringify({ total: imports.length, modules: [...new Set(imports.map(i => i.module))] }));
+"#,
+                wasm_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            import_check.status.success(),
+            "unexpected host imports in WASI artifact: stdout={} stderr={}",
+            String::from_utf8_lossy(&import_check.stdout),
+            String::from_utf8_lossy(&import_check.stderr)
+        );
+
+        let wasi_runner = root.join("scripts/wasi-runner.mjs");
+        let manifest_out = Command::new("node")
+            .args([
+                wasi_runner.to_str().unwrap(),
+                wasm_path.to_str().unwrap(),
+                "--manifest",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            manifest_out.status.success(),
+            "WASI --manifest failed: {}",
+            String::from_utf8_lossy(&manifest_out.stderr)
+        );
+        let manifest_json =
+            parse_json(std::str::from_utf8(&manifest_out.stdout).unwrap().trim()).unwrap();
+        assert_eq!(
+            manifest_json
+                .as_object()
+                .unwrap()
+                .get("scientificValidation")
+                .and_then(JsonValue::as_str),
+            Some("not-provided")
+        );
+
+        let mut child = Command::new("node")
+            .args([
+                wasi_runner.to_str().unwrap(),
+                wasm_path.to_str().unwrap(),
+                "--input",
+                "-",
+                "--output",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&input_bytes).unwrap();
+        let wasi_out = child.wait_with_output().unwrap();
+        assert!(
+            wasi_out.status.success(),
+            "WASI execution failed: {}",
+            String::from_utf8_lossy(&wasi_out.stderr)
+        );
+        assert_eq!(wasi_out.stdout, cli_out.stdout);
+        assert_eq!(wasi_out.stdout, native_out.stdout);
+    }
 }

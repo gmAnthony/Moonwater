@@ -1,4 +1,4 @@
-//! Standalone CLI binary for `moonwater-bam-redact` (`moonwater.bam-redact` v0.1.0).
+//! Standalone CLI binary for `moonwater-bam-redact` (`moonwater.bam-redact` v1.0.0).
 //!
 //! Reads a BGZF- or gzip-compressed SAMv1 §4.2 BAM stream and emits a deterministic
 //! redacted BGZF-compressed SAMv1 BAM stream to stdout.

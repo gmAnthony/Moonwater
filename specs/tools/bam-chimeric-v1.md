@@ -1,7 +1,7 @@
-# Contract: `moonwater.bam-chimeric` v0.1.0
+# Contract: `moonwater.bam-chimeric` v1.0.0
 
 - **Tool ID:** `moonwater.bam-chimeric`
-- **Version:** `0.1.0` (`experimental`, ADR-0018 Phase 2)
+- **Version:** `1.0.0` (`released`, ADR-0018 Phase 2; graduated via ADR-0023)
 - **Domain / Kind:** `alignments` / `reducer`
 - **Numerical Profile:** Exact (zero floating-point operations; exact `u64`/`u128` arithmetic and exact 6-decimal round-half-to-even string ratios)
 - **Dependency Classification:** Optional read-only format adapter reusing `moonwater-bamio` (ADR-0004 / ADR-0012 Option 2A pure-Rust `flate2 1.1.11`, zero C dependencies, zero new external crates in `Cargo.lock`) and zero-dependency `moonwater-bedio`; `#![forbid(unsafe_code)]`; portable across native, `wasm32-unknown-unknown` (0 host imports), and `wasm32-wasip1`.

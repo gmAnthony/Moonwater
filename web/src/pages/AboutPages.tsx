@@ -236,7 +236,8 @@ export function RoadmapAboutPage() {
         <section aria-labelledby="roadmap-graduation-heading" className="max-w-4xl space-y-4">
           <div className="space-y-1">
             <SectionHeading id="roadmap-graduation-heading">
-              Live 0.1.0 → 1.0.0 Contract Graduation Queue ({burnInTools.length} Microtools)
+              Live 0.1.0 → 1.0.0 Contract Graduation Queue ({burnInTools.length}{' '}
+              {burnInTools.length === 1 ? 'Microtool' : 'Microtools'})
             </SectionHeading>
             <p className="text-sm text-muted-foreground">
               Derived live from the active catalog snapshot. Experimental <InlineCode>0.1.0</InlineCode> contracts ship
@@ -503,7 +504,7 @@ export function ValidationAboutPage() {
               </CardTitle>
               <CardDescription>
                 {VERIFICATION_COUNTS.releasedTools} frozen v1.0.0 microtools + {VERIFICATION_COUNTS.experimentalTools}{' '}
-                experimental microtools, each pinned to an explicit specification.
+                experimental {VERIFICATION_COUNTS.experimentalTools === 1 ? 'microtool' : 'microtools'}, each pinned to an explicit specification.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">

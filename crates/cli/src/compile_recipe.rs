@@ -797,7 +797,7 @@ fn generate_readme(
 /// error mappings verbatim.
 fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String), CliError> {
     let (is_multi, body) = match (tool_id, tool_version) {
-        ("moonwater.allele-concordance", "0.1.0") => (
+        ("moonwater.allele-concordance", "1.0.0") => (
             true,
             r#"{
     let config = moonwater_allele_concordance::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -843,7 +843,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.bam-chimeric", "0.1.0") => (
+        ("moonwater.bam-chimeric", "1.0.0") => (
             true,
             r#"{
     let config = moonwater_bam_chimeric::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -885,7 +885,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&summary.to_canonical_json_line()).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.bam-filter", "0.1.0") => (
+        ("moonwater.bam-filter", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_bam_filter::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -914,7 +914,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
-        ("moonwater.bam-redact", "0.1.0") => (
+        ("moonwater.bam-redact", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_bam_redact::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -944,7 +944,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&stats.to_canonical_json()).and_then(|()| writer.write_all(b"\n")).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.bam-umi-stats", "0.1.0") => (
+        ("moonwater.bam-umi-stats", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_bam_umi_stats::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -957,7 +957,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&stats.to_canonical_json()).and_then(|()| writer.write_all(b"\n")).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.bcf-to-vcf", "0.1.0") => (
+        ("moonwater.bcf-to-vcf", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_bcf_to_vcf::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -1016,7 +1016,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
-        ("moonwater.bed-liftover", "0.1.0") => (
+        ("moonwater.bed-liftover", "1.0.0") => (
             true,
             r#"{
     let config = moonwater_bed_liftover::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -1305,7 +1305,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.flush().map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.mod-pileup-merge", "0.1.0") => (
+        ("moonwater.mod-pileup-merge", "1.0.0") => (
             true,
             r#"{
     let config = moonwater_mod_pileup_merge::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -1561,7 +1561,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.write_all(&stats.to_canonical_json()).and_then(|()| writer.write_all(b"\n")).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.vcf-to-bcf", "0.1.0") => (
+        ("moonwater.vcf-to-bcf", "1.0.0") => (
             false,
             r#"{
     let config = moonwater_vcf_to_bcf::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -2063,9 +2063,11 @@ fn run_step_single<R: BufRead, W: Write>(
     limits: &ExecLimits,
 ) -> Result<(), RunnerError> {{
     let config_json = STEP_CONFIGS[step_idx].as_bytes();
-    let res = match step_idx {{
-{single_arms}        _ => Err(RunnerError::config(format!("step {{}} requires named input ports", STEP_IDS[step_idx]))),
-    }};
+    let res = (|| -> Result<(), RunnerError> {{
+        match step_idx {{
+{single_arms}            _ => Err(RunnerError::config(format!("step {{}} requires named input ports", STEP_IDS[step_idx]))),
+        }}
+    }})();
     res.map_err(|e| e.with_step_if_none(STEP_IDS[step_idx]).with_tool_if_none(STEP_TOOL_IDS[step_idx]))
 }}
 
@@ -2076,16 +2078,18 @@ fn run_step_multi<W: Write>(
     limits: &ExecLimits,
 ) -> Result<(), RunnerError> {{
     let config_json = STEP_CONFIGS[step_idx].as_bytes();
-    let res = match step_idx {{
-{multi_arms}        _ => {{
-            if STEP_PORT_COUNTS[step_idx] == 1 {{
-                if let Some((_, reader)) = inputs.pop_first() {{
-                    return run_step_single(step_idx, reader, writer, limits);
+    let res = (|| -> Result<(), RunnerError> {{
+        match step_idx {{
+{multi_arms}            _ => {{
+                if STEP_PORT_COUNTS[step_idx] == 1 {{
+                    if let Some((_, reader)) = inputs.pop_first() {{
+                        return run_step_single(step_idx, reader, writer, limits);
+                    }}
                 }}
+                Err(RunnerError::config(format!("no multi-input runner wired for step {{}}", STEP_IDS[step_idx])))
             }}
-            Err(RunnerError::config(format!("no multi-input runner wired for step {{}}", STEP_IDS[step_idx])))
         }}
-    }};
+    }})();
     res.map_err(|e| e.with_step_if_none(STEP_IDS[step_idx]).with_tool_if_none(STEP_TOOL_IDS[step_idx]))
 }}
 
@@ -2513,8 +2517,63 @@ fn execute_waves_native<R: BufRead + Send, W: Write>(
     let mut sink_outputs: Vec<(usize, Vec<u8>)> = Vec::new();
     let mut direct_sink_written = false;
 
+    // Identify external input ports consumed by >=2 terminal singleton sinks.
+    // Rather than buffering the entire input into `ext_buffers` and running
+    // each sink sequentially, align those sinks to the latest wave among them
+    // and stream the external port once through `pipe::bounded_fanout` to all
+    // consumers concurrently.
+    struct ExtFanoutGroup<'a> {{
+        ext_name: String,
+        aligned_wave: usize,
+        consumers: Vec<(usize, &'a str)>,
+    }}
+    let mut ext_fanout_groups: Vec<ExtFanoutGroup<'_>> = Vec::new();
+    let mut ext_fanout_member = vec![false; n];
+    if ext_readers.is_some() {{
+        let mut consumers_by_ext: BTreeMap<&str, Vec<(usize, &str)>> = BTreeMap::new();
+        for (idx, bindings) in external_bindings.iter().enumerate() {{
+            for &(ext_name, to_port) in bindings {{
+                consumers_by_ext
+                    .entry(ext_name)
+                    .or_default()
+                    .push((idx, to_port));
+            }}
+        }}
+        for (ext_name, consumers) in consumers_by_ext {{
+            if consumers.len() < 2 {{
+                continue;
+            }}
+            let mut seen_steps = HashSet::with_capacity(consumers.len());
+            let eligible = consumers.iter().all(|&(idx, _)| {{
+                seen_steps.insert(idx)
+                    && !ext_fanout_member[idx]
+                    && stream_in[idx].is_none()
+                    && stream_children[idx].is_empty()
+                    && children[idx].is_empty()
+            }});
+            if !eligible {{
+                continue;
+            }}
+            let aligned_wave = consumers
+                .iter()
+                .map(|&(idx, _)| STEP_WAVES[idx])
+                .max()
+                .unwrap_or(0);
+            for &(idx, _) in &consumers {{
+                ext_fanout_member[idx] = true;
+            }}
+            ext_fanout_groups.push(ExtFanoutGroup {{
+                ext_name: ext_name.to_string(),
+                aligned_wave,
+                consumers,
+            }});
+        }}
+    }}
+
     for wave_idx in 0..NUM_WAVES {{
-        let wave_steps: Vec<usize> = (0..n).filter(|&idx| STEP_WAVES[idx] == wave_idx).collect();
+        let wave_steps: Vec<usize> = (0..n)
+            .filter(|&idx| STEP_WAVES[idx] == wave_idx && !ext_fanout_member[idx])
+            .collect();
         let mut visited = vec![false; n];
         for &root_idx in &wave_steps {{
             if visited[root_idx] {{ continue; }}
@@ -2702,6 +2761,171 @@ fn execute_waves_native<R: BufRead + Send, W: Write>(
                     stage_cut_buffers[idx] = Some(Arc::from(bytes));
                 }}
             }}
+        }}
+
+        // Execute any external-port fan-out groups aligned to this wave,
+        // streaming the external input once through `pipe::bounded_fanout` to
+        // all terminal sinks concurrently without materializing the input in RAM.
+        for ExtFanoutGroup {{
+            ext_name,
+            aligned_wave,
+            consumers,
+        }} in &ext_fanout_groups
+        {{
+            if *aligned_wave != wave_idx {{
+                continue;
+            }}
+            let mut raw_ext_reader = ext_readers
+                .as_mut()
+                .expect("external readers present for ext fan-out group")
+                .remove(ext_name.as_str())
+                .expect("validated external recipe input");
+            if let Some(rem) = remaining_ext_consumers.get_mut(ext_name.as_str()) {{
+                *rem = 0;
+            }}
+
+            let k = consumers.len();
+            let (mut fw, fanout_readers, _flags) = pipe::bounded_fanout(
+                k,
+                pipe::DEFAULT_PIPE_CHUNK_BYTES,
+                pipe::DEFAULT_PIPE_CAPACITY_CHUNKS,
+            );
+            let per_consumer_threads = (limits.threads / k).max(1);
+
+            let mut prepared_inputs: Vec<StepInput<R>> = Vec::with_capacity(k);
+            for (&(idx, fanout_port), fr) in consumers.iter().zip(fanout_readers) {{
+                let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+                if let Some(ref mut raw_ext) = ext_readers {{
+                    for &(other_ext, to_port) in &external_bindings[idx] {{
+                        if other_ext == ext_name.as_str() {{
+                            continue;
+                        }}
+                        let r = acquire_ext_reader(
+                            other_ext,
+                            raw_ext,
+                            &mut remaining_ext_consumers,
+                            &mut ext_buffers,
+                            limits,
+                        )?;
+                        static_readers.insert(to_port.to_string(), r);
+                    }}
+                }}
+                for &(from_idx, to_port) in &stage_cut_in[idx] {{
+                    let buf = stage_cut_buffers[from_idx]
+                        .as_ref()
+                        .expect("StageCut buffer populated in prior wave");
+                    static_readers
+                        .insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(buf))));
+                    remaining_stage_cut_consumers[from_idx] -= 1;
+                    if remaining_stage_cut_consumers[from_idx] == 0 {{
+                        stage_cut_buffers[from_idx] = None;
+                    }}
+                }}
+                prepared_inputs.push(StepInput::StepPorts {{
+                    static_readers,
+                    stream_port: Some(fanout_port.to_string()),
+                    stream_reader: Some(StageReader::Fanout(fr)),
+                    single_ext_port_name: (STEP_PORT_COUNTS[idx] == 1)
+                        .then(|| ext_name.clone()),
+                }});
+            }}
+
+            let (pump_err, outcomes) = std::thread::scope(|scope| {{
+                let mut handles = Vec::with_capacity(k);
+                let step_limits = ExecLimits {{
+                    threads: per_consumer_threads,
+                    ..*limits
+                }};
+                for (&(idx, _), step_input) in consumers.iter().zip(prepared_inputs) {{
+                    handles.push((
+                        idx,
+                        scope.spawn(move || {{
+                            let mut out_buf = Vec::new();
+                            let (res, saw_aborted_eof) =
+                                run_component_step(idx, step_input, &mut out_buf, &step_limits);
+                            (res, saw_aborted_eof, out_buf)
+                        }}),
+                    ));
+                }}
+
+                // Pump external input once into `FanoutWriter` on the calling thread.
+                let mut pump_err: Option<RunnerError> = None;
+                let mut copy_buf = vec![0u8; pipe::DEFAULT_PIPE_CHUNK_BYTES.max(1)];
+                loop {{
+                    match Read::read(&mut raw_ext_reader, &mut copy_buf) {{
+                        Ok(0) => {{
+                            let _ = fw.flush();
+                            break;
+                        }}
+                        Ok(n_read) => {{
+                            if fw.write_all(&copy_buf[..n_read]).is_err() {{
+                                break;
+                            }}
+                        }}
+                        Err(e) => {{
+                            fw.abort();
+                            pump_err = Some(
+                                RunnerError::io(format!(
+                                    "failed to read recipe input `{{ext_name}}`: {{e}}"
+                                ))
+                                .with_port(ext_name),
+                            );
+                            break;
+                        }}
+                    }}
+                }}
+                drop(fw);
+
+                let mut joined = Vec::with_capacity(k);
+                for (idx, handle) in handles {{
+                    let outcome = match handle.join() {{
+                        Ok(o) => o,
+                        Err(_) => (
+                            Err(RunnerError::io(
+                                "internal recipe stage thread panicked unexpectedly",
+                            )),
+                            false,
+                            Vec::new(),
+                        ),
+                    }};
+                    joined.push((idx, outcome));
+                }}
+                (pump_err, joined)
+            }});
+
+            // Deterministic error selection: prefer the first consumer error
+            // that was not caused by upstream abort, then any pump read error,
+            // then any remaining consumer error.
+            let mut primary_err: Option<RunnerError> = None;
+            let mut fallback_err: Option<RunnerError> = None;
+            let mut ready_outputs: Vec<(usize, Vec<u8>)> = Vec::with_capacity(k);
+            for (idx, (res, saw_aborted_eof, out_buf)) in outcomes {{
+                match res {{
+                    Ok(()) => ready_outputs.push((idx, out_buf)),
+                    Err(e) => {{
+                        let e = if STEP_PORT_COUNTS[idx] == 1 {{
+                            e.with_port_if_none(ext_name)
+                        }} else {{
+                            e
+                        }};
+                        if !saw_aborted_eof && primary_err.is_none() {{
+                            primary_err = Some(e);
+                        }} else if fallback_err.is_none() {{
+                            fallback_err = Some(e);
+                        }}
+                    }}
+                }}
+            }}
+            if let Some(e) = primary_err {{
+                return Err(e);
+            }}
+            if let Some(e) = pump_err {{
+                return Err(e);
+            }}
+            if let Some(e) = fallback_err {{
+                return Err(e);
+            }}
+            sink_outputs.extend(ready_outputs);
         }}
     }}
 

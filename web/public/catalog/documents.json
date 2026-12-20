@@ -3,7 +3,7 @@
   "toolIndex": [
     {
       "id": "moonwater.allele-concordance",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bam-allele-counts",
@@ -11,7 +11,7 @@
     },
     {
       "id": "moonwater.bam-chimeric",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bam-depth",
@@ -19,7 +19,7 @@
     },
     {
       "id": "moonwater.bam-filter",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bam-mod-pileup",
@@ -27,7 +27,7 @@
     },
     {
       "id": "moonwater.bam-redact",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bam-stats",
@@ -35,11 +35,11 @@
     },
     {
       "id": "moonwater.bam-umi-stats",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bcf-to-vcf",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bed-complement",
@@ -51,7 +51,7 @@
     },
     {
       "id": "moonwater.bed-liftover",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.bed-map",
@@ -111,7 +111,7 @@
     },
     {
       "id": "moonwater.mod-pileup-merge",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.redact",
@@ -167,13 +167,13 @@
     },
     {
       "id": "moonwater.vcf-to-bcf",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     }
   ],
   "documentation": [
     {
-      "id": "doc.moonwater.allele-concordance.0.1.0",
-      "title": "Tumor-Normal allele concordance 0.1.0",
+      "id": "doc.moonwater.allele-concordance.1.0.0",
+      "title": "Tumor-Normal allele concordance 1.0.0",
       "whenToUse": "Use it to verify paired Tumor-Normal (or longitudinal biopsy) sample identity in-browser or on CLI by comparing two moonwater.bam-allele-counts JSON reports across a fingerprinting SNP panel before launching somatic variant calling, tolerating somatic Loss of Heterozygosity (LOH) while flagging opposite-homozygote sample swaps.",
       "whenNotToUse": "Do not feed raw BAM files or VCF files directly (run moonwater.bam-allele-counts on each BAM first, or run the moonwater.somatic-panel-tumor-normal-qc recipe). Do not treat structural genotype concordance as clinical CAP/CLIA sample-identity validation (scientificValidation: not-provided).",
       "assumptions": [
@@ -185,12 +185,12 @@
       ],
       "limitations": [
         "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.allele-concordance --out <DIR>`.",
-        "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 3); `scientificValidation` is `not-provided`."
+        "Graduated to 1.0.0 (`released`, ADR-0023; originally ADR-0018 Phase 3); `scientificValidation` is `not-provided`."
       ],
       "references": [
         {
           "label": "specs/tools/allele-concordance-v1.md",
-          "note": "Approved contract for moonwater.allele-concordance 0.1.0 (ADR-0018 Phase 3)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.allele-concordance 1.0.0 (ADR-0018 Phase 3)."
         },
         {
           "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
@@ -300,8 +300,8 @@
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM per-site allele counter (`moonwater-bam-allele-counts`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-vcfio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `sites` (plain-text VCF 4.x).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools mpileup 1.19.2` (`-A -B -d 0 -x`).\n- **Explicit guardrails (`nonSnpPolicy`, `chromMismatchPolicy`)**: fails closed on non-biallelic-SNP records and UCSC/Ensembl contig mismatches by default."
     },
     {
-      "id": "doc.moonwater.bam-chimeric.0.1.0",
-      "title": "BAM chimeric & gene-fusion breakpoint extractor 0.1.0",
+      "id": "doc.moonwater.bam-chimeric.1.0.0",
+      "title": "BAM chimeric & gene-fusion breakpoint extractor 1.0.0",
       "whenToUse": "Use it after upstream alignment (minimap2, STAR, or bwa-mem) to deterministically extract, canonicalize, cluster, and gene-annotate chimeric split-read breakpoints (interchromosomal fusions such as BCR::ABL1, intrachromosomal inversions such as EML4::ALK, and same-gene internal tandem duplications such as FLT3-ITD) directly from a BGZF/gzip SAMv1 §4.2 BAM stream carrying SA:Z tags plus a BED3+ gene model (for example piped from moonwater.gff-to-bed) offline in native CLI or browser WASM.",
       "whenNotToUse": "Do not feed plain-text SAM, CRAM, uncompressed BAM, or compressed BED streams directly (rejected fail-closed with exit code 2). Do not use it as a statistical fusion scorer, discordant-pair-only caller without SA:Z tags, or clinically validated oncology diagnostic.",
       "assumptions": [
@@ -313,14 +313,14 @@
         "Under chromMismatchPolicy=reject (default), when genes is non-empty, BAM has references, 0 gene chromosomes match the BAM header verbatim, and UCSC vs Ensembl naming mismatch (chr1/chrM vs 1/MT) is detected, execution fails closed with exit code 2 (chrom_naming_mismatch) and 0 stdout bytes."
       ],
       "limitations": [
-        "Experimental 0.1.0 optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-bedio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A and ADR-0018 Phase 2.",
+        "Released 1.0.0 optional read-only format adapter (ADR-0023); reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-bedio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A and ADR-0018 Phase 2.",
         "Tracks distinct observed breakpoint pairs in a bounded map capped by execution limit max_unique_breakpoints (1,000,000 native / 200,000 browser WASM), failing closed with exit code 4 (too_many_breakpoints) if exceeded.",
         "Component conformance is verified against an independent pure-Python oracle, shuffled-order invariance tests, live samtools view compliance checks, and WASM parity tests on synthetic fixtures; whole-workflow or clinical diagnostic validation is not-provided."
       ],
       "references": [
         {
           "label": "specs/tools/bam-chimeric-v1.md",
-          "note": "Approved contract for moonwater.bam-chimeric 0.1.0 (Exact numerical profile, SAMv1 SA:Z breakpoint algebra, connected-component clustering, and oncology event classification)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.bam-chimeric 1.0.0 (Exact numerical profile, SAMv1 SA:Z breakpoint algebra, connected-component clustering, and oncology event classification)."
         },
         {
           "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
@@ -364,7 +364,7 @@
         "computeWeight": "heavy",
         "hostGuidance": "Drain `genes` (BED3+ intervals, e.g. from moonwater.gff-to-bed) to EOF first, then stream `alignments` (BAM) with 256 KiB buffering; peak RAM is O(gene_intervals + unique_breakpoints) regardless of BAM size."
       },
-      "markdown": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (`moonwater-bam-chimeric`, `experimental` `0.1.0`, ADR-0018 Phase 2).\n\n- **Zero new external crates (ADR-0018 / ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: drains `genes` (BED3+) first, then streams `alignments` (BGZF/gzip BAM) in `O(1)` working memory per read.\n- **Exact oncology breakpoint algebra**: strand-exact 5'→3' query projection, reverse-complement canonicalization (`forwardReads` / `reverseReads`), order-independent connected-component clustering (`L_inf <= clusterDistance`), 1-bp anchor gene annotation (`BCR::ABL1`, `EML4::ALK`, `FLT3::FLT3` `same_gene_itd`), and exact `u128` round-half-to-even summary ratios."
+      "markdown": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (`moonwater-bam-chimeric`, `released` `1.0.0`, ADR-0023, ADR-0018 Phase 2).\n\n- **Zero new external crates (ADR-0018 / ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: drains `genes` (BED3+) first, then streams `alignments` (BGZF/gzip BAM) in `O(1)` working memory per read.\n- **Exact oncology breakpoint algebra**: strand-exact 5'→3' query projection, reverse-complement canonicalization (`forwardReads` / `reverseReads`), order-independent connected-component clustering (`L_inf <= clusterDistance`), 1-bp anchor gene annotation (`BCR::ABL1`, `EML4::ALK`, `FLT3::FLT3` `same_gene_itd`), and exact `u128` round-half-to-even summary ratios."
     },
     {
       "id": "doc.moonwater.bam-depth.1.0.0",
@@ -434,8 +434,8 @@
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM per-base target coverage depth adapter (`moonwater-bam-depth`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (reusing pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2`**: accepts named ports `alignments` (BGZF/gzip BAM) and `targets` (BED3+).\n- **Exact integer & `u128` round-half-to-even arithmetic**: zero floating-point drift across native, WASI, and browser WASM; verified against `samtools depth 1.19.2` (`-G 0xF04`, `-J`, `-Q`).\n- **Silent chromosome-mismatch guardrail (`chromMismatchPolicy`)**: fails closed with `chrom_naming_mismatch` (exit `2`, 0 stdout bytes) on UCSC `chr1`/`chrM` vs Ensembl `1`/`MT` mismatches by default."
     },
     {
-      "id": "doc.moonwater.bam-filter.0.1.0",
-      "title": "BAM alignment & tag filter 0.1.0",
+      "id": "doc.moonwater.bam-filter.1.0.0",
+      "title": "BAM alignment & tag filter 1.0.0",
       "whenToUse": "Use it to stream BGZF/gzip SAMv1 §4.2 BAM alignments and emit a deterministic BGZF BAM filtered by SAM bitwise flags (includeFlags / excludeFlags), mapping quality (minMapq), minimum read length (minReadLength), optional 0-based half-open genomic regions, and auxiliary tag strip/keep policies—both in native CLI pipelines and offline in browser WASM.",
       "whenNotToUse": "Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2). Do not use it for random-access .bai indexed slicing (this tool streams sequentially from byte 0).",
       "assumptions": [
@@ -448,12 +448,12 @@
       ],
       "limitations": [
         "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0017 Pillar 2.",
-        "Ships at 0.1.0 (`experimental`) during real-world corpus burn-in; `scientificValidation` is `not-provided`."
+        "Graduated to 1.0.0 (`released`, ADR-0023); `scientificValidation` is `not-provided`."
       ],
       "references": [
         {
           "label": "specs/tools/bam-filter-v1.md",
-          "note": "Approved contract for moonwater.bam-filter 0.1.0 (ADR-0017 Pillar 2)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.bam-filter 1.0.0 (ADR-0017 Pillar 2)."
         },
         {
           "label": "docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md",
@@ -555,8 +555,8 @@
       "markdown": "Exact streaming SAMv1 §1.7 `MM`/`ML` BAM base-modification pileup adapter (`moonwater-bam-mod-pileup`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: builds on `moonwater-bamio` reusing pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Exact SAMv1 §1.7 semantics**: handles forward (`+`) and reverse (`flag & 0x10`) molecule orientation, opposite-strand (`-`) tags, legacy `Mm`/`Ml` fallback, implicit `.` vs explicit `?` modes, multi-mod `C+mh.` and multi-series `C+m.;C+h.` probability summation (`modCodes: [\"m\", \"h\"]`), non-matching ChEBI/other-base series, and CIGAR projection (`M`/`=`/`X`/`I`/`D`/`N`/`S`/`H`/`P` + `CG:B,I`).\n- **Direct BED3+ composition**: column 4 is exact 6-decimal `round-half-to-even` `modFraction` (via `u128` arithmetic, zero float drift), piping directly into `moonwater.bed-map` (`valueColumn: 4`)."
     },
     {
-      "id": "doc.moonwater.bam-redact.0.1.0",
-      "title": "BAM PHI redactor 0.1.0",
+      "id": "doc.moonwater.bam-redact.1.0.0",
+      "title": "BAM PHI redactor 1.0.0",
       "whenToUse": "Use it to locally scrub clinical PHI from BGZF/gzip SAMv1 §4.2 BAM files—including @RG sample/library/flowcell metadata, @PG command-line paths, @CO comments, read names (QNAME), biological sequences (SEQ), and non-structural auxiliary tags—while preserving exact alignment structure, CIGAR/CG:B,I framing, mate-pair QNAME identity, and @RG referential integrity for safe bug-reproducer sharing.",
       "whenNotToUse": "Do not treat structural redaction as cryptographic anonymization or HIPAA Safe Harbor certification (scientificValidation: not-provided). Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2).",
       "assumptions": [
@@ -568,12 +568,12 @@
       ],
       "limitations": [
         "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0017 Pillar 2.",
-        "Ships at 0.1.0 (`experimental`) during real-world corpus burn-in; `scientificValidation` is `not-provided`."
+        "Graduated to 1.0.0 (`released`, ADR-0023); `scientificValidation` is `not-provided`."
       ],
       "references": [
         {
           "label": "specs/tools/bam-redact-v1.md",
-          "note": "Approved contract for moonwater.bam-redact 0.1.0 (ADR-0017 Pillar 2)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.bam-redact 1.0.0 (ADR-0017 Pillar 2)."
         },
         {
           "label": "docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md",
@@ -670,8 +670,8 @@
       "markdown": "Exact streaming read-only SAMv1 §4.2 BAM alignment summary adapter (`moonwater-bam-stats`).\n\n- **Zero new external crates (ADR-0012 Option 2A / ADR-0004)**: reuses pure-Rust `flate2 1.1.11` (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`), `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **`samtools 1.19.2` exact integer parity**: emits `qcPass`/`qcFail` flagstat counters, `references`/`unplacedUnmapped` idxstats counts (without requiring `.bai`), header metadata (`bgzfEofPresent`, `sortOrder`), `readLength`, `mapq`, and `cigarOps` (including SAMv1 §4.2.2 `CG:B,I` long CIGARs).\n- **Zero-upload browser QC & PHI-safe diagnostics**: runs locally in Chrome WASM (64 MiB decompressed cap) or native CLI (4 GiB default cap) and never echoes read names, sequences, or header text in errors."
     },
     {
-      "id": "doc.moonwater.bam-umi-stats.0.1.0",
-      "title": "BAM UMI family-size & duplex QC 0.1.0",
+      "id": "doc.moonwater.bam-umi-stats.1.0.0",
+      "title": "BAM UMI family-size & duplex QC 1.0.0",
       "whenToUse": "Use it to stream BGZF/gzip SAMv1 BAM alignments carrying SAMtags RX:Z: or MI:Z: UMI tags and verify molecular family sizes, singleton rate, duplication rate, and duplex molecule recovery (MI <stem>/A + <stem>/B or RX <u1>-<u2> + <u2>-<u1>) offline in browser WASM or native CLI before consensus calling.",
       "whenNotToUse": "Do not feed plain-text SAM, uncompressed BAM, or CRAM streams (rejected fail-closed with exit code 2). Do not use it to construct consensus BAM reads or as a clinically validated ctDNA assay gate (scientificValidation: not-provided).",
       "assumptions": [
@@ -682,14 +682,14 @@
         "All mean, median, duplication, singleton, and tagged rates use exact zero-float `u128` 6-decimal round-half-to-even arithmetic and emit JSON `null` when denominators are zero."
       ],
       "limitations": [
-        "Experimental 0.1.0 optional format adapter reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0019 Phase 2B.",
+        "Released 1.0.0 optional format adapter (ADR-0023); reusing moonwater-bamio and ADR-0004 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0019 Phase 2B.",
         "Tracks distinct UMI families in a bounded map capped by `max_families` (5,000,000 native / 500,000 browser WASM), failing closed with exit code 4 (`too_many_families`) if exceeded.",
         "Component conformance is verified against an independent Python + samtools view oracle on synthetic fixtures; `scientificValidation` is `not-provided`."
       ],
       "references": [
         {
           "label": "specs/tools/bam-umi-stats-v1.md",
-          "note": "Approved scientific contract for moonwater.bam-umi-stats 0.1.0 (ADR-0019 Phase 2B)."
+          "note": "Graduated 1.0.0 scientific contract (ADR-0023) for moonwater.bam-umi-stats 1.0.0 (ADR-0019 Phase 2B)."
         },
         {
           "label": "validation/bam-umi-stats/verify_reference.py",
@@ -726,8 +726,8 @@
       "markdown": "Exact streaming SAMv1 BAM UMI (`RX:Z:` / `MI:Z:`) family-size and duplex QC summary (`moonwater-bam-umi-stats`, ADR-0019 Phase 2B).\n\n- **Zero new external dependencies**: reuses `moonwater-bamio` / ADR-0004 pure-Rust `flate2` (`#![forbid(unsafe_code)]`, 0 C dependencies, 0 WASM host imports).\n- **Duplicate-aware UMI accounting**: retains `0x400` PCR duplicates while filtering `0x100|0x200|0x800` under `primaryOnly: true`.\n- **Duplex molecule recovery**: detects both `MI` (`<stem>/A` + `<stem>/B`) and `RX` (`<u1>-<u2>` + `<u2>-<u1>`) duplex pairs deterministically."
     },
     {
-      "id": "doc.moonwater.bcf-to-vcf.0.1.0",
-      "title": "BCF v2.2 to VCF 4.x converter 0.1.0",
+      "id": "doc.moonwater.bcf-to-vcf.1.0.0",
+      "title": "BCF v2.2 to VCF 4.x converter 1.0.0",
       "whenToUse": "Use it to stream BGZF/gzip-compressed GA4GH BCFv2.2 cohort or clinical variant files into plain-text VCF 4.x—either in native CLI pipelines (with optional --threads N parallel BGZF inflation) or directly in browser WASM (moonwater-stream-v1) with zero server upload.",
       "whenNotToUse": "Do not feed plain-text VCF, uncompressed BCF, or BAM files (rejected fail-closed with exit code 2). Do not use it for random-access .csi indexed slicing (streams sequentially from byte 0).",
       "assumptions": [
@@ -737,12 +737,12 @@
       ],
       "limitations": [
         "Optional format adapter reusing moonwater-bcfio and ADR-0004 pure-Rust flate2 1.1.11 (miniz_oxide + crc32fast; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0019 Phase 2C.",
-        "Ships at 0.1.0 (experimental) during real-world cohort burn-in; scientificValidation is not-provided."
+        "Graduated to 1.0.0 (released, ADR-0023); scientificValidation is not-provided."
       ],
       "references": [
         {
           "label": "specs/tools/bcf-to-vcf-v1.md",
-          "note": "Approved contract for moonwater.bcf-to-vcf 0.1.0 (ADR-0019 Phase 2C)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.bcf-to-vcf 1.0.0 (ADR-0019 Phase 2C)."
         },
         {
           "label": "validation/bcf/verify_reference.py",
@@ -898,8 +898,8 @@
       "markdown": "Exact 2-input genomic interval intersection and overlap filter (`moonwater-bed-intersect`).\n\n- **First multi-input microtool (`moonwater-abi-v2`, ADR-0007)**: accepts named input ports `a` and `b`.\n- **Zero external dependencies** (`moonwater-bedio` internal only) and `#![forbid(unsafe_code)]`.\n- **Three exact modes**: `intersect` (`union(A) ∩ union(B)`), `keep-a` (matching `A` records emitted once in deterministic order), and `exclude-a` (non-overlapping `A` records; exact conservation `sort(keep-a ∪ exclude-a) == sort(A)`).\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`)."
     },
     {
-      "id": "doc.moonwater.bed-liftover.0.1.0",
-      "title": "BED UCSC .chain liftover 0.1.0",
+      "id": "doc.moonwater.bed-liftover.1.0.0",
+      "title": "BED UCSC .chain liftover 1.0.0",
       "whenToUse": "Use it to deterministically lift plain-text BED3+ target panels or annotations between reference assemblies (such as hg19/GRCh37 to hg38/GRCh38) using a plain-text UCSC .chain file offline in CLI or zero-upload browser WASM, with exact base-10 minMatch thresholds, automatic BED6 strand flipping on minus-strand destination chains, and fail-closed contig-mismatch and ambiguity guardrails.",
       "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) chain or BED files directly without decompressing first (or passing --decompress-port in moonwater CLI), and do not use it for VCF allele/reference-base liftover (which requires reference-sequence re-anchoring and REF/ALT complementation).",
       "assumptions": [
@@ -911,12 +911,12 @@
       "limitations": [
         "Materializes the UCSC .chain alignment block index in memory (`O(chains + blocks)`) before streaming `intervals` in O(1) per-record RAM.",
         "Zero external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
-        "Experimental 0.1.0 tool (ADR-0019 Phase 2A); component conformance is verified against an independent pure-Python reference oracle. Biological or clinical validation is not-provided."
+        "Released 1.0.0 tool (ADR-0023; originally ADR-0019 Phase 2A); component conformance is verified against an independent pure-Python reference oracle. Biological or clinical validation is not-provided."
       ],
       "references": [
         {
           "label": "specs/tools/bed-liftover-v1.md",
-          "note": "Approved scientific contract for moonwater.bed-liftover 0.1.0 (ADR-0019 Phase 2A)."
+          "note": "Graduated 1.0.0 scientific contract (ADR-0023) for moonwater.bed-liftover 1.0.0 (ADR-0019 Phase 2A)."
         },
         {
           "label": "docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md",
@@ -1762,8 +1762,8 @@
       "markdown": "Tier B deterministic, zero-dependency frozen-model MLP inference runner (`moonwater-mlp-infer`).\n\n- **Pure Rust `std` only (0 external dependencies)** and `#![forbid(unsafe_code)]`: copy `lib.rs` directly or run `moonwater vendor moonwater.mlp-infer --out <DIR>`.\n- **Multi-input + streaming WebAssembly (`moonwater-abi-v2` + `moonwater-stream-v1`, 0 host imports)**: port order `[\"model\",\"features\"]`.\n- **Safetensors + SHA-256 provenance**: validates `F32`/`F64` safetensors fail-closed (rejecting `NaN`/`Inf` weights) and embeds exact `modelSha256` in canonical JSON predictions.\n- **Decision 4A BED composition**: `format: \"bed_values\"` plugs directly downstream of `moonwater.bed-sample` / `moonwater.bed-map` (`semantic.intervals.plain-text-bed3`).\n- **Honest scope (Articles 2 & 7)**: zero clinical weights shipped; `scientificValidation: not-provided`."
     },
     {
-      "id": "doc.moonwater.mod-pileup-merge.0.1.0",
-      "title": "Modification pileup monoid merge 0.1.0",
+      "id": "doc.moonwater.mod-pileup-merge.1.0.0",
+      "title": "Modification pileup monoid merge 1.0.0",
       "whenToUse": "Use it to incrementally accumulate sequential 1-5 minute Nanopore BAM modification pileups (from moonwater.bam-mod-pileup) during live intraoperative sequencing or merge parallel genomic shards without re-decoding prior BAM files, yielding exact site-level counts identical to a single monolithic bam-mod-pileup run.",
       "whenNotToUse": "Do not feed arbitrary 3-column BED files, compressed .gz streams (decompress first), or non-bam-mod-pileup TSV tables. Do not treat structural monoid equivalence as clinical or biological validation (scientificValidation: not-provided).",
       "assumptions": [
@@ -1775,12 +1775,12 @@
       ],
       "limitations": [
         "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.mod-pileup-merge --out <DIR>`.",
-        "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 1); `scientificValidation` is `not-provided`."
+        "Graduated to 1.0.0 (`released`, ADR-0023; originally ADR-0018 Phase 1); `scientificValidation` is `not-provided`."
       ],
       "references": [
         {
           "label": "specs/tools/mod-pileup-merge-v1.md",
-          "note": "Approved contract for moonwater.mod-pileup-merge 0.1.0 (ADR-0018 Phase 1)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.mod-pileup-merge 1.0.0 (ADR-0018 Phase 1)."
         },
         {
           "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
@@ -2551,8 +2551,8 @@
       "markdown": "Exact streaming VCF 4.x variant summary microtool (`moonwater-vcf-stats`).\n\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Streaming `O(L_max + C)` RAM**: reuses a single record buffer and tracks exact `u64` counters per chromosome.\n- **Copy-pasteable source**: inspect and copy `lib.rs` from the Source tab (`MIT OR Apache-2.0`).\n- **Exact canonical JSON & opt-in SV/BND breakdown**: emits exact integer counts (`snpCount`, `tsCount`, `tvCount`, `indelCount`, `mnpCount`, `multiallelicCount`, `otherCount`, `passCount`, `recordCount`, `sampleCount`) and ASCII-sorted per-chromosome breakdowns; set `includeSvBreakdown: true` to include `bndCount` and `svTypeCounts`."
     },
     {
-      "id": "doc.moonwater.vcf-to-bcf.0.1.0",
-      "title": "VCF 4.x to BCF v2.2 converter 0.1.0",
+      "id": "doc.moonwater.vcf-to-bcf.1.0.0",
+      "title": "VCF 4.x to BCF v2.2 converter 1.0.0",
       "whenToUse": "Use it to encode plain-text VCF 4.x files into compact, deterministic BGZF-compressed GA4GH BCFv2.2 binary archives directly compatible with bcftools, htslib, and Moonwater's bcf-to-vcf—in native CLI pipelines (with optional --threads N parallel BGZF compression) or offline in browser WASM.",
       "whenNotToUse": "Do not feed gzip-compressed .vcf.gz directly to the WASM/core API (decompress first via moonwater.gzip-decompress; the unified CLI handles transparent .gz decompression when enabled). Records referencing undeclared ##contig, ##FILTER, ##INFO, or ##FORMAT tags are rejected fail-closed (exit code 2).",
       "assumptions": [
@@ -2562,12 +2562,12 @@
       ],
       "limitations": [
         "Optional format adapter reusing moonwater-bcfio and moonwater-bamio::BgzfWriter (ADR-0004 pure-Rust flate2 1.1.11 / miniz_oxide / crc32fast; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0019 Phase 2C.",
-        "Ships at 0.1.0 (experimental) during real-world cohort burn-in; scientificValidation is not-provided."
+        "Graduated to 1.0.0 (released, ADR-0023); scientificValidation is not-provided."
       ],
       "references": [
         {
           "label": "specs/tools/vcf-to-bcf-v1.md",
-          "note": "Approved contract for moonwater.vcf-to-bcf 0.1.0 (ADR-0019 Phase 2C)."
+          "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.vcf-to-bcf 1.0.0 (ADR-0019 Phase 2C)."
         },
         {
           "label": "validation/bcf/verify_reference.py",
@@ -7970,7 +7970,7 @@
   ],
   "manifests": [
     {
-      "id": "manifest.allele-concordance-wasm.0.1.0",
+      "id": "manifest.allele-concordance-wasm.1.0.0",
       "summary": "Release build of moonwater-allele-concordance-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -7978,7 +7978,7 @@
       "summary": "Release build of moonwater-bam-allele-counts-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.bam-chimeric-wasm.0.1.0",
+      "id": "manifest.bam-chimeric-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-chimeric-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004, ADR-0012 Option 2A & ADR-0018 Phase 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -7986,7 +7986,7 @@
       "summary": "Release build of moonwater-bam-depth-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.bam-filter-wasm.0.1.0",
+      "id": "manifest.bam-filter-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -7994,7 +7994,7 @@
       "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.bam-redact-wasm.0.1.0",
+      "id": "manifest.bam-redact-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -8002,11 +8002,11 @@
       "summary": "Release build of moonwater-bam-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.bam-umi-stats-wasm.0.1.0",
+      "id": "manifest.bam-umi-stats-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-umi-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2B). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.bcf-to-vcf-wasm.0.1.0",
+      "id": "manifest.bcf-to-vcf-wasm.1.0.0",
       "summary": "Release build of moonwater-bcf-to-vcf-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2C). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -8018,7 +8018,7 @@
       "summary": "Release build of moonwater-bed-intersect-wasm for wasm32-unknown-unknown (moonwater-abi-v2, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.bed-liftover-wasm.0.1.0",
+      "id": "manifest.bed-liftover-wasm.1.0.0",
       "summary": "Release build of moonwater-bed-liftover-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -8078,7 +8078,7 @@
       "summary": "Release build of moonwater-mlp-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.mod-pileup-merge-wasm.0.1.0",
+      "id": "manifest.mod-pileup-merge-wasm.1.0.0",
       "summary": "Release build of moonwater-mod-pileup-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -8134,7 +8134,7 @@
       "summary": "Release build of moonwater-vcf-stats-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.vcf-to-bcf-wasm.0.1.0",
+      "id": "manifest.vcf-to-bcf-wasm.1.0.0",
       "summary": "Release build of moonwater-vcf-to-bcf-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2C). rustc 1.97.0 (2d8144b78 2026-07-07)."
     }
   ],
@@ -8180,7 +8180,7 @@
     },
     {
       "id": "semantic.alignments.chimeric-fusions-v1",
-      "summary": "Exact canonical JSON chimeric split-read & gene-fusion candidate report emitted by moonwater.bam-chimeric v0.1.0 (bgzfEofPresent, counters, and sorted clustered candidates with exact breakpoints, strands, gene annotations, eventType, and exact 6-decimal mean MAPQ/aligned-base strings)."
+      "summary": "Exact canonical JSON chimeric split-read & gene-fusion candidate report emitted by moonwater.bam-chimeric v1.0.0 (bgzfEofPresent, counters, and sorted clustered candidates with exact breakpoints, strands, gene annotations, eventType, and exact 6-decimal mean MAPQ/aligned-base strings)."
     },
     {
       "id": "semantic.alignments.exact-depth-v1",
@@ -8318,7 +8318,7 @@
       "id": "moonwater.bam-chimeric.report",
       "version": "1",
       "name": "moonwater.bam-chimeric.report",
-      "summary": "Exact canonical JSON chimeric split-read and gene-fusion candidate report emitted by moonwater.bam-chimeric v0.1.0."
+      "summary": "Exact canonical JSON chimeric split-read and gene-fusion candidate report emitted by moonwater.bam-chimeric v1.0.0."
     },
     {
       "id": "moonwater.bam-depth.summary",
@@ -9355,7 +9355,7 @@
           "id": "merge_pileup",
           "tool": {
             "id": "moonwater.mod-pileup-merge",
-            "version": "0.1.0"
+            "version": "1.0.0"
           },
           "config": {
             "chromMismatchPolicy": "reject",
@@ -9894,11 +9894,11 @@
     {
       "ref": {
         "id": "moonwater.rna-chimeric-fusion-candidates",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "RNA / NASVar chimeric fusion & ITD candidate extraction (GFF3/GTF gene projection → SA:Z split-read clustering)",
       "summary": "Two-step multi-port DAG recipe for deterministic post-alignment RNA fusion and NASVar ITD candidate extraction (ADR-0018 Phase 2): projects plain-text GFF3 gene intervals with symbol names into 0-based BED6 (moonwater.gff-to-bed) and streams BGZF/gzip SAMv1 BAM alignments carrying minimap2/STAR SA:Z chimeric tags against those gene coordinates (moonwater.bam-chimeric) to emit exact clustered interchromosomal fusions, intrachromosomal inversions, and same-gene internal tandem duplications. Structural contract composition only; scientificValidation is not-provided.",
-      "maturity": "experimental",
+      "maturity": "released",
       "inputs": [
         {
           "name": "annotations",
@@ -9929,7 +9929,7 @@
           "id": "extract_fusions",
           "tool": {
             "id": "moonwater.bam-chimeric",
-            "version": "0.1.0"
+            "version": "1.0.0"
           },
           "config": {
             "allowSameGeneItd": true,
@@ -9961,11 +9961,11 @@
     {
       "ref": {
         "id": "moonwater.somatic-panel-tumor-normal-qc",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "Somatic panel & Tumor-Normal pre-flight QC (exon drop-out + FFPE strand counts + LOH-aware identity)",
       "summary": "Four-step multi-port, dual-sink DAG recipe for browser/clinic-edge oncology panel pre-flight QC (ADR-0018 Phase 3): streams the Tumor BAM against the ordered panel BED to report on-target read fraction, clinical depth floors (100x/250x/500x), and explicit exon drop-out intervals (moonwater.bam-depth with includePanelQc=true), while jointly counting strand-split alleles (FFPE C>T/8-oxoG strand bias via moonwater.bam-allele-counts with includeStrandCounts=true) across a biallelic fingerprinting SNP panel on both Tumor and Normal BAMs and verifying LOH-aware Tumor-Normal sample identity (moonwater.allele-concordance). Structural contract composition only; scientificValidation is not-provided.",
-      "maturity": "experimental",
+      "maturity": "released",
       "inputs": [
         {
           "name": "tumor_alignments",
@@ -10058,7 +10058,7 @@
           "id": "identity_check",
           "tool": {
             "id": "moonwater.allele-concordance",
-            "version": "0.1.0"
+            "version": "1.0.0"
           },
           "config": {
             "hetMaxAf": "0.75",
@@ -10141,7 +10141,7 @@
     {
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10155,7 +10155,7 @@
     {
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10169,7 +10169,7 @@
     {
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10183,7 +10183,7 @@
     {
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10197,14 +10197,14 @@
     {
       "subject": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
     {
       "subject": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10225,7 +10225,7 @@
     {
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10330,7 +10330,7 @@
     {
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10428,7 +10428,7 @@
     {
       "subject": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10526,14 +10526,14 @@
     {
       "subject": {
         "id": "moonwater.rna-chimeric-fusion-candidates",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
     {
       "subject": {
         "id": "moonwater.somatic-panel-tumor-normal-qc",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },

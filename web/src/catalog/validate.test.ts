@@ -53,36 +53,25 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.4.0 release snapshot with 32 released Tier A tools, 10 experimental tools, 12 released recipes, and 4 experimental recipes', async () => {
+  it('publishes official v1.6.0 release snapshot with 41 released Tier A tools, 1 experimental tool, 14 released recipes, and 2 experimental recipes', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.snapshotId).toBe('v1.4.0');
+    expect(snapshot.snapshotId).toBe('v1.6.0');
 
     const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
     const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');
-    expect(releasedTools).toHaveLength(32);
+    expect(releasedTools).toHaveLength(41);
     expect(releasedTools.every((tool: { ref: { version: string } }) => tool.ref.version === '1.0.0')).toBe(true);
     expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
-      'moonwater.allele-concordance@0.1.0',
-      'moonwater.bam-chimeric@0.1.0',
-      'moonwater.bam-filter@0.1.0',
-      'moonwater.bam-redact@0.1.0',
-      'moonwater.bam-umi-stats@0.1.0',
-      'moonwater.bcf-to-vcf@0.1.0',
-      'moonwater.bed-liftover@0.1.0',
       'moonwater.mlp-infer@0.1.0',
-      'moonwater.mod-pileup-merge@0.1.0',
-      'moonwater.vcf-to-bcf@0.1.0',
     ]);
 
     const releasedRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'released');
     const experimentalRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'experimental');
-    expect(releasedRecipes).toHaveLength(12);
+    expect(releasedRecipes).toHaveLength(14);
     expect(releasedRecipes.every((recipe: { ref: { version: string } }) => recipe.ref.version === '1.0.0')).toBe(true);
     expect(experimentalRecipes.map((recipe: { ref: { id: string; version: string } }) => `${recipe.ref.id}@${recipe.ref.version}`)).toEqual([
       'moonwater.nanopore-intraoperative-methylation-step@0.1.0',
       'moonwater.nanopore-methylation-to-mlp-infer@0.1.0',
-      'moonwater.rna-chimeric-fusion-candidates@0.1.0',
-      'moonwater.somatic-panel-tumor-normal-qc@0.1.0',
     ]);
   });
 });

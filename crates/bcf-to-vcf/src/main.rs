@@ -1,4 +1,4 @@
-//! Standalone CLI binary for `moonwater.bcf-to-vcf@0.1.0`.
+//! Standalone CLI binary for `moonwater.bcf-to-vcf@1.0.0`.
 
 #![forbid(unsafe_code)]
 

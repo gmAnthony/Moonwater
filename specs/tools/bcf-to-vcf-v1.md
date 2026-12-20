@@ -1,10 +1,10 @@
-# Tool Contract: `moonwater.bcf-to-vcf` (`0.1.0`)
+# Tool Contract: `moonwater.bcf-to-vcf` (`1.0.0`)
 
 - **Tool ID:** `moonwater.bcf-to-vcf`
-- **Version:** `0.1.0` (`experimental`, `scientificValidation: "not-provided"`)
+- **Version:** `1.0.0` (`released`, ADR-0019 Phase 2C; graduated via ADR-0023, `scientificValidation: "not-provided"`)
 - **Domain:** `variants`
 - **Kind:** `transform`
-- **ADR Reference:** `docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md` (Phase 2C) & `ADR-0004`
+- **ADR Reference:** `docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md` (Phase 2C), `ADR-0004`, & `ADR-0023`
 - **Specification Pin:** GA4GH VCFv4.2/4.3 & BCFv2.2 binary format (`hts-specs`)
 - **Safety & Portability:** `#![forbid(unsafe_code)]`, 0 new external crates (reuses `moonwater-bcfio` and ADR-0004 pure-Rust `flate2`/`miniz_oxide`/`crc32fast`), 0 C dependencies, 0 WASM host imports (`moonwater-abi-v1` + `moonwater-stream-v1 ["bcf"]`).
 
@@ -23,7 +23,7 @@
 ## Execution Settings (Non-Scientific)
 
 - `--threads <N>` (native CLI only, default `1`): Worker threads for deterministic parallel BGZF block inflation. Produces byte-identical VCF output for all `N >= 1`.
-- `--max-decompressed-bytes <N>` (default 4 GiB native / 64 MiB legacy WASM): Decompression-bomb guard (exit `1` when exceeded).
+- `--max-decompressed-bytes <N>` (default 4 GiB native / 64 MiB legacy WASM): Decompression-bomb guard (exit `4` when exceeded under ADR-0010 unified CLI and `crates/cli/src/registry.rs`).
 
 ## Semantics
 

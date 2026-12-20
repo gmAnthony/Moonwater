@@ -1250,6 +1250,28 @@ export function toCliCommand(
   ].join('\n');
 }
 
+export type CompileRecipeTarget = 'native' | 'wasm32-unknown-unknown' | 'wasm32-wasip1';
+
+/**
+ * Generate a copy-pasteable offline `moonwater compile-recipe` CLI command
+ * emitting a standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json`.
+ */
+export function toCompileRecipeCliCommand(
+  recipe: Recipe,
+  target: CompileRecipeTarget = 'native',
+  recipeFilename = 'recipe.json',
+): string {
+  const slug =
+    recipe.ref.id
+      .replace(/^moonwater\.recipe\./, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-') || 'recipe';
+  return [
+    `moonwater compile-recipe ${recipeFilename} \\`,
+    `  --target ${target} \\`,
+    `  --out ./compiled-${slug}`,
+  ].join('\n');
+}
+
 export type ParseRecipeJsonResult =
   | { ok: true; graph: ComposerGraph }
   | { ok: false; error: string };

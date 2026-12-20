@@ -166,10 +166,16 @@ jobs:
             fi
           done
 
-          # Smoke check the packaged binary (tool registry, vendoring, Layer 1 recipe, Layer 2 --threads) before archiving.
+          # Smoke check the packaged binary (tool registry, doctor, vendoring, compile-recipe, Layer 1 recipe, Layer 2 --threads) before archiving.
           "$stage/moonwater" list
+          "$stage/moonwater" doctor --json >/dev/null
           "$stage/moonwater" vendor --list
           "$stage/moonwater" check-recipe recipes/vcf-filter-and-stats.json
+          compile_smoke_dir="dist/.compile-smoke"
+          rm -rf "$compile_smoke_dir"
+          "$stage/moonwater" compile-recipe recipes/fastq-qc-bundle.json --out "$compile_smoke_dir/compiled-smoke" --emit-only >/dev/null
+          test -f "$compile_smoke_dir/compiled-smoke/COMPILED_RECIPE_MANIFEST.json"
+          rm -rf "$compile_smoke_dir"
           printf '>s1\nACGTACGT\n' | "$stage/moonwater" run moonwater.seq-kmer \
             --threads 2 \
             --config '{"format":"fasta","alphabet":"dna","k":3,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}'
@@ -218,8 +224,14 @@ jobs:
           done
 
           "$stage/moonwater.exe" list
+          "$stage/moonwater.exe" doctor --json >/dev/null
           "$stage/moonwater.exe" vendor --list
           "$stage/moonwater.exe" check-recipe recipes/vcf-filter-and-stats.json
+          compile_smoke_dir="dist/.compile-smoke"
+          rm -rf "$compile_smoke_dir"
+          "$stage/moonwater.exe" compile-recipe recipes/fastq-qc-bundle.json --out "$compile_smoke_dir/compiled-smoke" --emit-only >/dev/null
+          test -f "$compile_smoke_dir/compiled-smoke/COMPILED_RECIPE_MANIFEST.json"
+          rm -rf "$compile_smoke_dir"
           printf '>s1\nACGTACGT\n' | "$stage/moonwater.exe" run moonwater.seq-kmer \
             --threads 2 \
             --config '{"format":"fasta","alphabet":"dna","k":3,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}'

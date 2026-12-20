@@ -72,17 +72,17 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'next-v1-5',
     eyebrow: 'Next · v1.5.0',
     release: 'v1.5.0',
-    statusLabel: 'In progress',
-    statusKind: 'warn',
+    statusLabel: 'Implemented',
+    statusKind: 'pass',
     title: 'Real-World Corpus Burn-In & 0.1.0 → 1.0.0 Graduation',
     summary:
       'Stress-test experimental clinical, oncology, and cohort microtools against multi-GB public datasets and freeze qualifying Tier A contracts at 1.0.0.',
     sprawlPolicy: '0 new domains — harden & graduate existing 0.1.0 tools',
     highlights: [
       'Implemented: nf-core/Snakemake/WDL Pre-Flight QC subworkflows, 42-tool/16-recipe IQ/OQ/PQ report, offline cohort & oncology burn-in suites, Rust 0.1.0 fuzzing (fixing bcfio PHI error leaks), and v150-graduation-readiness.md',
-      'Remaining for 1.0.0: close 3 spec-section notes, optional multi-GB public/C-tool runs, Gate 6 maintainer graduation ADR, and PyPI 5 - Production/Stable promotion',
+      'Graduated in v1.6.0 (ADR-0023): 9/9 Tier A 0.1.0 tools and 2 companion recipes frozen at 1.0.0 (41/42 microtools and 14/16 recipes released; only Tier B moonwater.mlp-infer remains 0.1.0 experimental)',
     ],
-    exitCriterion: 'Qualifying Tier A 0.1.0 tools pass all 6 graduation gates and freeze at 1.0.0 (scientificValidation stays not-provided).',
+    exitCriterion: '9/9 Tier A 0.1.0 tools passed all 6 graduation gates and froze at 1.0.0 under ADR-0023 (41/42 frozen; scientificValidation stays not-provided).',
     anchor: '#next-v150-real-world-corpus-burn-in-010-100-contract-graduation',
   },
   {
@@ -94,7 +94,7 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     title: 'Local Compiled Recipes & Official MCP Agent Server',
     summary:
       'Offline local recipe compilation, zero-dependency MCP stdio server, and deterministic 12-task MCP protocol/policy benchmark implemented under ADR-0022 with 0 new microtools and 0 new external crates.',
-    sprawlPolicy: '0 new microtools — post-v1.3 freeze active (10 0.1.0 tools remain experimental)',
+    sprawlPolicy: '0 new microtools — post-v1.3 freeze active (only Tier B mlp-infer@0.1.0 remains experimental)',
     highlights: [
       'Implemented (ADR-0022, Art. 13 Phase D): moonwater compile-recipe emits an inspectable standalone Cargo workspace + COMPILED_RECIPE_MANIFEST.json (native, wasm32-unknown-unknown, wasm32-wasip1; StreamEdge vs StageCut explicit; pure-std 100% air-gapped, ADR-0004 flate2 recipes use 6 cached pure-Rust crates)',
       'Implemented (ADR-0022): zero-dependency offline moonwater mcp JSON-RPC 2.0 stdio server (10 tools, 4 resources, --root/--read-only/--max-inline-bytes) + 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark)',

@@ -1,11 +1,11 @@
 /**
  * Project Moonwater — Zero-Upload LMIC Oncology Pre-Flight Portal Core
  *
- * Composes three v1.4.0 browser-edge clinical oncology workflows via `@moonwater/wasm`:
+ * Composes three v1.6.0 browser-edge clinical oncology workflows via `@moonwater/wasm`:
  *   1. Targeted somatic panel pre-flight & Tumor-Normal identity gate
- *      (`moonwater.somatic-panel-tumor-normal-qc@0.1.0` + optional `.bai`/`.csi`
+ *      (`moonwater.somatic-panel-tumor-normal-qc@1.0.0` + optional `.bai`/`.csi`
  *      `File.slice()` region pre-slicing)
- *   2. Local BAM PHI redaction (`moonwater.bam-redact@0.1.0`)
+ *   2. Local BAM PHI redaction (`moonwater.bam-redact@1.0.0`)
  *   3. Real-time intraoperative Nanopore methylation accumulation loop
  *      (`moonwater.nanopore-intraoperative-methylation-step@0.1.0`)
  *
@@ -51,12 +51,12 @@ import {
 export const SOMATIC_PANEL_RECIPE = {
   ref: {
     id: 'moonwater.somatic-panel-tumor-normal-qc',
-    version: '0.1.0',
+    version: '1.0.0',
   },
   name: 'Somatic panel & Tumor-Normal pre-flight QC (exon drop-out + FFPE strand counts + LOH-aware identity)',
   summary:
     'Four-step multi-port, dual-sink DAG recipe for browser/clinic-edge oncology panel pre-flight QC (ADR-0018 Phase 3): streams the Tumor BAM against the ordered panel BED to report on-target read fraction, clinical depth floors (100x/250x/500x), and explicit exon drop-out intervals (moonwater.bam-depth with includePanelQc=true), while jointly counting strand-split alleles (FFPE C>T/8-oxoG strand bias via moonwater.bam-allele-counts with includeStrandCounts=true) across a biallelic fingerprinting SNP panel on both Tumor and Normal BAMs and verifying LOH-aware Tumor-Normal sample identity (moonwater.allele-concordance). Structural contract composition only; scientificValidation is not-provided.',
-  maturity: 'experimental',
+  maturity: 'released',
   inputs: [
     { name: 'tumor_alignments', toStep: 'panel_depth', toPort: 'alignments' },
     { name: 'tumor_alignments', toStep: 'tumor_alleles', toPort: 'alignments' },
@@ -108,7 +108,7 @@ export const SOMATIC_PANEL_RECIPE = {
     },
     {
       id: 'identity_check',
-      tool: { id: 'moonwater.allele-concordance', version: '0.1.0' },
+      tool: { id: 'moonwater.allele-concordance', version: '1.0.0' },
       config: {
         hetMaxAf: '0.75',
         hetMinAf: '0.25',
@@ -170,7 +170,7 @@ export const INTRAOP_METHYLATION_RECIPE = {
     },
     {
       id: 'merge_pileup',
-      tool: { id: 'moonwater.mod-pileup-merge', version: '0.1.0' },
+      tool: { id: 'moonwater.mod-pileup-merge', version: '1.0.0' },
       config: {
         chromMismatchPolicy: 'reject',
         chromOrder: 'lexicographic',
@@ -249,9 +249,9 @@ export const DEMO_ASSET_PATHS = {
   normalBam: '/catalog/assets/moonwater.bam-allele-counts/1.0.0/sample-default.bam',
   panelTargetsBed: '/catalog/assets/moonwater.bam-depth/1.0.0/targets-default.bed',
   fingerprintSitesVcf: '/catalog/assets/moonwater.bam-allele-counts/1.0.0/sites-default.vcf',
-  phiSampleBam: '/catalog/assets/moonwater.bam-redact/0.1.0/sample-phi-full.bam',
+  phiSampleBam: '/catalog/assets/moonwater.bam-redact/1.0.0/sample-phi-full.bam',
   modBatchBam: '/catalog/assets/moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam',
-  priorPileupBed: '/catalog/assets/moonwater.mod-pileup-merge/0.1.0/batch-1.bed',
+  priorPileupBed: '/catalog/assets/moonwater.mod-pileup-merge/1.0.0/batch-1.bed',
   demoMlpModel: '/catalog/assets/moonwater.mlp-infer/0.1.0/demo-mlp.safetensors',
 };
 
@@ -546,7 +546,7 @@ export async function runSomaticPanelPreflight(options) {
 }
 
 /**
- * Run Workflow 2: Local Streaming BAM PHI Redaction (`moonwater.bam-redact@0.1.0`).
+ * Run Workflow 2: Local Streaming BAM PHI Redaction (`moonwater.bam-redact@1.0.0`).
  *
  * @param {{
  *   alignments: StreamInputSource,
@@ -564,7 +564,7 @@ export async function runBamPhiRedaction(options) {
   const loadWasm = options.loadWasm ?? ((id, ver) => fetchSealedWasm(id, ver));
   const executionProfile = resolveBrowserExecutionProfile();
   const chunkBytes = options.chunkBytes ?? executionProfile.chunkBytes;
-  const wasmModule = await loadWasm('moonwater.bam-redact', '0.1.0');
+  const wasmModule = await loadWasm('moonwater.bam-redact', '1.0.0');
 
   const config = {
     seed: options.seed ?? 42,
@@ -578,7 +578,7 @@ export async function runBamPhiRedaction(options) {
 
   const result = await runMoonwaterTool({
     module: wasmModule,
-    tool: { id: 'moonwater.bam-redact', version: '0.1.0' },
+    tool: { id: 'moonwater.bam-redact', version: '1.0.0' },
     input: options.alignments,
     config,
     chunkBytes,
@@ -622,7 +622,7 @@ export async function runIntraoperativeMethylationTicks(options) {
   const chunkBytes = options.chunkBytes ?? executionProfile.chunkBytes;
 
   const pileupWasm = await loadWasm('moonwater.bam-mod-pileup', '1.0.0');
-  const mergeWasm = await loadWasm('moonwater.mod-pileup-merge', '0.1.0');
+  const mergeWasm = await loadWasm('moonwater.mod-pileup-merge', '1.0.0');
   const featureNamesCfg = INTRAOP_METHYLATION_RECIPE.steps[4]?.config?.featureNames;
   const totalFeatureCount = Array.isArray(featureNamesCfg) ? featureNamesCfg.length : 0;
 
@@ -656,7 +656,7 @@ export async function runIntraoperativeMethylationTicks(options) {
     });
     const mergedRun = await runMoonwaterTool({
       module: mergeWasm,
-      tool: { id: 'moonwater.mod-pileup-merge', version: '0.1.0' },
+      tool: { id: 'moonwater.mod-pileup-merge', version: '1.0.0' },
       inputs: {
         left: currentPriorPileup,
         right: batchPileupRun.outputBlob,

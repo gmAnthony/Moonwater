@@ -4,9 +4,9 @@
 Zero external Python dependencies (Python 3.10+ stdlib only; zero external C tools
 required offline). Exercises four deterministic zero-PHI cohort burn-in suites:
 
-  Suite 1 — UCSC hg19<->hg38 & hg38<->hs1 Liftover (moonwater.bed-liftover@0.1.0)
-  Suite 2 — Multi-Sample Cohort BCFv2.2 (moonwater.vcf-to-bcf@0.1.0 & bcf-to-vcf@0.1.0)
-  Suite 3 — ctDNA / Deep Panel UMI (moonwater.seq-trim@1.0.0 & bam-umi-stats@0.1.0)
+  Suite 1 — UCSC hg19<->hg38 & hg38<->hs1 Liftover (moonwater.bed-liftover@1.0.0)
+  Suite 2 — Multi-Sample Cohort BCFv2.2 (moonwater.vcf-to-bcf@1.0.0 & bcf-to-vcf@1.0.0)
+  Suite 3 — ctDNA / Deep Panel UMI (moonwater.seq-trim@1.0.0 & bam-umi-stats@1.0.0)
   Suite 4 — Clinical Panel SV/BND Intervals (moonwater.vcf-bed-intersect@1.0.0 & vcf-stats@1.0.0)
 
 Optionally probes `bcftools`, `samtools`, and `liftOver` on PATH and runs live
@@ -402,7 +402,7 @@ def sam_lines_to_bgzf_bam(sam_lines: list[str]) -> tuple[bytes, int]:
 
 
 # ---------------------------------------------------------------------------
-# Suite 1: UCSC hg19<->hg38 & hg38<->hs1 Liftover (moonwater.bed-liftover@0.1.0)
+# Suite 1: UCSC hg19<->hg38 & hg38<->hs1 Liftover (moonwater.bed-liftover@1.0.0)
 # ---------------------------------------------------------------------------
 
 
@@ -828,7 +828,7 @@ def run_suite_1_liftover(
             "s1-liftover-hg19-hg38-matrix-and-rt",
             "suite-1-liftover",
             "intervals",
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             "exact fractions.Fraction oracle",
             "EXACT_AGREEMENT",
             f"{matrix_checks}/{matrix_checks} hg19->hg38 checks byte-exact across minMatch 0.50/0.95/1.0, asymmetric dt!=dq gaps, minus-strand BED6 flips (BED3/BED4 untouched), plus exact hg19->hg38->hg19 round-trip.",
@@ -867,7 +867,7 @@ def run_suite_1_liftover(
             "s1-liftover-hg38-hs1-and-receipt",
             "suite-1-liftover",
             "intervals",
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             "exact fractions.Fraction oracle + ADR-0008",
             "EXACT_AGREEMENT",
             f"{hs1_checks}/{hs1_checks} hg38->hs1 checks byte-exact across multi-contig gaps/inversions/paralogs + ADR-0008 verify-receipt verified.",
@@ -934,7 +934,7 @@ def run_suite_1_liftover(
             "s1-liftover-policies-fail-closed",
             "suite-1-liftover",
             "intervals",
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             "policy matrix (contract enums)",
             "FAIL_CLOSED_VERIFIED",
             "Verified highest_chain_score (plus equal-score lower-cid tie-break), reject_ambiguous (rc=2, 0 B), unmappedPolicy drop/reject, chromMismatchPolicy=reject (chr1 vs 1, rc=2), and unsupported enum first_chain rejected (rc=3; contract exposes highest_chain_score|reject_ambiguous).",
@@ -962,7 +962,7 @@ def run_suite_1_liftover(
                 "s1-liftover-live-ucsc",
                 "suite-1-liftover",
                 "intervals",
-                "moonwater.bed-liftover@0.1.0",
+                "moonwater.bed-liftover@1.0.0",
                 "live liftOver -minMatch=0.95",
                 "EXACT_AGREEMENT",
                 "Byte-exact match against live UCSC liftOver binary on hg19_core.bed.",
@@ -1334,7 +1334,7 @@ def run_suite_2_bcf(
             "s2-bcf-24sample-roundtrip-and-bgzf",
             "suite-2-bcf",
             "variants",
-            "moonwater.vcf-to-bcf@0.1.0 + bcf-to-vcf@0.1.0",
+            "moonwater.vcf-to-bcf@1.0.0 + bcf-to-vcf@1.0.0",
             "exact round-trip + ADR-0008 + 1T==4T",
             "EXACT_AGREEMENT",
             f"24-sample {n_recs}-record cohort (phased/haploid/missing GT, AD/PL/GL vectors, Int8/Int16/Int32/Float32, Flag/String INFO, <DEL>/<DUP>/<INV>, multi-allelic indels) round-tripped cleanly across {bcf_blocks} BGZF blocks; 1T==4T SHA-256 ({sha256_bytes(bcf_bytes)[:12]}); both receipts verified under --threads 4.",
@@ -1837,7 +1837,7 @@ def run_suite_3_umi(
             "s3-bam-umi-stats-500-read-bgzf",
             "suite-3-umi",
             "alignments",
-            "moonwater.bam-umi-stats@0.1.0",
+            "moonwater.bam-umi-stats@1.0.0",
             "independent Python UMI aggregator + 1T==4T",
             "EXACT_AGREEMENT",
             f"500-read pure-Python BGZF BAM ({n_blocks} blocks, canonical EOF) matched exact oracle across 4 RX/MI/auto + tag_only/coord_and_tag + flag/MAPQ configs (15 duplex /A+/B & RX pairs, simplex PCR duplicates retained, singletons, secondary/supp/QC-fail/unmapped filtered); 1T==4T & receipt verified.",

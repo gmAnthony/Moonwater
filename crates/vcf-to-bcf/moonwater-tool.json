@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.vcf-to-bcf",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "VCF 4.x to BCF v2.2 converter",
     "summary": "Deterministic streaming pure-Rust plain-text VCF 4.x encoder into BGZF-compressed GA4GH BCFv2.2 with bcftools-compatible IDX dictionaries and optional parallel BGZF compression.",
     "domain": "variants",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "variants",
       "vcf",
@@ -42,15 +42,15 @@
         "semanticContractRef": "semantic.variants.bcf-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.vcf-to-bcf.0.1.0",
+    "documentationRef": "doc.moonwater.vcf-to-bcf.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-to-bcf.v1",
     "resolvedDefaults": {
       "compressionLevel": 6
     }
   },
   "documentation": {
-    "id": "doc.moonwater.vcf-to-bcf.0.1.0",
-    "title": "VCF 4.x to BCF v2.2 converter 0.1.0",
+    "id": "doc.moonwater.vcf-to-bcf.1.0.0",
+    "title": "VCF 4.x to BCF v2.2 converter 1.0.0",
     "whenToUse": "Use it to encode plain-text VCF 4.x files into compact, deterministic BGZF-compressed GA4GH BCFv2.2 binary archives directly compatible with bcftools, htslib, and Moonwater's bcf-to-vcf—in native CLI pipelines (with optional --threads N parallel BGZF compression) or offline in browser WASM.",
     "whenNotToUse": "Do not feed gzip-compressed .vcf.gz directly to the WASM/core API (decompress first via moonwater.gzip-decompress; the unified CLI handles transparent .gz decompression when enabled). Records referencing undeclared ##contig, ##FILTER, ##INFO, or ##FORMAT tags are rejected fail-closed (exit code 2).",
     "assumptions": [
@@ -60,12 +60,12 @@
     ],
     "limitations": [
       "Optional format adapter reusing moonwater-bcfio and moonwater-bamio::BgzfWriter (ADR-0004 pure-Rust flate2 1.1.11 / miniz_oxide / crc32fast; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0019 Phase 2C.",
-      "Ships at 0.1.0 (experimental) during real-world cohort burn-in; scientificValidation is not-provided."
+      "Graduated to 1.0.0 (released, ADR-0023); scientificValidation is not-provided."
     ],
     "references": [
       {
         "label": "specs/tools/vcf-to-bcf-v1.md",
-        "note": "Approved contract for moonwater.vcf-to-bcf 0.1.0 (ADR-0019 Phase 2C)."
+        "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.vcf-to-bcf 1.0.0 (ADR-0019 Phase 2C)."
       },
       {
         "label": "validation/bcf/verify_reference.py",
@@ -157,7 +157,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.vcf-to-bcf-wasm.0.1.0",
+    "manifestId": "manifest.vcf-to-bcf-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-vcf-to-bcf-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0019 Phase 2C). {{rustc}}."
   },
   "examples": [

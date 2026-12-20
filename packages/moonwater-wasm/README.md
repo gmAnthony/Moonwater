@@ -57,7 +57,7 @@ const recipeRun = await runMoonwaterRecipe({
 console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 ```
 
-> **Versioning (`v1.4.0`):** Across all **42** sealed microtools (**32** `moonwater-stream-v1` WASM modules, zero host imports), the 32 Tier A scientific microtools ship at `1.0.0` (`maturity: "released"`). Ten tools (`moonwater.allele-concordance`, `moonwater.bam-chimeric`, `moonwater.bam-filter`, `moonwater.bam-redact`, `moonwater.bam-umi-stats`, `moonwater.bcf-to-vcf`, `moonwater.bed-liftover`, `moonwater.mlp-infer`, `moonwater.mod-pileup-merge`, `moonwater.vcf-to-bcf`) ship at `0.1.0` (`maturity: "experimental"`). `scientificValidation` is `"not-provided"` for all tools and recipes.
+> **Versioning (`v1.6.0`):** Across all **42** sealed microtools (**32** `moonwater-stream-v1` WASM modules, zero host imports), the 41 Tier A scientific microtools ship at `1.0.0` (`maturity: "released"`). One tool (`moonwater.mlp-infer`) ships at `0.1.0` (`maturity: "experimental"`). `scientificValidation` is `"not-provided"` for all tools and recipes.
 
 ## API Overview
 

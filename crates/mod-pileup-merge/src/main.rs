@@ -1,4 +1,4 @@
-//! Standalone CLI entry point for `moonwater.mod-pileup-merge` (`0.1.0`).
+//! Standalone CLI entry point for `moonwater.mod-pileup-merge` (`1.0.0`).
 
 #![forbid(unsafe_code)]
 

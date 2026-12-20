@@ -1,4 +1,4 @@
-//! Standalone CLI binary for `moonwater-bam-chimeric` (`moonwater.bam-chimeric` v0.1.0).
+//! Standalone CLI binary for `moonwater-bam-chimeric` (`moonwater.bam-chimeric` v1.0.0).
 //!
 //! Extracts, canonicalizes, clusters, and gene-annotates chimeric split-read
 //! breakpoints from a BGZF/gzip SAMv1 §4.2 BAM stream paired with BED3+ gene

@@ -1,7 +1,7 @@
-# Contract: `moonwater.bed-liftover` v0.1.0
+# Contract: `moonwater.bed-liftover` v1.0.0
 
 - **Tool ID:** `moonwater.bed-liftover`
-- **Version:** `0.1.0` (`experimental`, ADR-0019 Phase 2A)
+- **Version:** `1.0.0` (`released`, ADR-0019 Phase 2A; graduated via ADR-0023)
 - **Domain:** `intervals`
 - **Kind:** `transform`
 - **Numerical Profile:** `Exact` (exact `u128` base-10 cross-multiplication for `minMatch`; zero floating-point arithmetic)

@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.bam-chimeric`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bam-chimeric-v1.md` (Numerical profile: Exact)
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional read-only format adapter (Constitution Article 10,
@@ -17,7 +17,7 @@
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its
 //! provenance identifier—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 //!
 //! # Example
 //!
@@ -151,7 +151,7 @@ impl EventType {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bam-chimeric` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bam-chimeric` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Minimum MAPQ (`0..=255`, default `20`) applied to both primary and `SA:Z:` partner segments.
@@ -321,7 +321,7 @@ pub struct FusionCandidate {
     pub mean_aligned_bases_3p: String,
 }
 
-/// Complete deterministic report emitted by `moonwater.bam-chimeric` v0.1.0.
+/// Complete deterministic report emitted by `moonwater.bam-chimeric` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChimericReport {
     pub bgzf_eof_present: bool,
@@ -1806,7 +1806,7 @@ pub fn extract_chimeric<RB: Read, RG: BufRead>(
     acc.finish(bgzf_eof_present)
 }
 
-/// Parse strict scientific configuration JSON for `moonwater.bam-chimeric` v0.1.0.
+/// Parse strict scientific configuration JSON for `moonwater.bam-chimeric` v1.0.0.
 pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Error::InvalidConfig("config must be valid UTF-8 JSON".to_string()))?;

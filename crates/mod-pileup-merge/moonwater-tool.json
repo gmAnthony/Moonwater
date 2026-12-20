@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.mod-pileup-merge",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Modification pileup monoid merge",
     "summary": "Zero-dependency deterministic commutative monoid accumulator merging two 8-column moonwater.bam-mod-pileup BED3+ base-modification pileups by exact (modCount, unmodCount) summation for incremental intraoperative Nanopore streaming.",
     "domain": "alignments",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "methylation",
       "nanopore",
@@ -53,7 +53,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.mod-pileup-merge.0.1.0",
+    "documentationRef": "doc.moonwater.mod-pileup-merge.1.0.0",
     "configSchemaRef": "schema.moonwater.mod-pileup-merge.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -63,8 +63,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.mod-pileup-merge.0.1.0",
-    "title": "Modification pileup monoid merge 0.1.0",
+    "id": "doc.moonwater.mod-pileup-merge.1.0.0",
+    "title": "Modification pileup monoid merge 1.0.0",
     "whenToUse": "Use it to incrementally accumulate sequential 1-5 minute Nanopore BAM modification pileups (from moonwater.bam-mod-pileup) during live intraoperative sequencing or merge parallel genomic shards without re-decoding prior BAM files, yielding exact site-level counts identical to a single monolithic bam-mod-pileup run.",
     "whenNotToUse": "Do not feed arbitrary 3-column BED files, compressed .gz streams (decompress first), or non-bam-mod-pileup TSV tables. Do not treat structural monoid equivalence as clinical or biological validation (scientificValidation: not-provided).",
     "assumptions": [
@@ -76,12 +76,12 @@
     ],
     "limitations": [
       "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.mod-pileup-merge --out <DIR>`.",
-      "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 1); `scientificValidation` is `not-provided`."
+      "Graduated to 1.0.0 (`released`, ADR-0023; originally ADR-0018 Phase 1); `scientificValidation` is `not-provided`."
     ],
     "references": [
       {
         "label": "specs/tools/mod-pileup-merge-v1.md",
-        "note": "Approved contract for moonwater.mod-pileup-merge 0.1.0 (ADR-0018 Phase 1)."
+        "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.mod-pileup-merge 1.0.0 (ADR-0018 Phase 1)."
       },
       {
         "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
@@ -204,7 +204,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.mod-pileup-merge-wasm.0.1.0",
+    "manifestId": "manifest.mod-pileup-merge-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-mod-pileup-merge-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
   },
   "examples": [

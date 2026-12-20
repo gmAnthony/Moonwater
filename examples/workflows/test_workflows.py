@@ -31,7 +31,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = REPO_ROOT / "examples" / "workflows"
 CATALOG_DIR = REPO_ROOT / "web" / "public" / "catalog"
 SNAPSHOT_PATH = CATALOG_DIR / "snapshot.json"
-EXPECTED_WORKFLOW_TAG = "ghcr.io/gmanthony/moonwater:1.4.0-workflow"
+EXPECTED_WORKFLOW_TAG = "ghcr.io/gmanthony/moonwater:1.6.0-workflow"
 
 WORKFLOW_FILES: dict[str, pathlib.Path] = {
     "nf_bam": WORKFLOWS_DIR / "nextflow/modules/moonwater/bam_stats/main.nf",

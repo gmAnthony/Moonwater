@@ -290,7 +290,7 @@ const BCFIO_SOURCES: &[EmbeddedSource] = &[
 pub static VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
         id: "moonwater.allele-concordance",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-allele-concordance",
         lib_name: "moonwater_allele_concordance",
         layout: VendorLayout::SingleFile,
@@ -312,7 +312,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-chimeric",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-chimeric",
         lib_name: "moonwater_bam_chimeric",
         layout: VendorLayout::PathCrates,
@@ -334,7 +334,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-filter",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-filter",
         lib_name: "moonwater_bam_filter",
         layout: VendorLayout::PathCrates,
@@ -356,7 +356,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-redact",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-redact",
         lib_name: "moonwater_bam_redact",
         layout: VendorLayout::PathCrates,
@@ -378,7 +378,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bam-umi-stats",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bam-umi-stats",
         lib_name: "moonwater_bam_umi_stats",
         layout: VendorLayout::PathCrates,
@@ -389,7 +389,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bcf-to-vcf",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bcf-to-vcf",
         lib_name: "moonwater_bcf_to_vcf",
         layout: VendorLayout::PathCrates,
@@ -422,7 +422,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.bed-liftover",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-bed-liftover",
         lib_name: "moonwater_bed_liftover",
         layout: VendorLayout::PathCrates,
@@ -587,7 +587,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.mod-pileup-merge",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-mod-pileup-merge",
         lib_name: "moonwater_mod_pileup_merge",
         layout: VendorLayout::SingleFile,
@@ -741,7 +741,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.vcf-to-bcf",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-vcf-to-bcf",
         lib_name: "moonwater_vcf_to_bcf",
         layout: VendorLayout::PathCrates,

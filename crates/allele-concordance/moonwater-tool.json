@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.allele-concordance",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Tumor-Normal allele concordance",
     "summary": "Zero-dependency LOH-aware sample identity concordance reducer comparing two moonwater.bam-allele-counts JSON summaries across a biallelic fingerprinting SNP panel to detect Tumor-Normal swaps at the browser edge.",
     "domain": "alignments",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "oncology",
@@ -54,7 +54,7 @@
         "semanticContractRef": "semantic.alignments.sample-concordance-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.allele-concordance.0.1.0",
+    "documentationRef": "doc.moonwater.allele-concordance.1.0.0",
     "configSchemaRef": "schema.moonwater.allele-concordance.v1",
     "resolvedDefaults": {
       "hetMaxAf": "0.75",
@@ -68,8 +68,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.allele-concordance.0.1.0",
-    "title": "Tumor-Normal allele concordance 0.1.0",
+    "id": "doc.moonwater.allele-concordance.1.0.0",
+    "title": "Tumor-Normal allele concordance 1.0.0",
     "whenToUse": "Use it to verify paired Tumor-Normal (or longitudinal biopsy) sample identity in-browser or on CLI by comparing two moonwater.bam-allele-counts JSON reports across a fingerprinting SNP panel before launching somatic variant calling, tolerating somatic Loss of Heterozygosity (LOH) while flagging opposite-homozygote sample swaps.",
     "whenNotToUse": "Do not feed raw BAM files or VCF files directly (run moonwater.bam-allele-counts on each BAM first, or run the moonwater.somatic-panel-tumor-normal-qc recipe). Do not treat structural genotype concordance as clinical CAP/CLIA sample-identity validation (scientificValidation: not-provided).",
     "assumptions": [
@@ -81,12 +81,12 @@
     ],
     "limitations": [
       "Zero external dependencies (pure Rust `std` only) and `#![forbid(unsafe_code)]`; copy `lib.rs` directly or run `moonwater vendor moonwater.allele-concordance --out <DIR>`.",
-      "Ships at 0.1.0 (`experimental`, ADR-0018 Phase 3); `scientificValidation` is `not-provided`."
+      "Graduated to 1.0.0 (`released`, ADR-0023; originally ADR-0018 Phase 3); `scientificValidation` is `not-provided`."
     ],
     "references": [
       {
         "label": "specs/tools/allele-concordance-v1.md",
-        "note": "Approved contract for moonwater.allele-concordance 0.1.0 (ADR-0018 Phase 3)."
+        "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.allele-concordance 1.0.0 (ADR-0018 Phase 3)."
       },
       {
         "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
@@ -240,7 +240,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.allele-concordance-wasm.0.1.0",
+    "manifestId": "manifest.allele-concordance-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-allele-concordance-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
   },
   "examples": [
