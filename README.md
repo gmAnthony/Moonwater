@@ -15,7 +15,7 @@ bindings, or WASM modules.
 
 ## Project status (`v1.4.0` release)
 
-Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)–[ADR-0021](docs/decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md),
+Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)–[ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md),
 the **32 Tier A microtools** across 8 domains and **12 curated recipes** remain
 frozen at **`1.0.0` (`maturity: "released"`)** with Constitution Article 12
 SemVer guarantees. Release **`v1.4.0`** consolidates the `v1.3.0-dev` clinical &
@@ -33,14 +33,19 @@ workbench UX wave
 `install.sh`/`install.ps1`, 4-target self-contained `pip` wheels with static
 zero-glibc musl Linux binaries, `moonwater doctor`, `--version`, `--echo-config`,
 6 explicit single-file shortcuts, browser streaming disk sinks, live CLI
-snippets, and printable QC summary cards). The **10** `0.1.0` tools and **4**
-curated recipes ship at **`0.1.0` (`maturity: "experimental"`)**. All **42
-microtools** (**32 `moonwater-stream-v1` WASM modules**) and **16 curated
-recipes** retain `scientificValidation: "not-provided"` (component conformance
-is verified byte-for-byte against independent Python reference implementations,
-the Tier 2b conformance harness, and real bioinformatics tools on synthetic and
-public real-data fixtures; biological or clinical assay validation is not
-claimed):
+snippets, and printable QC summary cards). On this branch,
+[ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)
+adds `v1.6+` local recipe compilation (`moonwater compile-recipe`), the offline
+zero-dependency MCP stdio server (`moonwater mcp`), and the 12-task
+deterministic stdlib Python MCP protocol & policy benchmark
+(`benchmarks/agent_eval/run_agent_benchmark.py`) with zero new microtools and
+zero new external crates. The **10** `0.1.0` tools and **4** curated recipes
+remain at **`0.1.0` (`maturity: "experimental"`)**. All **42 microtools**
+(**32 `moonwater-stream-v1` WASM modules**) and **16 curated recipes** retain
+`scientificValidation: "not-provided"` (component conformance is verified
+byte-for-byte against independent Python reference implementations, the Tier 2b
+conformance harness, and real bioinformatics tools on synthetic and public
+real-data fixtures; biological or clinical assay validation is not claimed):
 
 - **Shared plumbing & embeddable SDK**:
   - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers, push decoders (`PushSeqDecoder`), writers, and pure-Rust SAMtools `.fai` index parser/builder/slicer (0 external dependencies).
@@ -126,7 +131,8 @@ claimed):
 - **Tier 2b Executable Conformance, Ugly-Data Gauntlet & Public Real-Data Differential Corpus ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py), [docs/differential-characterization.md](docs/differential-characterization.md))**:
   - Executable Tier 2b conformance harness ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py), supporting `--report-md` Lab IQ/OQ verification reports with AMP/CAP/ISO 20397-2 IQ/OQ/PQ traceability matrix covering all 42 tools and 16 recipes), 28-case Real-World Ugly-Data Gauntlet ([`validation/differential/ugly_data_gauntlet.py`](validation/differential/ugly_data_gauntlet.py)), pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` verifier ([`validation/indexing/verify_reference.py`](validation/indexing/verify_reference.py)), reproducible public real-data differential characterization (`validation/differential/`), seeded differential fuzzing ([`validation/differential/fuzz_differential.py`](validation/differential/fuzz_differential.py)), and PyTorch frozen-model MLP numerical equivalence verification ([`validation/mlp-infer/verify_pytorch_equivalence.py`](validation/mlp-infer/verify_pytorch_equivalence.py)) cross-checking Moonwater microtools and multi-port DAG recipes live against `seqkit`, `bedtools`, `bcftools`, `bgzip`, `samtools`, and `tabix`.
 - **Agent-first unified CLI, concurrency layers, indexing, Error Contract v2, provenance receipts & skill**:
-  - [`crates/cli`](crates/cli/README.md) (`moonwater` v1.4.0): single binary for machine-readable discovery (`list --json`, `describe --json`), offline self-check (`doctor [--json]`), `--version`, `--echo-config`, trailing positional `[FILE]`, 6 explicit zero-guessing single-file shortcuts (`seq-stats --format`, `bam-stats`, `vcf-stats`, `bed-stats`, `gff-stats --format`, `seq-detect`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for all **17** two-input tools and `--reference-fai` for GRCh38-safe bounded-RAM `vcf-normalize`/`bed-nuc`), pure-Rust random-access indexing (`faidx`, `slice` across `.bai`/`.tbi`/`.csi`), in-process linear, 1→N fan-out, and multi-port DAG recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` and repeatable `--decompress-port <port>=gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes` / `--max-decompressed-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy`), and ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`).
+  - [`crates/cli`](crates/cli/README.md) (`moonwater` v1.4.0): single binary for machine-readable discovery (`list --json`, `describe --json`), offline self-check (`doctor [--json]`), `--version`, `--echo-config`, trailing positional `[FILE]`, 6 explicit zero-guessing single-file shortcuts (`seq-stats --format`, `bam-stats`, `vcf-stats`, `bed-stats`, `gff-stats --format`, `seq-detect`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for all **17** two-input tools and `--reference-fai` for GRCh38-safe bounded-RAM `vcf-normalize`/`bed-nuc`), pure-Rust random-access indexing (`faidx`, `slice` across `.bai`/`.tbi`/`.csi`), in-process linear, 1→N fan-out, and multi-port DAG recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` and repeatable `--decompress-port <port>=gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes` / `--max-decompressed-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy`), ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), local recipe compilation (`compile-recipe`), and the offline MCP stdio server (`mcp`).
+  - **Local compiled recipes & offline MCP server ([ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md))**: `moonwater compile-recipe` emits an inspectable standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json` (`native`, `wasm32-unknown-unknown`, `wasm32-wasip1`; explicit `StreamEdge` vs `StageCut` buffers; pure-`std` 100% air-gapped, ADR-0004 `flate2`-backed recipes require only the 6 cached pure-Rust crates); `moonwater mcp` exposes a zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 stdio server (`--root`, `--read-only`, `--max-inline-bytes`, 10 tools, 4 resources); and `benchmarks/agent_eval/run_agent_benchmark.py` runs a 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark).
   - **Error Contract v2 ([ADR-0010](docs/decisions/0010-error-contract-v2.md))**: compact canonical JSON stderr by default (plus presentation-only `--error-format <json|text>`) with structured `tool`/`step`/`port`/`line`/`record`/`hint` context, refined `EXIT_CONFIG` (`3`) kinds (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`), contract exit codes (`0`/`1`/`2`/`3`/`4`), and tested PHI-safe diagnostics.
   - **Layer 1 bounded streaming pipes, 1→N fan-out, & multi-port DAGs ([ADR-0005](docs/decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](docs/decisions/0009-single-pass-fanout-recipes.md), [ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md))**: `moonwater run-recipe` streams concurrent linear, fan-out, and multi-port DAG stages in-process across fixed-capacity 256 KiB recycled-chunk pipes with blocking backpressure and zero intermediate temp files.
   - **Layer 2 deterministic intra-tool parallelism ([ADR-0006](docs/decisions/0006-deterministic-intra-tool-parallelism.md), [ADR-0017](docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md), [ADR-0019](docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md))**: explicit `--threads <N>` execution setting (`N >= 1`, default `1`; never auto-detects host CPU count) across **19** microtools (8 sequence/variant tools plus `bgzf-compress`, `bcf-to-vcf`, `vcf-to-bcf`, and all 8 BAM tools via parallel BGZF) and recipes containing them, implemented with pure Rust `std` under `#![forbid(unsafe_code)]` with bit-for-bit identical output to `--threads 1`.
@@ -173,7 +179,7 @@ claimed):
 - [CONSTITUTION.md](CONSTITUTION.md) — governing design policy (v0.6),
   priorities, scientific evidence & verification philosophy, dependency rules,
   and licensing
-- [docs/roadmap.md](docs/roadmap.md) ([published live at `moonwater.dev/about/roadmap`](https://moonwater.dev/about/roadmap)) — forward-looking product roadmap (`Usable Today` → `Now v1.3` cohort/memory completion & sprawl freeze → `Next v1.4` 1-command install & task-first UX → `Next v1.5` real-data burn-in & `0.1.0 → 1.0.0` graduation → `Later v1.6+` local recipe compilation & MCP server), anti-drift scope gates, and parked session ideas
+- [docs/roadmap.md](docs/roadmap.md) ([published live at `moonwater.dev/about/roadmap`](https://moonwater.dev/about/roadmap)) — forward-looking product roadmap (`Usable Today` → `Now v1.3` cohort/memory completion & sprawl freeze → `Next v1.4` 1-command install & task-first UX → `Next v1.5` real-data burn-in & `0.1.0 → 1.0.0` graduation → `Later v1.6+` local recipe compilation & offline MCP server under [ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)), anti-drift scope gates, and parked session ideas
 - [docs/formal-verification.md](docs/formal-verification.md) — Lean 4 formal
   verification pilot (40 machine-checked Tier 2a specification theorems)
 - [docs/distribution.md](docs/distribution.md) — Homebrew, PyPI, npm, OCI
@@ -184,7 +190,7 @@ claimed):
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
   validation gates, and human/agent authority boundaries
 - [AGENTS.md](AGENTS.md) — short working instructions for coding agents developing Moonwater
-- [docs/for-agents.md](docs/for-agents.md) — guide for external AI agents building CLI, Python, and `@moonwater/wasm` pipelines (paired with auto-generated [`moonwater.dev/llms.txt`](web/public/llms.txt))
+- [docs/for-agents.md](docs/for-agents.md) — guide for external AI agents building CLI, Python, `@moonwater/wasm`, and `moonwater mcp` workflows (paired with auto-generated [`moonwater.dev/llms.txt`](web/public/llms.txt))
 - [skills/moonwater/SKILL.md](skills/moonwater/SKILL.md) — agent skill for
   using Moonwater microtools via the `moonwater` CLI
 - [docs/decisions/](docs/decisions/) — recorded maintainer architecture,
@@ -192,7 +198,8 @@ claimed):
   contract, multi-port DAG, optional format adapter, streaming WASM ABI,
   embeddable SDK/inference, `v1.0.0` contract freeze, placement-aware waves,
   `v1.2.0` indexing/BAM transforms, oncology track, clinical/cohort plumbing,
-  OPFS memory hardening, and `v1.4.0` install/UX decisions (`ADR-0001`–`ADR-0021`)
+  OPFS memory hardening, `v1.4.0` install/UX, and `v1.6+` local compiled recipes
+  / offline MCP decisions (`ADR-0001`–`ADR-0022`)
 
 ## Repository layout
 
@@ -205,13 +212,13 @@ claimed):
 | `formal/lean/` | Zero-dependency Lean 4 (`v4.36.0`) formal verification pilot (40 machine-checked Tier 2a specification theorems, zero `sorry`, zero custom axioms) |
 | `python/` | Zero-dependency typed Python 3.10+ SDK (`python/moonwater`) and stdlib `unittest` conformance suite |
 | `validation/` | Independent Python reference verifiers, executable Tier 2b conformance harness ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py), with `--report-md` Lab IQ/OQ reports), 28-case Real-World Ugly-Data Gauntlet ([`validation/differential/ugly_data_gauntlet.py`](validation/differential/ugly_data_gauntlet.py)), `.fai`/`.bai`/`.tbi`/`.csi` verifier ([`validation/indexing/verify_reference.py`](validation/indexing/verify_reference.py)), oncology intraoperative benchmark harness (`validation/oncology/`), real-tool differential suite & seeded fuzzer ([`validation/differential/fuzz_differential.py`](validation/differential/fuzz_differential.py)), PyTorch MLP numerical equivalence verifier ([`validation/mlp-infer/verify_pytorch_equivalence.py`](validation/mlp-infer/verify_pytorch_equivalence.py)), and public real-data corpus |
-| `benchmarks/` | Reproducible zero-dependency native, ADR-0005 recipe, ADR-0009 fan-out, ADR-0011 multi-port DAG, ADR-0006 `--threads`, and WebAssembly benchmark harness (`run_benchmarks.py`, `wasm_bench.mjs`) |
+| `benchmarks/` | Reproducible zero-dependency native, ADR-0005 recipe, ADR-0009 fan-out, ADR-0011 multi-port DAG, ADR-0006 `--threads`, WebAssembly benchmark harness (`run_benchmarks.py`, `wasm_bench.mjs`), and 12-task deterministic MCP protocol & policy benchmark (`agent_eval/run_agent_benchmark.py`) |
 | `skills/` | Agent skills (`skills/moonwater/SKILL.md`) for deterministic CLI and copy-paste adoption |
 | `Formula/` | Homebrew formula (`Formula/moonwater.rb`) rendered deterministically from release `SHA256SUMS.txt` |
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog, Offline Visual Recipe Composer, WASM workbench, browser receipt verifier, Lean 4 proof viewer, and live recipe runner (see [`web/README.md`](web/README.md)) |
 | `scripts/` | Catalog sealing (`seal-catalog.mjs`), offline bundle builder (`build-offline-bundle.mjs`), packaging helpers (`scripts/packaging/`), atomic benchmark updater (`apply-benchmarks.py`), Node WASI test runner (`wasi-runner.mjs`), dependency guard (`scripts/ci/check-deps.py`), and CI scripts (`scripts/ci/rust.sh`) |
-| `docs/` | Roadmap, formal verification pilot, distribution guide, ecosystem comparison, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0021`) |
+| `docs/` | Roadmap, formal verification pilot, distribution guide, ecosystem comparison, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0022`) |
 
 ## Commands
 
@@ -294,6 +301,19 @@ python3 benchmarks/run_benchmarks.py --preset standard --out benchmarks/results/
 See [`benchmarks/README.md`](benchmarks/README.md) for presets, ADR-0005
 recipe comparisons, ADR-0009 fan-out comparisons, ADR-0006 `--threads` scaling
 sweeps, and WASM measurements.
+
+### Local compiled recipes, offline MCP server & agent protocol benchmark ([ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md))
+
+```bash
+# Emit and compile a standalone Cargo workspace + COMPILED_RECIPE_MANIFEST.json offline
+moonwater compile-recipe recipes/filter-and-stats.json --out ./build/filter-and-stats --target native --profile release --verify-input sample.fa
+
+# Run the zero-dependency offline MCP JSON-RPC 2.0 stdio server (see docs/for-agents.md for mcpServers JSON)
+moonwater mcp --root /path/to/workspace --read-only --max-inline-bytes 262144
+
+# Run the 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark)
+python3 benchmarks/agent_eval/run_agent_benchmark.py --cli-bin ./target/release/moonwater
+```
 
 ### Catalog website
 

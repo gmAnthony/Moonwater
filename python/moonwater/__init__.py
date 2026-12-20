@@ -61,6 +61,11 @@ from .types import (
     ChromRenameFormat,
     ChromRenameUnmappedPolicy,
     ChromVcfStats,
+    CompileProfile,
+    CompileTarget,
+    CompiledArtifactInfo,
+    CompiledEquivalenceCheck,
+    CompiledRecipeResult,
     CompressionCodec,
     ConcordanceMatchMode,
     DecompressCodec,
@@ -250,6 +255,48 @@ def vendor(
 ) -> VendorResult:
     """Emit a ready-to-compile vendored Rust copy of ``tool_id`` into ``out_dir``."""
     return _DEFAULT_CLIENT.vendor(tool_id, out_dir, force=force)
+
+
+def compile_recipe(
+    recipe: Mapping[str, Any] | str | Path,
+    out_dir: str | Path,
+    *,
+    target: CompileTarget = "native",
+    profile: CompileProfile = "release",
+    emit_only: bool = False,
+    target_dir: str | Path | None = None,
+    no_offline: bool = False,
+    verify_input: str | Path | None = None,
+    verify_input_ports: Mapping[str, str | Path] | None = None,
+    force: bool = False,
+) -> CompiledRecipeResult:
+    """Validate and locally compile a version-pinned recipe via ``moonwater compile-recipe --json``."""
+    return _DEFAULT_CLIENT.compile_recipe(
+        recipe,
+        out_dir,
+        target=target,
+        profile=profile,
+        emit_only=emit_only,
+        target_dir=target_dir,
+        no_offline=no_offline,
+        verify_input=verify_input,
+        verify_input_ports=verify_input_ports,
+        force=force,
+    )
+
+
+def mcp_command(
+    *,
+    root: str | Path | None = None,
+    read_only: bool = False,
+    max_inline_bytes: int | None = None,
+) -> list[str]:
+    """Build the stdio argv list for ``moonwater mcp`` suitable for any MCP client config."""
+    return _DEFAULT_CLIENT.mcp_command(
+        root=root,
+        read_only=read_only,
+        max_inline_bytes=max_inline_bytes,
+    )
 
 
 def seq_detect(
@@ -1414,6 +1461,11 @@ __all__ = [
     "ChromRenameFormat",
     "ChromRenameUnmappedPolicy",
     "ChromVcfStats",
+    "CompileProfile",
+    "CompileTarget",
+    "CompiledArtifactInfo",
+    "CompiledEquivalenceCheck",
+    "CompiledRecipeResult",
     "CompressionCodec",
     "ConcordanceMatchMode",
     "DataInput",
@@ -1510,6 +1562,7 @@ __all__ = [
     "bgzf_compress",
     "check_recipe",
     "chrom_rename",
+    "compile_recipe",
     "describe",
     "doctor",
     "faidx",
@@ -1518,6 +1571,7 @@ __all__ = [
     "gff_to_bed",
     "gzip_decompress",
     "list_tools",
+    "mcp_command",
     "mlp_infer",
     "mod_pileup_merge",
     "redact",

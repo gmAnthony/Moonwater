@@ -35,6 +35,8 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 | User Goal | Recommended Interface | Why |
 | --- | --- | --- |
 | Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`, `doctor`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
+| Desktop / IDE AI agents (Claude Desktop, Cursor, VS Code, Antigravity) | Offline MCP stdio server (`moonwater mcp`, [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)) | Zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 server with `--root` sandboxing, `--read-only`, `--max-inline-bytes`, 10 tools, and 4 resources. |
+| Standalone compiled DAG artifact (native, WASI, or zero-import WASM) | `moonwater compile-recipe` ([ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), Art. 13 Phase D) | Emits an inspectable standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json` with explicit `StreamEdge` vs `StageCut` reporting and offline verification. |
 | Nextflow, Snakemake, WDL, or HPC Apptainer pipelines | Signed OCI images ([`ghcr.io/gmanthony/moonwater`](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater)) + [`examples/workflows/`](../examples/workflows/) | Multi-arch (`amd64`/`arm64`) `FROM scratch` (zero-shell) and `-workflow` (`alpine` + `bash`) images attested via SLSA build provenance (`gh attestation verify`). |
 | Python data science or pipeline glue | Zero-dep [`moonwater`](https://pypi.org/project/moonwater/) SDK (`pip install moonwater`) | Self-contained PEP 561 typed subprocess wrapper bundling the native CLI binary (`Moonwater.doctor()`); zero scientific code duplicated in Python. |
 | Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), OPFS sinks/checkpoints, `.fai` slicing, and CLI-identical ADR-0008 receipts. |
@@ -107,3 +109,91 @@ Moonwater keeps its scientific core **100% chart-library agnostic**:
   - `exit 4`: Explicit resource ceiling exceeded (`input_too_large`, `decompressed_too_large`, etc.) — raise the corresponding `--max-*` flag or `StreamMeta` limit deliberately.
 - **Honest scientific boundaries (Constitution Article 2):** Passing conformance tests, Lean 4 specification proofs, differential characterization, or `composition: "compatible"` checks does **not** establish clinical or biological validation (`scientificValidation: "not-provided"`).
 - **PHI hygiene (Constitution Article 3):** Never echo patient sequences or clinical identifiers into logs, bug reports, or prompts. Scrub local reproducers with `moonwater redact` first.
+
+---
+
+## 7. MCP Server (`moonwater mcp`)
+
+`moonwater mcp` is a zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 stdio server ([ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)). It accepts both newline-delimited JSON-RPC and `Content-Length:` framing and enforces:
+
+- `--root <DIR>` — path-sandboxes all file reads and writes strictly beneath `<DIR>`.
+- `--read-only` — blocks mutating/write operations (`moonwater_vendor_tool`, `moonwater_compile_recipe`, and output file writes).
+- `--max-inline-bytes <BYTES>` — caps inline JSON/text output bytes returned over MCP.
+
+### Client configuration (`mcpServers`)
+
+Copy-pasteable snippet for Claude Desktop, Cursor, VS Code, or Antigravity (omit `--read-only` only when you intentionally allow vendoring, recipe compilation, or writing outputs inside `--root`):
+
+```json
+{
+  "mcpServers": {
+    "moonwater": {
+      "command": "moonwater",
+      "args": [
+        "mcp",
+        "--root",
+        "/path/to/your/workspace",
+        "--read-only",
+        "--max-inline-bytes",
+        "262144"
+      ]
+    }
+  }
+}
+```
+
+### Exposed resources (4)
+
+- `moonwater://catalog/tools` — compact directory of all 42 built-in microtools.
+- `moonwater://catalog/recipes` — catalog listing of all 16 curated recipes.
+- `moonwater://catalog/tool/<id>` — full tool contract (`configSchema`, `resolvedDefaults`, ports, complexity).
+- `moonwater://recipes/<id-or-slug>` — pinned recipe manifest JSON.
+
+### Exposed tools (10)
+
+| MCP Tool | Purpose |
+| --- | --- |
+| `moonwater_doctor` | Offline privacy-safe health check (catalog registry, NIST SHA-256 vectors, in-memory `seq-stats` receipt round-trip) |
+| `moonwater_list_tools` | List built-in microtools, domains, ports, ABIs, and maturity |
+| `moonwater_describe_tool` | Inspect exact `configSchema`, `resolvedDefaults`, ports, and semantic contracts |
+| `moonwater_check_recipe` | Validate pinned versions, configs, ports, and acyclic DAG topology |
+| `moonwater_run_tool` | Bounded local execution of a single microtool with explicit JSON config and port bindings |
+| `moonwater_run_recipe` | Bounded local execution of linear, fan-out, and multi-port DAG recipes |
+| `moonwater_verify_receipt` | Offline [ADR-0008](decisions/0008-self-certifying-provenance-receipts.md) SHA-256 provenance receipt verification |
+| `moonwater_redact_reproducer` | Deterministic non-cryptographic PHI-safe bug-reproducer scrubbing (explicit `seed`) |
+| `moonwater_vendor_tool` | Emit zero-dependency copyable Rust source inside `--root` (disabled under `--read-only`) |
+| `moonwater_compile_recipe` | Emit/compile a standalone recipe workspace inside `--root` (disabled under `--read-only`) |
+
+---
+
+## 8. Local Compiled Recipes (`moonwater compile-recipe`)
+
+Under Constitution Article 13 Phase D and [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), `moonwater compile-recipe` turns a validated, version-pinned `recipe.json` into an inspectable standalone Cargo workspace plus `COMPILED_RECIPE_MANIFEST.json`:
+
+```bash
+moonwater compile-recipe recipes/filter-and-stats.json \
+  --out ./build/filter-and-stats \
+  --target native \
+  --profile release \
+  --verify-input sample.fa \
+  --json
+```
+
+Key options and guarantees:
+
+- **Targets & profiles:** `--target native|wasm32-unknown-unknown|wasm32-wasip1`, `--profile release|dev`, `--emit-only` (workspace + manifest without compiling), `--offline` (default), `--target-dir <DIR>`, `--force`, `--json`.
+- **Verification & diagnostics:** `--verify-input <FILE>` and repeatable `--verify-input-port <NAME>=<FILE>` verify compiled output against unfused reference recipe execution. The emitted compiled binary accepts `--inspect-intermediates <DIR>` for diagnostic intermediate inspection without forcing materialization in production runs.
+- **Explicit `StreamEdge` vs `StageCut` reporting:** Generated workspaces and `COMPILED_RECIPE_MANIFEST.json` distinguish intra-wave `StreamEdge` bounded-pipe streaming from `StageCut` buffers required by sorting, global reductions, incompatible layouts, or branching (no claim of universal zero-overhead fusion).
+- **Offline crate boundary:** Pure-`std` recipes compile 100% air-gapped with zero external crates. ADR-0004 `flate2`-backed recipes (`gzip-decompress`, `bgzf-compress`, `bam-*`, `bcf-to-vcf`, `vcf-to-bcf`) require only the 6 pre-approved pure-Rust crates (`adler2`, `cfg-if`, `crc32fast`, `flate2`, `miniz_oxide`, `simd-adler32`) in local Cargo cache.
+
+---
+
+## 9. Agent Protocol & Policy Benchmark (`benchmarks/agent_eval/`)
+
+Run the 12-task deterministic stdlib Python MCP protocol & policy benchmark against a built `moonwater` binary:
+
+```bash
+python3 benchmarks/agent_eval/run_agent_benchmark.py --cli-bin ./target/release/moonwater
+```
+
+It verifies (1) pipeline assembly & port typing, (2) 5 silent-bug detections vs. a naive shell baseline, (3) PHI-safe error recovery & scrubbing, and (4) receipt tamper detection & compiled-recipe equivalence. It is **strictly a deterministic MCP protocol & policy benchmark**—not an LLM reasoning benchmark and not clinical validation (`scientificValidation: "not-provided"`).

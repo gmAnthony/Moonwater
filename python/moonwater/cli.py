@@ -52,6 +52,9 @@ from .types import (
     ChromOrder,
     ChromRenameFormat,
     ChromRenameUnmappedPolicy,
+    CompileProfile,
+    CompileTarget,
+    CompiledRecipeResult,
     ConcordanceMatchMode,
     DecompressCodec,
     DoctorResult,
@@ -603,6 +606,134 @@ class Moonwater:
                 kind="invalid_output",
             )
         return cast(VendorResult, parsed)
+
+    def compile_recipe(
+        self,
+        recipe: Mapping[str, Any] | str | Path,
+        out_dir: str | Path,
+        *,
+        target: CompileTarget = "native",
+        profile: CompileProfile = "release",
+        emit_only: bool = False,
+        target_dir: str | Path | None = None,
+        no_offline: bool = False,
+        verify_input: str | Path | None = None,
+        verify_input_ports: Mapping[str, str | Path] | None = None,
+        force: bool = False,
+    ) -> CompiledRecipeResult:
+        """Validate and locally compile a version-pinned recipe via ``moonwater compile-recipe --json``."""
+        if target not in ("native", "wasm32-unknown-unknown", "wasm32-wasip1"):
+            raise MoonwaterConfigError(
+                f"invalid compile target {target!r}; expected 'native', "
+                "'wasm32-unknown-unknown', or 'wasm32-wasip1'",
+                exit_code=EXIT_CONFIG,
+            )
+        if profile not in ("release", "dev"):
+            raise MoonwaterConfigError(
+                f"invalid compile profile {profile!r}; expected 'release' or 'dev'",
+                exit_code=EXIT_CONFIG,
+            )
+        if verify_input is not None and verify_input_ports is not None:
+            raise MoonwaterConfigError(
+                "specify only one of `verify_input` or `verify_input_ports`",
+                exit_code=EXIT_CONFIG,
+            )
+
+        with contextlib.ExitStack() as stack:
+            if isinstance(recipe, Mapping):
+                recipe_json = _encode_config_json(recipe)
+                tmp_dir = Path(
+                    stack.enter_context(tempfile.TemporaryDirectory(prefix="moonwater-recipe-"))
+                )
+                recipe_file = tmp_dir / "recipe.json"
+                recipe_file.write_text(recipe_json, encoding="utf-8")
+                recipe_path = os.fspath(recipe_file)
+            elif isinstance(recipe, (str, Path)):
+                recipe_path = os.fspath(recipe)
+            else:
+                raise TypeError(
+                    "recipe must be a Mapping, `str`, or `pathlib.Path`, not "
+                    f"{type(recipe).__name__}"
+                )
+
+            args: list[str] = [
+                "compile-recipe",
+                recipe_path,
+                "--out",
+                os.fspath(out_dir),
+                "--target",
+                target,
+                "--profile",
+                profile,
+                "--json",
+            ]
+            if emit_only:
+                args.append("--emit-only")
+            if target_dir is not None:
+                args.extend(("--target-dir", os.fspath(target_dir)))
+            if no_offline:
+                args.append("--no-offline")
+            if verify_input is not None:
+                args.extend(("--verify-input", os.fspath(verify_input)))
+            if verify_input_ports is not None:
+                if not isinstance(verify_input_ports, Mapping) or not verify_input_ports:
+                    raise MoonwaterConfigError(
+                        "`verify_input_ports` must be a non-empty mapping of port names to paths",
+                        exit_code=EXIT_CONFIG,
+                    )
+                for port_name, port_path in sorted(verify_input_ports.items()):
+                    if not isinstance(port_name, str) or not port_name:
+                        raise MoonwaterConfigError(
+                            "verify_input_ports keys must be non-empty strings",
+                            exit_code=EXIT_CONFIG,
+                        )
+                    if not isinstance(port_path, (str, Path)):
+                        raise TypeError(
+                            f"verify_input_ports[{port_name!r}] must be `Path` or `str`, "
+                            f"not {type(port_path).__name__}"
+                        )
+                    args.extend(("--verify-input-port", f"{port_name}={os.fspath(port_path)}"))
+            if force:
+                args.append("--force")
+
+            out = self._exec(args)
+
+        payload = _decode_json_output(out, "moonwater compile-recipe --json")
+        if not isinstance(payload, dict):
+            raise MoonwaterError(
+                "expected JSON object from `moonwater compile-recipe --json`",
+                kind="invalid_output",
+            )
+        return CompiledRecipeResult.from_dict(payload)
+
+    def mcp_command(
+        self,
+        *,
+        root: str | Path | None = None,
+        read_only: bool = False,
+        max_inline_bytes: int | None = None,
+    ) -> list[str]:
+        """Build the stdio argv list for ``moonwater mcp`` suitable for any MCP client config."""
+        if max_inline_bytes is not None:
+            if isinstance(max_inline_bytes, bool) or not isinstance(max_inline_bytes, int):
+                raise TypeError(
+                    "max_inline_bytes must be a positive integer or None, "
+                    f"got {type(max_inline_bytes).__name__}"
+                )
+            if max_inline_bytes <= 0:
+                raise MoonwaterConfigError(
+                    f"max_inline_bytes must be positive, got {max_inline_bytes}",
+                    exit_code=EXIT_CONFIG,
+                )
+
+        cmd: list[str] = [self.binary_path, "mcp"]
+        if root is not None:
+            cmd.extend(("--root", os.fspath(root)))
+        if read_only:
+            cmd.append("--read-only")
+        if max_inline_bytes is not None:
+            cmd.extend(("--max-inline-bytes", str(max_inline_bytes)))
+        return cmd
 
     # ------------------------------------------------------------------
     # Typed high-level helpers for all 32 shipped microtools

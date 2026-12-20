@@ -12,7 +12,7 @@ output bounds without ever altering scientific results of valid inputs.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict, cast
 
 SeqFormat = Literal["fasta", "fastq"]
@@ -67,6 +67,8 @@ BgzfFormat = Literal["bgzf", "gzip"]
 CompressionCodec = Literal["gzip", "bzip2", "xz", "zstd"]
 DecompressCodec = Literal["gzip"]
 VendorLayout = Literal["single-file", "path-crates"]
+CompileTarget = Literal["native", "wasm32-unknown-unknown", "wasm32-wasip1"]
+CompileProfile = Literal["release", "dev"]
 
 
 def _require_int(data: Mapping[str, Any], key: str) -> int:
@@ -2214,6 +2216,168 @@ class VendorResult(TypedDict):
     provenanceNotice: str
 
 
+@dataclass(frozen=True)
+class CompiledArtifactInfo:
+    """Compiled binary or WASM artifact metadata in ``COMPILED_RECIPE_MANIFEST.json``."""
+
+    path: str
+    bytes: int
+    sha256: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CompiledArtifactInfo:
+        return cls(
+            path=_require_str(data, "path"),
+            bytes=_require_int(data, "bytes"),
+            sha256=_require_str(data, "sha256"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bytes": self.bytes,
+            "path": self.path,
+            "sha256": self.sha256,
+        }
+
+
+@dataclass(frozen=True)
+class CompiledEquivalenceCheck:
+    """Equivalence verification summary recorded when ``--verify-input`` is supplied."""
+
+    status: str
+    output_bytes: int
+    output_sha256: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CompiledEquivalenceCheck:
+        return cls(
+            status=_require_str(data, "status"),
+            output_bytes=_require_int(data, "outputBytes"),
+            output_sha256=_require_str(data, "outputSha256"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "outputBytes": self.output_bytes,
+            "outputSha256": self.output_sha256,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class CompiledRecipeResult:
+    """Typed view over ``COMPILED_RECIPE_MANIFEST.json`` emitted by ``moonwater compile-recipe --json``."""
+
+    schema_version: str
+    recipe_id: str
+    recipe_version: str
+    recipe_sha256: str
+    builder_version: str
+    target: CompileTarget
+    abi: str
+    profile: CompileProfile
+    emit_only: bool
+    offline: bool
+    external_dependencies: int
+    cache_key_sha256: str
+    scientific_validation: str
+    compiler: str | None = None
+    artifact: CompiledArtifactInfo | None = None
+    equivalence_check: CompiledEquivalenceCheck | None = None
+    raw_manifest: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CompiledRecipeResult:
+        raw_recipe = data["recipe"]
+        if not isinstance(raw_recipe, Mapping):
+            raise TypeError(f"expected mapping for 'recipe', got {type(raw_recipe).__name__}")
+
+        target = _require_str(data, "target")
+        if target not in ("native", "wasm32-unknown-unknown", "wasm32-wasip1"):
+            raise TypeError(f"unexpected compile target {target!r}")
+
+        profile = _require_str(data, "profile")
+        if profile not in ("release", "dev"):
+            raise TypeError(f"unexpected compile profile {profile!r}")
+
+        raw_compiler = data.get("compiler")
+        if raw_compiler is not None and not isinstance(raw_compiler, str):
+            raise TypeError(
+                f"expected str or None for 'compiler', got {type(raw_compiler).__name__}"
+            )
+
+        raw_artifact = data.get("artifact")
+        if raw_artifact is None:
+            artifact: CompiledArtifactInfo | None = None
+        elif isinstance(raw_artifact, Mapping):
+            artifact = CompiledArtifactInfo.from_dict(raw_artifact)
+        else:
+            raise TypeError(
+                f"expected mapping or None for 'artifact', got {type(raw_artifact).__name__}"
+            )
+
+        raw_equiv = data.get("equivalenceCheck")
+        if raw_equiv is None:
+            equivalence_check: CompiledEquivalenceCheck | None = None
+        elif isinstance(raw_equiv, Mapping):
+            equivalence_check = CompiledEquivalenceCheck.from_dict(raw_equiv)
+        else:
+            raise TypeError(
+                "expected mapping or None for 'equivalenceCheck', "
+                f"got {type(raw_equiv).__name__}"
+            )
+
+        return cls(
+            schema_version=_require_str(data, "schemaVersion"),
+            recipe_id=_require_str(raw_recipe, "id"),
+            recipe_version=_require_str(raw_recipe, "version"),
+            recipe_sha256=_require_str(raw_recipe, "sha256"),
+            builder_version=_require_str(data, "builderVersion"),
+            target=cast(CompileTarget, target),
+            abi=_require_str(data, "abi"),
+            profile=cast(CompileProfile, profile),
+            emit_only=_require_bool(data, "emitOnly"),
+            offline=_require_bool(data, "offline"),
+            external_dependencies=_require_int(data, "externalDependencies"),
+            cache_key_sha256=_require_str(data, "cacheKeySha256"),
+            scientific_validation=_require_str(data, "scientificValidation"),
+            compiler=raw_compiler,
+            artifact=artifact,
+            equivalence_check=equivalence_check,
+            raw_manifest=dict(data),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = dict(self.raw_manifest)
+        out.update(
+            {
+                "abi": self.abi,
+                "artifact": self.artifact.to_dict() if self.artifact is not None else None,
+                "builderVersion": self.builder_version,
+                "cacheKeySha256": self.cache_key_sha256,
+                "compiler": self.compiler,
+                "emitOnly": self.emit_only,
+                "equivalenceCheck": (
+                    self.equivalence_check.to_dict()
+                    if self.equivalence_check is not None
+                    else None
+                ),
+                "externalDependencies": self.external_dependencies,
+                "offline": self.offline,
+                "profile": self.profile,
+                "recipe": {
+                    "id": self.recipe_id,
+                    "sha256": self.recipe_sha256,
+                    "version": self.recipe_version,
+                },
+                "schemaVersion": self.schema_version,
+                "scientificValidation": self.scientific_validation,
+                "target": self.target,
+            }
+        )
+        return out
+
+
 __all__ = [
     "AlleleConcordanceResult",
     "AlleleConcordanceVerdict",
@@ -2248,6 +2412,11 @@ __all__ = [
     "ChromRenameFormat",
     "ChromRenameUnmappedPolicy",
     "ChromVcfStats",
+    "CompileProfile",
+    "CompileTarget",
+    "CompiledArtifactInfo",
+    "CompiledEquivalenceCheck",
+    "CompiledRecipeResult",
     "CompressionCodec",
     "ConcordanceMatchMode",
     "DecompressCodec",

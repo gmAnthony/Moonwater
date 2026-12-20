@@ -16,6 +16,8 @@
 //!   moonwater verify-receipt <receipt.json> [--input FILE | --input-port NAME=FILE] [--recipe FILE] [--output FILE] [--threads N] [--json]
 //!   moonwater copy <tool-id[@version]> --to <DIR> [--with-seqio] [--with-bedio] [--with-vcfio] [--with-gffio] [--with-tests] [--force] [--json]
 //!   moonwater vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
+//!   moonwater compile-recipe <recipe.json> --out <DIR> [--target <native|wasm32-unknown-unknown|wasm32-wasip1>] [--profile <release|dev>] [--emit-only] [--verify-input <FILE> | --verify-input-port <NAME>=<FILE>] [--force] [--json]
+//!   moonwater mcp [--root <DIR>] [--read-only] [--max-inline-bytes <BYTES>]
 //!
 //! All errors are emitted as compact structured JSON on stderr with contract exit
 //! codes: 2 = input/receipt error, 3 = config/usage/recipe error, 4 = resource limit, 1 = I/O.
@@ -199,6 +201,18 @@ Commands:
   vendor (<tool-id[@version]> --out <DIR> [--force] | --list) [--json]
       Emit a ready-to-compile, zero-dependency vendored layout (single file or Cargo path crates).
 
+  compile-recipe <recipe.json> --out <DIR> [OPTIONS]
+      Validate and compile a version-pinned recipe locally and offline into an inspectable
+      standalone Cargo workspace, native executable, WASI CLI, or zero-import WASM module
+      (Constitution Article 13 Phase D).
+      Options: --out <DIR>, --target <native|wasm32-unknown-unknown|wasm32-wasip1>, --profile <release|dev>, --emit-only, --target-dir <DIR>, --no-offline, --verify-input <FILE>, --verify-input-port <NAME>=<FILE>, --force, --json
+
+  mcp [OPTIONS]
+      Run the official zero-network, zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0
+      stdio server exposing catalog discovery, recipe validation, bounded execution, PHI-safe
+      redaction, receipt verification, vendoring, and recipe compilation.
+      Options: --root <DIR>, --read-only, --max-inline-bytes <BYTES>
+
 Exit codes: 0=ok, 1=io_error, 2=input_or_receipt_error, 3=config_or_recipe_error, 4=limit_exceeded.
 Errors are emitted as structured JSON on stderr by default (use --error-format text for human-readable diagnostics).
 ";
@@ -264,6 +278,13 @@ fn is_value_taking_option(arg: &str) -> bool {
             | "--recipe"
             | "--to"
             | "--out"
+            | "--target"
+            | "--profile"
+            | "--target-dir"
+            | "--verify-input"
+            | "--verify-input-port"
+            | "--root"
+            | "--max-inline-bytes"
     )
 }
 
@@ -363,6 +384,8 @@ fn run_main(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliE
         "verify-receipt" => cmd_verify_receipt(&args[1..]),
         "copy" => cmd_copy(&args[1..]),
         "vendor" => moonwater_cli::vendor::cmd_vendor(&args[1..]),
+        "compile-recipe" => moonwater_cli::compile_recipe::cmd_compile_recipe(&args[1..]),
+        "mcp" => moonwater_cli::mcp::cmd_mcp(&args[1..]),
         other => Err(CliError::usage(format!(
             "unknown command `{other}`; run `moonwater --help` for usage"
         ))),
