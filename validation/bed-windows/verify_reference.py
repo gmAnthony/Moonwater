@@ -189,20 +189,30 @@ def build_artifacts(repo_root: Path) -> tuple[Path, Path, Path]:
         cwd=repo_root,
         check=True,
     )
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--locked",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "moonwater-bed-windows-wasm",
-        ],
-        cwd=repo_root,
-        check=True,
+    wasm = (
+        repo_root
+        / "target"
+        / "wasm32-unknown-unknown"
+        / "release"
+        / "moonwater_bed_windows_wasm.wasm"
     )
+    if not wasm.is_file():
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--locked",
+                "--release",
+                "--config",
+                'profile.release.opt-level="z"',
+                "--target",
+                "wasm32-unknown-unknown",
+                "-p",
+                "moonwater-bed-windows-wasm",
+            ],
+            cwd=repo_root,
+            check=True,
+        )
     standalone = repo_root / "target" / "debug" / "moonwater-bed-windows"
     unified = repo_root / "target" / "debug" / "moonwater"
     wasm = (

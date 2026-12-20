@@ -210,21 +210,24 @@ def main() -> int:
         cwd=REPO_ROOT,
         check=True,
     )
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--quiet",
-            "--locked",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "moonwater-bgzf-compress-wasm",
-        ],
-        cwd=REPO_ROOT,
-        check=True,
-    )
+    if not WASM_PATH.is_file():
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--quiet",
+                "--locked",
+                "--release",
+                "--config",
+                'profile.release.opt-level="z"',
+                "--target",
+                "wasm32-unknown-unknown",
+                "-p",
+                "moonwater-bgzf-compress-wasm",
+            ],
+            cwd=REPO_ROOT,
+            check=True,
+        )
 
     require_bgzip = "--require-bgzip" in sys.argv[1:]
     bgzf_bin = REPO_ROOT / "target" / "debug" / "moonwater-bgzf-compress"

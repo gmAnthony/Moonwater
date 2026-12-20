@@ -1018,6 +1018,264 @@ fn cli_threads_flag_matches_single_thread_and_rejects_zero() {
 }
 
 #[test]
+fn cli_threads_auto_default_matches_explicit_threads_and_rejects_invalid() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "moonwater-threads-auto-{}-{stamp}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    // 1. Small file (< 128 KiB): omitted, auto, 1, 4 must be byte-for-byte identical (including receipts).
+    let small_fq = dir.join("small.fq");
+    let seq = b"ACGTACGTACGTTGCATGCAACGTACGTACGTACGTTGCATGCAACGTACGT";
+    let qual = b"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII";
+    let mut small_bytes = Vec::new();
+    for i in 0..50usize {
+        small_bytes.extend_from_slice(format!("@r_{i}\n").as_bytes());
+        small_bytes.extend_from_slice(seq);
+        small_bytes.extend_from_slice(b"\n+\n");
+        small_bytes.extend_from_slice(qual);
+        small_bytes.push(b'\n');
+    }
+    assert!(small_bytes.len() < 128 * 1024);
+    std::fs::write(&small_fq, &small_bytes).unwrap();
+
+    // 2. Large file (> 128 KiB): omitted, auto, 1, 4 must be byte-for-byte identical (including receipts).
+    let large_fq = dir.join("large.fq");
+    let mut large_bytes = Vec::with_capacity(220_000);
+    for i in 0..2_000usize {
+        large_bytes.extend_from_slice(format!("@lr_{i}\n").as_bytes());
+        large_bytes.extend_from_slice(seq);
+        large_bytes.extend_from_slice(b"\n+\n");
+        large_bytes.extend_from_slice(qual);
+        large_bytes.push(b'\n');
+    }
+    assert!(large_bytes.len() > 128 * 1024);
+    std::fs::write(&large_fq, &large_bytes).unwrap();
+
+    for (label, fq_path) in [("small", &small_fq), ("large", &large_fq)] {
+        let mut ref_out: Option<Vec<u8>> = None;
+        let mut ref_rcpt: Option<Vec<u8>> = None;
+        for mode in [None, Some("auto"), Some("1"), Some("4")] {
+            let rcpt = dir.join(format!(
+                "seq_stats_{label}_{}.rcpt.json",
+                mode.unwrap_or("default")
+            ));
+            let mut cmd = moonwater_bin();
+            cmd.args([
+                "run",
+                "moonwater.seq-stats",
+                "--config",
+                r#"{"format":"fastq"}"#,
+                "--input",
+                fq_path.to_str().unwrap(),
+                "--receipt",
+                rcpt.to_str().unwrap(),
+            ]);
+            if let Some(m) = mode {
+                cmd.args(["--threads", m]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "seq-stats {label} mode={mode:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let rcpt_bytes = std::fs::read(&rcpt).unwrap();
+            if let Some(r) = &ref_out {
+                assert_eq!(&out.stdout, r, "stdout mismatch for {label} mode={mode:?}");
+                assert_eq!(
+                    &rcpt_bytes,
+                    ref_rcpt.as_ref().unwrap(),
+                    "receipt mismatch for {label} mode={mode:?}"
+                );
+            } else {
+                ref_out = Some(out.stdout);
+                ref_rcpt = Some(rcpt_bytes);
+            }
+        }
+    }
+
+    // 3. Large VCF -> BCF -> VCF and BAM filter / redact parity across omitted, auto, 1, 4.
+    let vcf_path = dir.join("large.vcf");
+    let mut vcf = String::from(
+        "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr1,length=1000000>\n\
+         ##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n\
+         ##FILTER=<ID=PASS,Description=\"Pass\">\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"GT\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+    );
+    for i in 0..4_500usize {
+        vcf.push_str(&format!(
+            "chr1\t{}\t.\tA\tG\t40\tPASS\tDP={}\tGT\t0/1\n",
+            i + 1,
+            10 + (i % 50)
+        ));
+    }
+    assert!(vcf.len() > 128 * 1024);
+    std::fs::write(&vcf_path, vcf.as_bytes()).unwrap();
+
+    let run_tool = |tool: &str, cfg: &str, input: &std::path::Path, mode: Option<&str>| {
+        let mut cmd = moonwater_bin();
+        cmd.args([
+            "run",
+            tool,
+            "--config",
+            cfg,
+            "--input",
+            input.to_str().unwrap(),
+        ]);
+        if let Some(m) = mode {
+            cmd.args(["--threads", m]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{tool} mode={mode:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let bcf_default = run_tool("moonwater.vcf-to-bcf", "{}", &vcf_path, None);
+    assert_eq!(
+        bcf_default,
+        run_tool("moonwater.vcf-to-bcf", "{}", &vcf_path, Some("auto"))
+    );
+    assert_eq!(
+        bcf_default,
+        run_tool("moonwater.vcf-to-bcf", "{}", &vcf_path, Some("1"))
+    );
+    assert_eq!(
+        bcf_default,
+        run_tool("moonwater.vcf-to-bcf", "{}", &vcf_path, Some("4"))
+    );
+
+    let bcf_path = dir.join("large.bcf");
+    std::fs::write(&bcf_path, &bcf_default).unwrap();
+    let vcf_rt_default = run_tool("moonwater.bcf-to-vcf", "{}", &bcf_path, None);
+    assert_eq!(
+        vcf_rt_default,
+        run_tool("moonwater.bcf-to-vcf", "{}", &bcf_path, Some("auto"))
+    );
+    assert_eq!(
+        vcf_rt_default,
+        run_tool("moonwater.bcf-to-vcf", "{}", &bcf_path, Some("1"))
+    );
+    assert_eq!(
+        vcf_rt_default,
+        run_tool("moonwater.bcf-to-vcf", "{}", &bcf_path, Some("4"))
+    );
+
+    let sample_bam = root.join("crates/bam-stats/fixtures/sample.bam");
+    let filt_default = run_tool("moonwater.bam-filter", "{}", &sample_bam, None);
+    assert_eq!(
+        filt_default,
+        run_tool("moonwater.bam-filter", "{}", &sample_bam, Some("auto"))
+    );
+    assert_eq!(
+        filt_default,
+        run_tool("moonwater.bam-filter", "{}", &sample_bam, Some("1"))
+    );
+    assert_eq!(
+        filt_default,
+        run_tool("moonwater.bam-filter", "{}", &sample_bam, Some("4"))
+    );
+
+    let red_default = run_tool("moonwater.bam-redact", r#"{"seed":42}"#, &sample_bam, None);
+    assert_eq!(
+        red_default,
+        run_tool(
+            "moonwater.bam-redact",
+            r#"{"seed":42}"#,
+            &sample_bam,
+            Some("auto")
+        )
+    );
+    assert_eq!(
+        red_default,
+        run_tool(
+            "moonwater.bam-redact",
+            r#"{"seed":42}"#,
+            &sample_bam,
+            Some("1")
+        )
+    );
+    assert_eq!(
+        red_default,
+        run_tool(
+            "moonwater.bam-redact",
+            r#"{"seed":42}"#,
+            &sample_bam,
+            Some("4")
+        )
+    );
+
+    // 4. run-recipe --threads auto matches --threads 1
+    let large_fa = dir.join("large.fa");
+    let mut large_fa_bytes = Vec::with_capacity(220_000);
+    for i in 0..3_000usize {
+        large_fa_bytes.extend_from_slice(format!(">lf_{i}\n").as_bytes());
+        large_fa_bytes.extend_from_slice(seq);
+        large_fa_bytes.push(b'\n');
+    }
+    assert!(large_fa_bytes.len() > 128 * 1024);
+    std::fs::write(&large_fa, &large_fa_bytes).unwrap();
+
+    let recipe_path = root.join("recipes/filter-and-kmer.json");
+    let run_rec = |mode: Option<&str>| {
+        let mut cmd = moonwater_bin();
+        cmd.args([
+            "run-recipe",
+            recipe_path.to_str().unwrap(),
+            "--input",
+            large_fa.to_str().unwrap(),
+        ]);
+        if let Some(m) = mode {
+            cmd.args(["--threads", m]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "run-recipe mode={mode:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let rec_default = run_rec(None);
+    assert_eq!(rec_default, run_rec(Some("auto")));
+    assert_eq!(rec_default, run_rec(Some("1")));
+
+    // 5. Invalid --threads values exit 3 (invalid_config)
+    for bad in ["0", "bogus", "AUTO"] {
+        let res = moonwater_bin()
+            .args([
+                "run",
+                "moonwater.seq-stats",
+                "--config",
+                r#"{"format":"fastq"}"#,
+                "--threads",
+                bad,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(res.status.code(), Some(3), "--threads {bad} should exit 3");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn bed_intersect_multi_input_cli_and_error_cases() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

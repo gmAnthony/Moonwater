@@ -658,7 +658,11 @@ fn build_manifest_json(
     JsonValue::Object(root).to_canonical_string()
 }
 
-fn generate_workspace_cargo_toml(crate_dirs: &[String], include_wasm: bool) -> String {
+fn generate_workspace_cargo_toml(
+    crate_dirs: &[String],
+    include_wasm: bool,
+    target: CompileTarget,
+) -> String {
     let mut out = String::from("[workspace]\nresolver = \"2\"\nmembers = [\n");
     for dir in crate_dirs {
         let _ = writeln!(out, "    \"{dir}\",");
@@ -667,7 +671,14 @@ fn generate_workspace_cargo_toml(crate_dirs: &[String], include_wasm: bool) -> S
     if include_wasm {
         out.push_str("    \"wasm\",\n");
     }
-    out.push_str("]\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n");
+    let opt_level = match target {
+        CompileTarget::Native => "3",
+        CompileTarget::Wasm32UnknownUnknown | CompileTarget::Wasm32Wasip1 => "\"z\"",
+    };
+    let _ = write!(
+        out,
+        "]\n\n[profile.release]\nopt-level = {opt_level}\nlto = \"thin\"\ncodegen-units = 1\n"
+    );
     out
 }
 
@@ -3929,7 +3940,7 @@ Options:
   --receipt <FILE>                   Write ADR-0008 SHA-256 provenance receipt JSON on success
   --inspect-intermediates <DIR>      Capture exact per-step intermediate bytes (<step_id>.out)
   --manifest                         Print embedded build metadata JSON and exit 0
-  --threads <N>                      Explicit intra-tool worker threads >= 1 (default: 1)
+  --threads <N|auto>                 Intra-tool worker threads >= 1 or `auto` (default: auto on native, 128 KiB small-file bypass; 1 on wasm32)
   --max-record-bytes <BYTES>         Execution limit per sequence record
   --max-line-bytes <BYTES>           Execution limit per BED/VCF/GFF line
   --max-records <COUNT>              Execution limit on record/interval count
@@ -3941,6 +3952,57 @@ Options:
   -h, --help                         Show this help message
 ";
 
+#[cfg(not(target_arch = "wasm32"))]
+const SMALL_FILE_THREAD_BYPASS_BYTES: u64 = 128 * 1024;
+
+#[derive(Clone, Copy)]
+enum ThreadsSpec {{
+    Auto,
+    Fixed(usize),
+}}
+
+fn parse_threads_spec(raw: &str) -> Result<ThreadsSpec, RunnerError> {{
+    if raw == "auto" {{
+        return Ok(ThreadsSpec::Auto);
+    }}
+    let n = raw.parse::<usize>().map_err(|_| {{
+        RunnerError::config(format!("invalid --threads `{{raw}}` (expected positive integer >= 1 or `auto`)"))
+    }})?;
+    if n == 0 {{
+        return Err(RunnerError::config("--threads must be >= 1 or `auto`"));
+    }}
+    Ok(ThreadsSpec::Fixed(n))
+}}
+
+fn resolve_threads(spec: ThreadsSpec, input_paths: &[&str]) -> usize {{
+    match spec {{
+        ThreadsSpec::Fixed(n) => n,
+        ThreadsSpec::Auto => {{
+            #[cfg(target_arch = "wasm32")]
+            {{
+                let _ = input_paths;
+                1
+            }}
+            #[cfg(not(target_arch = "wasm32"))]
+            {{
+                if !input_paths.is_empty()
+                    && input_paths.iter().all(|p| {{
+                        *p != "-"
+                            && std::fs::metadata(p)
+                                .map(|m| m.is_file() && m.len() < SMALL_FILE_THREAD_BYPASS_BYTES)
+                                .unwrap_or(false)
+                    }})
+                {{
+                    return 1;
+                }}
+                std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(1)
+            }}
+        }}
+    }}
+}}
+
 fn run() -> Result<ExitCode, RunnerError> {{
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut input_path: Option<String> = None;
@@ -3950,6 +4012,7 @@ fn run() -> Result<ExitCode, RunnerError> {{
     let mut inspect_dir: Option<PathBuf> = None;
     let mut show_manifest = false;
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {{
@@ -3996,9 +4059,8 @@ fn run() -> Result<ExitCode, RunnerError> {{
             }}
             "--threads" => {{
                 i += 1;
-                let raw = args.get(i).ok_or_else(|| RunnerError::config("--threads requires an integer >= 1"))?;
-                limits.threads = raw.parse::<usize>().map_err(|_| RunnerError::config(format!("invalid --threads `{{raw}}`")))?;
-                if limits.threads == 0 {{ return Err(RunnerError::config("--threads must be >= 1")); }}
+                let raw = args.get(i).ok_or_else(|| RunnerError::config("--threads requires a positive integer >= 1 or `auto`"))?;
+                threads_spec = parse_threads_spec(raw)?;
             }}
             "--max-record-bytes" => {{
                 i += 1;
@@ -4066,6 +4128,8 @@ fn run() -> Result<ExitCode, RunnerError> {{
         if input_ports.values().filter(|p| p.as_str() == "-").count() > 1 {{
             return Err(RunnerError::usage("at most one `--input-port` may read from stdin (`-`)"));
         }}
+        let port_paths: Vec<&str> = input_ports.values().map(String::as_str).collect();
+        limits.threads = resolve_threads(threads_spec, &port_paths);
         let mut readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
         let mut handles = BTreeMap::new();
         for (port_name, port_path) in &input_ports {{
@@ -4104,6 +4168,8 @@ fn run() -> Result<ExitCode, RunnerError> {{
         if !input_ports.is_empty() {{
             return Err(RunnerError::usage(format!("recipe {{RECIPE_ID}}@{{RECIPE_VERSION}} does not declare named `inputs`; use `--input <FILE>`")));
         }}
+        let single_paths: Vec<&str> = input_path.as_deref().into_iter().collect();
+        limits.threads = resolve_threads(threads_spec, &single_paths);
         let base: Box<dyn BufRead + Send> = match input_path.as_deref() {{
             None | Some("-") => Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, io::stdin())),
             Some(path) => {{
@@ -4609,7 +4675,7 @@ pub fn compile_recipe_str(
     let mut planned: Vec<(PathBuf, String)> = Vec::new();
     planned.push((
         opts.out_dir.join("Cargo.toml"),
-        generate_workspace_cargo_toml(&crate_dirs, include_wasm),
+        generate_workspace_cargo_toml(&crate_dirs, include_wasm, opts.target),
     ));
     planned.push((opts.out_dir.join("recipe.json"), recipe_text.to_string()));
     planned.push((

@@ -64,5 +64,20 @@ const [, , wasmPath, ...args] = argv;
 const wasi = new WASI({ version: 'preview1', args: [wasmPath, ...args], env: {}, returnOnExit: true });
 const wasmBytes = stripDwarfCustomSections(await readFile(wasmPath));
 const module = await WebAssembly.compile(wasmBytes);
-const instance = await WebAssembly.instantiate(module, wasi.getImportObject());
+// Workaround for a Node.js 22 `node:wasi` V8 Wasm-to-C++ Fast API SIGSEGV when
+// `WebAssembly.Memory` grows across `fd_read` (observed deterministically on >=10 MiB inputs).
+// Routing calls through thin JS trampolines avoids the buggy fast-call path with identical semantics.
+const rawImports = wasi.getImportObject();
+const wrappedImports = Object.fromEntries(
+  Object.entries(rawImports).map(([ns, entries]) => [
+    ns,
+    Object.fromEntries(
+      Object.entries(entries).map(([name, val]) => [
+        name,
+        typeof val === 'function' ? (...fnArgs) => val(...fnArgs) : val,
+      ]),
+    ),
+  ]),
+);
+const instance = await WebAssembly.instantiate(module, wrappedImports);
 exit(wasi.start(instance) ?? 0);

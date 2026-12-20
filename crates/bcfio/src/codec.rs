@@ -51,6 +51,86 @@ impl BcfRecordBuf {
     }
 }
 
+/// Metadata slice for a single BCF `FORMAT` field (borrowed indices into `rec.indiv`).
+#[derive(Debug, Clone, Copy)]
+struct FmtSliceMeta {
+    key_idx: i32,
+    ty: u8,
+    per_sample_len: usize,
+    elem_sz: usize,
+    raw_start: usize,
+    raw_len: usize,
+    is_gt: bool,
+}
+
+type Span = (usize, usize);
+type InfoRange = (Span, Option<Span>);
+
+/// Reusable scratch buffers eliminating per-record heap allocations during
+/// high-throughput BCFv2.2 encoding and decoding.
+#[derive(Debug, Default)]
+pub struct BcfCodecScratch {
+    filter_ids: Vec<i32>,
+    fmt_meta: Vec<FmtSliceMeta>,
+    alt_ranges: Vec<Span>,
+    info_ranges: Vec<InfoRange>,
+    fids: Vec<Option<i32>>,
+    ints: Vec<Option<i32>>,
+    floats: Vec<u32>,
+    fmt_key_ranges: Vec<(usize, usize)>,
+    sample_ranges: Vec<(usize, usize)>,
+    /// Flat `(offset, len)` table of per-sample colon-separated field slices:
+    /// index `si * stride + fi` where `stride = fmt_key_ranges.len()`.
+    sample_fields: Vec<(usize, usize)>,
+    sample_field_counts: Vec<usize>,
+    flat_gt: Vec<i32>,
+    flat_int: Vec<Option<i32>>,
+    flat_float: Vec<u32>,
+    gt_tmp: Vec<i32>,
+    str_slices: Vec<(usize, usize)>,
+}
+
+impl BcfCodecScratch {
+    /// Construct an empty reusable scratch pool.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[inline]
+fn push_u64(out: &mut String, mut v: u64) {
+    if v < 10 {
+        out.push((b'0' + v as u8) as char);
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    while v > 0 {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    // SAFETY-free UTF-8 push: all bytes are ASCII digits '0'..='9'.
+    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
+        out.push_str(s);
+    }
+}
+
+#[inline]
+fn push_i64(out: &mut String, v: i64) {
+    if v < 0 {
+        out.push('-');
+        push_u64(out, v.unsigned_abs());
+    } else {
+        push_u64(out, v as u64);
+    }
+}
+
+#[inline]
+fn push_i32(out: &mut String, v: i32) {
+    push_i64(out, i64::from(v));
+}
+
 /// Cursor over a binary BCF record slice.
 struct Cursor<'a> {
     data: &'a [u8],
@@ -261,6 +341,19 @@ pub fn decode_record_to_vcf_line(
     record_index: u64,
     out: &mut String,
 ) -> Result<(), BcfError> {
+    let mut scratch = BcfCodecScratch::new();
+    decode_record_to_vcf_line_with_scratch(header, rec, record_index, out, &mut scratch)
+}
+
+/// Decode a single binary [`BcfRecordBuf`] into a plain-text VCF 4.x line (terminated by `\n`),
+/// reusing `scratch` buffers to eliminate per-record heap allocations.
+pub fn decode_record_to_vcf_line_with_scratch(
+    header: &BcfHeader,
+    rec: &BcfRecordBuf,
+    record_index: u64,
+    out: &mut String,
+    scratch: &mut BcfCodecScratch,
+) -> Result<(), BcfError> {
     if rec.shared.len() < 24 {
         return Err(BcfError::InvalidRecord {
             record_index,
@@ -316,7 +409,7 @@ pub fn decode_record_to_vcf_line(
     // Column 1: CHROM, Column 2: POS (1-based)
     out.push_str(chrom);
     out.push('\t');
-    let _ = write!(out, "{}", (pos0 as i64) + 1);
+    push_i64(out, (pos0 as i64) + 1);
     out.push('\t');
 
     // Column 3: ID
@@ -361,12 +454,11 @@ pub fn decode_record_to_vcf_line(
     out.push('\t');
 
     // Column 7: FILTER
-    let mut filter_ids = Vec::new();
-    cur.read_typed_int_vec(&mut filter_ids)?;
-    if filter_ids.is_empty() {
+    cur.read_typed_int_vec(&mut scratch.filter_ids)?;
+    if scratch.filter_ids.is_empty() {
         out.push('.');
     } else {
-        for (i, &fid) in filter_ids.iter().enumerate() {
+        for (i, &fid) in scratch.filter_ids.iter().enumerate() {
             if i > 0 {
                 out.push(';');
             }
@@ -396,9 +488,7 @@ pub fn decode_record_to_vcf_line(
                     record_index,
                     detail: format!("unknown BCF INFO string IDX {key_idx}"),
                 })?;
-            let is_flag = header
-                .info_def(key_name)
-                .is_some_and(|d| d.tag_type == TagType::Flag);
+            let is_flag = header.info_is_flag_by_idx(key_idx);
             let (ty, len) = cur.read_typed_header()?;
             let elem_sz = elem_byte_size(ty).ok_or_else(|| {
                 cur.err(format!(
@@ -428,15 +518,8 @@ pub fn decode_record_to_vcf_line(
             }
         } else {
             let mut icur = Cursor::new(&rec.indiv, record_index);
-            struct FmtSlice<'a> {
-                name: &'a str,
-                ty: u8,
-                per_sample_len: usize,
-                elem_sz: usize,
-                raw: &'a [u8],
-                is_gt: bool,
-            }
-            let mut fields: Vec<FmtSlice<'_>> = Vec::with_capacity(n_fmt);
+            scratch.fmt_meta.clear();
+            scratch.fmt_meta.reserve(n_fmt);
             for _ in 0..n_fmt {
                 let key_idx = icur.read_int_scalar()?;
                 let name = header
@@ -455,35 +538,40 @@ pub fn decode_record_to_vcf_line(
                     .checked_mul(per_sample_len)
                     .and_then(|v| v.checked_mul(elem_sz))
                     .ok_or_else(|| icur.err("FORMAT payload size overflow"))?;
-                let raw = icur.read_exact(total_bytes)?;
-                fields.push(FmtSlice {
-                    name,
+                let raw_start = icur.pos;
+                let _raw = icur.read_exact(total_bytes)?;
+                scratch.fmt_meta.push(FmtSliceMeta {
+                    key_idx,
                     ty,
                     per_sample_len,
                     elem_sz,
-                    raw,
+                    raw_start,
+                    raw_len: total_bytes,
                     is_gt: name == "GT",
                 });
             }
 
             // Column 9: FORMAT keys
             out.push('\t');
-            for (i, f) in fields.iter().enumerate() {
+            for (i, f) in scratch.fmt_meta.iter().enumerate() {
                 if i > 0 {
                     out.push(':');
                 }
-                out.push_str(f.name);
+                if let Some(name) = header.string_name(f.key_idx) {
+                    out.push_str(name);
+                }
             }
 
             // Columns 10..: Per-sample values
             for s in 0..n_sample {
                 out.push('\t');
-                for (fi, f) in fields.iter().enumerate() {
+                for (fi, f) in scratch.fmt_meta.iter().enumerate() {
                     if fi > 0 {
                         out.push(':');
                     }
                     let stride = f.per_sample_len * f.elem_sz;
-                    let slice = &f.raw[s * stride..(s + 1) * stride];
+                    let raw = &rec.indiv[f.raw_start..f.raw_start + f.raw_len];
+                    let slice = &raw[s * stride..(s + 1) * stride];
                     if f.is_gt {
                         decode_gt_sample(f.ty, f.per_sample_len, slice, record_index, out)?;
                     } else {
@@ -539,7 +627,7 @@ fn decode_info_value(
                 if v == INT8_MISSING {
                     out.push('.');
                 } else {
-                    let _ = write!(out, "{v}");
+                    push_i32(out, i32::from(v));
                 }
                 wrote = true;
             }
@@ -561,7 +649,7 @@ fn decode_info_value(
                 if v == INT16_MISSING {
                     out.push('.');
                 } else {
-                    let _ = write!(out, "{v}");
+                    push_i32(out, i32::from(v));
                 }
                 wrote = true;
             }
@@ -583,7 +671,7 @@ fn decode_info_value(
                 if v == INT32_MISSING {
                     out.push('.');
                 } else {
-                    let _ = write!(out, "{v}");
+                    push_i32(out, v);
                 }
                 wrote = true;
             }
@@ -696,7 +784,7 @@ fn write_gt_allele(
     if allele_plus_one == 0 {
         out.push('.');
     } else {
-        let _ = write!(out, "{}", allele_plus_one - 1);
+        push_i32(out, allele_plus_one - 1);
     }
     Ok(())
 }
@@ -859,6 +947,44 @@ pub fn encode_vcf_fields_to_record(
     samples_raw: &[&str],
     out: &mut BcfRecordBuf,
 ) -> Result<(), BcfError> {
+    let mut scratch = BcfCodecScratch::new();
+    encode_vcf_fields_to_record_with_scratch(
+        header,
+        record_index,
+        chrom,
+        pos1,
+        id,
+        ref_allele,
+        alt_raw,
+        qual_raw,
+        filter_raw,
+        info_raw,
+        format_raw,
+        samples_raw,
+        out,
+        &mut scratch,
+    )
+}
+
+/// Encode parsed plain-text VCF 4.x record fields into a binary [`BcfRecordBuf`],
+/// reusing `scratch` buffers to eliminate per-record heap allocations.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_vcf_fields_to_record_with_scratch(
+    header: &BcfHeader,
+    record_index: u64,
+    chrom: &str,
+    pos1: u64,
+    id: &str,
+    ref_allele: &str,
+    alt_raw: &str,
+    qual_raw: &str,
+    filter_raw: &str,
+    info_raw: &str,
+    format_raw: Option<&str>,
+    samples_raw: &[&str],
+    out: &mut BcfRecordBuf,
+    scratch: &mut BcfCodecScratch,
+) -> Result<(), BcfError> {
     out.clear();
 
     let chrom_id = header
@@ -902,19 +1028,31 @@ pub fn encode_vcf_fields_to_record(
     };
 
     // Alleles: REF + ALTs (when ALT == ".", n_allele == 1)
-    let mut alts: Vec<&str> = Vec::new();
+    scratch.alt_ranges.clear();
     if alt_raw != "." {
-        for tok in alt_raw.split(',') {
-            if tok.is_empty() {
-                return Err(BcfError::InvalidRecord {
-                    record_index,
-                    detail: "empty allele in ALT column".to_string(),
-                });
+        let mut start = 0usize;
+        let bytes = alt_raw.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b',' {
+                if i == start {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: "empty allele in ALT column".to_string(),
+                    });
+                }
+                scratch.alt_ranges.push((start, i));
+                start = i + 1;
             }
-            alts.push(tok);
         }
+        if start >= bytes.len() {
+            return Err(BcfError::InvalidRecord {
+                record_index,
+                detail: "empty allele in ALT column".to_string(),
+            });
+        }
+        scratch.alt_ranges.push((start, bytes.len()));
     }
-    let n_allele = 1usize + alts.len();
+    let n_allele = 1usize + scratch.alt_ranges.len();
     if n_allele > u16::MAX as usize {
         return Err(BcfError::InvalidRecord {
             record_index,
@@ -923,33 +1061,49 @@ pub fn encode_vcf_fields_to_record(
     }
 
     // Parse INFO entries and detect INFO/END for rlen
-    let mut info_entries: Vec<(&str, Option<&str>)> = Vec::new();
+    scratch.info_ranges.clear();
     let mut info_end: Option<i64> = None;
     if info_raw != "." {
-        for item in info_raw.split(';') {
-            if item.is_empty() {
-                continue;
+        let bytes = info_raw.as_bytes();
+        let mut start = 0usize;
+        while start <= bytes.len() {
+            let mut end = start;
+            while end < bytes.len() && bytes[end] != b';' {
+                end += 1;
             }
-            let (k, v) = match item.split_once('=') {
-                Some((k, v)) => (k, Some(v)),
-                None => (item, None),
-            };
-            if k == "END" {
-                if let Some(val_str) = v {
-                    if let Ok(end_pos) = val_str.parse::<i64>() {
-                        info_end = Some(end_pos);
+            if end > start {
+                let mut eq = None;
+                for (p, &b) in bytes[start..end].iter().enumerate() {
+                    if b == b'=' {
+                        eq = Some(start + p);
+                        break;
                     }
                 }
+                let (k_range, v_range) = match eq {
+                    Some(eq_pos) => ((start, eq_pos), Some((eq_pos + 1, end))),
+                    None => ((start, end), None),
+                };
+                if &info_raw[k_range.0..k_range.1] == "END" {
+                    if let Some((vs, ve)) = v_range {
+                        if let Ok(end_pos) = info_raw[vs..ve].parse::<i64>() {
+                            info_end = Some(end_pos);
+                        }
+                    }
+                }
+                scratch.info_ranges.push((k_range, v_range));
             }
-            info_entries.push((k, v));
+            if end == bytes.len() {
+                break;
+            }
+            start = end + 1;
         }
     }
-    if info_entries.len() > u16::MAX as usize {
+    if scratch.info_ranges.len() > u16::MAX as usize {
         return Err(BcfError::InvalidRecord {
             record_index,
             detail: format!(
                 "record has {} INFO fields (exceeds BCFv2.2 u16 limit 65535)",
-                info_entries.len()
+                scratch.info_ranges.len()
             ),
         });
     }
@@ -991,9 +1145,14 @@ pub fn encode_vcf_fields_to_record(
     } else {
         match format_raw {
             None | Some(".") => 0usize,
-            Some(fmt_str) => {
-                encode_indiv_section(header, record_index, fmt_str, samples_raw, &mut out.indiv)?
-            }
+            Some(fmt_str) => encode_indiv_section(
+                header,
+                record_index,
+                fmt_str,
+                samples_raw,
+                &mut out.indiv,
+                scratch,
+            )?,
         }
     };
     if n_fmt > u8::MAX as usize {
@@ -1009,7 +1168,7 @@ pub fn encode_vcf_fields_to_record(
     }
 
     // Write 24-byte shared fixed header
-    let n_info_allele = ((n_allele as u32) << 16) | (info_entries.len() as u32);
+    let n_info_allele = ((n_allele as u32) << 16) | (scratch.info_ranges.len() as u32);
     let n_fmt_sample = ((n_fmt as u32) << 24) | (n_sample as u32);
 
     out.shared.extend_from_slice(&chrom_id.to_le_bytes());
@@ -1028,15 +1187,15 @@ pub fn encode_vcf_fields_to_record(
 
     // Alleles: REF then ALTs
     write_typed_str(&mut out.shared, ref_allele)?;
-    for alt in &alts {
-        write_typed_str(&mut out.shared, alt)?;
+    for &(s, e) in &scratch.alt_ranges {
+        write_typed_str(&mut out.shared, &alt_raw[s..e])?;
     }
 
     // FILTER
     if filter_raw == "." {
         out.shared.push(TYPE_MISSING);
     } else {
-        let mut fids: Vec<Option<i32>> = Vec::new();
+        scratch.fids.clear();
         for tok in filter_raw.split(';') {
             if !header.is_declared_filter(tok) {
                 return Err(BcfError::UndeclaredTag {
@@ -1052,13 +1211,15 @@ pub fn encode_vcf_fields_to_record(
                     kind: "FILTER",
                     tag: tok.to_string(),
                 })?;
-            fids.push(Some(idx));
+            scratch.fids.push(Some(idx));
         }
-        write_typed_int_vec(&mut out.shared, &fids, record_index)?;
+        write_typed_int_vec(&mut out.shared, &scratch.fids, record_index)?;
     }
 
     // INFO entries
-    for &(key, opt_val) in &info_entries {
+    for &(k_range, v_range) in &scratch.info_ranges {
+        let key = &info_raw[k_range.0..k_range.1];
+        let opt_val = v_range.map(|(vs, ve)| &info_raw[vs..ve]);
         let def = header
             .info_def(key)
             .ok_or_else(|| BcfError::UndeclaredTag {
@@ -1084,31 +1245,29 @@ pub fn encode_vcf_fields_to_record(
                     record_index,
                     detail: "INFO Integer field missing `=<value>`".to_string(),
                 })?;
-                let mut ints = Vec::new();
+                scratch.ints.clear();
                 for tok in raw_val.split(',') {
                     if tok == "." {
-                        ints.push(None);
+                        scratch.ints.push(None);
                     } else {
                         let parsed: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                             record_index,
                             detail: "invalid INFO Integer element".to_string(),
                         })?;
-                        ints.push(Some(parsed));
+                        scratch.ints.push(Some(parsed));
                     }
                 }
-                write_typed_int_vec(&mut out.shared, &ints, record_index)?;
+                write_typed_int_vec(&mut out.shared, &scratch.ints, record_index)?;
             }
             TagType::Float => {
                 let raw_val = opt_val.ok_or_else(|| BcfError::InvalidRecord {
                     record_index,
                     detail: "INFO Float field missing `=<value>`".to_string(),
                 })?;
-                let toks: Vec<&str> = raw_val.split(',').collect();
-                write_typed_header(&mut out.shared, TYPE_FLOAT32, toks.len())?;
-                for tok in toks {
+                scratch.floats.clear();
+                for tok in raw_val.split(',') {
                     if tok == "." {
-                        out.shared
-                            .extend_from_slice(&FLOAT_MISSING_BITS.to_le_bytes());
+                        scratch.floats.push(FLOAT_MISSING_BITS);
                     } else {
                         let v: f32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                             record_index,
@@ -1120,8 +1279,12 @@ pub fn encode_vcf_fields_to_record(
                                 detail: "non-finite INFO Float element".to_string(),
                             });
                         }
-                        out.shared.extend_from_slice(&v.to_bits().to_le_bytes());
+                        scratch.floats.push(v.to_bits());
                     }
+                }
+                write_typed_header(&mut out.shared, TYPE_FLOAT32, scratch.floats.len())?;
+                for &bits in &scratch.floats {
+                    out.shared.extend_from_slice(&bits.to_le_bytes());
                 }
             }
             TagType::Character | TagType::String => {
@@ -1143,31 +1306,78 @@ fn encode_indiv_section(
     fmt_str: &str,
     samples_raw: &[&str],
     indiv: &mut Vec<u8>,
+    scratch: &mut BcfCodecScratch,
 ) -> Result<usize, BcfError> {
-    let fmt_keys: Vec<&str> = fmt_str.split(':').collect();
-    if fmt_keys.is_empty() || fmt_keys.iter().any(|k| k.is_empty()) {
-        return Err(BcfError::InvalidRecord {
-            record_index,
-            detail: "malformed FORMAT column".to_string(),
-        });
-    }
-
-    let n_sample = samples_raw.len();
-    let sample_parts: Vec<Vec<&str>> = samples_raw.iter().map(|s| s.split(':').collect()).collect();
-    for (si, parts) in sample_parts.iter().enumerate() {
-        if parts.len() > fmt_keys.len() {
+    scratch.fmt_key_ranges.clear();
+    {
+        let bytes = fmt_str.as_bytes();
+        let mut start = 0usize;
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b':' {
+                if i == start {
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: "malformed FORMAT column".to_string(),
+                    });
+                }
+                scratch.fmt_key_ranges.push((start, i));
+                start = i + 1;
+            }
+        }
+        if start >= bytes.len() {
             return Err(BcfError::InvalidRecord {
                 record_index,
-                detail: format!(
-                    "sample #{si} has {} colon-separated fields but FORMAT declares {}",
-                    parts.len(),
-                    fmt_keys.len()
-                ),
+                detail: "malformed FORMAT column".to_string(),
             });
         }
+        scratch.fmt_key_ranges.push((start, bytes.len()));
+    }
+    let n_fmt = scratch.fmt_key_ranges.len();
+    let n_sample = samples_raw.len();
+
+    scratch.sample_fields.clear();
+    scratch.sample_fields.resize(n_sample * n_fmt, (0, 0));
+    scratch.sample_field_counts.clear();
+    scratch.sample_field_counts.reserve(n_sample);
+
+    for (si, &s) in samples_raw.iter().enumerate() {
+        let base = si * n_fmt;
+        let bytes = s.as_bytes();
+        let mut start = 0usize;
+        let mut count = 0usize;
+        let mut p = 0usize;
+        loop {
+            if p == bytes.len() || bytes[p] == b':' {
+                count += 1;
+                if count > n_fmt {
+                    // Count remaining colons for exact error message parity.
+                    let mut total = count;
+                    for &b in &bytes[p.saturating_add(1).min(bytes.len())..] {
+                        if b == b':' {
+                            total += 1;
+                        }
+                    }
+                    return Err(BcfError::InvalidRecord {
+                        record_index,
+                        detail: format!(
+                            "sample #{si} has {total} colon-separated fields but FORMAT declares {n_fmt}"
+                        ),
+                    });
+                }
+                scratch.sample_fields[base + count - 1] = (start, p);
+                if p == bytes.len() {
+                    break;
+                }
+                start = p + 1;
+            }
+            p += 1;
+        }
+        scratch.sample_field_counts.push(count);
     }
 
-    for (fi, &key) in fmt_keys.iter().enumerate() {
+    for fi in 0..n_fmt {
+        let (ks, ke) = scratch.fmt_key_ranges[fi];
+        let key = &fmt_str[ks..ke];
         let def = header
             .format_def(key)
             .ok_or_else(|| BcfError::UndeclaredTag {
@@ -1178,29 +1388,36 @@ fn encode_indiv_section(
         write_int_scalar(indiv, def.idx)?;
 
         if key == "GT" {
-            let mut per_sample: Vec<Vec<i32>> = Vec::with_capacity(n_sample);
+            scratch.flat_gt.clear();
+            scratch.sample_ranges.clear();
             let mut max_ploidy = 1usize;
-            let mut all_vals: Vec<Option<i32>> = Vec::new();
-            for parts in &sample_parts {
-                let raw = parts.get(fi).copied().unwrap_or(".");
-                let encoded = parse_gt_string(raw, record_index)?;
-                if encoded.len() > max_ploidy {
-                    max_ploidy = encoded.len();
+            for (si, &sample_str) in samples_raw.iter().enumerate() {
+                let raw = if fi < scratch.sample_field_counts[si] {
+                    let (a, b) = scratch.sample_fields[si * n_fmt + fi];
+                    &sample_str[a..b]
+                } else {
+                    "."
+                };
+                let off = scratch.flat_gt.len();
+                scratch.gt_tmp.clear();
+                parse_gt_string_into(raw, record_index, &mut scratch.gt_tmp)?;
+                let len = scratch.gt_tmp.len();
+                if len > max_ploidy {
+                    max_ploidy = len;
                 }
-                for &v in &encoded {
-                    all_vals.push(Some(v));
-                }
-                per_sample.push(encoded);
+                scratch.flat_gt.extend_from_slice(&scratch.gt_tmp);
+                scratch.sample_ranges.push((off, len));
             }
-            let width = choose_int_width(&all_vals, record_index)?;
+            let width = choose_gt_int_width(&scratch.flat_gt, record_index)?;
             write_typed_header(indiv, width, max_ploidy)?;
-            for sample_gt in &per_sample {
+            for &(off, len) in &scratch.sample_ranges {
+                let sample_gt = &scratch.flat_gt[off..off + len];
                 match width {
                     TYPE_INT8 => {
                         for &v in sample_gt {
                             indiv.push((v as i8) as u8);
                         }
-                        for _ in sample_gt.len()..max_ploidy {
+                        for _ in len..max_ploidy {
                             indiv.push(INT8_EOV as u8);
                         }
                     }
@@ -1208,7 +1425,7 @@ fn encode_indiv_section(
                         for &v in sample_gt {
                             indiv.extend_from_slice(&(v as i16).to_le_bytes());
                         }
-                        for _ in sample_gt.len()..max_ploidy {
+                        for _ in len..max_ploidy {
                             indiv.extend_from_slice(&INT16_EOV.to_le_bytes());
                         }
                     }
@@ -1216,7 +1433,7 @@ fn encode_indiv_section(
                         for &v in sample_gt {
                             indiv.extend_from_slice(&v.to_le_bytes());
                         }
-                        for _ in sample_gt.len()..max_ploidy {
+                        for _ in len..max_ploidy {
                             indiv.extend_from_slice(&INT32_EOV.to_le_bytes());
                         }
                     }
@@ -1228,38 +1445,44 @@ fn encode_indiv_section(
 
         match def.tag_type {
             TagType::Integer => {
-                let mut per_sample: Vec<Vec<Option<i32>>> = Vec::with_capacity(n_sample);
+                scratch.flat_int.clear();
+                scratch.sample_ranges.clear();
                 let mut max_len = 1usize;
-                let mut all_vals: Vec<Option<i32>> = Vec::new();
-                for parts in &sample_parts {
-                    let raw = parts.get(fi).copied().unwrap_or(".");
-                    let mut vals = Vec::new();
+                for (si, &sample_str) in samples_raw.iter().enumerate() {
+                    let raw = if fi < scratch.sample_field_counts[si] {
+                        let (a, b) = scratch.sample_fields[si * n_fmt + fi];
+                        &sample_str[a..b]
+                    } else {
+                        "."
+                    };
+                    let off = scratch.flat_int.len();
                     for tok in raw.split(',') {
                         if tok == "." {
-                            vals.push(None);
+                            scratch.flat_int.push(None);
                         } else {
                             let parsed: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                                 record_index,
                                 detail: format!("invalid FORMAT Integer element in field #{fi}"),
                             })?;
-                            vals.push(Some(parsed));
-                            all_vals.push(Some(parsed));
+                            scratch.flat_int.push(Some(parsed));
                         }
                     }
-                    if vals.len() > max_len {
-                        max_len = vals.len();
+                    let len = scratch.flat_int.len() - off;
+                    if len > max_len {
+                        max_len = len;
                     }
-                    per_sample.push(vals);
+                    scratch.sample_ranges.push((off, len));
                 }
-                let width = choose_int_width(&all_vals, record_index)?;
+                let width = choose_int_width(&scratch.flat_int, record_index)?;
                 write_typed_header(indiv, width, max_len)?;
-                for vals in &per_sample {
+                for &(off, len) in &scratch.sample_ranges {
+                    let vals = &scratch.flat_int[off..off + len];
                     match width {
                         TYPE_INT8 => {
                             for &opt in vals {
                                 indiv.push(opt.map(|x| x as i8).unwrap_or(INT8_MISSING) as u8);
                             }
-                            for _ in vals.len()..max_len {
+                            for _ in len..max_len {
                                 indiv.push(INT8_EOV as u8);
                             }
                         }
@@ -1268,7 +1491,7 @@ fn encode_indiv_section(
                                 let v = opt.map(|x| x as i16).unwrap_or(INT16_MISSING);
                                 indiv.extend_from_slice(&v.to_le_bytes());
                             }
-                            for _ in vals.len()..max_len {
+                            for _ in len..max_len {
                                 indiv.extend_from_slice(&INT16_EOV.to_le_bytes());
                             }
                         }
@@ -1277,7 +1500,7 @@ fn encode_indiv_section(
                                 let v = opt.unwrap_or(INT32_MISSING);
                                 indiv.extend_from_slice(&v.to_le_bytes());
                             }
-                            for _ in vals.len()..max_len {
+                            for _ in len..max_len {
                                 indiv.extend_from_slice(&INT32_EOV.to_le_bytes());
                             }
                         }
@@ -1286,14 +1509,20 @@ fn encode_indiv_section(
                 }
             }
             TagType::Float => {
-                let mut per_sample: Vec<Vec<u32>> = Vec::with_capacity(n_sample);
+                scratch.flat_float.clear();
+                scratch.sample_ranges.clear();
                 let mut max_len = 1usize;
-                for parts in &sample_parts {
-                    let raw = parts.get(fi).copied().unwrap_or(".");
-                    let mut vals = Vec::new();
+                for (si, &sample_str) in samples_raw.iter().enumerate() {
+                    let raw = if fi < scratch.sample_field_counts[si] {
+                        let (a, b) = scratch.sample_fields[si * n_fmt + fi];
+                        &sample_str[a..b]
+                    } else {
+                        "."
+                    };
+                    let off = scratch.flat_float.len();
                     for tok in raw.split(',') {
                         if tok == "." {
-                            vals.push(FLOAT_MISSING_BITS);
+                            scratch.flat_float.push(FLOAT_MISSING_BITS);
                         } else {
                             let v: f32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                                 record_index,
@@ -1307,20 +1536,22 @@ fn encode_indiv_section(
                                     ),
                                 });
                             }
-                            vals.push(v.to_bits());
+                            scratch.flat_float.push(v.to_bits());
                         }
                     }
-                    if vals.len() > max_len {
-                        max_len = vals.len();
+                    let len = scratch.flat_float.len() - off;
+                    if len > max_len {
+                        max_len = len;
                     }
-                    per_sample.push(vals);
+                    scratch.sample_ranges.push((off, len));
                 }
                 write_typed_header(indiv, TYPE_FLOAT32, max_len)?;
-                for vals in &per_sample {
+                for &(off, len) in &scratch.sample_ranges {
+                    let vals = &scratch.flat_float[off..off + len];
                     for &bits in vals {
                         indiv.extend_from_slice(&bits.to_le_bytes());
                     }
-                    for _ in vals.len()..max_len {
+                    for _ in len..max_len {
                         indiv.extend_from_slice(&FLOAT_EOV_BITS.to_le_bytes());
                     }
                 }
@@ -1329,18 +1560,32 @@ fn encode_indiv_section(
                 // Match bcftools / htslib fixed-width NUL-padded FORMAT string layout:
                 // stride = max_byte_len + 1 so every sample string is NUL-terminated.
                 let mut max_len = 0usize;
-                let mut slices: Vec<&[u8]> = Vec::with_capacity(n_sample);
-                for parts in &sample_parts {
-                    let raw = parts.get(fi).copied().unwrap_or(".");
-                    let bytes = raw.as_bytes();
-                    if bytes.len() > max_len {
-                        max_len = bytes.len();
+                scratch.str_slices.clear();
+                for si in 0..samples_raw.len() {
+                    let (a, b) = if fi < scratch.sample_field_counts[si] {
+                        scratch.sample_fields[si * n_fmt + fi]
+                    } else {
+                        (0, 0)
+                    };
+                    let len = if fi < scratch.sample_field_counts[si] {
+                        b - a
+                    } else {
+                        1
+                    };
+                    if len > max_len {
+                        max_len = len;
                     }
-                    slices.push(bytes);
+                    scratch.str_slices.push((a, b));
                 }
                 let stride = max_len + 1;
                 write_typed_header(indiv, TYPE_CHAR, stride)?;
-                for bytes in slices {
+                for (si, &sample_str) in samples_raw.iter().enumerate() {
+                    let bytes = if fi < scratch.sample_field_counts[si] {
+                        let (a, b) = scratch.str_slices[si];
+                        &sample_str.as_bytes()[a..b]
+                    } else {
+                        b"."
+                    };
                     indiv.extend_from_slice(bytes);
                     for _ in bytes.len()..stride {
                         indiv.push(0);
@@ -1356,11 +1601,34 @@ fn encode_indiv_section(
         }
     }
 
-    Ok(fmt_keys.len())
+    Ok(n_fmt)
+}
+
+fn choose_gt_int_width(values: &[i32], record_index: u64) -> Result<u8, BcfError> {
+    let mut width = TYPE_INT8;
+    for &v in values {
+        if (INT8_MIN_VALID..=INT8_MAX_VALID).contains(&v) {
+            continue;
+        } else if (INT16_MIN_VALID..=INT16_MAX_VALID).contains(&v) {
+            if width < TYPE_INT16 {
+                width = TYPE_INT16;
+            }
+        } else if (INT32_MIN_VALID..=INT32_MAX_VALID).contains(&v) {
+            width = TYPE_INT32;
+        } else {
+            return Err(BcfError::InvalidRecord {
+                record_index,
+                detail: format!(
+                    "integer value {v} falls inside BCFv2.2 reserved int32 sentinel range ({INT32_MISSING}..=-2147483641)"
+                ),
+            });
+        }
+    }
+    Ok(width)
 }
 
 /// Parse a VCF `GT` string (`0/1`, `0|1`, `./.`, `.`, `1`, `0|.`, `0/1/2`) into BCF GT ints.
-fn parse_gt_string(raw: &str, record_index: u64) -> Result<Vec<i32>, BcfError> {
+fn parse_gt_string_into(raw: &str, record_index: u64, out: &mut Vec<i32>) -> Result<(), BcfError> {
     if raw.is_empty() {
         return Err(BcfError::InvalidRecord {
             record_index,
@@ -1368,7 +1636,6 @@ fn parse_gt_string(raw: &str, record_index: u64) -> Result<Vec<i32>, BcfError> {
         });
     }
     let bytes = raw.as_bytes();
-    let mut out = Vec::new();
     let mut i = 0usize;
     let mut phased = false;
 
@@ -1412,5 +1679,5 @@ fn parse_gt_string(raw: &str, record_index: u64) -> Result<Vec<i32>, BcfError> {
         i += 1;
     }
 
-    Ok(out)
+    Ok(())
 }

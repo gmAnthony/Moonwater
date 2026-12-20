@@ -23,7 +23,7 @@ Scientific configuration:
 Execution settings (never change scientific results):
   --max-record-bytes <BYTES>   Maximum bytes per record (default: 1073741824)
   --max-records <COUNT>        Maximum records for N50/L50 (default: 50000000)
-  --threads <N>                Explicit worker threads >= 1 (default: 1)
+  --threads <N|auto>                 Worker threads >= 1 or `auto` (default: auto on native, 128 KiB bypass; 1 on wasm32)
 
 Display:
   --human                      Print a human-readable table instead of canonical JSON
@@ -37,10 +37,62 @@ struct CliArgs {
     path: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const SMALL_FILE_THREAD_BYPASS_BYTES: u64 = 128 * 1024;
+
+#[derive(Clone, Copy)]
+enum ThreadsSpec {
+    Auto,
+    Fixed(usize),
+}
+
+fn parse_threads_spec(raw: &str) -> Result<ThreadsSpec, String> {
+    if raw == "auto" {
+        return Ok(ThreadsSpec::Auto);
+    }
+    let n = raw.parse::<usize>().map_err(|_| {
+        format!("invalid --threads `{raw}` (expected positive integer >= 1 or `auto`)")
+    })?;
+    if n == 0 {
+        return Err("--threads must be >= 1 or `auto`".to_string());
+    }
+    Ok(ThreadsSpec::Fixed(n))
+}
+
+fn resolve_threads(spec: ThreadsSpec, input_paths: &[&std::path::Path]) -> usize {
+    match spec {
+        ThreadsSpec::Fixed(n) => n,
+        ThreadsSpec::Auto => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = input_paths;
+                1
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if !input_paths.is_empty()
+                    && input_paths.iter().all(|p| {
+                        *p != std::path::Path::new("-")
+                            && std::fs::metadata(p)
+                                .map(|m| m.is_file() && m.len() < SMALL_FILE_THREAD_BYPASS_BYTES)
+                                .unwrap_or(false)
+                    })
+                {
+                    return 1;
+                }
+                std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(1)
+            }
+        }
+    }
+}
+
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>, String> {
     let mut iter = args.into_iter().skip(1);
     let mut format: Option<Format> = None;
     let mut limits = Limits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
     let mut human = false;
     let mut path: Option<String> = None;
 
@@ -79,12 +131,10 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                     .map_err(|_| format!("invalid --max-records `{value}`"))?;
             }
             "--threads" => {
-                let value = iter
-                    .next()
-                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
-                limits.threads = value
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --threads `{value}`"))?;
+                let value = iter.next().ok_or_else(|| {
+                    "--threads requires a positive integer >= 1 or `auto`".to_string()
+                })?;
+                threads_spec = parse_threads_spec(&value)?;
             }
             "-" => {
                 if path.is_some() {
@@ -105,9 +155,12 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
     }
 
     let format = format.ok_or_else(|| "missing required `--format <fasta|fastq>`".to_string())?;
-    if limits.threads == 0 {
-        return Err("--threads must be >= 1".to_string());
-    }
+    let input_paths: Vec<&std::path::Path> = path
+        .as_deref()
+        .map(std::path::Path::new)
+        .into_iter()
+        .collect();
+    limits.threads = resolve_threads(threads_spec, &input_paths);
     Ok(Some(CliArgs {
         config: Config::new(format),
         limits,

@@ -495,8 +495,8 @@ def render_markdown(report: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--preset", choices=("quick", "standard"), default="quick")
-    ap.add_argument("--native-dir", default="/tmp/mw-target-s3/release")
-    ap.add_argument("--wasm-dir", default="/tmp/mw-target-s3/wasm32-unknown-unknown/release")
+    ap.add_argument("--native-dir", default="target/release")
+    ap.add_argument("--wasm-dir", default="target/wasm32-unknown-unknown/release")
     ap.add_argument("--out-json", required=True)
     ap.add_argument("--out-md", required=True)
     args = ap.parse_args(argv)
@@ -505,6 +505,8 @@ def main(argv: list[str] | None = None) -> int:
     wasm_dir = Path(args.wasm_dir)
     cli_bin = native_dir / "moonwater"
     seed = 20261220
+    avail_cpus = max(1, os.cpu_count() or 1)
+    hts_extra = max(0, avail_cpus - 1)
     if args.preset == "quick":
         n_reads, n_vars, n_iv, n_sites, n_snps, n_mlp, n_fq, warmup, reps = 10000, 5000, 5000, 5000, 500, 200, 10000, 1, 5
     else:
@@ -574,23 +576,43 @@ def main(argv: list[str] | None = None) -> int:
                 **m,
             })
 
-        # VCF <-> BCF vs bcftools
-        add_row("vcf-to-bcf (4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--in", str(vcf_p)], len(vcf_b), "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
+        # VCF <-> BCF vs bcftools (1T and adaptive auto / multi-thread)
+        add_row("vcf-to-bcf (1T, 4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--threads", "1", "--in", str(vcf_p)], len(vcf_b), "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
+        add_row(f"vcf-to-bcf (auto/{avail_cpus}T, 4-sample VCFv4.2 -> BCFv2.2)", "moonwater-vcf-to-bcf", [str(native_dir / "moonwater-vcf-to-bcf"), "--threads", "auto", "--in", str(vcf_p)], len(vcf_b), "moonwater-vcf-to-bcf", "moonwater_vcf_to_bcf_wasm.wasm")
         if shutil.which("bcftools"):
-            add_row("vcf-to-bcf baseline (`bcftools view -O b`)", "bcftools 1.19", ["bcftools", "view", "-O", "b", str(vcf_p)], len(vcf_b))
-        add_row("bcf-to-vcf (BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
+            add_row("vcf-to-bcf baseline (1T, `bcftools view -O b`)", "bcftools 1.19", ["bcftools", "view", "-O", "b", str(vcf_p)], len(vcf_b))
+            if hts_extra > 0:
+                add_row(f"vcf-to-bcf baseline ({avail_cpus}T, `bcftools view -O b --threads {hts_extra}`)", "bcftools 1.19", ["bcftools", "view", "-O", "b", "--threads", str(hts_extra), str(vcf_p)], len(vcf_b))
+        add_row("bcf-to-vcf (1T, BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--threads", "1", "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
+        add_row(f"bcf-to-vcf (auto/{avail_cpus}T, BCFv2.2 -> VCFv4.2)", "moonwater-bcf-to-vcf", [str(native_dir / "moonwater-bcf-to-vcf"), "--threads", "auto", "--in", str(bcf_p)], bcf_sz, "moonwater-bcf-to-vcf", "moonwater_bcf_to_vcf_wasm.wasm")
         if shutil.which("bcftools"):
-            add_row("bcf-to-vcf baseline (`bcftools view -O v`)", "bcftools 1.19", ["bcftools", "view", "-O", "v", str(bcf_p)], bcf_sz)
+            add_row("bcf-to-vcf baseline (1T, `bcftools view -O v`)", "bcftools 1.19", ["bcftools", "view", "-O", "v", str(bcf_p)], bcf_sz)
+            if hts_extra > 0:
+                add_row(f"bcf-to-vcf baseline ({avail_cpus}T, `bcftools view -O v --threads {hts_extra}`)", "bcftools 1.19", ["bcftools", "view", "-O", "v", "--threads", str(hts_extra), str(bcf_p)], bcf_sz)
 
-        # BAM tools vs samtools
-        add_row("bam-filter (MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], len(bam_b), "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
+        # BAM read-only QC scan paired beside samtools view -c scan floor
+        add_row("bam-stats (1T, read-only BAM QC)", "moonwater-bam-stats", [str(native_dir / "moonwater-bam-stats"), "--threads", "1", str(bam_p)], len(bam_b), "moonwater-bam-stats", "moonwater_bam_stats_wasm.wasm")
+        add_row(f"bam-stats (auto/{avail_cpus}T, read-only BAM QC)", "moonwater-bam-stats", [str(native_dir / "moonwater-bam-stats"), "--threads", "auto", str(bam_p)], len(bam_b), "moonwater-bam-stats", "moonwater_bam_stats_wasm.wasm")
         if shutil.which("samtools"):
-            add_row("bam-filter baseline (`samtools view -b -q 20 -F 2308`)", "samtools 1.19.2", ["samtools", "view", "-b", "-q", "20", "-F", "2308", str(bam_p)], len(bam_b))
-        add_row("bam-redact (SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--seed", str(seed), str(bam_p)], len(bam_b), "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
-        add_row("bam-umi-stats (RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--umi-tag", "RX", str(bam_p)], len(bam_b), "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
-        add_row("bam-chimeric (SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "-a", str(bam_p), "-g", str(genes_p)], len(bam_b) + len(genes_b), "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
+            add_row("BAM scan-floor ref (1T, `samtools view -c`)", "samtools 1.19.2", ["samtools", "view", "-c", str(bam_p)], len(bam_b))
+            if hts_extra > 0:
+                add_row(f"BAM scan-floor ref ({avail_cpus}T, `samtools view -c -@ {hts_extra}`)", "samtools 1.19.2", ["samtools", "view", "-c", "-@", str(hts_extra), str(bam_p)], len(bam_b))
+
+        # BAM filter vs samtools view -b
+        add_row("bam-filter (1T, MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--threads", "1", "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], len(bam_b), "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
+        add_row(f"bam-filter (auto/{avail_cpus}T, MAPQ>=20, primary)", "moonwater-bam-filter", [str(native_dir / "moonwater-bam-filter"), "--threads", "auto", "--min-mapq", "20", "--exclude-flags", "2308", str(bam_p)], len(bam_b), "moonwater-bam-filter", "moonwater_bam_filter_wasm.wasm")
         if shutil.which("samtools"):
-            add_row("BAM scan-floor ref (`samtools view -c`)", "samtools 1.19.2", ["samtools", "view", "-c", str(bam_p)], len(bam_b))
+            add_row("bam-filter baseline (1T, `samtools view -b -q 20 -F 2308`)", "samtools 1.19.2", ["samtools", "view", "-b", "-q", "20", "-F", "2308", str(bam_p)], len(bam_b))
+            if hts_extra > 0:
+                add_row(f"bam-filter baseline ({avail_cpus}T, `samtools view -b -@ {hts_extra} -q 20 -F 2308`)", "samtools 1.19.2", ["samtools", "view", "-b", "-@", str(hts_extra), "-q", "20", "-F", "2308", str(bam_p)], len(bam_b))
+
+        # BAM redact, UMI stats, and chimeric fusion extraction (no direct samtools equivalent)
+        add_row("bam-redact (1T, SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--threads", "1", "--seed", str(seed), str(bam_p)], len(bam_b), "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
+        add_row(f"bam-redact (auto/{avail_cpus}T, SplitMix64 headers+qname+seq)", "moonwater-bam-redact", [str(native_dir / "moonwater-bam-redact"), "--threads", "auto", "--seed", str(seed), str(bam_p)], len(bam_b), "moonwater-bam-redact", "moonwater_bam_redact_wasm.wasm")
+        add_row("bam-umi-stats (1T, RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--threads", "1", "--umi-tag", "RX", str(bam_p)], len(bam_b), "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
+        add_row(f"bam-umi-stats (auto/{avail_cpus}T, RX tag family QC)", "moonwater-bam-umi-stats", [str(native_dir / "moonwater-bam-umi-stats"), "--threads", "auto", "--umi-tag", "RX", str(bam_p)], len(bam_b), "moonwater-bam-umi-stats", "moonwater_bam_umi_stats_wasm.wasm")
+        add_row("bam-chimeric (1T, SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "--threads", "1", "-a", str(bam_p), "-g", str(genes_p)], len(bam_b) + len(genes_b), "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
+        add_row(f"bam-chimeric (auto/{avail_cpus}T, SA x 400 BED6 genes)", "moonwater-bam-chimeric", [str(native_dir / "moonwater-bam-chimeric"), "--threads", "auto", "-a", str(bam_p), "-g", str(genes_p)], len(bam_b) + len(genes_b), "moonwater-bam-chimeric", "moonwater_bam_chimeric_wasm.wasm")
 
         # Standalone cohort tools without installed external C equivalent
         add_row("bed-liftover (UCSC chain, liftOver absent)", "moonwater-bed-liftover", [str(native_dir / "moonwater-bed-liftover"), "--chains", str(chain_p), "--intervals", str(bed_p)], len(chain_b) + len(bed_b), "moonwater-bed-liftover", "moonwater_bed_liftover_wasm.wasm")

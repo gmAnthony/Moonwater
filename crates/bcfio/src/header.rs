@@ -64,6 +64,8 @@ pub struct BcfHeader {
     format_defs: BTreeMap<String, HeaderTagDef>,
     /// Declared `##FILTER` IDs (always includes `"PASS"`).
     filter_ids: BTreeSet<String>,
+    /// Precomputed `O(1)` lookup: string dictionary IDX -> `true` if `##INFO` has `Type=Flag`.
+    info_is_flag_by_idx: Vec<bool>,
     /// Whether the source header already included an explicit `##FILTER=<ID=PASS,...>` line.
     has_explicit_pass_filter: bool,
 }
@@ -308,6 +310,17 @@ impl BcfHeader {
             });
         }
 
+        let mut info_is_flag_by_idx = vec![false; strings_by_idx.len()];
+        for def in info_defs.values() {
+            if def.tag_type == TagType::Flag {
+                if let Ok(u) = usize::try_from(def.idx) {
+                    if u < info_is_flag_by_idx.len() {
+                        info_is_flag_by_idx[u] = true;
+                    }
+                }
+            }
+        }
+
         Ok(Self {
             raw_lines,
             samples,
@@ -318,6 +331,7 @@ impl BcfHeader {
             info_defs,
             format_defs,
             filter_ids,
+            info_is_flag_by_idx,
             has_explicit_pass_filter,
         })
     }
@@ -328,38 +342,54 @@ impl BcfHeader {
     }
 
     /// Look up contig name by BCF integer ID.
+    #[inline]
     pub fn contig_name(&self, idx: i32) -> Option<&str> {
         let u = usize::try_from(idx).ok()?;
         self.contigs_by_idx.get(u)?.as_deref()
     }
 
     /// Look up BCF integer ID for a contig name.
+    #[inline]
     pub fn contig_idx(&self, name: &str) -> Option<i32> {
         self.contig_to_idx.get(name).copied()
     }
 
     /// Look up FILTER/INFO/FORMAT tag name by BCF string dictionary ID.
+    #[inline]
     pub fn string_name(&self, idx: i32) -> Option<&str> {
         let u = usize::try_from(idx).ok()?;
         self.strings_by_idx.get(u)?.as_deref()
     }
 
     /// Look up BCF string dictionary ID for a FILTER/INFO/FORMAT tag name.
+    #[inline]
     pub fn string_idx(&self, name: &str) -> Option<i32> {
         self.string_to_idx.get(name).copied()
     }
 
     /// Look up a declared `##INFO` definition by tag ID.
+    #[inline]
     pub fn info_def(&self, id: &str) -> Option<&HeaderTagDef> {
         self.info_defs.get(id)
     }
 
+    /// `O(1)` lookup: true if string dictionary `idx` is a declared `##INFO` with `Type=Flag`.
+    #[inline]
+    pub fn info_is_flag_by_idx(&self, idx: i32) -> bool {
+        usize::try_from(idx)
+            .ok()
+            .and_then(|u| self.info_is_flag_by_idx.get(u).copied())
+            .unwrap_or(false)
+    }
+
     /// Look up a declared `##FORMAT` definition by tag ID.
+    #[inline]
     pub fn format_def(&self, id: &str) -> Option<&HeaderTagDef> {
         self.format_defs.get(id)
     }
 
     /// True if `id` is a declared `##FILTER` ID (always true for `"PASS"`).
+    #[inline]
     pub fn is_declared_filter(&self, id: &str) -> bool {
         self.filter_ids.contains(id)
     }

@@ -32,7 +32,7 @@ use std::fmt;
 use std::io::{self, Read, Write};
 
 use flate2::write::DeflateEncoder;
-use flate2::{Compression, Crc};
+use flate2::{Compress, Compression, Crc, FlushCompress, Status};
 
 /// Maximum uncompressed payload bytes per BGZF block (`0xFF00` = 65,280 bytes),
 /// matching `htslib`/`bgzip` block partitioning and leaving headroom below the
@@ -245,18 +245,50 @@ fn read_chunk_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Resul
 /// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
 /// appending exact deterministic bytes into `out` and strictly enforcing
 /// `block_len <= 65,536` (`BSIZE <= 65,535`). Returns `(bytes_written, blocks_emitted)`.
+fn deflate_into_scratch(
+    chunk: &[u8],
+    compressor: &mut Compress,
+    scratch: &mut Vec<u8>,
+) -> io::Result<()> {
+    compressor.reset();
+    scratch.clear();
+    let initial_cap = chunk.len().saturating_add(128).max(256);
+    if scratch.capacity() < initial_cap {
+        scratch.reserve(initial_cap - scratch.capacity());
+    }
+    let mut consumed = 0usize;
+    loop {
+        if scratch.len() == scratch.capacity() {
+            scratch.reserve(4096);
+        }
+        let before_in = compressor.total_in();
+        let before_out = compressor.total_out();
+        let status = compressor
+            .compress_vec(&chunk[consumed..], scratch, FlushCompress::Finish)
+            .map_err(|e| io::Error::other(format!("DEFLATE compression error: {e}")))?;
+        let d_in = (compressor.total_in() - before_in) as usize;
+        let d_out = (compressor.total_out() - before_out) as usize;
+        consumed += d_in;
+        match status {
+            Status::StreamEnd => return Ok(()),
+            Status::Ok | Status::BufError => {
+                if d_in == 0 && d_out == 0 {
+                    scratch.reserve(4096);
+                }
+            }
+        }
+    }
+}
+
 fn encode_bgzf_chunk_into(
     chunk: &[u8],
-    level: Compression,
+    compressor: &mut Compress,
     scratch: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) -> io::Result<(u64, u64)> {
     debug_assert!(!chunk.is_empty());
 
-    scratch.clear();
-    let mut encoder = DeflateEncoder::new(std::mem::take(scratch), level);
-    encoder.write_all(chunk)?;
-    *scratch = encoder.finish()?;
+    deflate_into_scratch(chunk, compressor, scratch)?;
 
     let block_len = BGZF_FRAMING_OVERHEAD.saturating_add(scratch.len());
     if block_len > BGZF_MAX_BLOCK_SIZE {
@@ -264,9 +296,10 @@ fn encode_bgzf_chunk_into(
         // every emitted block strictly satisfies SAMv1 §4.1 (BSIZE + 1 <= 65,536).
         debug_assert!(chunk.len() > 1);
         let mid = chunk.len() / 2;
-        let (bytes_left, blocks_left) = encode_bgzf_chunk_into(&chunk[..mid], level, scratch, out)?;
+        let (bytes_left, blocks_left) =
+            encode_bgzf_chunk_into(&chunk[..mid], compressor, scratch, out)?;
         let (bytes_right, blocks_right) =
-            encode_bgzf_chunk_into(&chunk[mid..], level, scratch, out)?;
+            encode_bgzf_chunk_into(&chunk[mid..], compressor, scratch, out)?;
         return Ok((bytes_left + bytes_right, blocks_left + blocks_right));
     }
 
@@ -313,6 +346,7 @@ fn compress_bgzf<R: Read, W: Write>(
     level: Compression,
 ) -> Result<CompressStats, Error> {
     let mut buf = vec![0u8; BGZF_MAX_ISIZE];
+    let mut compressor = Compress::new(level, false);
     let mut scratch = Vec::with_capacity(BGZF_MAX_BLOCK_SIZE);
     let mut out_buf = Vec::with_capacity(BGZF_MAX_BLOCK_SIZE);
     let mut input_bytes: u64 = 0;
@@ -327,7 +361,7 @@ fn compress_bgzf<R: Read, W: Write>(
         input_bytes = input_bytes.saturating_add(n as u64);
         out_buf.clear();
         let (written, emitted) =
-            encode_bgzf_chunk_into(&buf[..n], level, &mut scratch, &mut out_buf)
+            encode_bgzf_chunk_into(&buf[..n], &mut compressor, &mut scratch, &mut out_buf)
                 .map_err(Error::Io)?;
         writer.write_all(&out_buf).map_err(Error::Io)?;
         output_bytes = output_bytes.saturating_add(written);
@@ -386,6 +420,7 @@ fn compress_bgzf_parallel<R: Read, W: Write>(
             let rx = Arc::clone(&work_rx);
             let tx = out_tx.clone();
             handles.push(scope.spawn(move || {
+                let mut compressor = Compress::new(level, false);
                 let mut scratch = Vec::with_capacity(BGZF_MAX_BLOCK_SIZE);
                 loop {
                     let job = {
@@ -396,7 +431,12 @@ fn compress_bgzf_parallel<R: Read, W: Write>(
                         break;
                     };
                     job.out.clear();
-                    let res = encode_bgzf_chunk_into(&job.plain, level, &mut scratch, &mut job.out);
+                    let res = encode_bgzf_chunk_into(
+                        &job.plain,
+                        &mut compressor,
+                        &mut scratch,
+                        &mut job.out,
+                    );
                     let msg = CompressedChunk {
                         chunk_id: job.chunk_id,
                         plain: job.plain,

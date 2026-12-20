@@ -8,8 +8,7 @@
 
 use std::io::{self, Write};
 
-use flate2::write::DeflateEncoder;
-use flate2::{Compression, Crc};
+use flate2::{Compress, Compression, Crc, FlushCompress, Status};
 
 use crate::error::BamError;
 use crate::record::BamRecordBuf;
@@ -31,31 +30,63 @@ pub const MAX_COMPRESSION_LEVEL: u32 = 9;
 /// Fixed BGZF header (18 bytes) + trailer (8 bytes) framing overhead per block.
 const BGZF_FRAMING_OVERHEAD: usize = 18 + 8;
 
+/// Deflate `chunk` into `scratch` using a reusable `flate2::Compress` instance.
+fn deflate_into_scratch(
+    chunk: &[u8],
+    compressor: &mut Compress,
+    scratch: &mut Vec<u8>,
+) -> io::Result<()> {
+    compressor.reset();
+    scratch.clear();
+    let initial_cap = chunk.len().saturating_add(128).max(256);
+    if scratch.capacity() < initial_cap {
+        scratch.reserve(initial_cap - scratch.capacity());
+    }
+    let mut consumed = 0usize;
+    loop {
+        if scratch.len() == scratch.capacity() {
+            scratch.reserve(4096);
+        }
+        let before_in = compressor.total_in();
+        let before_out = compressor.total_out();
+        let status = compressor
+            .compress_vec(&chunk[consumed..], scratch, FlushCompress::Finish)
+            .map_err(|e| io::Error::other(format!("DEFLATE compression error: {e}")))?;
+        let d_in = (compressor.total_in() - before_in) as usize;
+        let d_out = (compressor.total_out() - before_out) as usize;
+        consumed += d_in;
+        match status {
+            Status::StreamEnd => return Ok(()),
+            Status::Ok | Status::BufError => {
+                if d_in == 0 && d_out == 0 {
+                    scratch.reserve(4096);
+                }
+            }
+        }
+    }
+}
+
 /// Compress a non-empty chunk into one (or recursively halved) SAMv1 §4.1 BGZF block(s),
 /// appending exact deterministic bytes into `out` and strictly enforcing
 /// `block_len <= 65,536` (`BSIZE <= 65,535`).
 fn compress_bgzf_chunk_into(
     chunk: &[u8],
-    level: Compression,
+    compressor: &mut Compress,
     scratch: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) -> io::Result<()> {
     debug_assert!(!chunk.is_empty());
     debug_assert!(chunk.len() <= BGZF_MAX_ISIZE);
 
-    scratch.clear();
-    let mut encoder = DeflateEncoder::new(std::mem::take(scratch), level);
-    encoder.write_all(chunk)?;
-    let deflated = encoder.finish()?;
-    *scratch = deflated;
+    deflate_into_scratch(chunk, compressor, scratch)?;
 
     let total_block_len = BGZF_FRAMING_OVERHEAD + scratch.len();
     if total_block_len > BGZF_MAX_BLOCK_SIZE {
         // Incompressible data expanded past the 65,536-byte BGZF ceiling: split deterministically.
         debug_assert!(chunk.len() > 1);
         let mid = chunk.len() / 2;
-        compress_bgzf_chunk_into(&chunk[..mid], level, scratch, out)?;
-        compress_bgzf_chunk_into(&chunk[mid..], level, scratch, out)?;
+        compress_bgzf_chunk_into(&chunk[..mid], compressor, scratch, out)?;
+        compress_bgzf_chunk_into(&chunk[mid..], compressor, scratch, out)?;
         return Ok(());
     }
 
@@ -109,13 +140,13 @@ fn compress_bgzf_chunk_into(
 /// strictly enforcing `block_len <= 65,536` (`BSIZE <= 65,535`).
 fn write_bgzf_chunk<W: Write>(
     chunk: &[u8],
-    level: Compression,
+    compressor: &mut Compress,
     scratch: &mut Vec<u8>,
     out_buf: &mut Vec<u8>,
     writer: &mut W,
 ) -> io::Result<()> {
     out_buf.clear();
-    compress_bgzf_chunk_into(chunk, level, scratch, out_buf)?;
+    compress_bgzf_chunk_into(chunk, compressor, scratch, out_buf)?;
     writer.write_all(out_buf)
 }
 
@@ -126,7 +157,7 @@ mod parallel_writer {
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::JoinHandle;
 
-    use flate2::Compression;
+    use flate2::{Compress, Compression};
 
     use super::{compress_bgzf_chunk_into, BGZF_MAX_BLOCK_SIZE, BGZF_MAX_ISIZE};
 
@@ -171,6 +202,7 @@ mod parallel_writer {
                 let rx = Arc::clone(&work_rx);
                 let tx = out_tx.clone();
                 handles.push(std::thread::spawn(move || {
+                    let mut compressor = Compress::new(level, false);
                     let mut scratch = Vec::with_capacity(BGZF_MAX_ISIZE + 128);
                     loop {
                         let job = {
@@ -181,8 +213,12 @@ mod parallel_writer {
                             break;
                         };
                         job.out.clear();
-                        let res =
-                            compress_bgzf_chunk_into(&job.plain, level, &mut scratch, &mut job.out);
+                        let res = compress_bgzf_chunk_into(
+                            &job.plain,
+                            &mut compressor,
+                            &mut scratch,
+                            &mut job.out,
+                        );
                         let msg = DeflatedBlock {
                             block_id: job.block_id,
                             plain: job.plain,
@@ -347,7 +383,7 @@ mod parallel_writer {
 /// the 28-byte SAMv1 §4.1.2 `BGZF_EOF_BLOCK` on [`Self::finish`].
 pub struct BgzfWriter<W: Write> {
     inner: W,
-    level: Compression,
+    compressor: Compress,
     buf: Vec<u8>,
     scratch: Vec<u8>,
     out_buf: Vec<u8>,
@@ -388,7 +424,7 @@ impl<W: Write> BgzfWriter<W> {
         };
         Ok(Self {
             inner,
-            level,
+            compressor: Compress::new(level, false),
             buf: Vec::with_capacity(BGZF_MAX_ISIZE),
             scratch: Vec::with_capacity(BGZF_MAX_ISIZE + 128),
             out_buf: Vec::with_capacity(BGZF_MAX_BLOCK_SIZE),
@@ -415,7 +451,7 @@ impl<W: Write> BgzfWriter<W> {
         }
         write_bgzf_chunk(
             &self.buf,
-            self.level,
+            &mut self.compressor,
             &mut self.scratch,
             &mut self.out_buf,
             &mut self.inner,
@@ -464,7 +500,7 @@ impl<W: Write> Write for BgzfWriter<W> {
                 }
                 write_bgzf_chunk(
                     &data[..BGZF_MAX_ISIZE],
-                    self.level,
+                    &mut self.compressor,
                     &mut self.scratch,
                     &mut self.out_buf,
                     &mut self.inner,
@@ -541,7 +577,7 @@ pub struct BamWriter<W: Write> {
     bgzf: BgzfWriter<W>,
     n_ref: u32,
     record_index: u64,
-    cigar_bytes_scratch: Vec<u8>,
+    record_scratch: Vec<u8>,
 }
 
 impl<W: Write> BamWriter<W> {
@@ -601,7 +637,7 @@ impl<W: Write> BamWriter<W> {
             bgzf,
             n_ref,
             record_index: 0,
-            cigar_bytes_scratch: Vec::new(),
+            record_scratch: Vec::with_capacity(512),
         })
     }
 
@@ -609,6 +645,17 @@ impl<W: Write> BamWriter<W> {
     #[inline]
     pub fn inner_mut(&mut self) -> &mut W {
         self.bgzf.inner_mut()
+    }
+
+    /// Write pre-serialized, already-validated BAM alignment record bytes verbatim
+    /// to the underlying BGZF stream (used by deterministic parallel workers).
+    pub fn write_raw_records(&mut self, bytes: &[u8], record_count: u64) -> Result<(), BamError> {
+        self.bgzf.write_all(bytes).map_err(BamError::Io)?;
+        self.record_index = self
+            .record_index
+            .checked_add(record_count)
+            .ok_or(BamError::Overflow)?;
+        Ok(())
     }
 
     /// Write an existing [`BamRecordBuf`] verbatim to the BGZF BAM stream.
@@ -619,102 +666,10 @@ impl<W: Write> BamWriter<W> {
 
     /// Write a BAM alignment record from borrowed parts with strict SAMv1 §4.2 validation.
     pub fn write_record_parts(&mut self, rec: &BamRecordWriteRef<'_>) -> Result<(), BamError> {
-        let record_idx = self.record_index;
-        let n_ref_i32 = i32::try_from(self.n_ref).unwrap_or(i32::MAX);
-        if rec.ref_id < -1 || rec.ref_id >= n_ref_i32 {
-            return Err(BamError::InvalidRefId {
-                record: record_idx,
-                field: "refID",
-                value: rec.ref_id,
-                reference_count: self.n_ref,
-            });
-        }
-        if rec.next_ref_id < -1 || rec.next_ref_id >= n_ref_i32 {
-            return Err(BamError::InvalidRefId {
-                record: record_idx,
-                field: "next_refID",
-                value: rec.next_ref_id,
-                reference_count: self.n_ref,
-            });
-        }
-        if rec.read_name.is_empty() || rec.read_name.len() > 254 || rec.read_name.contains(&0) {
-            return Err(BamError::InvalidReadName {
-                record: record_idx,
-                message: "read name must be 1..=254 bytes without NUL".to_string(),
-            });
-        }
-        let l_read_name = (rec.read_name.len() + 1) as u8;
-
-        let n_cigar_op =
-            u16::try_from(rec.cigar.len()).map_err(|_| BamError::InvalidRecordFraming {
-                record: record_idx,
-                message: "inline CIGAR op count exceeds 65535".to_string(),
-            })?;
-
-        let expected_seq_bytes = (rec.l_seq as usize).div_ceil(2);
-        if rec.seq_packed.len() != expected_seq_bytes {
-            return Err(BamError::InvalidRecordFraming {
-                record: record_idx,
-                message: "packed SEQ byte length does not match (l_seq + 1) / 2".to_string(),
-            });
-        }
-        if rec.qual.len() != rec.l_seq as usize {
-            return Err(BamError::InvalidRecordFraming {
-                record: record_idx,
-                message: "QUAL byte length does not match l_seq".to_string(),
-            });
-        }
-
-        let block_size_usize = 32usize
-            .checked_add(usize::from(l_read_name))
-            .and_then(|v| v.checked_add(rec.cigar.len().checked_mul(4)?))
-            .and_then(|v| v.checked_add(rec.seq_packed.len()))
-            .and_then(|v| v.checked_add(rec.qual.len()))
-            .and_then(|v| v.checked_add(rec.aux.len()))
-            .ok_or(BamError::Overflow)?;
-        let block_size = u32::try_from(block_size_usize).map_err(|_| BamError::Overflow)?;
-
-        let bin_mq_nl =
-            (u32::from(rec.bin) << 16) | (u32::from(rec.mapq) << 8) | u32::from(l_read_name);
-        let flag_nc = (u32::from(rec.flag) << 16) | u32::from(n_cigar_op);
-
-        let mut fixed = [0u8; 36];
-        fixed[0..4].copy_from_slice(&block_size.to_le_bytes());
-        fixed[4..8].copy_from_slice(&rec.ref_id.to_le_bytes());
-        fixed[8..12].copy_from_slice(&rec.pos.to_le_bytes());
-        fixed[12..16].copy_from_slice(&bin_mq_nl.to_le_bytes());
-        fixed[16..20].copy_from_slice(&flag_nc.to_le_bytes());
-        fixed[20..24].copy_from_slice(&rec.l_seq.to_le_bytes());
-        fixed[24..28].copy_from_slice(&rec.next_ref_id.to_le_bytes());
-        fixed[28..32].copy_from_slice(&rec.next_pos.to_le_bytes());
-        fixed[32..36].copy_from_slice(&rec.tlen.to_le_bytes());
-
-        self.bgzf.write_all(&fixed).map_err(BamError::Io)?;
-        self.bgzf.write_all(rec.read_name).map_err(BamError::Io)?;
-        self.bgzf.write_all(&[0u8]).map_err(BamError::Io)?;
-
-        if !rec.cigar.is_empty() {
-            self.cigar_bytes_scratch.clear();
-            self.cigar_bytes_scratch.reserve(rec.cigar.len() * 4);
-            for &word in rec.cigar {
-                self.cigar_bytes_scratch
-                    .extend_from_slice(&word.to_le_bytes());
-            }
-            self.bgzf
-                .write_all(&self.cigar_bytes_scratch)
-                .map_err(BamError::Io)?;
-        }
-
-        if !rec.seq_packed.is_empty() {
-            self.bgzf.write_all(rec.seq_packed).map_err(BamError::Io)?;
-        }
-        if !rec.qual.is_empty() {
-            self.bgzf.write_all(rec.qual).map_err(BamError::Io)?;
-        }
-        if !rec.aux.is_empty() {
-            self.bgzf.write_all(rec.aux).map_err(BamError::Io)?;
-        }
-
+        encode_record_into(rec, self.record_index, self.n_ref, &mut self.record_scratch)?;
+        self.bgzf
+            .write_all(&self.record_scratch)
+            .map_err(BamError::Io)?;
         self.record_index = self.record_index.checked_add(1).ok_or(BamError::Overflow)?;
         Ok(())
     }
@@ -724,6 +679,105 @@ impl<W: Write> BamWriter<W> {
     pub fn finish(self) -> Result<W, BamError> {
         self.bgzf.finish().map_err(BamError::Io)
     }
+}
+
+/// Validate and serialize a single SAMv1 §4.2 binary BAM alignment record into `out`.
+///
+/// Clears `out` before appending; callers batching multiple records can pass a
+/// per-record scratch buffer or copy the serialized slice.
+pub fn encode_record_into(
+    rec: &BamRecordWriteRef<'_>,
+    record_idx: u64,
+    n_ref: u32,
+    out: &mut Vec<u8>,
+) -> Result<(), BamError> {
+    out.clear();
+    append_encoded_record(rec, record_idx, n_ref, out)
+}
+
+fn append_encoded_record(
+    rec: &BamRecordWriteRef<'_>,
+    record_idx: u64,
+    n_ref: u32,
+    out: &mut Vec<u8>,
+) -> Result<(), BamError> {
+    let n_ref_i32 = i32::try_from(n_ref).unwrap_or(i32::MAX);
+    if rec.ref_id < -1 || rec.ref_id >= n_ref_i32 {
+        return Err(BamError::InvalidRefId {
+            record: record_idx,
+            field: "refID",
+            value: rec.ref_id,
+            reference_count: n_ref,
+        });
+    }
+    if rec.next_ref_id < -1 || rec.next_ref_id >= n_ref_i32 {
+        return Err(BamError::InvalidRefId {
+            record: record_idx,
+            field: "next_refID",
+            value: rec.next_ref_id,
+            reference_count: n_ref,
+        });
+    }
+    if rec.read_name.is_empty() || rec.read_name.len() > 254 || rec.read_name.contains(&0) {
+        return Err(BamError::InvalidReadName {
+            record: record_idx,
+            message: "read name must be 1..=254 bytes without NUL".to_string(),
+        });
+    }
+    let l_read_name = (rec.read_name.len() + 1) as u8;
+
+    let n_cigar_op =
+        u16::try_from(rec.cigar.len()).map_err(|_| BamError::InvalidRecordFraming {
+            record: record_idx,
+            message: "inline CIGAR op count exceeds 65535".to_string(),
+        })?;
+
+    let expected_seq_bytes = (rec.l_seq as usize).div_ceil(2);
+    if rec.seq_packed.len() != expected_seq_bytes {
+        return Err(BamError::InvalidRecordFraming {
+            record: record_idx,
+            message: "packed SEQ byte length does not match (l_seq + 1) / 2".to_string(),
+        });
+    }
+    if rec.qual.len() != rec.l_seq as usize {
+        return Err(BamError::InvalidRecordFraming {
+            record: record_idx,
+            message: "QUAL byte length does not match l_seq".to_string(),
+        });
+    }
+
+    let block_size_usize = 32usize
+        .checked_add(usize::from(l_read_name))
+        .and_then(|v| v.checked_add(rec.cigar.len().checked_mul(4)?))
+        .and_then(|v| v.checked_add(rec.seq_packed.len()))
+        .and_then(|v| v.checked_add(rec.qual.len()))
+        .and_then(|v| v.checked_add(rec.aux.len()))
+        .ok_or(BamError::Overflow)?;
+    let block_size = u32::try_from(block_size_usize).map_err(|_| BamError::Overflow)?;
+
+    let bin_mq_nl =
+        (u32::from(rec.bin) << 16) | (u32::from(rec.mapq) << 8) | u32::from(l_read_name);
+    let flag_nc = (u32::from(rec.flag) << 16) | u32::from(n_cigar_op);
+
+    out.reserve(block_size_usize + 4);
+    out.extend_from_slice(&block_size.to_le_bytes());
+    out.extend_from_slice(&rec.ref_id.to_le_bytes());
+    out.extend_from_slice(&rec.pos.to_le_bytes());
+    out.extend_from_slice(&bin_mq_nl.to_le_bytes());
+    out.extend_from_slice(&flag_nc.to_le_bytes());
+    out.extend_from_slice(&rec.l_seq.to_le_bytes());
+    out.extend_from_slice(&rec.next_ref_id.to_le_bytes());
+    out.extend_from_slice(&rec.next_pos.to_le_bytes());
+    out.extend_from_slice(&rec.tlen.to_le_bytes());
+    out.extend_from_slice(rec.read_name);
+    out.push(0);
+    for &word in rec.cigar {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.extend_from_slice(rec.seq_packed);
+    out.extend_from_slice(rec.qual);
+    out.extend_from_slice(rec.aux);
+    Ok(())
 }
 
 /// SAMv1 §5.3 `reg2bin(beg, end)` BAI indexing bin calculation for 0-based
@@ -926,5 +980,80 @@ mod tests {
             let mut wn = BgzfWriter::with_threads(Vec::new(), 6, 4).unwrap();
             wn.write_all(&payload[..BGZF_MAX_ISIZE * 3]).unwrap();
         }
+    }
+
+    #[test]
+    fn bgzf_reused_compress_matches_fresh_deflate_encoder_bit_for_bit() {
+        let mut state: u64 = 0xDEAD_BEEF_0123_4567;
+        let mut payload = Vec::with_capacity(BGZF_MAX_ISIZE * 4 + 321);
+        for block in 0..4 {
+            if block % 2 == 0 {
+                let pattern = b"@read_001\nACGTACGTNNTTGGCCAA\n+\nIIIIIIIIIIIIIIIIII\n";
+                while payload.len() < (block + 1) * BGZF_MAX_ISIZE {
+                    payload.extend_from_slice(pattern);
+                }
+                payload.truncate((block + 1) * BGZF_MAX_ISIZE);
+            } else {
+                for _ in 0..BGZF_MAX_ISIZE {
+                    state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                    let mut z = state;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    payload.push((z ^ (z >> 31)) as u8);
+                }
+            }
+        }
+        payload.extend_from_slice(&[b'Z'; 321]);
+
+        fn ref_compress_chunk(chunk: &[u8], level: Compression, out: &mut Vec<u8>) {
+            let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), level);
+            enc.write_all(chunk).unwrap();
+            let cdata = enc.finish().unwrap();
+            let total_block_len = BGZF_FRAMING_OVERHEAD + cdata.len();
+            if total_block_len > BGZF_MAX_BLOCK_SIZE {
+                let mid = chunk.len() / 2;
+                ref_compress_chunk(&chunk[..mid], level, out);
+                ref_compress_chunk(&chunk[mid..], level, out);
+                return;
+            }
+            let bsize = (total_block_len - 1) as u16;
+            let bsize_le = bsize.to_le_bytes();
+            let mut crc = Crc::new();
+            crc.update(chunk);
+            out.extend_from_slice(&[
+                0x1f,
+                0x8b,
+                0x08,
+                0x04,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0xff,
+                6,
+                0,
+                b'B',
+                b'C',
+                2,
+                0,
+                bsize_le[0],
+                bsize_le[1],
+            ]);
+            out.extend_from_slice(&cdata);
+            out.extend_from_slice(&crc.sum().to_le_bytes());
+            out.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+        }
+
+        let mut expected = Vec::new();
+        for chunk in payload.chunks(BGZF_MAX_ISIZE) {
+            ref_compress_chunk(chunk, Compression::new(6), &mut expected);
+        }
+        expected.extend_from_slice(&BGZF_EOF_BLOCK);
+
+        let mut w = BgzfWriter::new(Vec::new(), 6).unwrap();
+        w.write_all(&payload).unwrap();
+        let got = w.finish().unwrap();
+        assert_eq!(got, expected);
     }
 }

@@ -4648,6 +4648,8 @@ def build_artifacts(native_opt_level: str, skip_wasm: bool) -> tuple[Path, Path]
                 "build",
                 "--workspace",
                 "--release",
+                "--config",
+                'profile.release.opt-level="z"',
                 "--target",
                 "wasm32-unknown-unknown",
                 "--locked",

@@ -392,20 +392,30 @@ def main() -> int:
             cwd=repo_root,
             check=True,
         )
-        subprocess.run(
-            [
-                "cargo",
-                "build",
-                "--locked",
-                "--release",
-                "--target",
-                "wasm32-unknown-unknown",
-                "-p",
-                "moonwater-bed-nuc-wasm",
-            ],
-            cwd=repo_root,
-            check=True,
+        wasm_out = (
+            repo_root
+            / "target"
+            / "wasm32-unknown-unknown"
+            / "release"
+            / "moonwater_bed_nuc_wasm.wasm"
         )
+        if not wasm_out.is_file():
+            subprocess.run(
+                [
+                    "cargo",
+                    "build",
+                    "--locked",
+                    "--release",
+                    "--config",
+                    'profile.release.opt-level="z"',
+                    "--target",
+                    "wasm32-unknown-unknown",
+                    "-p",
+                    "moonwater-bed-nuc-wasm",
+                ],
+                cwd=repo_root,
+                check=True,
+            )
 
     standalone_bin = repo_root / "target" / "debug" / "moonwater-bed-nuc"
     unified_bin = repo_root / "target" / "debug" / "moonwater"
