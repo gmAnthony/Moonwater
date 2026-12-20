@@ -1298,6 +1298,36 @@ def mod_pileup_merge(
     )
 
 
+def bed_liftover(
+    chains: DataInput,
+    intervals: DataInput,
+    *,
+    min_match: str = "0.95",
+    unmapped_policy: str = "drop",
+    multiple_match_policy: str = "highest_chain_score",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    preserve_extra_columns: bool = True,
+    output_path: str | Path | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Deterministically lift plain-text BED3+ intervals across builds using a UCSC `.chain` file."""
+    return _DEFAULT_CLIENT.bed_liftover(
+        chains,
+        intervals,
+        min_match=min_match,
+        unmapped_policy=unmapped_policy,
+        multiple_match_policy=multiple_match_policy,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        preserve_extra_columns=preserve_extra_columns,
+        output_path=output_path,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 __all__ = [
     "AlleleConcordanceResult",
     "AlleleConcordanceVerdict",
@@ -1416,6 +1446,7 @@ __all__ = [
     "bam_umi_stats",
     "bed_complement",
     "bed_intersect",
+    "bed_liftover",
     "bed_map",
     "bed_merge",
     "bed_nuc",

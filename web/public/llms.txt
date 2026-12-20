@@ -1,6 +1,6 @@
 # Project Moonwater
 
-> Clean, zero-dependency, `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools and streaming WebAssembly modules. 39 sealed microtools across 9 domains (26 supporting `moonwater-stream-v1` chunked `File.slice()` streaming with 0 host imports) and 16 curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: 32 `released`, 7 `experimental`; `scientificValidation: "not-provided"`.
+> Clean, zero-dependency, `#![forbid(unsafe_code)]`, dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools and streaming WebAssembly modules. 40 sealed microtools across 9 domains (27 supporting `moonwater-stream-v1` chunked `File.slice()` streaming with 0 host imports) and 16 curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: 32 `released`, 8 `experimental`; `scientificValidation: "not-provided"`.
 
 ## Public Source Repository, Packages & Verification Artifacts
 
@@ -32,7 +32,7 @@
 - Embeddable zero-dep JS/TS SDK (`@moonwater/wasm`, browser + Node 22+): `import { runMoonwaterTool, runMoonwaterRecipe } from "@moonwater/wasm"` — pass raw `File`/`Blob` handles for zero-upload `File.slice()` streaming and ADR-0008 receipts.
 - Rust source vendoring (`shadcn/ui` style): `moonwater vendor <tool-id> --out ./vendor`
 
-## Microtools (39 across 9 domains)
+## Microtools (40 across 9 domains)
 
 ### Domain: alignments
 
@@ -63,6 +63,7 @@
 
 - [moonwater.bed-complement@1.0.0](/tools/moonwater.bed-complement/versions/1.0.0): Exact deterministic 2-input genomic interval complement [0, L_c) \ union(intervals_c) for unsorted plain-text BED3+ streams against a .chrom.sizes or .fa.fai genome table. | ABI: `moonwater-abi-v2` | Inputs: intervals (semantic.intervals.plain-text-bed3), genome (semantic.genomics.chrom-sizes) | Outputs: complement (bytes) · WASM: `/catalog/assets/moonwater.bed-complement/1.0.0/moonwater_bed_complement_wasm.wasm` (129144 B)
 - [moonwater.bed-intersect@1.0.0](/tools/moonwater.bed-intersect/versions/1.0.0): Exact deterministic 2-input genomic interval intersection and overlap filter for unsorted plain-text BED3+ streams (intersect, keep-a, exclude-a). | ABI: `moonwater-abi-v2` | Inputs: a (semantic.intervals.plain-text-bed3), b (semantic.intervals.plain-text-bed3) | Outputs: intersected (bytes) · WASM: `/catalog/assets/moonwater.bed-intersect/1.0.0/moonwater_bed_intersect_wasm.wasm` (111141 B)
+- [moonwater.bed-liftover@0.1.0](/tools/moonwater.bed-liftover/versions/0.1.0): Zero-dependency deterministic UCSC .chain coordinate liftover for plain-text BED3+ intervals (exact u128 minMatch, BED6 strand flipping, explicit unmapped/ambiguity/contig guardrails). | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [chains -> intervals]` | Inputs: chains (semantic.intervals.ucsc-chain), intervals (semantic.intervals.plain-text-bed3) | Outputs: lifted (bytes) · WASM: `/catalog/assets/moonwater.bed-liftover/0.1.0/moonwater_bed_liftover_wasm.wasm` (167904 B)
 - [moonwater.bed-map@1.0.0](/tools/moonwater.bed-map/versions/1.0.0): Exact 2-input genomic interval value mapping and aggregation (count, sum, mean, median, min, max, threshold_call) with exact base-10 decimal arithmetic, target-order BED3+ preservation, optional dropEmpty, and fail-closed contig-mismatch guardrails. | ABI: `moonwater-abi-v2 + moonwater-stream-v1 [targets -> values]` | Inputs: targets (semantic.intervals.plain-text-bed3), values (semantic.intervals.plain-text-bed3) | Outputs: mapped (bytes) · WASM: `/catalog/assets/moonwater.bed-map/1.0.0/moonwater_bed_map_wasm.wasm` (199989 B)
 - [moonwater.bed-merge@1.0.0](/tools/moonwater.bed-merge/versions/1.0.0): Exact deterministic sorter and merger for unsorted plain-text BED3+ intervals by ASCII chromosome order, start, and configurable gap distance. | ABI: `moonwater-abi-v1` | Inputs: intervals (semantic.intervals.plain-text-bed3) | Outputs: merged (bytes) · WASM: `/catalog/assets/moonwater.bed-merge/1.0.0/moonwater_bed_merge_wasm.wasm` (97740 B)
 - [moonwater.bed-nuc@1.0.0](/tools/moonwater.bed-nuc/versions/1.0.0): Exact 2-input genomic interval nucleotide composition profiler (AT/GC fractions via u128 round-half-to-even arithmetic, A/C/G/T/N/other base counts, soft-masked lowercase repeat count, and sequence length) preserving BED3+ row order and verbatim columns. | ABI: `moonwater-abi-v2` | Inputs: intervals (semantic.intervals.plain-text-bed3), reference (semantic.sequence.plain-text-fasta) | Outputs: nuc (bytes) · WASM: `/catalog/assets/moonwater.bed-nuc/1.0.0/moonwater_bed_nuc_wasm.wasm` (118291 B)

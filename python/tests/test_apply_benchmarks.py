@@ -29,6 +29,7 @@ ALL_TWELVE_TOOLS: tuple[str, ...] = (
     "moonwater.bam-umi-stats",
     "moonwater.bed-complement",
     "moonwater.bed-intersect",
+    "moonwater.bed-liftover",
     "moonwater.bed-map",
     "moonwater.bed-merge",
     "moonwater.bed-nuc",
@@ -157,7 +158,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0, msg=stderr)
             self.assertIn("Dry run complete; no files were modified.", stdout)
-            self.assertIn("Validated 78 measured benchmark entries across 39 tool(s).", stdout)
+            self.assertIn("Validated 80 measured benchmark entries across 40 tool(s).", stdout)
 
             after = {
                 p.relative_to(tmp_crates): p.read_text(encoding="utf-8")
@@ -186,7 +187,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
             self.assertEqual(rc_before, 1)
             self.assertIn("Out of date", err_before)
 
-            # Apply all 39 manifests atomically.
+            # Apply all 40 manifests atomically.
             rc_apply, out_apply, err_apply = _run_cli(
                 "--require-all",
                 "--crates-dir",
@@ -198,7 +199,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
 
             # Verify every manifest was updated with indent=2 + trailing newline and no stray .tmp files.
             manifests = sorted(tmp_crates.glob("*/moonwater-tool.json"))
-            self.assertEqual(len(manifests), 39)
+            self.assertEqual(len(manifests), 40)
             for manifest_path in manifests:
                 raw_text = manifest_path.read_text(encoding="utf-8")
                 self.assertTrue(raw_text.endswith("\n"))
@@ -217,7 +218,7 @@ class ApplyBenchmarksTests(unittest.TestCase):
                 str(report_path),
             )
             self.assertEqual(rc_after, 0, msg=err_after)
-            self.assertIn("OK: all 39 matching manifest(s) already match the report.", out_after)
+            self.assertIn("OK: all 40 matching manifest(s) already match the report.", out_after)
 
     def test_tools_filter_updates_only_selected_manifests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

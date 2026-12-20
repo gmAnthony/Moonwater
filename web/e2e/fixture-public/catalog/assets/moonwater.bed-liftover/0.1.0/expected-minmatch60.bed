@@ -1,0 +1,5 @@
+chr1	1110	1160	EGFR_ex19	100	+
+chr1	1190	1230	EGFR_gap	50	+
+chr2	840	890	ALK_inv	200	-
+chr2	840	890	ALK_inv_rev	200	+
+chr19	510	560	MULTI_hit	300	+

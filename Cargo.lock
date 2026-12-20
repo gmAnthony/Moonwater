@@ -222,6 +222,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bed-liftover"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-liftover-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-liftover",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bed-map"
 version = "1.0.0"
 dependencies = [
@@ -379,6 +394,7 @@ dependencies = [
  "moonwater-bamio",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
+ "moonwater-bed-liftover",
  "moonwater-bed-map",
  "moonwater-bed-merge",
  "moonwater-bed-nuc",

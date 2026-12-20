@@ -29,6 +29,7 @@ moonwater-bam-umi-stats = { path = "../bam-umi-stats" }
 moonwater-bamio = { path = "../bamio" }
 moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
+moonwater-bed-liftover = { path = "../bed-liftover" }
 moonwater-bed-map = { path = "../bed-map" }
 moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-nuc = { path = "../bed-nuc" }

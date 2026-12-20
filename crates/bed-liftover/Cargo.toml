@@ -1,0 +1,18 @@
+[package]
+name = "moonwater-bed-liftover"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-dependency deterministic UCSC .chain coordinate liftover for plain-text BED3+ intervals."
+
+[lib]
+name = "moonwater_bed_liftover"
+
+[[bin]]
+name = "moonwater-bed-liftover"
+path = "src/main.rs"
+
+# Strictly zero external dependencies (internal moonwater-bedio only).
+[dependencies]
+moonwater-bedio = { path = "../bedio" }
