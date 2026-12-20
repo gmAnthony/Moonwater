@@ -98,7 +98,7 @@ export function RoadmapAboutPage() {
     <article className="space-y-10">
       <PageHeader
         title="Roadmap"
-        description="What you can run locally today, our Now / Next / Later delivery horizons, how experimental 0.1.0 contracts graduate to 1.0.0, and the explicit boundaries keeping Moonwater focused."
+        description="What you can run locally today, the active goals we are working toward (tracked as GitHub issues and milestones), contract graduation status, and the explicit boundaries keeping Moonwater focused."
       />
 
       <div
@@ -177,11 +177,17 @@ export function RoadmapAboutPage() {
         <div className="space-y-1">
           <SectionHeading id="roadmap-schedule-overview-heading" className="flex items-center gap-2">
             <Milestone className="size-4 text-muted-foreground" />
-            Forward Schedule Overview (v1.3.0 → v1.6+)
+            Active Goals
           </SectionHeading>
           <p className="text-sm text-muted-foreground">
-            Sequenced to deliver day-to-day researcher and clinic adoption before taking on optional compiler or
-            agent-protocol extensions.
+            Larger outcomes with measurable exit criteria. Individual work items are tracked as{' '}
+            <a
+              href="https://github.com/gmAnthony/Moonwater/issues"
+              className="text-foreground underline underline-offset-4"
+            >
+              GitHub issues
+            </a>{' '}
+            grouped by milestone; shipped history lives in the changelog.
           </p>
         </div>
         <div data-testid="roadmap-horizons" className="grid gap-4 md:grid-cols-2">
@@ -217,13 +223,23 @@ export function RoadmapAboutPage() {
                   <p>
                     <span className="font-medium text-foreground">Exit gate:</span> {track.exitCriterion}
                   </p>
-                  <a
-                    href={track.anchor}
-                    className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
-                  >
-                    Read {track.release} specification
-                    <ArrowRight className="size-3" />
-                  </a>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a
+                      href={track.anchor}
+                      className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                    >
+                      Read {track.release}
+                      <ArrowRight className="size-3" />
+                    </a>
+                    {track.trackerHref ? (
+                      <a
+                        href={track.trackerHref}
+                        className="text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground"
+                      >
+                        Tracked issues
+                      </a>
+                    ) : null}
+                  </div>
                 </div>
               </CardContent>
             </Card>

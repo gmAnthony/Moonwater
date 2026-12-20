@@ -5,6 +5,11 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Roadmap restructured as goals; work tracked in GitHub Issues:** `docs/roadmap.md` now keeps the North Star, scope tiers and anti-drift gates, evidence ladder, non-goals, and three active goals: Evidence-Grade Performance at Real Scale, Specialization-Driven Speed Within the Constitution, and Fused Multi-Tool Execution. Each goal is linked to a GitHub milestone. The per-release Now/Next/Later detail and platform inventory were removed in favor of this changelog and the ADRs. Four performance ideas from exploratory review are recorded as parked: SIMD zlib backends, index-free BGZF peeking, Merkle/BLAKE3 receipts, and speculative `.gz` decoding. The `/about/roadmap` goal cards (`web/src/pages/roadmapTracks.ts`) and their unit/e2e tests were updated to match.
+
 ## [1.7.0] — 2026-12-20
 
 Full-catalog **`1.0.0` freeze** release (**ADR-0024**), bringing Project

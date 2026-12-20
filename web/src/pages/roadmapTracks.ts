@@ -12,6 +12,7 @@ export type RoadmapHorizonTrack = {
   readonly highlights: readonly string[];
   readonly exitCriterion: string;
   readonly anchor: string;
+  readonly trackerHref?: string;
 };
 
 export type UsableTodayWedge = {
@@ -35,72 +36,61 @@ export type GraduationTrackMeta = {
 
 export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
   {
-    id: 'now-v1-3',
-    eyebrow: 'Now · v1.3.0',
-    release: 'v1.3.0',
-    statusLabel: 'Shipped',
-    statusKind: 'pass',
-    title: 'Cohort Plumbing, LMIC Memory Hardening & Sprawl Freeze',
+    id: 'goal-1-real-scale-evidence',
+    eyebrow: 'Goal 1 · Milestone 1',
+    release: 'Goal 1',
+    statusLabel: 'Active',
+    statusKind: 'quiet',
+    title: 'Evidence-Grade Performance at Real Scale',
     summary:
-      'Close the remaining clinical/cohort format gaps (liftover, UMI QC, SV/BND, binary BCF2) and remove browser JS-heap / GRCh38 FASTA memory cliffs on 2–4 GiB laptops.',
-    sprawlPolicy: 'Shipped in v1.3.0 — post-v1.3 new-tool freeze active',
+      'Benchmark every 1.0.0 tool against its incumbent reference on realistic (≥ 100 MB) inputs, on one and many cores, and publish where Moonwater is slower as plainly as where it is faster.',
+    sprawlPolicy: '0 new microtools — measurement before optimization',
     highlights: [
-      'Shipped: 40 Lean 4 proofs, workbench .bai/.tbi/.csi/.fai slicing UI, bed-liftover@1.0.0, seq-trim UMI + bam-umi-stats@1.0.0, opt-in SV/BND intervals, and pure-Rust GA4GH BCFv2.2 (bcf-to-vcf & vcf-to-bcf)',
-      'Shipped (ADR-0020): seq-stats exact hybrid histogram, vcf-concordance assumeSorted + streaming WASM, .fai GRCh38 vcf-normalize/bed-nuc streaming WASMs, and @moonwater/wasm streaming sinks + OPFS StageCut checkpoints',
+      'Large-input benchmark preset with pinned public or seeded corpora, 1T and auto/NT, peak RSS, and full machine/toolchain/git provenance',
+      'Per-stage time breakdown (inflate, framing/parse, tool logic, deflate, CRC32, SHA-256) that every optimization must cite',
     ],
-    exitCriterion: 'Unified 42-tool / 32-streaming-WASM catalog sealed with 0 new external crates; post-v1.3 new-tool freeze active.',
-    anchor: '#now-v130-cohort-plumbing-completion-lmic-memory-hardening-sprawl-freeze-active',
+    exitCriterion:
+      'Every 1.0.0 tool with a reference baseline has a published large-input 1T/NT benchmark and a per-stage breakdown, losses included.',
+    anchor: '#goal-1-evidence-grade-performance-at-real-scale',
+    trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/1',
   },
   {
-    id: 'next-v1-4',
-    eyebrow: 'Next · v1.4.0',
-    release: 'v1.4.0',
-    statusLabel: 'Shipped',
-    statusKind: 'pass',
-    title: 'Zero-Friction Install & Task-First UX (< 60s to First Result)',
+    id: 'goal-2-specialized-speed',
+    eyebrow: 'Goal 2 · Milestone 2',
+    release: 'Goal 2',
+    statusLabel: 'Active',
+    statusKind: 'quiet',
+    title: 'Specialization-Driven Speed Within the Constitution',
     summary:
-      'Eliminate every adoption hurdle between discovering Moonwater and running a verified pre-flight check or PHI redaction on local files.',
-    sprawlPolicy: '0 new microtools — 100% packaging, install & UX',
+      'Each microtool serves one known use case, so it can skip work a general-purpose library must do: faster pre-flight QC on laptops, 1-vCPU runners, and in the browser, with the same bytes out.',
+    sprawlPolicy: '0 new crates · 0 unsafe · byte-identical outputs and receipts',
     highlights: [
-      'Shipped (ADR-0021): static zero-glibc Linux musl + macOS/Windows pip wheels (Moonwater.doctor()), 4-target releases/bundles, install.sh/install.ps1, multi-arch Homebrew sync, and moonwater doctor + explicit CLI shortcuts',
-      'Shipped (ADR-0021): ACK-paced browser streaming disk sinks (showSaveFilePicker), OPFS StageCut checkpoints on recipe runner, live copy-paste CLI snippets, and printable zero-threshold QC summary cards on moonwater.dev',
+      'Candidate areas: write-path BGZF cost, delimiter-bitmask text scanning, WASM optimization profile, and in-WASM receipt hashing',
+      'Output-changing ideas (e.g. default compression level) require a separate protected-change maintainer decision',
     ],
-    exitCriterion: 'Validated clean-room install across all 4 OS/arch targets and browser streaming directly to disk with verified SHA-256 receipts.',
-    anchor: '#next-v140-zero-friction-installation-task-first-ux-first-result-in-60-seconds',
+    exitCriterion:
+      'Fast paths merged only with before/after Goal 1 measurements, byte-identical outputs and ADR-0008 receipts, and zero new external crates.',
+    anchor: '#goal-2-specialization-driven-speed-within-the-constitution',
+    trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/2',
   },
   {
-    id: 'next-v1-5',
-    eyebrow: 'Next · v1.5.0',
-    release: 'v1.5.0',
-    statusLabel: 'Shipped',
-    statusKind: 'pass',
-    title: 'Real-World Corpus Burn-In & 0.1.0 → 1.0.0 Graduation',
+    id: 'goal-3-fused-execution',
+    eyebrow: 'Goal 3 · Milestone 3',
+    release: 'Goal 3',
+    statusLabel: 'Design phase',
+    statusKind: 'skip',
+    title: 'Fused Multi-Tool Execution',
     summary:
-      'Stress-test experimental clinical, oncology, and cohort microtools against multi-GB public datasets and freeze all contracts at 1.0.0.',
-    sprawlPolicy: '0 new domains — all 42 microtools & 16 recipes frozen at 1.0.0',
+      'Compile multi-metric QC recipes so each BAM/VCF block is decoded once and shared by every step, instead of re-inflating and re-parsing at each stage of a samtools + bedtools + bcftools pipeline.',
+    sprawlPolicy: 'Compiled-recipe optimization only — CLI and WASM contracts unchanged',
     highlights: [
-      'Shipped: nf-core/Snakemake/WDL Pre-Flight QC subworkflows, 42-tool/16-recipe IQ/OQ/PQ report, offline cohort & oncology burn-in suites, Rust 0.1.0 fuzzing (fixing bcfio PHI error leaks), and v150-graduation-readiness.md',
-      'Graduated in v1.6.0 & v1.7.0 (ADR-0023, ADR-0024): 9/9 Tier A tools + Tier B moonwater.mlp-infer and both Nanopore recipes frozen at 1.0.0 (42/42 microtools and 16/16 recipes released; 0 experimental)',
+      'Internal decoded-batch view shared across compiled recipe steps, with an optional columnar (structure-of-arrays) layout',
+      'Single ADR-0008 provenance receipt across the fused workflow',
     ],
-    exitCriterion: 'All 42 microtools and 16 curated recipes passed graduation gates and froze at 1.0.0 under ADR-0015, ADR-0023, and ADR-0024 (scientificValidation stays not-provided).',
-    anchor: '#next-v150-real-world-corpus-burn-in-010-100-contract-graduation',
-  },
-  {
-    id: 'later-v1-6',
-    eyebrow: 'Later · v1.6+',
-    release: 'v1.6+',
-    statusLabel: 'Shipped',
-    statusKind: 'pass',
-    title: 'Local Compiled Recipes & Official MCP Agent Server',
-    summary:
-      'Offline local recipe compilation, zero-dependency MCP stdio server, and deterministic 12-task MCP protocol/policy benchmark shipped under ADR-0022 with 0 new microtools and 0 new external crates.',
-    sprawlPolicy: '0 new microtools — 42/42 microtools & 16/16 recipes frozen at 1.0.0',
-    highlights: [
-      'Shipped (ADR-0022, Art. 13 Phase D): moonwater compile-recipe emits an inspectable standalone Cargo workspace + COMPILED_RECIPE_MANIFEST.json (native, wasm32-unknown-unknown, wasm32-wasip1; StreamEdge vs StageCut explicit; pure-std 100% air-gapped, ADR-0004 flate2 recipes use 6 cached pure-Rust crates)',
-      'Shipped (ADR-0022): zero-dependency offline moonwater mcp JSON-RPC 2.0 stdio server (10 tools, 4 resources, --root/--read-only/--max-inline-bytes) + 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark)',
-    ],
-    exitCriterion: 'Shipped under ADR-0022 (scientificValidation stays not-provided; Gate 6 graduation remains human-approved; hosted cloud builders, CRAM, heuristic UMI consensus, and Tier C callers remain parked/non-goals).',
-    anchor: '#later-v16-demand-gated-platform-extensions',
+    exitCriterion:
+      'A curated multi-metric QC recipe beats the equivalent samtools + bedtools + bcftools pipeline on wall-clock time on a public corpus with identical outputs and receipts.',
+    anchor: '#goal-3-fused-multi-tool-execution',
+    trackerHref: 'https://github.com/gmAnthony/Moonwater/milestone/3',
   },
 ] as const;
 
