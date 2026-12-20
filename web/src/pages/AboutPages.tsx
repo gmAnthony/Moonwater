@@ -5,7 +5,8 @@ import differentialSource from '../../../docs/differential-characterization.md?r
 import forAgentsSource from '../../../docs/for-agents.md?raw';
 import formalVerificationSource from '../../../docs/formal-verification.md?raw';
 import roadmapSource from '../../../docs/roadmap.md?raw';
-import { ArrowRight, CheckCircle2, ExternalLink, FileCheck2, FlaskConical, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Compass, ExternalLink, FileCheck2, FlaskConical, Milestone, Rocket, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useCatalog } from '../catalog/catalog-context.ts';
 import { CodeBlock, InlineCode, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { FormalProofTabs } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
@@ -26,6 +27,7 @@ import {
 } from '../lib/links.ts';
 import { testedBrowsers } from '../workbench/policy.ts';
 import { DECISIONS, findDecision } from './decisions.ts';
+import { ROADMAP_HORIZONS, USABLE_TODAY_WEDGES, graduationMetaForTool } from './roadmapTracks.ts';
 import { STANDARDS_TRACEABILITY, VERIFICATION_COUNTS } from './verificationProfiles.ts';
 
 function Prose({ children }: { children: ReactNode }) {
@@ -77,12 +79,241 @@ export function AgentsAboutPage() {
 }
 
 export function RoadmapAboutPage() {
+  const catalogState = useCatalog();
+  const catalog = catalogState.status === 'ready' ? catalogState.catalog : undefined;
+  const moonwaterTools = catalog
+    ? catalog.snapshot.tools.filter((tool) => tool.ref.id.startsWith('moonwater.'))
+    : [];
+  const frozenToolsCount = moonwaterTools.filter((tool) => !tool.ref.version.startsWith('0.')).length;
+  const burnInTools = moonwaterTools
+    .filter((tool) => tool.ref.version.startsWith('0.'))
+    .sort((a, b) => a.ref.id.localeCompare(b.ref.id));
+  const burnInRecipes = catalog
+    ? catalog.documents.recipes
+        .filter((recipe) => recipe.ref.id.startsWith('moonwater.') && recipe.ref.version.startsWith('0.'))
+        .sort((a, b) => a.ref.id.localeCompare(b.ref.id))
+    : [];
+
   return (
-    <article className="space-y-8">
+    <article className="space-y-10">
       <PageHeader
         title="Roadmap"
-        description="Why Project Moonwater exists, how we decide what belongs here, what is shipped, and what comes next."
+        description="What you can run locally today, our Now / Next / Later delivery horizons, how experimental 0.1.0 contracts graduate to 1.0.0, and the explicit boundaries keeping Moonwater focused."
       />
+
+      <div
+        data-testid="roadmap-posture-callout"
+        className="max-w-4xl rounded-lg border bg-muted/30 p-4 text-sm leading-6 text-foreground/90"
+      >
+        <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+          <Compass className="size-4 text-muted-foreground" />
+          <span>Strategic Focus: Last-Mile Usefulness Over Tool Sprawl</span>
+          <StatusBadge kind="pass">Post-v1.3 Domain Freeze</StatusBadge>
+        </p>
+        <p className="mt-1.5 text-muted-foreground">
+          With{' '}
+          <strong className="font-medium text-foreground">
+            {moonwaterTools.length || VERIFICATION_COUNTS.totalTools} microtools
+          </strong>{' '}
+          on <InlineCode>main</InlineCode> ({frozenToolsCount || VERIFICATION_COUNTS.releasedTools} frozen at{' '}
+          <InlineCode>1.0.0</InlineCode> + {burnInTools.length || VERIFICATION_COUNTS.experimentalTools} burning in at{' '}
+          <InlineCode>0.1.0</InlineCode>) across sequence, intervals, liftover, variants, annotations, BAM alignments,
+          privacy redaction, and frozen-model MLP inference, Moonwater&apos;s deterministic plumbing surface is nearly
+          complete. Once the two in-flight <InlineCode>v1.3.0</InlineCode> PRs land (pure-Rust BCF2 &amp; LMIC
+          browser/OPFS memory hardening), new tool-domain expansion pauses so <InlineCode>v1.4.0</InlineCode> and{' '}
+          <InlineCode>v1.5.0</InlineCode> focus squarely on{' '}
+          <strong className="font-medium text-foreground">1-command installation</strong>,{' '}
+          <strong className="font-medium text-foreground">task-first browser UX</strong>, and{' '}
+          <strong className="font-medium text-foreground">real-data 0.1.0 → 1.0.0 graduation</strong>.
+        </p>
+      </div>
+
+      <section aria-labelledby="roadmap-usable-today-heading" className="max-w-4xl space-y-4">
+        <div className="space-y-1">
+          <SectionHeading id="roadmap-usable-today-heading" className="flex items-center gap-2">
+            <Rocket className="size-4 text-muted-foreground" />
+            Ready to Use Today — Zero-Upload Local Workflows
+          </SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            Run directly in your browser on local files (<InlineCode>File.slice()</InlineCode> streaming, zero network
+            uploads) or via the native CLI, Python SDK, and signed OCI images.
+          </p>
+        </div>
+        <div data-testid="roadmap-usable-today" className="grid gap-4 md:grid-cols-2">
+          {USABLE_TODAY_WEDGES.map((wedge) => (
+            <Card key={wedge.id} className="gap-3 shadow-none">
+              <CardHeader className="pb-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs text-muted-foreground">{wedge.audience}</span>
+                  <StatusBadge kind="pass">Runnable now</StatusBadge>
+                </div>
+                <CardTitle className="text-base">{wedge.title}</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+                <p>{wedge.description}</p>
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
+                  <Link
+                    to={wedge.primaryHref}
+                    className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                  >
+                    {wedge.primaryLabel}
+                    <ArrowRight className="size-3.5" />
+                  </Link>
+                  {wedge.secondaryHref && wedge.secondaryLabel ? (
+                    <Link
+                      to={wedge.secondaryHref}
+                      className="font-mono text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground"
+                    >
+                      {wedge.secondaryLabel}
+                    </Link>
+                  ) : null}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="roadmap-schedule-overview-heading" className="max-w-4xl space-y-4">
+        <div className="space-y-1">
+          <SectionHeading id="roadmap-schedule-overview-heading" className="flex items-center gap-2">
+            <Milestone className="size-4 text-muted-foreground" />
+            Forward Schedule Overview (v1.3.0 → v1.6+)
+          </SectionHeading>
+          <p className="text-sm text-muted-foreground">
+            Sequenced to deliver day-to-day researcher and clinic adoption before taking on optional compiler or
+            agent-protocol extensions.
+          </p>
+        </div>
+        <div data-testid="roadmap-horizons" className="grid gap-4 md:grid-cols-2">
+          {ROADMAP_HORIZONS.map((track) => (
+            <Card
+              key={track.id}
+              className={
+                track.statusKind === 'skip'
+                  ? 'gap-3 border-dashed bg-muted/20 shadow-none'
+                  : 'gap-3 shadow-none'
+              }
+            >
+              <CardHeader className="pb-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs text-muted-foreground">{track.eyebrow}</span>
+                  <StatusBadge kind={track.statusKind}>{track.statusLabel}</StatusBadge>
+                </div>
+                <CardTitle className="text-base">{track.title}</CardTitle>
+                <CardDescription>{track.summary}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col justify-between gap-3 text-sm text-muted-foreground">
+                <div className="space-y-2">
+                  <p className="text-xs">
+                    <span className="font-medium text-foreground">Scope rule:</span> {track.sprawlPolicy}
+                  </p>
+                  <ul className="list-disc space-y-1 pl-4 text-xs leading-5">
+                    {track.highlights.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="space-y-1.5 border-t pt-2.5 text-xs">
+                  <p>
+                    <span className="font-medium text-foreground">Exit gate:</span> {track.exitCriterion}
+                  </p>
+                  <a
+                    href={track.anchor}
+                    className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                  >
+                    Read {track.release} specification
+                    <ArrowRight className="size-3" />
+                  </a>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      {burnInTools.length > 0 ? (
+        <section aria-labelledby="roadmap-graduation-heading" className="max-w-4xl space-y-4">
+          <div className="space-y-1">
+            <SectionHeading id="roadmap-graduation-heading">
+              Live 0.1.0 → 1.0.0 Contract Graduation Queue ({burnInTools.length} Microtools)
+            </SectionHeading>
+            <p className="text-sm text-muted-foreground">
+              Derived live from the active catalog snapshot. Experimental <InlineCode>0.1.0</InlineCode> contracts ship
+              with full unit, WASI/WASM, and reference oracle coverage, and freeze at <InlineCode>1.0.0</InlineCode>{' '}
+              only after clearing real-world public corpus burn-in (Gate 5) and a maintainer graduation ADR (Gate 6).
+              Every tool retains <InlineCode>scientificValidation: &quot;not-provided&quot;</InlineCode>.
+            </p>
+          </div>
+          <div data-testid="roadmap-graduation-tracker" className="rounded-lg border">
+            <Table>
+              <caption className="sr-only">Experimental 0.1.0 tools awaiting 1.0.0 contract graduation</caption>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Tool</TableHead>
+                  <TableHead>Scope</TableHead>
+                  <TableHead>Governing ADR</TableHead>
+                  <TableHead>Remaining burn-in gate before 1.0.0 freeze</TableHead>
+                  <TableHead>Target</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {burnInTools.map((tool) => {
+                  const meta = graduationMetaForTool(tool.ref.id);
+                  return (
+                    <TableRow key={`${tool.ref.id}@${tool.ref.version}`}>
+                      <TableCell className="whitespace-nowrap">
+                        <Link
+                          to={`/tools/${tool.ref.id}/versions/${tool.ref.version}`}
+                          className="font-mono text-xs font-medium text-foreground underline underline-offset-4"
+                        >
+                          {tool.ref.id.replace(/^moonwater\./, '')}
+                        </Link>
+                        <span className="ml-1.5 font-mono text-xs text-muted-foreground">@{tool.ref.version}</span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge variant={meta.tier === 'Tier B' ? 'secondary' : 'outline'} className="font-mono text-xs font-normal">
+                          {meta.tier}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Link
+                          to={`/about/decisions/${meta.adrSlug}`}
+                          className="font-mono text-xs text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                        >
+                          {meta.adrId}
+                        </Link>
+                      </TableCell>
+                      <TableCell className="max-w-md whitespace-normal text-xs text-muted-foreground">
+                        {meta.remainingGate}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-xs">{meta.targetRelease}</TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+          {burnInRecipes.length > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Companion <InlineCode>0.1.0</InlineCode> curated recipes awaiting constituent tool graduation:{' '}
+              {burnInRecipes.map((recipe, index) => (
+                <span key={recipe.ref.id}>
+                  {index > 0 ? ', ' : ''}
+                  <Link
+                    to={`/recipes/${recipe.ref.id}/versions/${recipe.ref.version}`}
+                    className="font-mono text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                  >
+                    {recipe.ref.id.replace(/^moonwater\./, '')}
+                  </Link>
+                </span>
+              ))}
+              .
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       <DocumentToc source={roadmapSource} />
       <Markdown source={roadmapSource} variant="article" docDir="docs" skipFirstH1 />
     </article>

@@ -11,7 +11,7 @@ microtools are small, self-contained, `#![forbid(unsafe_code)]`, dual-licensed
 into your own codebase, or adopted independently as crates, CLI tools, Python
 bindings, or WASM modules.
 
-**Links:** [Catalog (`moonwater.dev`)](https://moonwater.dev) · [Ecosystem Comparison](docs/ecosystem-comparison.md) · [GitHub Releases & `SHA256SUMS.txt`](https://github.com/gmAnthony/Moonwater/releases) · [OCI Containers (GHCR)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) · [Nextflow / Snakemake / WDL](examples/workflows/README.md) · [`@moonwater/wasm` on npm](https://www.npmjs.com/package/@moonwater/wasm) · [`moonwater` on PyPI](https://pypi.org/project/moonwater/) · [CI & Lean 4 Runs](https://github.com/gmAnthony/Moonwater/actions)
+**Links:** [Catalog (`moonwater.dev`)](https://moonwater.dev) · [Roadmap (`moonwater.dev/about/roadmap`)](https://moonwater.dev/about/roadmap) · [Ecosystem Comparison](docs/ecosystem-comparison.md) · [GitHub Releases & `SHA256SUMS.txt`](https://github.com/gmAnthony/Moonwater/releases) · [OCI Containers (GHCR)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) · [Nextflow / Snakemake / WDL](examples/workflows/README.md) · [`@moonwater/wasm` on npm](https://www.npmjs.com/package/@moonwater/wasm) · [`moonwater` on PyPI](https://pypi.org/project/moonwater/) · [CI & Lean 4 Runs](https://github.com/gmAnthony/Moonwater/actions)
 
 ## Project status (`v1.2.0` release)
 
@@ -160,10 +160,9 @@ real-data fixtures; biological or clinical assay validation is not claimed):
 - [CONSTITUTION.md](CONSTITUTION.md) — governing design policy (v0.6),
   priorities, scientific evidence & verification philosophy, dependency rules,
   and licensing
-- [docs/roadmap.md](docs/roadmap.md) — versioned product roadmap, verification
-  philosophy, and milestone tracker
+- [docs/roadmap.md](docs/roadmap.md) ([published live at `moonwater.dev/about/roadmap`](https://moonwater.dev/about/roadmap)) — forward-looking product roadmap (`Usable Today` → `Now v1.3` cohort/memory completion & sprawl freeze → `Next v1.4` 1-command install & task-first UX → `Next v1.5` real-data burn-in & `0.1.0 → 1.0.0` graduation → `Later v1.6+` local recipe compilation & MCP server), anti-drift scope gates, and parked session ideas
 - [docs/formal-verification.md](docs/formal-verification.md) — Lean 4 formal
-  verification pilot (24 machine-checked Tier 2a specification theorems)
+  verification pilot (40 machine-checked Tier 2a specification theorems)
 - [docs/distribution.md](docs/distribution.md) — Homebrew, PyPI, npm, OCI
   containers, GitHub Releases, and LMIC air-gapped offline bundle guide
 - [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`–`v1.2.0`)
@@ -179,17 +178,17 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   scientific, licensing, concurrency, multi-input ABI, provenance, error
   contract, multi-port DAG, optional format adapter, streaming WASM ABI,
   embeddable SDK/inference, `v1.0.0` contract freeze, placement-aware waves,
-  `v1.2.0` indexing/BAM transforms, and oncology track decisions (`ADR-0001`–`ADR-0018`)
+  `v1.2.0` indexing/BAM transforms, oncology track, and clinical/cohort plumbing decisions (`ADR-0001`–`ADR-0019`)
 
 ## Repository layout
 
 | Path | Role |
 | --- | --- |
-| `crates/` | Cargo workspace for all 38 Rust microtools, 38 WASM wrappers, shared plumbing (`seqio` + `.fai`, `bedio`, `vcfio`, `gffio`, `bamio` + `.bai`/`.tbi`/`.csi`, `wasm-abi`), optional boundary adapters (`bgzf-compress`, `gzip-decompress`, `bam-*`), Tier B inference (`mlp-infer`), and unified `moonwater` CLI (`cli`) |
+| `crates/` | Cargo workspace for all 40 Rust microtools, 40 WASM wrappers, shared plumbing (`seqio` + `.fai`, `bedio`, `vcfio`, `gffio`, `bamio` + `.bai`/`.tbi`/`.csi`, `wasm-abi`), optional boundary adapters (`bgzf-compress`, `gzip-decompress`, `bam-*`), Tier B inference (`mlp-infer`), and unified `moonwater` CLI (`cli`) |
 | `packages/` | Zero-dependency embeddable `@moonwater/wasm` JS/TS SDK (`packages/moonwater-wasm/`) for browsers and Node 22+ |
-| `examples/` | Copy-pasteable zero-upload `@moonwater/wasm` browser portal starter ([`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md)), Nextflow/Snakemake/WDL workflow modules ([`examples/workflows/`](examples/workflows/README.md)), and reproducible End-to-End Proof Points ([`examples/proof-point-end-to-end/`](examples/proof-point-end-to-end/README.md)) |
+| `examples/` | Copy-pasteable zero-upload `@moonwater/wasm` browser portal starters ([`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md), [`examples/oncology-preflight-portal/`](examples/oncology-preflight-portal/README.md)), Nextflow/Snakemake/WDL workflow modules ([`examples/workflows/`](examples/workflows/README.md)), and reproducible End-to-End Proof Points ([`examples/proof-point-end-to-end/`](examples/proof-point-end-to-end/README.md)) |
 | `recipes/` | 16 curated linear, fan-out (ADR-0009), & multi-port DAG (ADR-0011/ADR-0014/ADR-0018) recipe manifests covering sequence QC, interval stats, clinical VCF/BAM panel QC, nanopore methylation probe prep, intraoperative methylation accumulation, RNA chimeric fusions/ITDs, Tumor–Normal panel QC, genome-wide CNV/GC/BAF binning, cross-build contig harmonization, and frozen-model MLP inference |
-| `formal/lean/` | Zero-dependency Lean 4 (`v4.36.0`) formal verification pilot (24 machine-checked Tier 2a specification theorems, zero `sorry`, zero custom axioms) |
+| `formal/lean/` | Zero-dependency Lean 4 (`v4.36.0`) formal verification pilot (40 machine-checked Tier 2a specification theorems, zero `sorry`, zero custom axioms) |
 | `python/` | Zero-dependency typed Python 3.10+ SDK (`python/moonwater`) and stdlib `unittest` conformance suite |
 | `validation/` | Independent Python reference verifiers, executable Tier 2b conformance harness ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py), with `--report-md` Lab IQ/OQ reports), 28-case Real-World Ugly-Data Gauntlet ([`validation/differential/ugly_data_gauntlet.py`](validation/differential/ugly_data_gauntlet.py)), `.fai`/`.bai`/`.tbi`/`.csi` verifier ([`validation/indexing/verify_reference.py`](validation/indexing/verify_reference.py)), oncology intraoperative benchmark harness (`validation/oncology/`), real-tool differential suite & seeded fuzzer ([`validation/differential/fuzz_differential.py`](validation/differential/fuzz_differential.py)), PyTorch MLP numerical equivalence verifier ([`validation/mlp-infer/verify_pytorch_equivalence.py`](validation/mlp-infer/verify_pytorch_equivalence.py)), and public real-data corpus |
 | `benchmarks/` | Reproducible zero-dependency native, ADR-0005 recipe, ADR-0009 fan-out, ADR-0011 multi-port DAG, ADR-0006 `--threads`, and WebAssembly benchmark harness (`run_benchmarks.py`, `wasm_bench.mjs`) |
@@ -198,7 +197,7 @@ real-data fixtures; biological or clinical assay validation is not claimed):
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog, Offline Visual Recipe Composer, WASM workbench, browser receipt verifier, Lean 4 proof viewer, and live recipe runner (see [`web/README.md`](web/README.md)) |
 | `scripts/` | Catalog sealing (`seal-catalog.mjs`), offline bundle builder (`build-offline-bundle.mjs`), packaging helpers (`scripts/packaging/`), atomic benchmark updater (`apply-benchmarks.py`), Node WASI test runner (`wasi-runner.mjs`), dependency guard (`scripts/ci/check-deps.py`), and CI scripts (`scripts/ci/rust.sh`) |
-| `docs/` | Roadmap, formal verification pilot, distribution guide, ecosystem comparison, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0018`) |
+| `docs/` | Roadmap, formal verification pilot, distribution guide, ecosystem comparison, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0019`) |
 
 ## Commands
 
