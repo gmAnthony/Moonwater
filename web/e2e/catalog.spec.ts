@@ -430,17 +430,20 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
   await expect(page.getByTestId('roadmap-posture-callout')).toContainText('Last-Mile Usefulness Over Tool Sprawl');
   await expect(page.getByTestId('roadmap-usable-today')).toBeVisible();
-  await expect(page.getByTestId('roadmap-horizons')).toContainText('Now · v1.3.0');
-  await expect(page.getByTestId('roadmap-horizons')).toContainText('Next · v1.4.0');
-  await expect(page.getByTestId('roadmap-horizons')).toContainText('Next · v1.5.0');
-  await expect(page.getByTestId('roadmap-horizons')).toContainText('Later · v1.6+');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Evidence-Grade Performance at Real Scale');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Specialization-Driven Speed Within the Constitution');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Fused Multi-Tool Execution');
+  await expect(
+    page.getByTestId('roadmap-horizons').getByRole('link', { name: 'Tracked issues' }).first(),
+  ).toHaveAttribute('href', 'https://github.com/gmAnthony/Moonwater/milestone/1');
   await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText(
     'All 42 microtools are graduated and frozen at 1.0.0 (0 experimental 0.x tools remaining).',
   );
   await expect(page.getByTestId('roadmap-graduation-tracker')).not.toContainText('mlp-infer');
   await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Scope, Verification Philosophy/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /Release Horizons/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /How We Track Work/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Goal 3 — Fused Multi-Tool Execution/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Explicit Non-Goals' })).toBeVisible();
   await expect(page.getByText('Benchmarked', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('moonwater.redact', { exact: false }).first()).toBeVisible();

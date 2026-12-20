@@ -11,14 +11,18 @@ import {
 } from './roadmapTracks.ts';
 
 describe('roadmapTracks', () => {
-  it('links every horizon card anchor to a real heading in docs/roadmap.md', () => {
+  it('links every goal card to a real heading and its GitHub milestone in docs/roadmap.md', () => {
     const roadmapPath = resolve(process.cwd(), '../docs/roadmap.md');
     const roadmapSource = readFileSync(roadmapPath, 'utf8');
     const headingIds = new Set(extractHeadings(roadmapSource).map((heading) => `#${heading.id}`));
 
-    expect(ROADMAP_HORIZONS.length).toBe(4);
+    expect(ROADMAP_HORIZONS.length).toBe(3);
     for (const horizon of ROADMAP_HORIZONS) {
       expect(headingIds.has(horizon.anchor), `missing heading for anchor ${horizon.anchor}`).toBe(true);
+      expect(horizon.trackerHref, `missing milestone link for ${horizon.id}`).toMatch(
+        /^https:\/\/github\.com\/gmAnthony\/Moonwater\/milestone\/\d+$/,
+      );
+      expect(roadmapSource.includes(horizon.trackerHref ?? ''), `roadmap.md must link ${horizon.trackerHref}`).toBe(true);
       expect(horizon.highlights.length).toBeGreaterThan(0);
       expect(horizon.exitCriterion.length).toBeGreaterThan(0);
     }
