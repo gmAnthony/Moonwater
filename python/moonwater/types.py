@@ -2118,6 +2118,78 @@ class MlpInferResult:
         }
 
 
+@dataclass(frozen=True)
+class DoctorCheck:
+    """One offline self-check entry reported by ``moonwater doctor --json``."""
+
+    name: str
+    status: str
+    detail: str
+
+    @property
+    def ok(self) -> bool:
+        """Derived boolean matching the canonical JSON ``ok`` field."""
+        return self.status == "ok"
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> DoctorCheck:
+        ok_val = _require_bool(data, "ok")
+        return cls(
+            name=_require_str(data, "name"),
+            status="ok" if ok_val else "error",
+            detail=_require_str(data, "detail"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "detail": self.detail,
+            "name": self.name,
+            "ok": self.ok,
+        }
+
+
+@dataclass(frozen=True)
+class DoctorResult:
+    """Complete offline self-check report returned by ``moonwater doctor --json``."""
+
+    version: str
+    status: str
+    tool_count: int
+    scientific_validation: str
+    checks: tuple[DoctorCheck, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> DoctorResult:
+        raw_checks = data["checks"]
+        if not isinstance(raw_checks, list):
+            raise TypeError(
+                f"expected list for 'checks', got {type(raw_checks).__name__}"
+            )
+        checks: list[DoctorCheck] = []
+        for item in raw_checks:
+            if not isinstance(item, Mapping):
+                raise TypeError(
+                    f"expected mapping for item in 'checks', got {type(item).__name__}"
+                )
+            checks.append(DoctorCheck.from_dict(item))
+        return cls(
+            version=_require_str(data, "version"),
+            status=_require_str(data, "status"),
+            tool_count=_require_int(data, "toolCount"),
+            scientific_validation=_require_str(data, "scientificValidation"),
+            checks=tuple(checks),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "checks": [check.to_dict() for check in self.checks],
+            "scientificValidation": self.scientific_validation,
+            "status": self.status,
+            "toolCount": self.tool_count,
+            "version": self.version,
+        }
+
+
 class VendorListEntry(TypedDict):
     """One tool entry returned by ``moonwater vendor --list --json``."""
 
@@ -2180,6 +2252,8 @@ __all__ = [
     "ConcordanceMatchMode",
     "DecompressCodec",
     "DetectedFormat",
+    "DoctorCheck",
+    "DoctorResult",
     "ExecLimits",
     "FastqFirstMismatch",
     "FastqIdMatching",

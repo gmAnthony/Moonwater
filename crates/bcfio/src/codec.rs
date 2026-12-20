@@ -890,12 +890,12 @@ pub fn encode_vcf_fields_to_record(
     } else {
         let q: f32 = qual_raw.parse().map_err(|_| BcfError::InvalidRecord {
             record_index,
-            detail: format!("invalid QUAL float `{qual_raw}`"),
+            detail: "invalid QUAL float".to_string(),
         })?;
         if !q.is_finite() {
             return Err(BcfError::InvalidRecord {
                 record_index,
-                detail: format!("non-finite QUAL value `{qual_raw}`"),
+                detail: "non-finite QUAL float".to_string(),
             });
         }
         q.to_bits()
@@ -908,7 +908,7 @@ pub fn encode_vcf_fields_to_record(
             if tok.is_empty() {
                 return Err(BcfError::InvalidRecord {
                     record_index,
-                    detail: format!("empty allele in ALT `{alt_raw}`"),
+                    detail: "empty allele in ALT column".to_string(),
                 });
             }
             alts.push(tok);
@@ -1073,7 +1073,7 @@ pub fn encode_vcf_fields_to_record(
                     if v != "1" && v != "true" {
                         return Err(BcfError::InvalidRecord {
                             record_index,
-                            detail: format!("INFO Flag `{key}` cannot carry value `{v}`"),
+                            detail: "INFO Flag field cannot carry an explicit value".to_string(),
                         });
                     }
                 }
@@ -1082,7 +1082,7 @@ pub fn encode_vcf_fields_to_record(
             TagType::Integer => {
                 let raw_val = opt_val.ok_or_else(|| BcfError::InvalidRecord {
                     record_index,
-                    detail: format!("INFO Integer `{key}` missing `=<value>`"),
+                    detail: "INFO Integer field missing `=<value>`".to_string(),
                 })?;
                 let mut ints = Vec::new();
                 for tok in raw_val.split(',') {
@@ -1091,7 +1091,7 @@ pub fn encode_vcf_fields_to_record(
                     } else {
                         let parsed: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                             record_index,
-                            detail: format!("invalid INFO Integer `{key}` element `{tok}`"),
+                            detail: "invalid INFO Integer element".to_string(),
                         })?;
                         ints.push(Some(parsed));
                     }
@@ -1101,7 +1101,7 @@ pub fn encode_vcf_fields_to_record(
             TagType::Float => {
                 let raw_val = opt_val.ok_or_else(|| BcfError::InvalidRecord {
                     record_index,
-                    detail: format!("INFO Float `{key}` missing `=<value>`"),
+                    detail: "INFO Float field missing `=<value>`".to_string(),
                 })?;
                 let toks: Vec<&str> = raw_val.split(',').collect();
                 write_typed_header(&mut out.shared, TYPE_FLOAT32, toks.len())?;
@@ -1112,12 +1112,12 @@ pub fn encode_vcf_fields_to_record(
                     } else {
                         let v: f32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                             record_index,
-                            detail: format!("invalid INFO Float `{key}` element `{tok}`"),
+                            detail: "invalid INFO Float element".to_string(),
                         })?;
                         if !v.is_finite() {
                             return Err(BcfError::InvalidRecord {
                                 record_index,
-                                detail: format!("non-finite INFO Float `{key}` element `{tok}`"),
+                                detail: "non-finite INFO Float element".to_string(),
                             });
                         }
                         out.shared.extend_from_slice(&v.to_bits().to_le_bytes());
@@ -1127,7 +1127,7 @@ pub fn encode_vcf_fields_to_record(
             TagType::Character | TagType::String => {
                 let raw_val = opt_val.ok_or_else(|| BcfError::InvalidRecord {
                     record_index,
-                    detail: format!("INFO String/Character `{key}` missing `=<value>`"),
+                    detail: "INFO String/Character field missing `=<value>`".to_string(),
                 })?;
                 write_typed_str(&mut out.shared, raw_val)?;
             }
@@ -1148,7 +1148,7 @@ fn encode_indiv_section(
     if fmt_keys.is_empty() || fmt_keys.iter().any(|k| k.is_empty()) {
         return Err(BcfError::InvalidRecord {
             record_index,
-            detail: format!("malformed FORMAT column `{fmt_str}`"),
+            detail: "malformed FORMAT column".to_string(),
         });
     }
 
@@ -1240,7 +1240,7 @@ fn encode_indiv_section(
                         } else {
                             let parsed: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                                 record_index,
-                                detail: format!("invalid FORMAT Integer `{key}` element `{tok}`"),
+                                detail: format!("invalid FORMAT Integer element in field #{fi}"),
                             })?;
                             vals.push(Some(parsed));
                             all_vals.push(Some(parsed));
@@ -1297,13 +1297,13 @@ fn encode_indiv_section(
                         } else {
                             let v: f32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                                 record_index,
-                                detail: format!("invalid FORMAT Float `{key}` element `{tok}`"),
+                                detail: format!("invalid FORMAT Float element in field #{fi}"),
                             })?;
                             if !v.is_finite() {
                                 return Err(BcfError::InvalidRecord {
                                     record_index,
                                     detail: format!(
-                                        "non-finite FORMAT Float `{key}` element `{tok}`"
+                                        "non-finite FORMAT Float element in field #{fi}"
                                     ),
                                 });
                             }
@@ -1350,7 +1350,7 @@ fn encode_indiv_section(
             TagType::Flag => {
                 return Err(BcfError::InvalidRecord {
                     record_index,
-                    detail: format!("FORMAT field `{key}` cannot have Type=Flag per VCF 4.x"),
+                    detail: format!("FORMAT field #{fi} cannot have Type=Flag per VCF 4.x"),
                 });
             }
         }
@@ -1381,7 +1381,7 @@ fn parse_gt_string(raw: &str, record_index: u64) -> Result<Vec<i32>, BcfError> {
         if tok.is_empty() {
             return Err(BcfError::InvalidRecord {
                 record_index,
-                detail: format!("malformed FORMAT/GT `{raw}`"),
+                detail: "malformed FORMAT/GT value".to_string(),
             });
         }
         let encoded = if tok == "." {
@@ -1393,12 +1393,12 @@ fn parse_gt_string(raw: &str, record_index: u64) -> Result<Vec<i32>, BcfError> {
         } else {
             let allele: i32 = tok.parse().map_err(|_| BcfError::InvalidRecord {
                 record_index,
-                detail: format!("invalid allele `{tok}` in FORMAT/GT `{raw}`"),
+                detail: "invalid allele index in FORMAT/GT".to_string(),
             })?;
             if !(0..=(i32::MAX / 2) - 2).contains(&allele) {
                 return Err(BcfError::InvalidRecord {
                     record_index,
-                    detail: format!("out-of-range allele `{tok}` in FORMAT/GT `{raw}`"),
+                    detail: "out-of-range allele index in FORMAT/GT".to_string(),
                 });
             }
             ((allele + 1) << 1) | i32::from(phased)

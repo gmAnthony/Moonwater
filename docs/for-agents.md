@@ -15,14 +15,17 @@ Never guess flags, port names, or schema fields. Always discover them programmat
   - `GET https://moonwater.dev/catalog/snapshot.json` — full sealed tool versions, WASM asset paths & SHA-256 digests, examples, and evidence.
   - `GET https://moonwater.dev/catalog/documents.json` — full `configSchema`, `semanticContracts`, `recipes`, and `benchmarks`.
 - **CLI / shell agents:**
-  - `moonwater list --json` — all built-in tools, ports, defaults, and analytical time/space complexity.
+  - `moonwater --version` — print CLI distribution version (`1.4.0`).
+  - `moonwater doctor [--json]` — offline, privacy-safe self-check (catalog registry, NIST FIPS 180-4 SHA-256 vectors, and in-memory `seq-stats` receipt round-trip).
+  - `moonwater list --json` — all 42 built-in tools, ports, defaults, and analytical time/space complexity.
   - `moonwater describe <tool-id> --json` — exact `configSchema`, `resolvedDefaults`, port semantic contracts, and examples.
+  - Explicit single-file shortcuts (zero format guessing; identical outputs & receipts to `moonwater run`): `seq-stats --format`, `bam-stats`, `vcf-stats`, `bed-stats`, `gff-stats --format`, `seq-detect`, plus trailing positional `[FILE]` and `--echo-config`.
 - **Public source & published packages:**
   - Public repository & full Cargo workspace: [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
-  - Prebuilt CLI binaries, LMIC offline bundles & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)
+  - Prebuilt CLI binaries (4 targets), installers (`install.sh`/`install.ps1`), LMIC offline bundles & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)
   - Signed OCI containers (`FROM scratch` & `-workflow` for Nextflow/Snakemake/WDL): [GHCR (`ghcr.io/gmanthony/moonwater`)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) & [`examples/workflows/`](../examples/workflows/)
   - JS/TS WASM SDK: [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
-  - Typed Python SDK: [`moonwater`](https://pypi.org/project/moonwater/) (`pip install moonwater`)
+  - Typed Python SDK: [`moonwater`](https://pypi.org/project/moonwater/) (`pip install moonwater`, self-contained 4-target wheels incl. static musl Linux)
 - **Agent skill:** Load [`skills/moonwater/SKILL.md`](../skills/moonwater/SKILL.md) for copy-pasteable CLI invocations, error codes, and recipe templates.
 
 ---
@@ -31,10 +34,10 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 
 | User Goal | Recommended Interface | Why |
 | --- | --- | --- |
-| Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
+| Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`, `doctor`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
 | Nextflow, Snakemake, WDL, or HPC Apptainer pipelines | Signed OCI images ([`ghcr.io/gmanthony/moonwater`](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater)) + [`examples/workflows/`](../examples/workflows/) | Multi-arch (`amd64`/`arm64`) `FROM scratch` (zero-shell) and `-workflow` (`alpine` + `bash`) images attested via SLSA build provenance (`gh attestation verify`). |
-| Python data science or pipeline glue | Zero-dep [`moonwater`](https://pypi.org/project/moonwater/) SDK (`pip install moonwater`) | PEP 561 typed subprocess wrapper over the CLI; zero scientific code duplicated in Python. |
-| Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), and CLI-identical ADR-0008 receipts. |
+| Python data science or pipeline glue | Zero-dep [`moonwater`](https://pypi.org/project/moonwater/) SDK (`pip install moonwater`) | Self-contained PEP 561 typed subprocess wrapper bundling the native CLI binary (`Moonwater.doctor()`); zero scientific code duplicated in Python. |
+| Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), OPFS sinks/checkpoints, `.fai` slicing, and CLI-identical ADR-0008 receipts. |
 | Embedding audited Rust primitives in another codebase | `moonwater vendor <tool-id> --out ./vendor` | Emits clean, `#![forbid(unsafe_code)]`, `MIT OR Apache-2.0`, zero-external-dependency Rust crates (`shadcn/ui` style). |
 
 ---
@@ -50,7 +53,7 @@ moonwater run-recipe pipeline.json --input-port alignments=sample.bam --receipt 
 
 Key contract rules for agents authoring recipes:
 
-1. **Multi-input tools use explicit port names (`--input-port <name>=<path>`):** e.g., `alignments` + `targets` (`bam-depth`), `alignments` + `sites` (`bam-allele-counts`), `model` + `features` (`mlp-infer`), `input` + `aliases` (`chrom-rename`).
+1. **Multi-input tools use explicit port names (`--input-port <name>=<path>`):** e.g., `alignments` + `targets` (`bam-depth`), `alignments` + `sites` (`bam-allele-counts`), `chains` + `intervals` (`bed-liftover`), `model` + `features` (`mlp-infer`), `input` + `aliases` (`chrom-rename`).
 2. **Decision 4A format-resolved port typing:**
    - `moonwater.chrom-rename` resolves its `input` and `renamed` ports from `config.format` (`bed`, `vcf`, `gff`, `chrom_sizes`).
    - `moonwater.mlp-infer` resolves its `features` port from `config.format`: `"tsv"` → `semantic.inference.feature-table-v1`, `"bed_values"` → `semantic.intervals.plain-text-bed3` (plugging directly downstream of `moonwater.bed-map` and `moonwater.bed-sample`).
@@ -78,10 +81,11 @@ When building a zero-upload browser tool or lab portal for a scientist:
      onProgress: ({ port, bytesProcessed, totalBytes }) => updateProgress(port, bytesProcessed, totalBytes),
    });
    ```
-2. **Streaming breaks the `16 MiB` / `64 MiB` ceilings:** All 18 `moonwater-stream-v1` modules stream multi-gigabyte FASTQ, VCF, BED, and BGZF BAM files directly from disk with `4 GiB` default `maxDecompressedBytes` and zero host imports (`WebAssembly.Module.imports(mod).length === 0`).
-3. **Chunk sizing is strictly an execution setting (Constitution Article 5):** `@moonwater/wasm` tunes chunk sizes from `navigator.deviceMemory` (`1 MiB` / `2 MiB` / `4 MiB`) automatically without ever changing scientific output bytes or SHA-256 receipts.
-4. **Frozen-model inference (`moonwater.mlp-infer`):** Scientists train their own models in PyTorch/JAX/scikit-learn, export weights to HuggingFace `safetensors` (`F32`/`F64`), and run deterministic `f64` inference locally in Chrome or CLI. Moonwater never ships clinical weights.
-5. **Bring-Your-Own WASM (BYO-WASM):** Custom user-supplied `.wasm` modules must export zero host imports and implement `moonwater-abi-v1`, `moonwater-abi-v2`, or `moonwater-stream-v1`. Always mark them unverified by the Moonwater catalog and never emit sealed catalog ADR-0008 CLI receipts for unverified steps.
+2. **Streaming breaks the `16 MiB` / `64 MiB` ceilings:** All 32 `moonwater-stream-v1` modules stream multi-gigabyte FASTQ, VCF, BCF2, BED, and BGZF BAM files directly from disk with `4 GiB` default `maxDecompressedBytes` and zero host imports (`WebAssembly.Module.imports(mod).length === 0`).
+3. **Bounded-RAM sinks, opt-in OPFS checkpointing & GRCh38 `.fai` slicing (ADR-0020):** Use `StreamOutputSink` (`createWritableStreamSink`, `createOpfsFileSink`, `createSyncAccessSource`) to stream multi-GB transforms directly to disk without JS heap buffering, `createOpfsStageStore` (strictly opt-in, SHA-256-verified sidecars) for resumable DAG `StageCut` checkpoints, and `runIndexedVcfNormalize` / `runIndexedBedNuc` to run 3.1 GB GRCh38 FASTA references in $O(\text{single contig})$ RAM via `Blob.slice()`.
+4. **Chunk sizing is strictly an execution setting (Constitution Article 5):** `@moonwater/wasm` tunes chunk sizes from `navigator.deviceMemory` (`1 MiB` / `2 MiB` / `4 MiB`) automatically without ever changing scientific output bytes or SHA-256 receipts.
+5. **Frozen-model inference (`moonwater.mlp-infer`):** Scientists train their own models in PyTorch/JAX/scikit-learn, export weights to HuggingFace `safetensors` (`F32`/`F64`), and run deterministic `f64` inference locally in Chrome or CLI. Moonwater never ships clinical weights.
+6. **Bring-Your-Own WASM (BYO-WASM):** Custom user-supplied `.wasm` modules must export zero host imports and implement `moonwater-abi-v1`, `moonwater-abi-v2`, or `moonwater-stream-v1`. Always mark them unverified by the Moonwater catalog and never emit sealed catalog ADR-0008 CLI receipts for unverified steps.
 
 ---
 

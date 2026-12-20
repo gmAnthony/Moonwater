@@ -3,24 +3,34 @@ name: moonwater
 description: Discover, validate, run, compose, and copy zero-dependency Project Moonwater bioinformatics microtools via the unified `moonwater` CLI.
 ---
 
-# Using Project Moonwater (`v1.2.0`)
+# Using Project Moonwater (`v1.4.0`)
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0018,
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0021,
 32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0`
-(`maturity: "released"`), while 6 `0.1.0` tools (`allele-concordance`,
-`bam-chimeric`, `bam-filter`, `bam-redact`, `mlp-infer`, `mod-pileup-merge`)
-and 4 curated recipes remain `0.1.0` (`maturity: "experimental"`). All 38
-microtools and 16 recipes declare `scientificValidation: "not-provided"`.
+(`maturity: "released"`), while 10 `0.1.0` tools (`allele-concordance`,
+`bam-chimeric`, `bam-filter`, `bam-redact`, `bam-umi-stats`, `bcf-to-vcf`,
+`bed-liftover`, `mlp-infer`, `mod-pileup-merge`, `vcf-to-bcf`) and 4 curated
+recipes remain `0.1.0` (`maturity: "experimental"`). All 42 microtools and 16
+recipes declare `scientificValidation: "not-provided"`.
 
-Always invoke Moonwater through the unified `moonwater` CLI (including `faidx`
-and `slice` for pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random access,
-`--decompress-port <port>=gzip`, and `--reference-fai` for GRCh38-safe
+Always invoke Moonwater through the unified `moonwater` CLI (including `doctor`,
+`--version`, `faidx`, `slice` for pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random
+access, `--decompress-port <port>=gzip`, and `--reference-fai` for GRCh38-safe
 reference streaming) or copy a tool's source directly into the target project
 rather than guessing flags or re-implementing parsers ad hoc.
 
-## 1. Discover available tools and schemas
+## 1. Discover available tools, health-check & schemas
+
+Check version and offline health (`doctor` verifies the embedded catalog, NIST
+FIPS 180-4 SHA-256 vectors, and an in-memory `seq-stats` receipt round-trip
+with zero hostnames, paths, timestamps, or env reads):
+
+```bash
+moonwater --version
+moonwater doctor --json
+```
 
 Run `list --json` first (or fetch `https://moonwater.dev/llms.txt` /
 `https://moonwater.dev/catalog/snapshot.json` when working without a local
@@ -32,7 +42,7 @@ moonwater list --json
 ```
 
 Inspect one tool's full contract (including `configSchema`, `resolvedDefaults`,
-`complexity`, `dataFlow`, and examples) across all 38 built-in microtools:
+`complexity`, `dataFlow`, and examples) across all 42 built-in microtools:
 
 ```bash
 moonwater describe moonwater.allele-concordance --json
@@ -43,8 +53,11 @@ moonwater describe moonwater.bam-filter --json
 moonwater describe moonwater.bam-mod-pileup --json
 moonwater describe moonwater.bam-redact --json
 moonwater describe moonwater.bam-stats --json
+moonwater describe moonwater.bam-umi-stats --json
+moonwater describe moonwater.bcf-to-vcf --json
 moonwater describe moonwater.bed-complement --json
 moonwater describe moonwater.bed-intersect --json
+moonwater describe moonwater.bed-liftover --json
 moonwater describe moonwater.bed-map --json
 moonwater describe moonwater.bed-merge --json
 moonwater describe moonwater.bed-nuc --json
@@ -73,18 +86,54 @@ moonwater describe moonwater.vcf-concordance --json
 moonwater describe moonwater.vcf-filter --json
 moonwater describe moonwater.vcf-normalize --json
 moonwater describe moonwater.vcf-stats --json
+moonwater describe moonwater.vcf-to-bcf --json
 ```
 
 ## 2. Run a microtool using its exact JSON config
 
 Never guess CLI flags—construct the exact JSON object declared in
-`configSchema` and pass it via `--config` (or `--config-file`):
+`configSchema` and pass it via `--config` (or `--config-file`). For
+single-input tools, an optional trailing positional `[FILE]` binds
+`--input <FILE>`, and `--echo-config` prints the resolved canonical JSON
+config notice to stderr without altering stdout or receipts.
+
+Six explicit, zero-guessing single-file shortcuts share the exact `run` and
+`--receipt` code path (`--format` remains required on `seq-stats` and
+`gff-stats`):
+
+```bash
+moonwater seq-stats --format fastq --echo-config reads.fq --receipt reads.receipt.json
+moonwater bam-stats --require-bgzf-eof alignments.bam --receipt bam.receipt.json
+moonwater vcf-stats --include-sv-breakdown calls.vcf --receipt vcf.receipt.json
+moonwater bed-stats targets.bed
+moonwater gff-stats --format gff3 genes.gff3
+moonwater seq-detect unknown.seq
+```
+
+Full `moonwater run` examples:
 
 ```bash
 # Compute exact streaming SAMv1 BAM alignment summary (samtools flagstat/idxstats parity, ADR-0012 Option 2A)
 moonwater run moonwater.bam-stats \
   --config '{"requireBgzfEof":false}' \
   --input alignments.bam
+
+# Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size & duplication QC (ADR-0019, experimental)
+moonwater run moonwater.bam-umi-stats \
+  --config '{"umiTag":"RX","groupBy":"tag_only","minMapq":0,"primaryOnly":true,"excludeUnmapped":false,"requireBgzfEof":false}' \
+  --input umi_tagged.bam
+
+# Decode binary GA4GH BCFv2.2 to plain-text VCF 4.x (ADR-0019, experimental)
+moonwater run moonwater.bcf-to-vcf \
+  --config '{"stripIdxAttributes":true,"requireBgzfEof":false}' \
+  --input calls.bcf \
+  --output calls.vcf
+
+# Encode plain-text VCF 4.x into BGZF-compressed GA4GH BCFv2.2 (ADR-0019, experimental)
+moonwater run moonwater.vcf-to-bcf \
+  --config '{"compressionLevel":6}' \
+  --input calls.vcf \
+  --output calls.bcf
 
 # Compute exact streaming SAMv1 §1.7 MM/ML BAM base-modification pileup (5mC or combined 5mC+5hmC)
 moonwater run moonwater.bam-mod-pileup \
@@ -190,10 +239,17 @@ moonwater run moonwater.seq-kmer \
 
 ### Multi-input microtools (`--input-port`, ADR-0007 / `moonwater-abi-v2`)
 
-Thirteen built-in microtools accept two named input ports via repeatable
+Seventeen built-in microtools accept two named input ports via repeatable
 `--input-port <name>=<path>` (at most one port may be `-` for stdin):
 
 ```bash
+# Liftover plain-text BED3+ intervals across UCSC .chain files (exact u128 minMatch, BED6 strand flip; ADR-0019, experimental)
+moonwater run moonwater.bed-liftover \
+  --config '{"minMatch":"0.95","unmappedPolicy":"drop","multipleMatchPolicy":"highest_chain_score","chromMismatchPolicy":"reject","preserveExtraColumns":true}' \
+  --input-port chains=hg19ToHg38.chain \
+  --input-port intervals=targets_hg19.bed \
+  --output targets_hg38.bed
+
 # Run deterministic frozen-model MLP inference over HuggingFace safetensors (F32/F64, TSV or bed_values; ADR-0014 Option 3A)
 moonwater run moonwater.mlp-infer \
   --config '{"format":"tsv","layers":[{"type":"linear","weight":"fc1.weight","bias":"fc1.bias"},{"type":"activation","fn":"relu"},{"type":"linear","weight":"fc2.weight","bias":"fc2.bias"}],"outputActivation":"softmax"}' \
@@ -306,14 +362,15 @@ unsupported codec exits with code `3` (`invalid_config`).
   `--max-leading-empty-lines`, `--max-output-bytes`, and
   `--max-decompressed-bytes` bound memory and work without altering scientific
   results.
-- **Deterministic multi-threading (ADR-0006):** `--threads <N>` (`N >= 1`,
-  default `1`; never auto-detects host CPU count) is strictly an execution
-  setting on `moonwater run` and `moonwater run-recipe`, supported across all 8
-  Layer-2 microtools (`moonwater.seq-kmer`, `moonwater.seq-revcomp`,
-  `moonwater.seq-stats`, `moonwater.seq-qual`, `moonwater.seq-filter`,
-  `moonwater.seq-trim`, `moonwater.vcf-stats`, `moonwater.vcf-filter`) and
-  recipes containing them. Outputs and error reports are bit-for-bit identical
-  to `--threads 1`. Passing `--threads 0` exits with code `3` (`invalid_config`).
+- **Deterministic multi-threading (ADR-0006, ADR-0017, ADR-0019):** `--threads <N>`
+  (`N >= 1`, default `1`; never auto-detects host CPU count) is strictly an
+  execution setting on `moonwater run` and `moonwater run-recipe`, supported
+  across **19** microtools (8 sequence/variant tools: `seq-kmer`, `seq-revcomp`,
+  `seq-stats`, `seq-qual`, `seq-filter`, `seq-trim`, `vcf-stats`, `vcf-filter`;
+  plus `bgzf-compress`, `bcf-to-vcf`, `vcf-to-bcf`, and all 8 `bam-*` tools
+  including `bam-umi-stats` via parallel BGZF) and recipes containing them.
+  Outputs and error reports are bit-for-bit identical to `--threads 1`. Passing
+  `--threads 0` exits with code `3` (`invalid_config`).
 
 ```bash
 moonwater run moonwater.seq-trim \
@@ -430,28 +487,39 @@ moonwater verify-receipt panel-qc.receipt.json \
   --json
 ```
 
-For multi-input tools (`moonwater.bam-allele-counts`, `moonwater.bam-depth`,
-`moonwater.bed-complement`, `moonwater.bed-intersect`, `moonwater.bed-map`,
-`moonwater.bed-nuc`, `moonwater.bed-slop`, `moonwater.chrom-rename`,
-`moonwater.fastq-pair-check`, `moonwater.mlp-infer`, `moonwater.vcf-bed-intersect`,
+For multi-input tools (`moonwater.allele-concordance`,
+`moonwater.bam-allele-counts`, `moonwater.bam-chimeric`, `moonwater.bam-depth`,
+`moonwater.bed-complement`, `moonwater.bed-intersect`, `moonwater.bed-liftover`,
+`moonwater.bed-map`, `moonwater.bed-nuc`, `moonwater.bed-slop`,
+`moonwater.chrom-rename`, `moonwater.fastq-pair-check`, `moonwater.mlp-infer`,
+`moonwater.mod-pileup-merge`, `moonwater.vcf-bed-intersect`,
 `moonwater.vcf-concordance`, `moonwater.vcf-normalize`) and multi-port DAG
 recipes, pass the same `--input-port <NAME>=<PATH>` bindings to `verify-receipt`.
 Any input, recipe, output, or receipt tampering exits with code `2` and
 `"kind":"receipt_mismatch"`.
 
-### Embeddable browser & Node 22+ WASM SDK (`@moonwater/wasm`, ADR-0013 & ADR-0014)
+### Embeddable browser & Node 22+ WASM SDK (`@moonwater/wasm`, ADR-0013, ADR-0014 & ADR-0020)
 
 When building a zero-upload browser web app or static lab portal, use
 `packages/moonwater-wasm` (`@moonwater/wasm`, zero runtime dependencies):
 
-- **18 streaming WASM microtools (`moonwater-stream-v1`, 0 host imports):**
-  `bam-stats`, `bam-depth`, `bam-allele-counts`, `bam-mod-pileup`, `seq-stats`,
-  `seq-filter`, `seq-qual`, `seq-revcomp`, `seq-trim`, `seq-kmer`, `vcf-filter`,
-  `vcf-stats`, `vcf-bed-intersect`, `chrom-rename`, `bed-map`, `bed-sample`,
-  `gzip-decompress`, and `mlp-infer`. Pass raw browser `File`/`Blob` handles to
-  `runMoonwaterTool` / `runMoonwaterRecipe` to stream multi-GB files via
-  `File.slice()` with environment-aware chunk sizing (`navigator.deviceMemory`,
-  execution setting only) and CLI-identical ADR-0008 receipts.
+- **32 streaming WASM microtools (`moonwater-stream-v1`, 0 host imports):**
+  `allele-concordance`, `bam-allele-counts`, `bam-chimeric`, `bam-depth`,
+  `bam-filter`, `bam-mod-pileup`, `bam-redact`, `bam-stats`, `bam-umi-stats`,
+  `bcf-to-vcf`, `bed-liftover`, `bed-map`, `bed-nuc`, `bed-sample`,
+  `chrom-rename`, `fastq-pair-check`, `gzip-decompress`, `mlp-infer`,
+  `mod-pileup-merge`, `redact`, `seq-filter`, `seq-kmer`, `seq-qual`,
+  `seq-revcomp`, `seq-stats`, `seq-trim`, `vcf-bed-intersect`,
+  `vcf-concordance`, `vcf-filter`, `vcf-normalize`, `vcf-stats`, and
+  `vcf-to-bcf`. Pass raw browser `File`/`Blob` handles to `runMoonwaterTool` /
+  `runMoonwaterRecipe` to stream multi-GB files via `File.slice()` with
+  environment-aware chunk sizing (`navigator.deviceMemory`, execution setting
+  only) and CLI-identical ADR-0008 receipts.
+- **Streaming output sinks, OPFS checkpointing & `.fai`-sliced GRCh38 execution (ADR-0020):**
+  Use `StreamOutputSink` (`createWritableStreamSink`, `createOpfsFileSink`,
+  `createSyncAccessSource`), strictly opt-in `StageCutStore`
+  (`createOpfsStageStore`, `createMemoryStageStore`), and
+  `runIndexedVcfNormalize` / `runIndexedBedNuc`.
 - **Bring-Your-Own WASM (BYO-WASM):** Custom `.wasm` modules must declare zero
   host imports (`WebAssembly.Module.imports(mod).length === 0`) and implement
   `moonwater-abi-v1`, `moonwater-abi-v2`, or `moonwater-stream-v1`. Always mark
@@ -463,19 +531,20 @@ When building a zero-upload browser web app or static lab portal, use
 When adopting or customizing a microtool inside another Rust project, prefer
 `moonwater vendor` to emit a ready-to-compile, zero-external-dependency layout
 offline (embedded in the standalone `moonwater` binary, including prebuilt
-GitHub Releases, Homebrew, and LMIC air-gapped offline bundles for
-`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`):
+GitHub Releases, Homebrew, self-contained PyPI wheels, and LMIC air-gapped
+offline bundles for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`):
 
 ```bash
-# List all 33 vendoreable tools and exact emitted files
+# List all 42 vendoreable tools and exact emitted files
 moonwater vendor --list
 
-# Pure-std single-file tools (seq-detect, chrom-rename, mlp-infer): emit verbatim .rs + README.md
+# Pure-std single-file tools (allele-concordance, chrom-rename, mlp-infer, mod-pileup-merge, seq-detect): emit verbatim .rs + README.md
 moonwater vendor moonwater.seq-detect --out ./vendor/moonwater
 moonwater vendor moonwater.chrom-rename --out ./vendor/moonwater
 moonwater vendor moonwater.mlp-infer --out ./vendor/moonwater
 
-# bedio-backed tools (bed-complement, bed-intersect, bed-map, bed-merge, bed-nuc, bed-sample, bed-slop, bed-stats, bed-windows) emit standalone Cargo path crates
+# bedio-backed tools (bed-complement, bed-intersect, bed-liftover, bed-map, bed-merge, bed-nuc, bed-sample, bed-slop, bed-stats, bed-windows) emit standalone Cargo path crates
 moonwater vendor moonwater.bed-complement --out ./vendor/moonwater
 cargo test --manifest-path ./vendor/moonwater/moonwater-bed-complement/Cargo.toml
 
@@ -529,18 +598,19 @@ moonwater --error-format text run moonwater.vcf-normalize \
 
 Structured context fields (`tool`, `step`, `port`, `line`, `record`, `hint`)
 localize multi-input port failures (`a`/`b`, `targets`/`values`,
-`alignments`/`targets`, `alignments`/`sites`, `intervals`/`genome`,
-`intervals`/`reference`, `input`/`aliases`, `regions`/`variants`,
-`variants`/`reference`, `truth`/`query`, `r1`/`r2`) and linear/fan-out/DAG
-recipe step failures programmatically. Diagnostics are **PHI-safe**
-(Constitution Article 3): error messages and hints report only structural
-coordinates and token classes—never raw biological sequences, Phred quality
-strings, patient/sample/genotype payloads, or unbounded input lines.
+`alignments`/`targets`, `alignments`/`sites`, `chains`/`intervals`,
+`intervals`/`genome`, `intervals`/`reference`, `input`/`aliases`,
+`regions`/`variants`, `variants`/`reference`, `truth`/`query`, `r1`/`r2`,
+`sampleA`/`sampleB`, `left`/`right`, `genes`/`alignments`, `model`/`features`)
+and linear/fan-out/DAG recipe step failures programmatically. Diagnostics are
+**PHI-safe** (Constitution Article 3): error messages and hints report only
+structural coordinates and token classes—never raw biological sequences, Phred
+quality strings, patient/sample/genotype payloads, or unbounded input lines.
 
 | Exit code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success | Consume stdout / `--output` |
-| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `invalid_bam_magic`, `missing_bgzf_eof`, `truncated_bam_header`, `invalid_bam_header`, `truncated_bam_record`, `invalid_bam_record`, `invalid_ref_id`, `invalid_cigar_op`, `invalid_aux_data`, `invalid_mod_tag`, `non_snp_site`, `unmapped_chrom`, `duplicate_alias_key`, `duplicate_output_chrom`, `out_of_bounds`, `invalid_target_name`, `invalid_value_column`, `invalid_numeric_value`, `insufficient_records`, `empty_input`, `empty_genome`, `empty_reference`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_interval`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
+| `2` | Scientific/format input error or receipt verification error (e.g. `compressed_input`, `invalid_gzip`, `invalid_bam_magic`, `missing_bgzf_eof`, `truncated_bam_header`, `invalid_bam_header`, `truncated_bam_record`, `invalid_bam_record`, `invalid_ref_id`, `invalid_cigar_op`, `invalid_aux_data`, `invalid_mod_tag`, `non_snp_site`, `unmapped_chrom`, `duplicate_alias_key`, `duplicate_output_chrom`, `out_of_bounds`, `invalid_target_name`, `invalid_value_column`, `invalid_numeric_value`, `insufficient_records`, `empty_input`, `empty_genome`, `empty_reference`, `duplicate_chrom`, `unknown_chrom`, `coordinate_out_of_bounds`, `ref_mismatch`, `missing_sample`, `invalid_interval`, `invalid_strand`, `pair_mismatch`, `invalid_read_id`, `chrom_naming_mismatch`, `unsorted_input`, `invalid_receipt`, `receipt_mismatch`, `missing_fileformat`, `missing_header`, `invalid_pos`, `invalid_qual`, `column_count_mismatch`, `empty_or_inverted_interval`, `too_few_fields`, `invalid_chrom`, `invalid_alphabet_byte`, `invalid_base`, `invalid_quality_score`, `length_mismatch`) | Inspect `tool`/`step`/`port`/`line`/`record`/`hint` (or expected vs observed SHA-256 on `receipt_mismatch`) in stderr JSON; run `moonwater.seq-detect` and pass `--decompress gzip` (or `moonwater.gzip-decompress`) explicitly if `compressed_input` |
 | `3` | Refined config/usage/recipe error (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`) | Check `kind`, `tool`, `step`, `port`, and `hint`: run `moonwater list --json` on `unknown_tool`, `moonwater describe <tool> --json` on `invalid_config`, or fix port wiring / acyclic DAG topology on `incompatible_recipe` / `unsupported_topology` |
 | `4` | Resource/arithmetic limit exceeded (`input_too_large`, `record_too_large`, `reference_too_large`, `line_too_long`, `too_many_records`, `too_many_distinct_kmers`, `too_many_leading_empty_lines`, `output_too_large`, `decompressed_too_large`, `target_bases_too_large`, `too_many_references`, `ref_name_too_long`, `overflow`) | Raise `--max-input-bytes` / `--max-record-bytes` / `--max-line-bytes` / `--max-records` / `--max-distinct-kmers` / `--max-leading-empty-lines` / `--max-output-bytes` / `--max-decompressed-bytes` explicitly or report the bound |
 | `1` | I/O error | Check file paths and permissions |
@@ -563,5 +633,5 @@ strings, patient/sample/genotype payloads, or unbounded input lines.
 - Never coerce `null` summary fields (e.g. `n50: null` or `precision: null` on
   empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
-  recorded in the tool's evidence (see `CONSTITUTION.md` v0.5 and
+  recorded in the tool's evidence (see `CONSTITUTION.md` v0.6 and
   `docs/roadmap.md`).

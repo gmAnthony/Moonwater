@@ -125,18 +125,18 @@ impl fmt::Display for BcfError {
             } => write!(f, "invalid BCF/VCF record #{record_index}: {detail}"),
             BcfError::UndeclaredContig {
                 record_index,
-                chrom,
+                chrom: _,
             } => write!(
                 f,
-                "record #{record_index} references contig `{chrom}` not declared in ##contig header"
+                "record #{record_index} references a contig not declared in ##contig header"
             ),
             BcfError::UndeclaredTag {
                 record_index,
                 kind,
-                tag,
+                tag: _,
             } => write!(
                 f,
-                "record #{record_index} references undeclared {kind} tag `{tag}`"
+                "record #{record_index} references an undeclared {kind} tag"
             ),
             BcfError::DecompressedTooLarge { limit } => write!(
                 f,

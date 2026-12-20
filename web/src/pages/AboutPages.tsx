@@ -503,7 +503,7 @@ export function ValidationAboutPage() {
               </CardTitle>
               <CardDescription>
                 {VERIFICATION_COUNTS.releasedTools} frozen v1.0.0 microtools + {VERIFICATION_COUNTS.experimentalTools}{' '}
-                experimental microtool, each pinned to an explicit specification.
+                experimental microtools, each pinned to an explicit specification.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
@@ -674,7 +674,7 @@ export function ValidationAboutPage() {
           </SectionHeading>
           <p className="text-sm text-muted-foreground">
             Regenerate a deterministic, host-specific Installation &amp; Operational Qualification (IQ/OQ) report
-            covering all {VERIFICATION_COUNTS.totalTools} tools, 113 passing goldens, 16 recipes, 0-host-import WASM checks,
+            covering all {VERIFICATION_COUNTS.totalTools} tools, 121 passing goldens, 16 recipes, 0-host-import WASM checks,
             and zero-dependency crate audits (AMP/CAP Roy et al. 2018 &amp; ISO 20397-2):
           </p>
         </div>

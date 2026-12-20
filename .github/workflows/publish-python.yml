@@ -48,25 +48,33 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            platform_tag: manylinux_2_28_x86_64
+            target: x86_64-unknown-linux-musl
+            platform_tag: manylinux_2_28_x86_64.musllinux_1_2_x86_64
             bin_name: moonwater
             venv_bin: .smoke-venv/bin
+            rustflags: "-C target-feature=+crt-static"
+            verify_linux_abi: "true"
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            platform_tag: manylinux_2_28_aarch64
+            target: aarch64-unknown-linux-musl
+            platform_tag: manylinux_2_28_aarch64.musllinux_1_2_aarch64
             bin_name: moonwater
             venv_bin: .smoke-venv/bin
+            rustflags: "-C target-feature=+crt-static"
+            verify_linux_abi: "true"
           - os: macos-15
             target: aarch64-apple-darwin
             platform_tag: macosx_11_0_arm64
             bin_name: moonwater
             venv_bin: .smoke-venv/bin
+            rustflags: ""
+            verify_linux_abi: "false"
           - os: windows-2022
             target: x86_64-pc-windows-msvc
             platform_tag: win_amd64
             bin_name: moonwater.exe
             venv_bin: .smoke-venv/Scripts
+            rustflags: ""
+            verify_linux_abi: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,7 +99,11 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          LEG_RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
+          if [[ -n "$LEG_RUSTFLAGS" ]]; then
+            export RUSTFLAGS="$LEG_RUSTFLAGS"
+          fi
           cargo build --release --locked \
             -p moonwater-cli \
             --bin moonwater \
@@ -102,12 +114,18 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           BIN_NAME: ${{ matrix.bin_name }}
+          VERIFY_LINUX_ABI: ${{ matrix.verify_linux_abi }}
         run: |
+          EXTRA_ARGS=()
+          if [[ "$VERIFY_LINUX_ABI" == "true" ]]; then
+            EXTRA_ARGS+=(--verify-linux-abi)
+          fi
           python scripts/packaging/build-python-wheel.py \
             --python-dir python \
             --binary "target/${TARGET}/release/${BIN_NAME}" \
             --target "$TARGET" \
-            --outdir python/dist
+            --outdir python/dist \
+            "${EXTRA_ARGS[@]}"
 
       - name: Verify wheel metadata, RECORD digests, and executable bit
         shell: bash
@@ -129,6 +147,7 @@ jobs:
           import zipfile
 
           platform_tag = os.environ["PLATFORM_TAG"]
+          expected_platform_tags = platform_tag.split(".")
           bin_name = os.environ["BIN_NAME"]
           expected_bin = f"moonwater/_bin/{bin_name}"
 
@@ -164,8 +183,13 @@ jobs:
               version = meta.get("Version")
 
               wheel_meta = zf.read(wheel_names[0]).decode("utf-8")
-              assert "Root-Is-Purelib: false" in wheel_meta.splitlines(), wheel_meta
-              assert f"Tag: py3-none-{platform_tag}" in wheel_meta.splitlines(), wheel_meta
+              wheel_lines = wheel_meta.splitlines()
+              assert "Root-Is-Purelib: false" in wheel_lines, wheel_meta
+              expected_tag_lines = [f"Tag: py3-none-{tag}" for tag in expected_platform_tags]
+              actual_tag_lines = [line for line in wheel_lines if line.startswith("Tag: ")]
+              assert actual_tag_lines == expected_tag_lines, (
+                  f"expected {expected_tag_lines}, got {actual_tag_lines}"
+              )
 
               rec_text = zf.read(record_names[0]).decode("utf-8")
               rows = list(csv.reader(io.StringIO(rec_text, newline="")))

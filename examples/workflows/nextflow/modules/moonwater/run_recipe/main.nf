@@ -2,7 +2,7 @@ process MOONWATER_RUN_RECIPE {
     tag "$meta.id"
     label 'process_low'
 
-    container 'ghcr.io/gmanthony/moonwater:1.2.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.4.0-workflow'
 
     input:
     tuple val(meta), path(variants), path(panel)

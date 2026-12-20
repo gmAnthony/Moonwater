@@ -4,13 +4,17 @@ This guide covers how Project Moonwater artifacts are packaged, verified, and
 deployed across workstations, CI pipelines, and air-gapped or bandwidth-limited
 laboratories.
 
-> **Status & Validation Notice (Constitution Article 2):** As of `v1.2.0`
+> **Status & Validation Notice (Constitution Article 2):** As of `v1.4.0`
 > ([ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md),
 > [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md),
-> [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md)),
+> [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md),
+> [ADR-0019](decisions/0019-clinical-and-cohort-plumbing-primitives.md),
+> [ADR-0020](decisions/0020-streaming-memory-hardening-and-opfs-sinks.md),
+> [ADR-0021](decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md)),
 > 32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0` (`released`),
-> while 6 `0.1.0` tools (`allele-concordance`, `bam-chimeric`, `bam-filter`,
-> `bam-redact`, `mlp-infer`, `mod-pileup-merge`) and 4 curated recipes remain
+> while 10 `0.1.0` tools (`allele-concordance`, `bam-chimeric`, `bam-filter`,
+> `bam-redact`, `bam-umi-stats`, `bcf-to-vcf`, `bed-liftover`, `mlp-infer`,
+> `mod-pileup-merge`, `vcf-to-bcf`) and 4 curated recipes remain
 > `experimental`. Every shipped tool and recipe retains
 > `scientificValidation: "not-provided"`. Checksums verify content integrity
 > against corruption or unexpected changes; they do not establish clinical
@@ -138,11 +142,12 @@ workflow logs a skip notice without failing).
 
 The typed Python interface in `python/` is a Python 3.10+ package with
 **zero runtime dependencies** (`dependencies = []` in `python/pyproject.toml`).
-Platform wheels for all 4 release targets (`x86_64-unknown-linux-gnu`,
-`aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and
-`x86_64-pc-windows-msvc`) bundle the matching prebuilt native `moonwater`
-binary directly so `pip install moonwater` runs offline without a separate
-CLI or Rust installation, alongside the pure-Python fallback wheel.
+Platform wheels for all 4 release targets (`x86_64` and `aarch64` Linux built
+as static zero-glibc musl binaries tagged `manylinux_2_28_*.musllinux_1_2_*`,
+`macosx_11_0_arm64`, and `win_amd64`) bundle the matching prebuilt native
+`moonwater` binary directly so `pip install moonwater` runs offline without a
+separate CLI or Rust installation (verify locally with `Moonwater.doctor()`),
+alongside the pure-Python fallback `sdist`.
 
 ### Published Packages (OIDC Trusted Publishing)
 
@@ -285,8 +290,8 @@ with zero static registry keys:
 Verify SLSA build-provenance attestations before running:
 
 ```bash
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.2.0 --owner gmAnthony
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.2.0-workflow --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.4.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.4.0-workflow --owner gmAnthony
 ```
 
 Drop-in starter modules emitting verified ADR-0008 provenance receipts live in
