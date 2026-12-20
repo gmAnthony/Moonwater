@@ -33,7 +33,6 @@ describe('roadmapTracks', () => {
       .filter((tool) => tool.ref.id.startsWith('moonwater.') && tool.ref.version.startsWith('0.'))
       .map((tool) => tool.ref.id);
 
-    expect(zeroXTools.length).toBeGreaterThan(0);
     for (const toolId of zeroXTools) {
       expect(
         EXPERIMENTAL_TOOL_GRADUATION_META[toolId],

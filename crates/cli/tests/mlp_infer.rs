@@ -201,7 +201,7 @@ fn decision_4a_format_resolved_features_port_typing() {
         },
         {
           "id": "infer",
-          "tool": {"id": "moonwater.mlp-infer", "version": "0.1.0"},
+          "tool": {"id": "moonwater.mlp-infer", "version": "1.0.0"},
           "config": {
             "format": "bed_values",
             "featureNames": ["cg000001", "cg000002"],
@@ -233,7 +233,7 @@ fn decision_4a_format_resolved_features_port_typing() {
         },
         {
           "id": "infer",
-          "tool": {"id": "moonwater.mlp-infer", "version": "0.1.0"},
+          "tool": {"id": "moonwater.mlp-infer", "version": "1.0.0"},
           "config": {
             "format": "tsv",
             "layers": [{"type": "linear", "weight": "fc1.weight"}]
@@ -351,7 +351,7 @@ fn nanopore_methylation_to_mlp_infer_recipe_end_to_end_and_receipt() {
     mlp_in.insert("features".to_string(), Box::new(Cursor::new(sampled)));
     let step5_cfg = r#"{"classLabels":["class_alpha","class_beta","class_gamma"],"duplicateFeaturePolicy":"reject","featureNameColumn":4,"featureNames":["cg000001","cg000002","cg000003","cg_uncovered"],"format":"bed_values","layers":[{"bias":"fc1.bias","type":"linear","weight":"fc1.weight"},{"bias":"ln1.bias","eps":"1e-5","type":"layer_norm","weight":"ln1.weight"},{"fn":"gelu","type":"activation"},{"bias":"fc2.bias","type":"linear","weight":"fc2.weight"}],"missingFeaturePolicy":"zero","outputActivation":"softmax","sampleId":"nanopore_sample_1","valueColumn":5}"#;
     run_tool_multi(
-        find_tool("moonwater.mlp-infer@0.1.0").unwrap(),
+        find_tool("moonwater.mlp-infer@1.0.0").unwrap(),
         step5_cfg.as_bytes(),
         &mut mlp_in,
         &mut expected_json,

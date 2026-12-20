@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.mlp-infer`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/mlp-infer-v1.md` (Numerical profile: Numerically equivalent; deterministic IEEE-754 `f64`)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: none (pure Rust `std` only; 0 external dependencies)
@@ -9,7 +9,7 @@
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its
 //! provenance identifier—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 //!
 //! Scientific honesty notice: `moonwater.mlp-infer` is a Tier B generic
 //! frozen-model MLP/dense inference runner (`scientificValidation: "not-provided"`).
@@ -1415,9 +1415,9 @@ impl<'a> StrictJsonParser<'a> {
             .to_string();
         let float = raw
             .parse::<f64>()
-            .map_err(|_| format!("invalid JSON number `{raw}`"))?;
+            .map_err(|_| format!("invalid JSON number at byte {start}"))?;
         if !float.is_finite() {
-            return Err(format!("non-finite JSON number `{raw}`"));
+            return Err(format!("non-finite JSON number at byte {start}"));
         }
         Ok(JsonVal::Number { raw, float })
     }
@@ -1460,13 +1460,16 @@ impl<'a> StrictJsonParser<'a> {
         if self.peek() != Some(b'}') {
             loop {
                 self.skip_ws();
+                let key_offset = self.pos;
                 let key = self.parse_string()?;
                 if !seen.insert(key.clone()) {
-                    return Err(format!("duplicate JSON object key `{key}`"));
+                    return Err(format!("duplicate JSON object key at byte {key_offset}"));
                 }
                 self.skip_ws();
                 if self.peek() != Some(b':') {
-                    return Err(format!("expected `:` after JSON key `{key}`"));
+                    return Err(format!(
+                        "expected `:` after JSON object key at byte {key_offset}"
+                    ));
                 }
                 self.pos += 1;
                 let val = self.parse_value()?;
@@ -2020,7 +2023,7 @@ struct CompiledModel {
 }
 
 fn validate_tensor_bytes_finite(
-    name: &str,
+    tensor_idx: usize,
     entry: &TensorEntry,
     payload: &[u8],
 ) -> Result<(), Error> {
@@ -2031,7 +2034,7 @@ fn validate_tensor_bytes_finite(
                 let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                 if !v.is_finite() {
                     return Err(Error::NonFiniteWeight(format!(
-                        "non-finite F32 weight at index {idx} in tensor `{name}`"
+                        "non-finite F32 weight at index {idx} in tensor descriptor #{tensor_idx}"
                     )));
                 }
             }
@@ -2043,7 +2046,7 @@ fn validate_tensor_bytes_finite(
                 ]);
                 if !v.is_finite() {
                     return Err(Error::NonFiniteWeight(format!(
-                        "non-finite F64 weight at index {idx} in tensor `{name}`"
+                        "non-finite F64 weight at index {idx} in tensor descriptor #{tensor_idx}"
                     )));
                 }
             }
@@ -2106,6 +2109,7 @@ fn parse_safetensors_header(
     })?;
 
     let mut tensors = HashMap::with_capacity(entries.len());
+    let mut tensor_idx: usize = 0;
     for (name, desc) in entries {
         if name == "__metadata__" {
             if desc.as_object().is_none() {
@@ -2115,9 +2119,10 @@ fn parse_safetensors_header(
             }
             continue;
         }
+        tensor_idx += 1;
         let obj = desc.as_object().ok_or_else(|| {
             Error::MalformedSafetensors(format!(
-                "safetensors tensor descriptor `{name}` must be a JSON object"
+                "safetensors tensor descriptor #{tensor_idx} must be a JSON object"
             ))
         })?;
         let mut dtype: Option<TensorDtype> = None;
@@ -2127,14 +2132,16 @@ fn parse_safetensors_header(
             match k.as_str() {
                 "dtype" => {
                     let s = v.as_str().ok_or_else(|| {
-                        Error::MalformedSafetensors(format!("tensor `{name}` dtype must be string"))
+                        Error::MalformedSafetensors(format!(
+                            "tensor descriptor #{tensor_idx} dtype must be string"
+                        ))
                     })?;
                     dtype = Some(match s {
                         "F32" => TensorDtype::F32,
                         "F64" => TensorDtype::F64,
-                        other => {
+                        _ => {
                             return Err(Error::UnsupportedDtype(format!(
-                                "tensor `{name}` uses unsupported dtype `{other}`; only `F32` and `F64` are supported"
+                                "tensor descriptor #{tensor_idx} uses unsupported dtype; only `F32` and `F64` are supported"
                             )));
                         }
                     });
@@ -2142,14 +2149,14 @@ fn parse_safetensors_header(
                 "shape" => {
                     let arr = v.as_array().ok_or_else(|| {
                         Error::MalformedSafetensors(format!(
-                            "tensor `{name}` shape must be an array"
+                            "tensor descriptor #{tensor_idx} shape must be an array"
                         ))
                     })?;
                     let mut dims = Vec::with_capacity(arr.len());
                     for d in arr {
                         let dim = d.as_usize_exact().ok_or_else(|| {
                             Error::MalformedSafetensors(format!(
-                                "tensor `{name}` shape contains non-integer dimension"
+                                "tensor descriptor #{tensor_idx} shape contains non-integer dimension"
                             ))
                         })?;
                         dims.push(dim);
@@ -2159,60 +2166,66 @@ fn parse_safetensors_header(
                 "data_offsets" => {
                     let arr = v.as_array().ok_or_else(|| {
                         Error::MalformedSafetensors(format!(
-                            "tensor `{name}` data_offsets must be a 2-element array"
+                            "tensor descriptor #{tensor_idx} data_offsets must be a 2-element array"
                         ))
                     })?;
                     if arr.len() != 2 {
                         return Err(Error::MalformedSafetensors(format!(
-                            "tensor `{name}` data_offsets must have length 2"
+                            "tensor descriptor #{tensor_idx} data_offsets must have length 2"
                         )));
                     }
                     let start = arr[0].as_usize_exact().ok_or_else(|| {
                         Error::MalformedSafetensors(format!(
-                            "tensor `{name}` data_offsets[0] must be a non-negative integer"
+                            "tensor descriptor #{tensor_idx} data_offsets[0] must be a non-negative integer"
                         ))
                     })?;
                     let end = arr[1].as_usize_exact().ok_or_else(|| {
                         Error::MalformedSafetensors(format!(
-                            "tensor `{name}` data_offsets[1] must be a non-negative integer"
+                            "tensor descriptor #{tensor_idx} data_offsets[1] must be a non-negative integer"
                         ))
                     })?;
                     offsets = Some((start, end));
                 }
-                other => {
+                _ => {
                     return Err(Error::MalformedSafetensors(format!(
-                        "unexpected key `{other}` in tensor `{name}` descriptor"
+                        "unexpected key in tensor descriptor #{tensor_idx}"
                     )));
                 }
             }
         }
         let dtype = dtype.ok_or_else(|| {
-            Error::MalformedSafetensors(format!("tensor `{name}` missing `dtype`"))
+            Error::MalformedSafetensors(format!("tensor descriptor #{tensor_idx} missing `dtype`"))
         })?;
         let shape = shape.ok_or_else(|| {
-            Error::MalformedSafetensors(format!("tensor `{name}` missing `shape`"))
+            Error::MalformedSafetensors(format!("tensor descriptor #{tensor_idx} missing `shape`"))
         })?;
         let (start, end) = offsets.ok_or_else(|| {
-            Error::MalformedSafetensors(format!("tensor `{name}` missing `data_offsets`"))
+            Error::MalformedSafetensors(format!(
+                "tensor descriptor #{tensor_idx} missing `data_offsets`"
+            ))
         })?;
         if start > end || end > payload.len() {
             return Err(Error::MalformedSafetensors(format!(
-                "tensor `{name}` data_offsets [{start}, {end}] out of bounds for {}-byte payload",
+                "tensor descriptor #{tensor_idx} data_offsets [{start}, {end}] out of bounds for {}-byte payload",
                 payload.len()
             )));
         }
         let mut num_elems: usize = 1;
         for &d in &shape {
             num_elems = num_elems.checked_mul(d).ok_or_else(|| {
-                Error::MalformedSafetensors(format!("tensor `{name}` shape product overflowed"))
+                Error::MalformedSafetensors(format!(
+                    "tensor descriptor #{tensor_idx} shape product overflowed"
+                ))
             })?;
         }
         let expected_bytes = num_elems.checked_mul(dtype.byte_size()).ok_or_else(|| {
-            Error::MalformedSafetensors(format!("tensor `{name}` byte size overflowed"))
+            Error::MalformedSafetensors(format!(
+                "tensor descriptor #{tensor_idx} byte size overflowed"
+            ))
         })?;
         if end - start != expected_bytes {
             return Err(Error::MalformedSafetensors(format!(
-                "tensor `{name}` byte span {} does not match shape {:?} * {} bytes ({expected_bytes})",
+                "tensor descriptor #{tensor_idx} byte span {} does not match shape {:?} * {} bytes ({expected_bytes})",
                 end - start,
                 shape,
                 dtype.byte_size()
@@ -2224,7 +2237,7 @@ fn parse_safetensors_header(
             start,
             end,
         };
-        validate_tensor_bytes_finite(name, &entry, payload)?;
+        validate_tensor_bytes_finite(tensor_idx, &entry, payload)?;
         tensors.insert(name.clone(), entry);
     }
 
@@ -3437,11 +3450,13 @@ impl MlpInferStream {
                                 ),
                             });
                         }
-                        if col_map.insert(col_name, idx).is_some() {
+                        if let Some(first_idx) = col_map.insert(col_name, idx) {
                             return Err(Error::DuplicateFeatureColumn {
                                 line: line_num,
                                 message: format!(
-                                    "duplicate feature column `{col_name}` in TSV header at line {line_num}"
+                                    "duplicate feature column at column {} (matches column {}) in TSV header at line {line_num}",
+                                    idx + 1,
+                                    first_idx + 1
                                 ),
                             });
                         }
@@ -4101,5 +4116,82 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(temp_err.exit_code(), 3);
+    }
+
+    #[test]
+    fn errors_never_echo_phi_from_features_header_or_safetensors_header() {
+        let sentinel = "PATIENT_MRN_9948210";
+        let cfg =
+            parse_config(br#"{"format":"tsv","layers":[{"type":"linear","weight":"w"}]}"#).unwrap();
+        let valid_model = build_safetensors_f64(&[("w", &[1, 1], &[1.0])]);
+
+        // Duplicate TSV header column must not echo column text.
+        let dup_tsv = format!("sample_id\t{sentinel}\t{sentinel}\ns0\t1.0\t2.0\n");
+        let mut out = Vec::new();
+        let err = infer(
+            valid_model.as_slice(),
+            dup_tsv.as_bytes(),
+            &mut out,
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind_name(), "duplicate_feature_column");
+        assert!(out.is_empty());
+        assert!(!err.to_string().contains(sentinel), "{err}");
+        assert!(err.to_string().contains("column 3"), "{err}");
+
+        // Helper to pack raw safetensors JSON header + empty payload.
+        let pack_st = |header: &str, payload: &[u8]| -> Vec<u8> {
+            let mut bytes = Vec::with_capacity(8 + header.len() + payload.len());
+            bytes.extend_from_slice(&(header.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.extend_from_slice(payload);
+            bytes
+        };
+
+        let cases = [
+            // Non-object descriptor with PHI tensor key
+            pack_st(&format!("{{\"{sentinel}\":123}}"), &[]),
+            // Unsupported dtype containing PHI
+            pack_st(
+                &format!(
+                    "{{\"{sentinel}\":{{\"dtype\":\"{sentinel}\",\"shape\":[1],\"data_offsets\":[0,4]}}}}"
+                ),
+                &[0u8; 4],
+            ),
+            // Unexpected key inside descriptor containing PHI
+            pack_st(
+                &format!(
+                    "{{\"{sentinel}\":{{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4],\"{sentinel}\":1}}}}"
+                ),
+                &[0u8; 4],
+            ),
+            // Duplicate JSON object key containing PHI
+            pack_st(
+                &format!(
+                    "{{\"{sentinel}\":{{}},\"{sentinel}\":{{}}}}"
+                ),
+                &[],
+            ),
+        ];
+
+        for bad_model in &cases {
+            let mut out_buf = Vec::new();
+            let err = infer(
+                bad_model.as_slice(),
+                &b"sample_id\tf0\ns0\t1.0\n"[..],
+                &mut out_buf,
+                &cfg,
+                &Limits::default(),
+            )
+            .unwrap_err();
+            assert_eq!(err.exit_code(), 2);
+            assert!(out_buf.is_empty());
+            assert!(
+                !err.to_string().contains(sentinel),
+                "leaked sentinel in error: {err}"
+            );
+        }
     }
 }

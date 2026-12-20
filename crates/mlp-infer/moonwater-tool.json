@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.mlp-infer",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "Frozen-model MLP inference",
     "summary": "Tier B deterministic, zero-dependency frozen-model MLP/dense neural network inference runner (HuggingFace safetensors F32/F64, IEEE-754 f64 forward pass, TSV and BED4+ genomic probe inputs, embedded modelSha256; zero clinical weights shipped).",
     "domain": "inference",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "inference",
       "mlp",
@@ -54,7 +54,7 @@
         "semanticContractRef": "semantic.inference.predictions-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.mlp-infer.0.1.0",
+    "documentationRef": "doc.moonwater.mlp-infer.1.0.0",
     "configSchemaRef": "schema.moonwater.mlp-infer.v1",
     "resolvedDefaults": {
       "abstention": null,
@@ -97,8 +97,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.mlp-infer.0.1.0",
-    "title": "Frozen-model MLP inference 0.1.0",
+    "id": "doc.moonwater.mlp-infer.1.0.0",
+    "title": "Frozen-model MLP inference 1.0.0",
     "whenToUse": "Use it to run deterministic, offline, zero-dependency forward inference on user-supplied frozen MLP / dense classifiers exported in HuggingFace safetensors format (F32 or F64) over headered TSV feature tables or BED4+ genomic probe vectors (such as moonwater.bed-map / moonwater.bed-sample output), or copy crates/mlp-infer/src/lib.rs directly into your Rust crate.",
     "whenNotToUse": "Do not use it for convolutional, attention/transformer, recurrent, quantized (F16/BF16/INT8), or arbitrary ONNX computation graphs; do not use it for training or cohort normalization; and do not treat synthetic demo fixtures or component conformance as clinical or biological validation.",
     "assumptions": [
@@ -117,7 +117,7 @@
     "references": [
       {
         "label": "specs/tools/mlp-infer-v1.md",
-        "note": "Approved scientific contract for moonwater.mlp-infer 0.1.0 (ADR-0014 Option 3A, Decision 4A format-resolved `features` port typing)."
+        "note": "Graduated 1.0.0 scientific contract (ADR-0024) for moonwater.mlp-infer 1.0.0 (ADR-0014 Option 3A, Decision 4A format-resolved `features` port typing)."
       },
       {
         "label": "docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md",
@@ -338,7 +338,7 @@
       "id": "moonwater.mlp-infer.predictions",
       "version": "1",
       "name": "moonwater.mlp-infer.predictions",
-      "summary": "Canonical JSON prediction report emitted by moonwater.mlp-infer v0.1.0."
+      "summary": "Canonical JSON prediction report emitted by moonwater.mlp-infer v1.0.0."
     }
   ],
   "commandDoc": {
@@ -368,7 +368,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.mlp-infer-wasm.0.1.0",
+    "manifestId": "manifest.mlp-infer-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-mlp-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports). {{rustc}}."
   },
   "examples": [

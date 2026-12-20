@@ -3,12 +3,10 @@ import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { canonicalJson } from '../catalog/hash.ts';
 import type { Artifact, Ref } from '../catalog/types.ts';
 import type { StreamInputSource } from '../workbench/adapter.ts';
-import {
-  resolveBrowserExecutionProfile,
-  type BrowserExecutionProfileOptions,
-} from '../workbench/environment.ts';
+import { resolveBrowserExecutionProfile } from '../workbench/environment.ts';
 import { WorkbenchError, type FailureKind } from '../workbench/errors.ts';
 import { assertAssetBudget } from '../workbench/limits.ts';
+import { openBrowserOpfsStageStore } from '../workbench/opfsStageStore.ts';
 import type { StreamDigest } from '../workbench/receipt.ts';
 import {
   RECIPE_RUNNER_ABI,
@@ -26,6 +24,8 @@ import {
   type StepExecutionOutput,
 } from '../workbench/recipeRunner.ts';
 import { IncrementalSha256 } from '../workbench/sha256.ts';
+import type { UseRecipeRunnerOptions } from '../workbench/useRecipeRunner.ts';
+import type { OutputWritableSink } from '../workbench/useWorkbench.ts';
 import {
   executeByoWasmStep,
   isByoWasmArtifactId,
@@ -78,12 +78,18 @@ export function useMixedComposerRunner(
   const msgSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const activeSinkRef = useRef<OutputWritableSink | null>(null);
 
   const stopWorker = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     workerRef.current?.terminate();
     workerRef.current = null;
+    const sink = activeSinkRef.current;
+    if (sink) {
+      activeSinkRef.current = null;
+      void sink.abort().catch(() => {});
+    }
   }, []);
 
   useEffect(() => stopWorker, [stopWorker]);
@@ -112,18 +118,24 @@ export function useMixedComposerRunner(
   const run = useCallback(
     async (
       input: RecipeInitialInput,
-      options?: {
-        timeoutMs?: number;
-        gzipDecompressArtifact?: Artifact;
-        executionProfileOptions?: BrowserExecutionProfileOptions;
-        chunkBytes?: number;
-      },
+      options?: UseRecipeRunnerOptions,
     ) => {
       const runId = ++runSeq.current;
       stopWorker();
       const abort = new AbortController();
       abortRef.current = abort;
       const workerSlot: { current: Worker | null } = { current: null };
+      const outputSink = options?.outputSink;
+      activeSinkRef.current = outputSink ?? null;
+      let sinkHandled = false;
+      const abortThisSink = async (reason?: unknown) => {
+        if (!outputSink || sinkHandled) return;
+        sinkHandled = true;
+        if (activeSinkRef.current === outputSink) {
+          activeSinkRef.current = null;
+        }
+        await outputSink.abort(reason).catch(() => {});
+      };
 
       const loadModule = async (artifact: Artifact, signal?: AbortSignal): Promise<Uint8Array> => {
         if (isByoWasmArtifactId(artifact.id)) {
@@ -371,7 +383,28 @@ export function useMixedComposerRunner(
       Object.defineProperty(executeMixedStep, 'supportsStreaming', { value: true, enumerable: true });
 
       try {
-        await runRecipePipeline(steps, input, {
+        const stageCutStore = options?.enableOpfsCheckpoints
+          ? (await openBrowserOpfsStageStore({ keepCheckpoints: true })) ?? undefined
+          : undefined;
+        let writeChain = Promise.resolve();
+        let sinkWriteError: Error | null = null;
+        const onOutputChunk = outputSink
+          ? (chunk: Uint8Array) => {
+              const owned = chunk.slice();
+              const next = writeChain.then(async () => {
+                if (sinkWriteError || sinkHandled || runSeq.current !== runId) return;
+                try {
+                  await outputSink.write(owned);
+                } catch (err) {
+                  sinkWriteError = err instanceof Error ? err : new Error(String(err));
+                  throw sinkWriteError;
+                }
+              });
+              writeChain = next.catch(() => {});
+              return next;
+            }
+          : undefined;
+        const finalState = await runRecipePipeline(steps, input, {
           loadModule,
           executeStep: executeMixedStep,
           recipeRef,
@@ -380,10 +413,46 @@ export function useMixedComposerRunner(
           executionProfileOptions: options?.executionProfileOptions,
           chunkBytes: options?.chunkBytes,
           signal: abort.signal,
+          streamToSink: Boolean(outputSink),
+          onOutputChunk,
+          stageCutStore,
+          resumeFromCheckpoints: options?.resumeFromCheckpoints ?? options?.enableOpfsCheckpoints,
           onUpdate: (next) => {
             if (runSeq.current === runId) setState(next);
           },
         });
+        await writeChain;
+        if (sinkWriteError) {
+          throw sinkWriteError;
+        }
+        if (outputSink) {
+          if (finalState.phase === 'completed') {
+            try {
+              await outputSink.close();
+              sinkHandled = true;
+              if (activeSinkRef.current === outputSink) {
+                activeSinkRef.current = null;
+              }
+            } catch (closeErr) {
+              await abortThisSink(closeErr);
+              throw closeErr;
+            }
+          } else {
+            await abortThisSink(new Error(finalState.summary));
+          }
+        }
+      } catch (error) {
+        await abortThisSink(error);
+        if (runSeq.current === runId) {
+          const failure: FailureKind = error instanceof WorkbenchError ? error.failure : 'preparation';
+          const message = error instanceof Error ? error.message : 'Execution failed.';
+          setState((previous) => ({
+            ...previous,
+            phase: 'failed',
+            summary: message,
+            failure,
+          }));
+        }
       } finally {
         workerSlot.current?.terminate();
         if (workerRef.current === workerSlot.current) workerRef.current = null;

@@ -1,12 +1,12 @@
-# Tool Contract: `moonwater.mlp-infer` v0.1.0
+# Tool Contract: `moonwater.mlp-infer` v1.0.0
 
 - **Tool ID:** `moonwater.mlp-infer`
-- **Version:** `0.1.0`
-- **Status:** Approved (2026-12-11, [ADR-0014](../../docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md))
+- **Version:** `1.0.0`
+- **Status:** Approved (2026-12-11, [ADR-0014](../../docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md)); graduated to `1.0.0` (`released`) in `v1.7.0` (ADR-0024)
 - **Kind:** `reducer`
 - **Domain:** `inference`
 - **Numerical profile:** `Numerically equivalent` ([Constitution Article 5](../../CONSTITUTION.md#article-5-portability-and-numerical-guarantees)) — deterministic IEEE-754 `f64` forward pass with explicit left-to-right summation order, pure-Rust Cody rational Chebyshev `erf` (`< 1e-15` max absolute error vs IEEE `f64` `math.erf`), exact 6-decimal round-half-to-even string serialization (`"-0.000000"` normalized to `"0.000000"`), and deterministic lowest-index tie-breaking for `predictedIndex`.
-- **Maturity:** `experimental`
+- **Maturity:** `released`
 - **Scientific validation:** `not-provided`
 - **License:** `MIT OR Apache-2.0` ([ADR-0001](../../docs/decisions/0001-licensing-source-model-and-first-tool.md))
 - **Shipped-core dependencies:** none (Rust `std` only; 0 external dependencies, 0 internal workspace crate dependencies)

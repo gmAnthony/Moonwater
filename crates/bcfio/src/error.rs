@@ -55,20 +55,19 @@ impl BcfError {
         }
     }
 
-    /// True if this error represents an execution limit or I/O failure (exit code 1)
-    /// rather than an input/format validation failure (exit code 2).
+    /// True if this error represents an execution limit failure rather than an
+    /// input/format validation failure or I/O error.
     pub fn is_limit(&self) -> bool {
         matches!(
             self,
-            BcfError::DecompressedTooLarge { .. }
-                | BcfError::LimitExceeded { .. }
-                | BcfError::Io(_)
+            BcfError::DecompressedTooLarge { .. } | BcfError::LimitExceeded { .. }
         )
     }
 
-    /// CLI exit code under Error Contract v2 (`2` for input/format errors, `1` for limits/I/O).
+    /// Standalone CLI exit code (`2` for input/format errors, `1` for limits/I/O).
+    /// Unified CLI (`moonwater`) maps `is_limit()` to ADR-0010 exit `4` and `Io(_)` to exit `1`.
     pub fn exit_code(&self) -> u8 {
-        if self.is_limit() {
+        if self.is_limit() || matches!(self, BcfError::Io(_)) {
             1
         } else {
             2
@@ -160,5 +159,36 @@ impl std::error::Error for BcfError {
 impl From<io::Error> for BcfError {
     fn from(err: io::Error) -> Self {
         BcfError::Io(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_classification_separates_io_from_limits() {
+        let io_err = BcfError::Io(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"));
+        assert!(!io_err.is_limit());
+        assert_eq!(io_err.exit_code(), 1);
+        assert_eq!(io_err.kind_name(), "io_error");
+
+        let decomp = BcfError::DecompressedTooLarge { limit: 16 };
+        assert!(decomp.is_limit());
+        assert_eq!(decomp.exit_code(), 1);
+        assert_eq!(decomp.kind_name(), "decompressed_too_large");
+
+        let lim = BcfError::LimitExceeded {
+            detail: "too many records".to_string(),
+        };
+        assert!(lim.is_limit());
+        assert_eq!(lim.exit_code(), 1);
+        assert_eq!(lim.kind_name(), "limit_exceeded");
+
+        let fmt_err = BcfError::InvalidHeader {
+            detail: "missing #CHROM".to_string(),
+        };
+        assert!(!fmt_err.is_limit());
+        assert_eq!(fmt_err.exit_code(), 2);
     }
 }

@@ -8,8 +8,8 @@ only for sealed WASM zero-host-import and `moonwater-stream-v1` chunk-boundary c
 Part A — Self-Contained Oncology & Alignment Transform Burn-In:
   Constructs deterministic synthetic SAMv1 §4.2 BGZF BAM files in pure Python
   (`zlib` + `struct` + canonical 28-byte BGZF EOF marker) and an F64 `safetensors`
-  MLP model buffer in pure Python (`struct` + `json`), exercising all 10 `0.1.0`
-  experimental microtools and all 4 `0.1.0` experimental recipes end-to-end against
+  MLP model buffer in pure Python (`struct` + `json`), exercising all 10 cohort
+  microtools and all 4 cohort recipes (all `1.0.0` `released`) end-to-end against
   the supplied `moonwater` CLI binary.
 
 Part B — Automated Six-Gate `0.1.0 -> 1.0.0` Readiness Audit:
@@ -19,10 +19,9 @@ Part B — Automated Six-Gate `0.1.0 -> 1.0.0` Readiness Audit:
   Gate 3: Adversarial & PHI-Safe Error Contract v2 (ADR-0010, exit 2, 0 PHI leaks)
   Gate 4: Independent Reference Oracle (`validation/*/verify_reference.py` audit;
           optional `--live-external` probes/runs installed reference C binaries)
-  Gate 5: Corpus Burn-In (exact Part A counts + ADR-0023 zero high-severity divergences)
-  Gate 6: Maintainer `1.0.0` Graduation ADR (`ADR-0023`, 9/10 Tier A tools & 2/4
-          recipes graduated to `1.0.0`, `mlp-infer` & 2 Nanopore MLP recipes retained
-          at `0.1.0` `experimental`)
+  Gate 5: Corpus Burn-In (exact Part A counts + `run_v170_mlp_soak.py` + 0 high-severity divergences)
+  Gate 6: Maintainer `1.0.0` Graduation ADR (`ADR-0023` + `ADR-0024`, 10/10 cohort
+          tools & 4/4 cohort recipes graduated to `1.0.0`, `0` experimental)
 
 Scientific honesty notice:
   Every tool and recipe retains `scientificValidation: "not-provided"`.
@@ -91,16 +90,12 @@ PARALLEL_TOOLS: frozenset[str] = frozenset(
     }
 )
 
-TIER_B_SOAK_TOOLS: frozenset[str] = frozenset({"mlp-infer"})
-TIER_B_SOAK_RECIPES: frozenset[str] = frozenset(
-    {
-        "nanopore-intraoperative-methylation-step",
-        "nanopore-methylation-to-mlp-infer",
-    }
-)
+TIER_B_SOAK_TOOLS: frozenset[str] = frozenset()
+TIER_B_SOAK_RECIPES: frozenset[str] = frozenset()
 
-OVERALL_RECOMMENDATION = "TIER_A_GRADUATED_1_0_0_MLP_EXPERIMENTAL"
+OVERALL_RECOMMENDATION = "ALL_10_GRADUATED_1_0_0"
 ADR_0023_PATH = "docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md"
+ADR_0024_PATH = "docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md"
 ADR_0023_VERIFIED_EXTERNAL_BINS: dict[str, str] = {
     "bcftools": "1.19",
     "bedtools": "v2.31.1",
@@ -2318,7 +2313,9 @@ def gate4_reference_oracles(work: Path) -> dict[str, Any]:
         "note": (
             "Default audit mode is deterministic and does not probe host `PATH`. "
             "All 10/10 oracle scripts are present and syntax-valid (`validation/bcf/verify_reference.py` "
-            "covers both `bcf-to-vcf` and `vcf-to-bcf`). Per ADR-0023 live differential verification "
+            "covers both `bcf-to-vcf` and `vcf-to-bcf`; `validation/mlp-infer/run_v170_mlp_soak.py` "
+            "extends `mlp-infer` with multi-architecture, ensemble, calibration, abstention, 4-tick Nanopore, "
+            "and PHI soak verification). Per ADR-0023/ADR-0024 live differential verification "
             "executed with `--live-external`, `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, "
             "`seqkit v2.3.0`, and `tabix (htslib) 1.19` passed with 0 unexpected divergences; "
             "UCSC `liftOver` is not installed on the verification host so `bed-liftover` relies on "
@@ -2341,6 +2338,9 @@ def gate5_corpus_burnin(part_a: list[BurnInResult]) -> dict[str, Any]:
         "adr0023ExternalBinSnapshot": dict(ADR_0023_VERIFIED_EXTERNAL_BINS),
         "publicCorpusNote": (
             "9/9 Part A synthetic scenarios passed with 0 high-severity scientific divergences. "
+            "Track 4 `validation/mlp-infer/run_v170_mlp_soak.py` verifies 4L/6L F32/F64, LayerNorm/BatchNorm, "
+            "all 5 activations, 3-/5-model ensembles, temperature calibration & extreme logits, bipolar_threshold, "
+            "all 8 abstention gate subsets, 4-tick intraoperative Nanopore recipes, and PHI non-echo. "
             "Per ADR-0023 verification run, live `bcf/verify_reference.py` (92/92 PASS), "
             "`run_v120_oncology_burnin.py` (11/11 PASS), `run_v150_cohort_burnin.py` (11/11 PASS), "
             "and `run_differential.py` (63/63 PASS: 36 EXACT_AGREEMENT, 27 DELIBERATE_DIVERGENCE, 0 failed) "
@@ -2385,13 +2385,14 @@ def gate6_maintainer_adr(gates: list[dict[str, Any]]) -> dict[str, Any]:
         "UCSC `liftOver` binary is not installed on the verification host (`bed-liftover` verified against its independent pure-Python exact-rational oracle)"
     )
     open_items.append(
-        "Tier B `moonwater.mlp-infer@0.1.0` (and recipes `nanopore-intraoperative-methylation-step@0.1.0`, `nanopore-methylation-to-mlp-infer@0.1.0`) remains `0.1.0` (`experimental`) pending broader multi-architecture soak and clinical classifier schema burn-in"
+        "All 10/10 cohort tools and 4/4 cohort recipes are graduated to `1.0.0` (`released`, ADR-0023 + ADR-0024); `scientificValidation` remains `not-provided` on every tool and recipe, and zero clinical weights are shipped"
     )
     return {
         "gate": 6,
         "name": "Maintainer 1.0.0 Graduation ADR",
-        "adrRef": ADR_0023_PATH,
-        "status": "APPROVED_TIER_A_GRADUATED",
+        "adrRef": ADR_0024_PATH,
+        "priorAdrRef": ADR_0023_PATH,
+        "status": "APPROVED_ALL_GRADUATED",
         "overallRecommendation": OVERALL_RECOMMENDATION,
         "scientificValidation": "not-provided",
         "graduatedTools": graduated_tools,
@@ -2452,7 +2453,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- **Cohort scope:** {len(g6['graduatedTools'])} graduated `1.0.0` (`released`) + {len(g6['tierBSoakTrack'])} retained `0.1.0` (`experimental`) microtools; {len(g6['graduatedRecipes'])} graduated `1.0.0` + {len(g6['tierBSoakRecipes'])} retained `0.1.0` curated recipes",
         f"- **Catalog snapshot:** `{report['catalogSnapshotId']}`",
         f"- **Scientific validation:** `{report['scientificValidation']}`",
-        f"- **Overall graduation status:** **`{report['overallStatus']}`** ([ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md))",
+        f"- **Overall graduation status:** **`{report['overallStatus']}`** ([ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md))",
         f"- **ADR-0023 verified external binaries (static record):** `samtools` ({ext['samtools']}), `bcftools` ({ext['bcftools']}), `bedtools` ({ext['bedtools']}), `seqkit` ({ext['seqkit']}), `tabix` ({ext['tabix']}), `liftOver` ({ext['liftOver']})",
         "",
         "### Six-Gate Readiness Roll-Up",
@@ -2476,7 +2477,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"| 5 | {g5['name']} | `{g5['status']}` | {g5['syntheticScenariosPassed']}/{g5['syntheticScenariosTotal']} Part A synthetic scenarios passed; {g5['highSeverityDivergences']} high-severity scientific divergences |"
     )
     lines.append(
-        f"| 6 | {g6['name']} | **`{g6['status']}`** | ADR-0023 accepted: {len(g6['graduatedTools'])}/{g1['toolsTotal']} Tier A tools & {len(g6['graduatedRecipes'])}/{g1['recipesTotal']} recipes graduated to `1.0.0`; `mlp-infer` & 2 Nanopore recipes remain `0.1.0` (`experimental`) |"
+        f"| 6 | {g6['name']} | **`{g6['status']}`** | ADR-0023 + ADR-0024 accepted: {len(g6['graduatedTools'])}/{g1['toolsTotal']} tools & {len(g6['graduatedRecipes'])}/{g1['recipesTotal']} recipes graduated to `1.0.0` (`0` experimental) |"
     )
 
     lines.extend(
@@ -2528,7 +2529,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             "### Gate 2 — Cross-Target & Streaming Parity",
             "",
-            "Note: `moonwater.mlp-infer@0.1.0` declares `wasmArtifact.interface: \"moonwater-abi-v2\"` (batch multi-port envelope) and its sealed `.wasm` module also exports `moonwater-stream-v1`, compiling the `model` port on `end_port(\"model\")` before streaming `features` line-by-line.",
+            "Note: `moonwater.mlp-infer@1.0.0` declares `wasmArtifact.interface: \"moonwater-abi-v2\"` (batch multi-port envelope) and its `.wasm` module also exports `moonwater-stream-v1`, compiling the `model` port on `end_port(\"model\")` before streaming `features` line-by-line.",
             "",
             "| Tool | Declared ABI | Streaming Mode | Golden | Receipt | `1T==4T` | WASM 0-import | Snapshot SHA | Stream Chunks | CLI vs WASM | Status |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -2582,22 +2583,22 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- **Self-contained synthetic Part A scenarios:** **{g5['syntheticScenariosPassed']} / {g5['syntheticScenariosTotal']} passed** (`{g5['status']}`, {g5['highSeverityDivergences']} high-severity scientific divergences).",
             f"- **Verified live differential & cohort burn-in note:** {g5['publicCorpusNote']}",
             "",
-            "### Gate 6 — Maintainer `1.0.0` Graduation ADR (`ADR-0023`)",
+            "### Gate 6 — Maintainer `1.0.0` Graduation ADRs (`ADR-0023` + `ADR-0024`)",
             "",
-            f"- **Decision status:** **`{g6['status']}`** (`overall_recommendation = \"{g6['overallRecommendation']}\"`, [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)).",
+            f"- **Decision status:** **`{g6['status']}`** (`overall_recommendation = \"{g6['overallRecommendation']}\"`, [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)).",
             f"- **Scientific validation:** `{g6['scientificValidation']}`.",
-            f"- **Graduated to `1.0.0` (`released`) in `v1.6.0` ({len(g6['graduatedTools'])} tools, {len(g6['graduatedRecipes'])} recipes):** "
+            f"- **Graduated to `1.0.0` (`released`) ({len(g6['graduatedTools'])}/{g1['toolsTotal']} tools, {len(g6['graduatedRecipes'])}/{g1['recipesTotal']} recipes):** "
             + ", ".join(f"`{t}`" for t in g6["graduatedTools"])
             + "; recipes: "
             + ", ".join(f"`{r}`" for r in g6["graduatedRecipes"])
             + ".",
-            f"- **Retained at `0.1.0` (`experimental`) ({len(g6['tierBSoakTrack'])} tool, {len(g6['tierBSoakRecipes'])} recipes):** "
-            + ", ".join(f"`{t}`" for t in g6["tierBSoakTrack"])
+            f"- **Retained at `0.1.0` (`experimental`) ({len(g6['tierBSoakTrack'])} tools, {len(g6['tierBSoakRecipes'])} recipes):** "
+            + ("none" if not g6["tierBSoakTrack"] else ", ".join(f"`{t}`" for t in g6["tierBSoakTrack"]))
             + "; recipes: "
-            + ", ".join(f"`{r}`" for r in g6["tierBSoakRecipes"])
+            + ("none" if not g6["tierBSoakRecipes"] else ", ".join(f"`{r}`" for r in g6["tierBSoakRecipes"]))
             + ".",
             "",
-            "**Ongoing honest limits & retained experimental items:**",
+            "**Ongoing honest limits:**",
             "",
         ]
     )
@@ -2647,7 +2648,8 @@ def run_audit(cli_bin: str | None, *, quick: bool = False) -> dict[str, Any]:
         "scientificValidation": "not-provided",
         "overallStatus": OVERALL_RECOMMENDATION,
         "overall_recommendation": OVERALL_RECOMMENDATION,
-        "adrRef": ADR_0023_PATH,
+        "adrRef": ADR_0024_PATH,
+        "priorAdrRef": ADR_0023_PATH,
         "auditedTools": [tool_ref_str(t) for t in EXPERIMENTAL_TOOLS],
         "auditedRecipes": [recipe_ref_str(r) for r in EXPERIMENTAL_RECIPES],
         "graduatedTools": g6["graduatedTools"],

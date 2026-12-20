@@ -13,44 +13,30 @@ bindings, or WASM modules.
 
 **Links:** [Catalog (`moonwater.dev`)](https://moonwater.dev) · [Roadmap (`moonwater.dev/about/roadmap`)](https://moonwater.dev/about/roadmap) · [Ecosystem Comparison](docs/ecosystem-comparison.md) · [GitHub Releases & `SHA256SUMS.txt`](https://github.com/gmAnthony/Moonwater/releases) · [OCI Containers (GHCR)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) · [Nextflow / Snakemake / WDL](examples/workflows/README.md) · [`@moonwater/wasm` on npm](https://www.npmjs.com/package/@moonwater/wasm) · [`moonwater` on PyPI](https://pypi.org/project/moonwater/) · [CI & Lean 4 Runs](https://github.com/gmAnthony/Moonwater/actions)
 
-## Project status (`v1.6.0` release)
+## Project status (`v1.7.0` release)
 
-Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)–[ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md),
-**41 Tier A microtools** across 8 domains and **14 curated recipes** (of 42
-total microtools and 16 total recipes) are frozen at **`1.0.0` (`maturity:
-"released"`)** with Constitution Article 12 SemVer guarantees. Release
-**`v1.6.0`** consolidates LMIC browser-scale memory hardening
-([ADR-0020](docs/decisions/0020-streaming-memory-hardening-and-opfs-sinks.md):
-`seq-stats` exact hybrid length histogram, `vcf-concordance` `assumeSorted`
-streaming merge-join, `.fai`-sliced GRCh38 WASM `vcf-normalize`/`bed-nuc`, and
-`@moonwater/wasm` streaming output sinks & opt-in OPFS `StageCut`
-checkpointing), the `v1.4.0` zero-friction installation, CLI ergonomics, and
-workbench UX wave + `v1.5.0` workflow & IQ/OQ drop-in packs
-([ADR-0021](docs/decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md):
-`install.sh`/`install.ps1`, 4-target self-contained `pip` wheels with static
-zero-glibc musl Linux binaries, `moonwater doctor`, `--version`, `--echo-config`,
-6 explicit single-file shortcuts, browser streaming disk sinks, live CLI
-snippets, printable QC summary cards, Nextflow/Snakemake/WDL Pre-Flight QC
-subworkflows, and AMP/CAP/ISO 20397-2 IQ/OQ/PQ report templates), `v1.6+` local
-recipe compilation (`moonwater compile-recipe`), the offline zero-dependency
-MCP stdio server (`moonwater mcp`), and the 12-task deterministic stdlib Python
-MCP protocol & policy benchmark (`benchmarks/agent_eval/run_agent_benchmark.py`,
-[ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)),
-and the `v1.5.0` Tier A `0.1.0 → 1.0.0` contract graduation
-([ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md):
-9 Tier A microtools + internal `crates/bcfio` and 2 Tier A recipes promoted to
-`1.0.0`, PyPI promoted to `Development Status :: 5 - Production/Stable`, Visual
-Composer `compile-recipe` export, `ExtFanoutGroup` compiled external-input
-fan-out streaming, and `wasm32-wasip1` WASI hub parity). Only Tier B
-**`moonwater.mlp-infer@0.1.0`** and its **2 Nanopore MLP recipes**
-(`nanopore-intraoperative-methylation-step`, whose `mod-pileup-merge` step pin
-is now `1.0.0`, and `nanopore-methylation-to-mlp-infer`) remain at **`0.1.0`
-(`maturity: "experimental"`)**. All **42 microtools** (**32
-`moonwater-stream-v1` WASM modules**) and **16 curated recipes** retain
+Under [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)–[ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md),
+all **42 / 42 microtools** across 9 domains and **16 / 16 curated recipes**
+are frozen at **`1.0.0` (`maturity: "released"`, `0` `experimental`)** with
+Constitution Article 12 SemVer guarantees. Release **`v1.7.0`** completes the
+`1.0.0` contract freeze (graduating `moonwater.mlp-infer` and both Nanopore
+MLP recipes conditional on soak Gates 1–5 with zero defects; zero clinical
+weights shipped), adds compiled browser WASM targeting `moonwater-stream-v1` +
+`moonwater-abi-v2`, wires crash-resumable opt-in OPFS `StageCut` checkpoints
+and disk sinks into the `moonwater.dev` Recipe Runner alongside route-level
+code-splitting, fixes `crates/bcfio` `is_limit()` exit-code classification,
+refreshes `/about/roadmap`, records quick cohort/compiled-recipe benchmarks
+(`benchmarks/results/v1.7.0-cohort-and-compiled-quick.md`), ships the
+zero-third-party composite GitHub Action ([`action.yml`](action.yml),
+`uses: gmAnthony/Moonwater@v1.7.0`), and adds live-tested offline read-only MCP
+client templates ([`examples/mcp/`](examples/mcp/README.md)). All **42
+microtools** (**32 `moonwater-stream-v1` WASM modules**) and **16 curated
+recipes** retain **0 new external dependencies**, `#![forbid(unsafe_code)]`,
+**0 browser WASM host imports**, **0 network capability**, and
 `scientificValidation: "not-provided"` (component conformance is verified
-byte-for-byte against independent Python reference implementations, the Tier 2b
-conformance harness, and real bioinformatics tools on synthetic and public
-real-data fixtures; biological or clinical assay validation is not claimed):
+against independent Python reference implementations, the Tier 2b conformance
+harness, and real bioinformatics tools on synthetic and public real-data
+fixtures; biological or clinical assay validation is not claimed):
 
 - **Shared plumbing & embeddable SDK**:
   - [`crates/seqio`](crates/seqio/README.md): streaming plain-text FASTA and FASTQ readers, push decoders (`PushSeqDecoder`), writers, and pure-Rust SAMtools `.fai` index parser/builder/slicer (0 external dependencies).
@@ -58,13 +44,13 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   - [`crates/vcfio`](crates/vcfio/README.md): streaming plain-text VCF 4.x reading for native and WebAssembly targets (0 external dependencies).
   - [`crates/gffio`](crates/gffio/README.md): streaming plain-text GFF3 and GTF 9-column gene annotation reading with strict coordinate/attribute validation and `##FASTA` termination (0 external dependencies).
   - `crates/bamio`: streaming SAMv1 §4.1/§4.2 BGZF BAM header, record, push decoder (`PushBamDecoder`), writer (`BamWriter`/`BgzfWriter`), deterministic parallel BGZF (`--threads <N>`), `.bai`/`.tbi`/`.csi` virtual-offset readers & region slicers, CIGAR/long-CIGAR (`CG:B,I`), and auxiliary tag (`MM`/`ML`, `RX`/`MI`, `SA:Z:`) codec reusing ADR-0004 pure-Rust `flate2` (0 new external crates, `#![forbid(unsafe_code)]`).
-  - `crates/bcfio` (`1.0.0`): pure-Rust streaming GA4GH BCFv2.2 header dictionary and typed binary record encoder/decoder reusing ADR-0004 `flate2` and `moonwater-vcfio` / `moonwater-bamio` BGZF framing (0 new external crates, `#![forbid(unsafe_code)]`, [ADR-0019](docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)).
-  - `crates/wasm-abi`: isolates the frozen `1.0.0` `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across **32** high-volume WASM microtools with reusable linear-memory scratch buffers, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)–[ADR-0020](docs/decisions/0020-streaming-memory-hardening-and-opfs-sinks.md)) linear-memory FFI boundaries (zero host imports).
-  - [`packages/moonwater-wasm`](packages/moonwater-wasm/README.md) (`@moonwater/wasm` v1.6.0, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md)–[ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)): zero-dependency embeddable TypeScript/ESM SDK for browsers and Node 22+ (`inspectMoonwaterModule`, `createMoonwaterStreamSession`, `runMoonwaterTool`, `runMoonwaterRecipe` with lockstep wave streaming & per-port `.gz`/BGZF decompression, streaming output sinks & opt-in OPFS `StageCut` checkpointing `StreamOutputSink` / `createWritableStreamSink` / `createOpfsFileSink` / `createSyncAccessSource` / `createOpfsStageStore` / `createMemoryStageStore`, zero-dep `Blob.slice()` `.fai`/`.bai`/`.tbi`/`.csi` region slicers plus `runIndexedVcfNormalize` / `runIndexedBedNuc`, `IncrementalSha256`, environment-aware `File.slice()` streaming, and ADR-0008 receipts), published via npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`).
+  - `crates/bcfio` (`1.0.0`): pure-Rust streaming GA4GH BCFv2.2 header dictionary and typed binary record encoder/decoder reusing ADR-0004 `flate2` and `moonwater-vcfio` / `moonwater-bamio` BGZF framing (0 new external crates, `#![forbid(unsafe_code)]`, [ADR-0019](docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), `is_limit()` exit-code fix in `v1.7.0`).
+  - `crates/wasm-abi`: isolates the frozen `1.0.0` `moonwater-abi-v1` (single-input), `moonwater-abi-v2` (multi-input named ports, [ADR-0007](docs/decisions/0007-multi-input-contracts-and-wasm-abi-v2.md)), and additive `moonwater-stream-v1` (chunked streaming push/drain ABI across **32** high-volume WASM microtools and compiled browser WASM recipes with reusable linear-memory scratch buffers, [ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md)–[ADR-0020](docs/decisions/0020-streaming-memory-hardening-and-opfs-sinks.md), [ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)) linear-memory FFI boundaries (zero host imports).
+  - [`packages/moonwater-wasm`](packages/moonwater-wasm/README.md) (`@moonwater/wasm` v1.7.0, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md)–[ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)): zero-dependency embeddable TypeScript/ESM SDK for browsers and Node 22+ (`inspectMoonwaterModule`, `createMoonwaterStreamSession`, `runMoonwaterTool`, `runMoonwaterRecipe` with lockstep wave streaming & per-port `.gz`/BGZF decompression, streaming output sinks & opt-in OPFS `StageCut` checkpointing `StreamOutputSink` / `createWritableStreamSink` / `createOpfsFileSink` / `createSyncAccessSource` / `createOpfsStageStore` / `createMemoryStageStore`, zero-dep `Blob.slice()` `.fai`/`.bai`/`.tbi`/`.csi` region slicers plus `runIndexedVcfNormalize` / `runIndexedBedNuc`, `IncrementalSha256`, environment-aware `File.slice()` streaming, and ADR-0008 receipts), published via npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`).
   - [`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md): copy-pasteable zero-upload `@moonwater/wasm` browser portal starter streaming local Nanopore BAM methylation → frozen-model MLP inference with ADR-0008 receipts (`scientificValidation: "not-provided"`, zero clinical weights shipped).
   - [`examples/oncology-preflight-portal/`](examples/oncology-preflight-portal/README.md): turnkey zero-upload LMIC oncology browser pre-flight portal combining targeted somatic panel exon drop-out & FFPE strand QC, LOH-aware Tumor–Normal identity (`somatic-panel-tumor-normal-qc` + optional `.bai`/`.csi` `File.slice()` pre-slicing), local BAM PHI redaction (`bam-redact`), and streaming intraoperative Nanopore methylation ticks (`nanopore-intraoperative-methylation-step`; `scientificValidation: "not-provided"`).
   - [`examples/proof-point-end-to-end/`](examples/proof-point-end-to-end/README.md): reproducible 2-command End-to-End Proof Points comparing Clinical Panel BAM + VCF QC (`clinical-panel-bam-vcf-qc`, plus optional `--giab-dir` NIST GIAB HG002 CMRG mode) against `bedtools`/`samtools`/`bcftools` and a 1,024-probe Nanopore Methylation → frozen-model MLP inference DAG (`nanopore-methylation-to-mlp-infer`) with byte-for-byte Native CLI == `@moonwater/wasm` output & ADR-0008 receipt parity (`scientificValidation: "not-provided"`).
-- **42 microtools across 9 domains (41 `released` Tier A tools at `v1.0.0` + 1 `experimental` Tier B tool at `v0.1.0`: `mlp-infer`) and 16 curated recipes (14 `released` at `v1.0.0` + 2 `experimental` at `v0.1.0`)**:
+- **42 / 42 microtools across 9 domains and 16 / 16 curated recipes frozen at `v1.0.0` (`maturity: "released"`, `0` `experimental`)**:
   - **Sequence** (`crates/seq-*`, `crates/fastq-*`, 0 external dependencies, `released` `v1.0.0`):
     - [`crates/seq-detect`](crates/seq-detect/README.md) (`moonwater.seq-detect` v1.0.0): exact $O(1)$-space leading-byte format detector (`fasta`, `fastq`, `compressed` gzip/bzip2/xz/zstd, `empty`, `unknown`; pure Rust `std`, zero dependencies).
     - [`crates/seq-filter`](crates/seq-filter/README.md) (`moonwater.seq-filter` v1.0.0): exact $O(1)$-record-memory streaming FASTA/FASTQ filter (`minLength`, `maxLength`, `maxNBases`, `lineWidth`, optional deterministic `--threads <N>`).
@@ -114,9 +100,9 @@ real-data fixtures; biological or clinical assay validation is not claimed):
     - `crates/bam-filter` (`moonwater.bam-filter` v1.0.0, `released`, [ADR-0017](docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)): streaming BGZF SAMv1 BAM record filter (flags, MAPQ, read length, regions, tags, `moonwater-stream-v1`, `--threads <N>`, verified vs. `samtools view`).
     - `crates/bam-chimeric` (`moonwater.bam-chimeric` v1.0.0, `released`, [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)): streaming SAMv1 `SA:Z:` chimeric split-alignment gene-fusion & `same_gene_itd` breakpoint extractor (`moonwater-abi-v2` + `moonwater-stream-v1`, `--threads <N>`).
     - `crates/mod-pileup-merge` (`moonwater.mod-pileup-merge` v1.0.0, `released`, 0 external deps, [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)): exact commutative monoid merger for incremental 8-column `bam-mod-pileup` count tables (`moonwater-abi-v2` + `moonwater-stream-v1`).
-  - **Inference (Tier B, `experimental` `v0.1.0`)**:
-    - [`crates/mlp-infer`](crates/mlp-infer/README.md) (`moonwater.mlp-infer` v0.1.0, `maturity: "experimental"`, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md), [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md)): pure-Rust `#![forbid(unsafe_code)]`, zero-dependency deterministic `f64` frozen-model MLP inference runner over HuggingFace `safetensors` (`F32`/`F64`) with embedded `modelSha256`, `tsv` and `bed_values` inputs, optional `bipolar_threshold` sparse CpG encoding, softmax `temperature`, multi-submodel `ensembleModels`, explicit abstention gates, and zero clinical weights shipped (`scientificValidation: "not-provided"`).
-- **16 curated linear, fan-out, & multi-port DAG recipes (14 `released` `v1.0.0` + 2 `experimental` `v0.1.0`)**:
+  - **Inference (Tier B, `released` `v1.0.0`)**:
+    - [`crates/mlp-infer`](crates/mlp-infer/README.md) (`moonwater.mlp-infer` v1.0.0, `maturity: "released"`, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md), [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md), [ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)): pure-Rust `#![forbid(unsafe_code)]`, zero-dependency deterministic `f64` frozen-model MLP inference runner over HuggingFace `safetensors` (`F32`/`F64`) with embedded `modelSha256`, `tsv` and `bed_values` inputs, optional `bipolar_threshold` sparse CpG encoding, softmax `temperature`, multi-submodel `ensembleModels`, explicit abstention gates, and zero clinical weights shipped (`scientificValidation: "not-provided"`).
+- **16 / 16 curated linear, fan-out, & multi-port DAG recipes frozen at `v1.0.0` (`maturity: "released"`, `0` `experimental`)**:
   - [`recipes/filter-and-stats.json`](recipes/filter-and-stats.json) (`seq-filter` → `seq-stats`, FASTA, `released` `v1.0.0`)
   - [`recipes/filter-revcomp-stats.json`](recipes/filter-revcomp-stats.json) (`seq-filter` → `seq-revcomp` → `seq-stats`, FASTA, `released` `v1.0.0`)
   - [`recipes/filter-and-kmer.json`](recipes/filter-and-kmer.json) (`seq-filter` → `seq-kmer`, FASTA, `released` `v1.0.0`)
@@ -129,24 +115,24 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   - [`recipes/clinical-panel-bam-vcf-qc.json`](recipes/clinical-panel-bam-vcf-qc.json) (Multi-port DAG, [ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md): `alignments` + `variants` + `panel` + `reference` → `bed-merge` → `bam-depth` + `vcf-normalize` → `vcf-filter` → `vcf-bed-intersect` → `vcf-stats`, `released` `v1.0.0`)
   - [`recipes/nanopore-multimodal-bam-prep.json`](recipes/nanopore-multimodal-bam-prep.json) & [`recipes/harmonized-window-gc-profile.json`](recipes/harmonized-window-gc-profile.json) (multi-modal nanopore & cytogenetics prep multi-port DAGs composing `chrom-rename`, `bed-windows`, `bed-nuc`, `bam-depth`, and `bam-allele-counts`, `released` `v1.0.0`)
   - [`recipes/rna-chimeric-fusion-candidates.json`](recipes/rna-chimeric-fusion-candidates.json) & [`recipes/somatic-panel-tumor-normal-qc.json`](recipes/somatic-panel-tumor-normal-qc.json) (`released` `v1.0.0`, [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md): `gff-to-bed` → `bam-chimeric@1.0.0` gene-fusion/ITD extraction and dual-sink `bam-depth` + `bam-allele-counts` → `allele-concordance@1.0.0` Tumor–Normal panel QC)
-  - [`recipes/nanopore-methylation-to-mlp-infer.json`](recipes/nanopore-methylation-to-mlp-infer.json) & [`recipes/nanopore-intraoperative-methylation-step.json`](recipes/nanopore-intraoperative-methylation-step.json) (`experimental` `v0.1.0`, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md) / [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md): Nanopore methylation → `mod-pileup-merge@1.0.0` → `bed-map` → `mlp-infer@0.1.0` with abstention gates; zero clinical weights shipped)
+  - [`recipes/nanopore-methylation-to-mlp-infer.json`](recipes/nanopore-methylation-to-mlp-infer.json) & [`recipes/nanopore-intraoperative-methylation-step.json`](recipes/nanopore-intraoperative-methylation-step.json) (`released` `v1.0.0`, [ADR-0014](docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md) / [ADR-0018](docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md) / [ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md): Nanopore methylation → `mod-pileup-merge@1.0.0` → `bed-map` → `mlp-infer@1.0.0` with abstention gates; zero clinical weights shipped)
   - Verified across native CLI, `wasm32-wasip1`, browser WASM builds, independent Python reference scripts, the executable Tier 2b conformance harness ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py)), the 28-case Real-World Ugly-Data Gauntlet ([`validation/differential/ugly_data_gauntlet.py`](validation/differential/ugly_data_gauntlet.py)), and public real-data differential suites under [`validation/`](validation/).
 - **Lean 4 Formal Verification Pilot (`formal/lean/`, [docs/formal-verification.md](docs/formal-verification.md))**:
   - Zero-dependency, zero-`sorry`, zero-custom-axiom Lean 4 (`v4.36.0`) proof suite auditing **40 machine-checked theorems** across 7 specification modules (`IntervalAlgebra`, `VcfNormalize`, `ParallelMonoid`, `RecipeDag`, `ModPileupMonoid`, `GenomicIndex`, `ParallelBgzf`: BED interval merge/complement/slop algebra, VCF Tan et al. haplotype-preserving normalization & parsimony, ADR-0006 parallel monoid determinism, ADR-0011/0016 DAG acyclicity & wave-decomposed stage-cut streaming, ADR-0018 intraoperative methylation pileup commutative-monoid invariance, ADR-0017 SAMv1/CSIv1 `VirtualOffset` & `reg2bins` region-query soundness, and ordered block-parallel BGZF determinism & lossless round-trip), surfaced directly on `moonwater.dev` with inspectable source code. Tier 2a specification proofs only—not Rust implementation extraction or Tier 3 clinical validation.
 - **Tier 2b Executable Conformance, Ugly-Data Gauntlet & Public Real-Data Differential Corpus ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py), [docs/differential-characterization.md](docs/differential-characterization.md))**:
   - Executable Tier 2b conformance harness ([`validation/tier2b/run_conformance.py`](validation/tier2b/run_conformance.py), supporting `--report-md` Lab IQ/OQ verification reports with AMP/CAP/ISO 20397-2 IQ/OQ/PQ traceability matrix covering all 42 tools and 16 recipes), 28-case Real-World Ugly-Data Gauntlet ([`validation/differential/ugly_data_gauntlet.py`](validation/differential/ugly_data_gauntlet.py)), pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` verifier ([`validation/indexing/verify_reference.py`](validation/indexing/verify_reference.py)), reproducible public real-data differential characterization (`validation/differential/`), seeded differential fuzzing ([`validation/differential/fuzz_differential.py`](validation/differential/fuzz_differential.py)), and PyTorch frozen-model MLP numerical equivalence verification ([`validation/mlp-infer/verify_pytorch_equivalence.py`](validation/mlp-infer/verify_pytorch_equivalence.py)) cross-checking Moonwater microtools and multi-port DAG recipes live against `seqkit v2.3.0`, `bedtools v2.31.1`, `bcftools 1.19`, `bgzip`, `samtools 1.19.2`, and `tabix (htslib) 1.19`.
 - **Agent-first unified CLI, concurrency layers, indexing, Error Contract v2, provenance receipts & skill**:
-  - [`crates/cli`](crates/cli/README.md) (`moonwater` v1.6.0): single binary for machine-readable discovery (`list --json`, `describe --json`), offline self-check (`doctor [--json]`), `--version`, `--echo-config`, trailing positional `[FILE]`, 6 explicit zero-guessing single-file shortcuts (`seq-stats --format`, `bam-stats`, `vcf-stats`, `bed-stats`, `gff-stats --format`, `seq-detect`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for all **17** two-input tools and `--reference-fai` for GRCh38-safe bounded-RAM `vcf-normalize`/`bed-nuc`), pure-Rust random-access indexing (`faidx`, `slice` across `.bai`/`.tbi`/`.csi`), in-process linear, 1→N fan-out, and multi-port DAG recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` and repeatable `--decompress-port <port>=gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes` / `--max-decompressed-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy`), ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), local recipe compilation (`compile-recipe`), and the offline MCP stdio server (`mcp`).
-  - **Local compiled recipes & offline MCP server ([ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md))**: `moonwater compile-recipe` emits an inspectable standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json` (`native`, `wasm32-unknown-unknown`, `wasm32-wasip1`; explicit `StreamEdge`, `ExtFanoutGroup` concurrent external-input fan-out streaming, and `StageCut` buffers; pure-`std` 100% air-gapped, ADR-0004 `flate2`-backed recipes require only the 6 cached pure-Rust crates); `moonwater mcp` exposes a zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 stdio server (`--root`, `--read-only`, `--max-inline-bytes`, 10 tools, 4 resources); and `benchmarks/agent_eval/run_agent_benchmark.py` runs a 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark).
+  - [`crates/cli`](crates/cli/README.md) (`moonwater` v1.7.0): single binary for machine-readable discovery (`list --json`, `describe --json`), offline self-check (`doctor [--json]`), `--version`, `--echo-config`, trailing positional `[FILE]`, 6 explicit zero-guessing single-file shortcuts (`seq-stats --format`, `bam-stats`, `vcf-stats`, `bed-stats`, `gff-stats --format`, `seq-detect`), exact JSON-config execution (`run --config`, including multi-input `--input-port <name>=<path>` for all **17** two-input tools and `--reference-fai` for GRCh38-safe bounded-RAM `vcf-normalize`/`bed-nuc`), pure-Rust random-access indexing (`faidx`, `slice` across `.bai`/`.tbi`/`.csi`), in-process linear, 1→N fan-out, and multi-port DAG recipe validation/execution (`check-recipe`, `run-recipe`), explicit opt-in `--decompress gzip` and repeatable `--decompress-port <port>=gzip` at the I/O boundary (never auto-guessed; bounded by `--max-output-bytes` / `--max-decompressed-bytes`), self-certifying provenance receipts (`--receipt`, `verify-receipt`), offline source copying (`copy`), ready-to-compile standalone vendoring (`vendor --list`, `vendor <tool-id> --out <dir>`), local recipe compilation (`compile-recipe`), and the offline MCP stdio server (`mcp`).
+  - **Local compiled recipes, offline MCP server & GitHub Action ([ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md), [ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md))**: `moonwater compile-recipe` emits an inspectable standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json` (`native`, `wasm32-unknown-unknown` including streaming browser WASM targeting `moonwater-stream-v1` + `abi-v2`, `wasm32-wasip1`; explicit `StreamEdge`, `ExtFanoutGroup` concurrent external-input fan-out streaming, and `StageCut` buffers; pure-`std` 100% air-gapped, ADR-0004 `flate2`-backed recipes require only the 6 cached pure-Rust crates); `moonwater mcp` exposes a zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 stdio server (`--root`, `--read-only`, `--max-inline-bytes`, 10 tools, 2 catalog + 16 recipe resources) with ready-to-paste client configs in [`examples/mcp/`](examples/mcp/README.md); [`action.yml`](action.yml) (`uses: gmAnthony/Moonwater@v1.7.0`) provides a zero-third-party composite GitHub Action wrapping `install.{sh,ps1}` with fail-closed `SHA256SUMS.txt` verification; and `benchmarks/agent_eval/run_agent_benchmark.py` runs a 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark).
   - **Error Contract v2 ([ADR-0010](docs/decisions/0010-error-contract-v2.md))**: compact canonical JSON stderr by default (plus presentation-only `--error-format <json|text>`) with structured `tool`/`step`/`port`/`line`/`record`/`hint` context, refined `EXIT_CONFIG` (`3`) kinds (`invalid_usage`, `unknown_tool`, `invalid_config`, `incompatible_recipe`, `unsupported_topology`), contract exit codes (`0`/`1`/`2`/`3`/`4`), and tested PHI-safe diagnostics.
   - **Layer 1 bounded streaming pipes, 1→N fan-out, & multi-port DAGs ([ADR-0005](docs/decisions/0005-bounded-edge-pipes-and-backpressure.md), [ADR-0009](docs/decisions/0009-single-pass-fanout-recipes.md), [ADR-0011](docs/decisions/0011-multi-port-recipes-and-dag-execution.md), [ADR-0016](docs/decisions/0016-placement-aware-recipe-execution-and-dataflow-profiles.md))**: `moonwater run-recipe` streams concurrent linear, fan-out, and multi-port DAG stages in-process across fixed-capacity 256 KiB recycled-chunk pipes with blocking backpressure and zero intermediate temp files.
   - **Layer 2 deterministic intra-tool parallelism ([ADR-0006](docs/decisions/0006-deterministic-intra-tool-parallelism.md), [ADR-0017](docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md), [ADR-0019](docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md))**: explicit `--threads <N>` execution setting (`N >= 1`, default `1`; never auto-detects host CPU count) across **19** microtools (8 sequence/variant tools plus `bgzf-compress`, `bcf-to-vcf`, `vcf-to-bcf`, and all 8 BAM tools via parallel BGZF) and recipes containing them, implemented with pure Rust `std` under `#![forbid(unsafe_code)]` with bit-for-bit identical output to `--threads 1`.
   - **Self-certifying execution provenance receipts ([ADR-0008](docs/decisions/0008-self-certifying-provenance-receipts.md))**: `--receipt <FILE>` and offline `verify-receipt` emit and verify canonical, privacy-safe `schemaVersion: "1"` SHA-256 receipts (zero timestamps, hostnames, file paths, or execution settings)—byte-for-byte compatible between the `moonwater` CLI and the browser WebAssembly workbench.
   - [`skills/moonwater/SKILL.md`](skills/moonwater/SKILL.md): ready-to-load agent skill for deterministic tool discovery, invocation, multi-input ports, multi-port DAG recipes, receipt verification, Error Contract v2 recovery, and source vendoring.
-- **Distribution, OCI containers & LMIC offline air-gapped bundles ([docs/distribution.md](docs/distribution.md))**:
-  - 1-command checksum-verifying installers (`install.sh` / `install.ps1`), 4-target prebuilt native CLI binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc` `.zip`) with `SHA256SUMS.txt`, signed multi-arch `FROM scratch` (`ghcr.io/gmanthony/moonwater:1.6.0`) and workflow (`:1.6.0-workflow`) OCI images + Nextflow/Snakemake/WDL Pre-Flight QC subworkflows (`examples/workflows/`), multi-arch Homebrew formula (`Formula/moonwater.rb`), PyPI OIDC Trusted Publishing for the self-contained zero-dependency Python SDK (`Development Status :: 5 - Production/Stable`, 4-target wheels including static zero-glibc musl Linux `manylinux_2_28_*.musllinux_1_2_*` wheels), npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`) for `@moonwater/wasm`, and self-verifying **LMIC air-gapped offline bundles** pairing the native binary, the full static offline `moonwater.dev` WASM catalog, `verify-offline.sh` / `verify-offline.ps1`, and a CSP-hardened localhost server (`serve-offline.py`). Rust crates stay `publish = false` (`moonwater vendor` / pinned git dependencies per [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)).
+- **Distribution, GitHub Action, OCI containers & LMIC offline air-gapped bundles ([docs/distribution.md](docs/distribution.md))**:
+  - 1-command checksum-verifying installers (`install.sh` / `install.ps1`), zero-third-party composite GitHub Action (`uses: gmAnthony/Moonwater@v1.7.0`, [`action.yml`](action.yml), verified by `scripts/ci/test-action.py`), 4-target prebuilt native CLI binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc` `.zip`) with `SHA256SUMS.txt`, signed multi-arch `FROM scratch` (`ghcr.io/gmanthony/moonwater:1.7.0`) and workflow (`:1.7.0-workflow`) OCI images + Nextflow/Snakemake/WDL Pre-Flight QC subworkflows (`examples/workflows/`), multi-arch Homebrew formula (`Formula/moonwater.rb`), PyPI OIDC Trusted Publishing for the self-contained zero-dependency Python SDK (`Development Status :: 5 - Production/Stable`, 4-target wheels including static zero-glibc musl Linux `manylinux_2_28_*.musllinux_1_2_*` wheels), npm OIDC Trusted Publishing (`.github/workflows/publish-npm.yml`) for `@moonwater/wasm`, and self-verifying **LMIC air-gapped offline bundles** pairing the native binary, the full static offline `moonwater.dev` WASM catalog, `verify-offline.sh` / `verify-offline.ps1`, and a CSP-hardened localhost server (`serve-offline.py`). Rust crates stay `publish = false` (`moonwater vendor` / pinned git dependencies per [ADR-0015](docs/decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md)).
 - **Zero-dependency typed Python SDK**: [`python/`](python/README.md)
-  (`python/moonwater` v1.6.0, `Development Status :: 5 - Production/Stable`)
+  (`python/moonwater` v1.7.0, `Development Status :: 5 - Production/Stable`)
   provides a Python 3.10+ stdlib-only, PEP 561 typed subprocess client bundling
   the native CLI binary inside 4-target wheels (including static zero-glibc musl
   Linux `manylinux_2_28_*.musllinux_1_2_*` wheels), covering all **42**
@@ -160,21 +146,22 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   scientific code in Python.
 - **Companion catalog, Offline Visual Recipe Composer & streaming local WASM workbench**: [`web/`](web/README.md)
   (published via Vercel at [moonwater.dev](https://moonwater.dev) from official
-  release snapshot **`v1.6.0`**) is a searchable static catalog of all **42**
-  versioned tool contracts (**41 `released` at `1.0.0`**, **1 `experimental` at
-  `0.1.0`**) and **16** curated recipes (**14 `released` at `1.0.0`**, **2
-  `experimental` at `0.1.0`**) with an inspectable **Source** tab, inspectable
-  Lean 4 formal verification proof browser (`/about/validation/formal`), an
-  **Offline Visual Recipe Composer** (`/recipes/composer`) for authoring,
-  port-validating, executing in Chrome WASM (including fail-closed zero-import
-  BYO-WASM steps), and exporting ADR-0009/ADR-0011/ADR-0014 DAG recipes and
-  `moonwater compile-recipe` commands with zero uploads, isolated worker-based
+  release snapshot **`v1.7.0`**) is a searchable static catalog of all **42 / 42**
+  versioned tool contracts and **16 / 16** curated recipes (**all frozen at
+  `1.0.0`, `maturity: "released"`, `0` `experimental`**) with an inspectable
+  **Source** tab, inspectable Lean 4 formal verification proof browser
+  (`/about/validation/formal`), an **Offline Visual Recipe Composer**
+  (`/recipes/composer`) for authoring, port-validating, executing in Chrome
+  WASM (including fail-closed zero-import BYO-WASM steps), and exporting
+  ADR-0009/ADR-0011/ADR-0014 DAG recipes and `moonwater compile-recipe` commands
+  with zero uploads, route-level code-splitting, isolated worker-based
   `moonwater-abi-v1`, `moonwater-abi-v2`, and environment-aware
   **`moonwater-stream-v1`
   ([ADR-0013](docs/decisions/0013-streaming-wasm-abi-and-environment-aware-execution.md))**
   `File.slice()` streaming WASM workbenches across **32** microtools and browser
-  DAG recipes, streaming output-to-disk sinks (`Stream output to disk`), live
-  CLI command snippets, printable contract-only QC summary cards, plus browser
+  DAG recipes, crash-resumable opt-in OPFS `StageCut` checkpoints & streaming
+  output-to-disk sinks (`Stream output to disk`) in the Recipe Runner, live CLI
+  command snippets, printable contract-only QC summary cards, plus browser
   ADR-0008 receipt download and offline verification. `scripts/seal-catalog.mjs`
   auto-discovers per-tool manifests (`crates/*/moonwater-tool.json`) and curated
   recipes (`recipes/*.json`), verifying compiled WASM modules against
@@ -183,21 +170,21 @@ real-data fixtures; biological or clinical assay validation is not claimed):
 
 ## Governance and documentation
 
-- [CONSTITUTION.md](CONSTITUTION.md) — governing design policy (v0.7),
+- [CONSTITUTION.md](CONSTITUTION.md) — governing design policy (v0.8),
   priorities, scientific evidence & verification philosophy, dependency rules,
   and licensing
-- [docs/roadmap.md](docs/roadmap.md) ([published live at `moonwater.dev/about/roadmap`](https://moonwater.dev/about/roadmap)) — product roadmap (`Usable Today` → `v1.3` cohort/memory completion & sprawl freeze → `v1.4` 1-command install & task-first UX → `v1.5` Tier A `0.1.0 → 1.0.0` graduation → `v1.6.0` consolidated release with local recipe compilation, offline MCP server, Composer `compile-recipe` export, and `ExtFanoutGroup` fan-out streaming under [ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md) & [ADR-0023](docs/decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)), anti-drift scope gates, and parked session ideas
+- [docs/roadmap.md](docs/roadmap.md) ([published live at `moonwater.dev/about/roadmap`](https://moonwater.dev/about/roadmap)) — product roadmap (`Usable Today` → `v1.3` cohort/memory completion & sprawl freeze → `v1.4` 1-command install & task-first UX → `v1.5` Tier A `0.1.0 → 1.0.0` graduation → `v1.6.0` local compiled recipes & offline MCP → `v1.7.0` full-catalog `1.0.0` freeze, streaming compiled browser WASM, OPFS Recipe Runner, `action.yml`, and `examples/mcp/` under [ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md)), anti-drift scope gates, and parked session ideas
 - [docs/formal-verification.md](docs/formal-verification.md) — Lean 4 formal
   verification pilot (40 machine-checked Tier 2a specification theorems)
-- [docs/distribution.md](docs/distribution.md) — Homebrew, PyPI, npm, OCI
-  containers, GitHub Releases, and LMIC air-gapped offline bundle guide
-- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`–`v1.6.0`)
+- [docs/distribution.md](docs/distribution.md) — GitHub Action, Homebrew, PyPI,
+  npm, OCI containers, GitHub Releases, and LMIC air-gapped offline bundle guide
+- [CHANGELOG.md](CHANGELOG.md) — release history (`v0.1.0`–`v1.7.0`)
 - [docs/catalog-specification.md](docs/catalog-specification.md) — companion
   catalog website and WASM workbench specification
 - [docs/agentic-development.md](docs/agentic-development.md) — task lifecycle,
   validation gates, and human/agent authority boundaries
-- [AGENTS.md](AGENTS.md) — short working instructions for coding agents developing Moonwater
 - [docs/for-agents.md](docs/for-agents.md) — guide for external AI agents building CLI, Python, `@moonwater/wasm`, and `moonwater mcp` workflows (paired with auto-generated [`moonwater.dev/llms.txt`](web/public/llms.txt))
+- [AGENTS.md](AGENTS.md) — short working instructions for coding agents developing Moonwater
 - [skills/moonwater/SKILL.md](skills/moonwater/SKILL.md) — agent skill for
   using Moonwater microtools via the `moonwater` CLI
 - [docs/decisions/](docs/decisions/) — recorded maintainer architecture,
@@ -206,16 +193,18 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   embeddable SDK/inference, `v1.0.0` contract freeze, placement-aware waves,
   `v1.2.0` indexing/BAM transforms, oncology track, clinical/cohort plumbing,
   OPFS memory hardening, `v1.4.0` install/UX, `v1.6+` local compiled recipes
-  / offline MCP, and `v1.5.0` Tier A graduation / `v1.6.0` consolidated release
-  decisions (`ADR-0001`–`ADR-0023`)
+  / offline MCP, `v1.5.0` Tier A graduation / `v1.6.0` release, and `v1.7.0`
+  full-catalog `1.0.0` freeze / streaming compiled WASM / OPFS Recipe Runner /
+  composite GitHub Action decisions (`ADR-0001`–`ADR-0024`)
 
 ## Repository layout
 
 | Path | Role |
 | --- | --- |
+| `action.yml` | Zero-third-party composite GitHub Action (`uses: gmAnthony/Moonwater@v1.7.0`) wrapping `scripts/packaging/install.{sh,ps1}` with fail-closed `SHA256SUMS.txt` verification |
 | `crates/` | Cargo workspace for all 42 Rust microtools, 42 WASM wrappers, shared plumbing (`seqio` + `.fai`, `bedio`, `vcfio`, `gffio`, `bamio` + `.bai`/`.tbi`/`.csi`, `bcfio`, `wasm-abi`), optional boundary adapters (`bgzf-compress`, `gzip-decompress`, `bam-*`, `bcf-to-vcf`, `vcf-to-bcf`), Tier B inference (`mlp-infer`), and unified `moonwater` CLI (`cli`) |
 | `packages/` | Zero-dependency embeddable `@moonwater/wasm` JS/TS SDK (`packages/moonwater-wasm/`) for browsers and Node 22+ |
-| `examples/` | Copy-pasteable zero-upload `@moonwater/wasm` browser portal starters ([`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md), [`examples/oncology-preflight-portal/`](examples/oncology-preflight-portal/README.md)), Nextflow/Snakemake/WDL workflow modules ([`examples/workflows/`](examples/workflows/README.md)), and reproducible End-to-End Proof Points ([`examples/proof-point-end-to-end/`](examples/proof-point-end-to-end/README.md)) |
+| `examples/` | Copy-pasteable zero-upload `@moonwater/wasm` browser portal starters ([`examples/browser-pipeline-starter/`](examples/browser-pipeline-starter/README.md), [`examples/oncology-preflight-portal/`](examples/oncology-preflight-portal/README.md)), offline MCP client templates ([`examples/mcp/`](examples/mcp/README.md)), Nextflow/Snakemake/WDL workflow modules ([`examples/workflows/`](examples/workflows/README.md)), and reproducible End-to-End Proof Points ([`examples/proof-point-end-to-end/`](examples/proof-point-end-to-end/README.md)) |
 | `recipes/` | 16 curated linear, fan-out (ADR-0009), & multi-port DAG (ADR-0011/ADR-0014/ADR-0018) recipe manifests covering sequence QC, interval stats, clinical VCF/BAM panel QC, nanopore methylation probe prep, intraoperative methylation accumulation, RNA chimeric fusions/ITDs, Tumor–Normal panel QC, genome-wide CNV/GC/BAF binning, cross-build contig harmonization, and frozen-model MLP inference |
 | `formal/lean/` | Zero-dependency Lean 4 (`v4.36.0`) formal verification pilot (40 machine-checked Tier 2a specification theorems, zero `sorry`, zero custom axioms) |
 | `python/` | Zero-dependency typed Python 3.10+ SDK (`python/moonwater`) and stdlib `unittest` conformance suite |
@@ -310,14 +299,18 @@ See [`benchmarks/README.md`](benchmarks/README.md) for presets, ADR-0005
 recipe comparisons, ADR-0009 fan-out comparisons, ADR-0006 `--threads` scaling
 sweeps, and WASM measurements.
 
-### Local compiled recipes, offline MCP server & agent protocol benchmark ([ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md))
+### Local compiled recipes, offline MCP server, GitHub Action & agent protocol benchmark ([ADR-0022](docs/decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), [ADR-0024](docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md))
 
 ```bash
 # Emit and compile a standalone Cargo workspace + COMPILED_RECIPE_MANIFEST.json offline
 moonwater compile-recipe recipes/filter-and-stats.json --out ./build/filter-and-stats --target native --profile release --verify-input sample.fa
 
-# Run the zero-dependency offline MCP JSON-RPC 2.0 stdio server (see docs/for-agents.md for mcpServers JSON)
+# Run the zero-dependency offline MCP JSON-RPC 2.0 stdio server (copy-paste client configs in examples/mcp/)
 moonwater mcp --root /path/to/workspace --read-only --max-inline-bytes 262144
+
+# Validate the composite GitHub Action (action.yml, uses: gmAnthony/Moonwater@v1.7.0) and offline MCP templates
+python3 scripts/ci/test-action.py --cli-bin ./target/debug/moonwater
+python3 examples/mcp/test_mcp_configs.py --cli-bin ./target/debug/moonwater
 
 # Run the 12-task deterministic stdlib Python MCP protocol & policy benchmark (not an LLM reasoning or clinical benchmark)
 python3 benchmarks/agent_eval/run_agent_benchmark.py --cli-bin ./target/release/moonwater

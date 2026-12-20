@@ -208,7 +208,7 @@ describe('examples/oncology-preflight-portal (@moonwater/wasm)', () => {
   it('runs a multi-tick intraoperative Nanopore methylation loop accumulating via mod-pileup-merge', async () => {
     const batchBam = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
     const priorBed = readAsset('moonwater.mod-pileup-merge/1.0.0/batch-1.bed');
-    const modelBytes = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
+    const modelBytes = readAsset('moonwater.mlp-infer/1.0.0/demo-mlp.safetensors');
     const probesBytes = new TextEncoder().encode(DEMO_INTRAOP_PROBES_BED);
     const genomeBytes = new TextEncoder().encode(DEMO_INTRAOP_GENOME_SIZES);
 

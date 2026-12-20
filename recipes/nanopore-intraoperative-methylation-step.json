@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.nanopore-intraoperative-methylation-step",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Intraoperative Nanopore methylation streaming tick (batch 5mC+5hmC pileup → monoid merge → probe map → bipolar abstaining MLP)",
   "summary": "Five-step multi-port DAG recipe for one incremental intraoperative Nanopore sequencing tick (STURGEON / TUCAN / LAMPREY-style, ADR-0018 Phase 1): extracts 5mC+5hmC counts from the latest 1–5 minute BAM batch (moonwater.bam-mod-pileup), accumulates them identically into the prior cumulative pileup via the exact commutative monoid (moonwater.mod-pileup-merge), windows CpG probes by ±25 bp clamped to reference .chrom.sizes (moonwater.bed-slop), maps exact rational methylation fractions onto probe windows (moonwater.bed-map), and runs zero-dependency frozen-model MLP classification with sparse {-1, 0, +1} bipolar encoding, temperature scaling, and an explicit abstention gate (moonwater.mlp-infer). Zero clinical weights shipped; scientificValidation is not-provided.",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "batch_alignments",
@@ -98,7 +98,7 @@
       "id": "infer_mlp",
       "tool": {
         "id": "moonwater.mlp-infer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "abstention": {

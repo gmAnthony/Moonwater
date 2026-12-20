@@ -3431,8 +3431,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_1_6_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "1.6.0")
+    def test_sdk_version_is_1_7_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "1.7.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -4717,7 +4717,7 @@ class MlpInferTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.mlp-infer")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"model", "features"})
 
 
@@ -5252,7 +5252,7 @@ class DoctorTests(unittest.TestCase):
         ):
             self.assertIsInstance(res, DoctorResult)
             self.assertEqual(res.status, "ok")
-            self.assertEqual(res.version, "1.6.0")
+            self.assertEqual(res.version, "1.7.0")
             self.assertEqual(res.tool_count, 42)
             self.assertEqual(res.scientific_validation, "not-provided")
             self.assertEqual(len(res.checks), 3)

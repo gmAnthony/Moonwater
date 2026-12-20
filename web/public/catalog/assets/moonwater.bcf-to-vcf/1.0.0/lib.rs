@@ -71,9 +71,8 @@ impl Error {
 
     pub fn is_limit(&self) -> bool {
         match self {
-            Error::InvalidConfig(_) => false,
+            Error::InvalidConfig(_) | Error::Io(_) => false,
             Error::Bcf(err) => err.is_limit(),
-            Error::Io(_) => true,
         }
     }
 
@@ -418,5 +417,39 @@ impl<'a> JsonParser<'a> {
                 "field `{field}` must be a JSON boolean"
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_classification_separates_io_from_limits() {
+        let io_err = Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"));
+        assert!(!io_err.is_limit());
+        assert_eq!(io_err.exit_code(), 1);
+        assert_eq!(io_err.kind_name(), "io_error");
+
+        let bcf_io = Error::Bcf(BcfError::Io(io::Error::other("disk failure")));
+        assert!(!bcf_io.is_limit());
+        assert_eq!(bcf_io.exit_code(), 1);
+        assert_eq!(bcf_io.kind_name(), "io_error");
+
+        let decomp = Error::Bcf(BcfError::DecompressedTooLarge { limit: 16 });
+        assert!(decomp.is_limit());
+        assert_eq!(decomp.exit_code(), 1);
+        assert_eq!(decomp.kind_name(), "decompressed_too_large");
+
+        let lim = Error::Bcf(BcfError::LimitExceeded {
+            detail: "too many records".to_string(),
+        });
+        assert!(lim.is_limit());
+        assert_eq!(lim.exit_code(), 1);
+        assert_eq!(lim.kind_name(), "limit_exceeded");
+
+        let cfg = Error::InvalidConfig("bad key".to_string());
+        assert!(!cfg.is_limit());
+        assert_eq!(cfg.exit_code(), 2);
     }
 }

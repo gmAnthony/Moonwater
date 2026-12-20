@@ -297,6 +297,15 @@ mod native {
                 assert!(runner_main.contains("MIT OR Apache-2.0"));
 
                 if target == CompileTarget::Wasm32UnknownUnknown {
+                    assert_eq!(
+                        root.get("streamingAbi").and_then(JsonValue::as_str),
+                        Some("moonwater-stream-v1")
+                    );
+                    let port_order = root
+                        .get("streamPortOrder")
+                        .and_then(JsonValue::as_array)
+                        .expect("streamPortOrder array");
+                    assert!(!port_order.is_empty());
                     assert!(out_dir
                         .join("crates/moonwater-wasm-abi/Cargo.toml")
                         .is_file());
@@ -307,6 +316,10 @@ mod native {
                     let wasm_lib =
                         std::fs::read_to_string(out_dir.join("wasm/src/lib.rs")).unwrap();
                     assert!(wasm_lib.contains("MIT OR Apache-2.0"));
+                    assert!(wasm_lib.contains("export_moonwater_stream_v1!"));
+                } else {
+                    assert!(!root.contains_key("streamingAbi"));
+                    assert!(!root.contains_key("streamPortOrder"));
                 }
             }
         }
@@ -734,6 +747,12 @@ mod native {
             "mw_execute",
             "mw_output_ptr",
             "mw_output_len",
+            "mw_stream_abi_version",
+            "mw_stream_port_order",
+            "mw_stream_begin",
+            "mw_stream_push",
+            "mw_stream_end_port",
+            "mw_stream_finish",
         ] {
             assert!(
                 exports.iter().any(|e| e == sym),
@@ -1057,5 +1076,428 @@ console.log(JSON.stringify({ total: imports.length, modules: [...new Set(imports
         );
         assert_eq!(wasi_out.stdout, cli_out.stdout);
         assert_eq!(wasi_out.stdout, native_out.stdout);
+    }
+
+    #[test]
+    fn compile_recipe_wasm_stream_v1_large_transform_fanout_and_multi_port_dag() {
+        let tmp = TempDir::new("wasm-stream-v1");
+        let shared_target_dir = tmp.path().join("shared-target");
+        let root = repo_root();
+
+        let run_node = |script: &str, args: &[&str]| -> String {
+            let out = Command::new("node")
+                .arg("-e")
+                .arg(script)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "node harness failed:\nstdout={}\nstderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        };
+
+        // Shared pure-JS harness for zero-import moonwater-abi-v1/v2 + moonwater-stream-v1.
+        let harness = r#"
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+
+const [mode, wasmPath, expectedPortOrderJson, expectedSha, expectedBytesStr, chunkSizeStr, ...portFiles] = process.argv.slice(1);
+const raw = fs.readFileSync(wasmPath);
+const mod = new WebAssembly.Module(raw);
+assert.equal(WebAssembly.Module.imports(mod).length, 0, 'compiled browser WASM must have 0 host imports');
+const inst = new WebAssembly.Instance(mod, {});
+const ex = inst.exports;
+const mem = ex.memory;
+
+function allocWrite(bytes) {
+  if (bytes.length === 0) return { ptr: 1, len: 0 };
+  const ptr = ex.mw_alloc(bytes.length);
+  assert.notEqual(ptr, 0, 'mw_alloc failed for ' + bytes.length);
+  new Uint8Array(mem.buffer, ptr, bytes.length).set(bytes);
+  return { ptr, len: bytes.length };
+}
+function freeBuf(b) {
+  if (b.len > 0) ex.mw_dealloc(b.ptr, b.len);
+}
+function readOut() {
+  const ptr = ex.mw_output_ptr();
+  const len = ex.mw_output_len();
+  if (len === 0) return new Uint8Array(0);
+  return new Uint8Array(mem.buffer, ptr, len).slice();
+}
+function encodeV2(entries) {
+  const sorted = [...entries].sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+  let total = 4;
+  for (const e of sorted) total += 4 + e.nameBytes.length + 4 + e.data.length;
+  const out = Buffer.allocUnsafe(total);
+  let pos = 0;
+  out.writeUInt32LE(sorted.length, pos); pos += 4;
+  for (const e of sorted) {
+    out.writeUInt32LE(e.nameBytes.length, pos); pos += 4;
+    e.nameBytes.copy(out, pos); pos += e.nameBytes.length;
+    out.writeUInt32LE(e.data.length, pos); pos += 4;
+    e.data.copy(out, pos); pos += e.data.length;
+  }
+  return out;
+}
+
+assert.equal(ex.mw_stream_abi_version(), 1);
+assert.equal(ex.mw_stream_port_order(), 0);
+const actualOrder = JSON.parse(Buffer.from(readOut()).toString('utf8'));
+assert.deepEqual(actualOrder, JSON.parse(expectedPortOrderJson));
+
+// Non-empty config must fail closed with STATUS_CONFIG = 3 in mw_stream_begin.
+const badCfg = allocWrite(Buffer.from('{"extra":1}'));
+const emptyMeta = allocWrite(Buffer.from('{}'));
+assert.equal(ex.mw_stream_begin(badCfg.ptr, badCfg.len, emptyMeta.ptr, emptyMeta.len), 3);
+freeBuf(badCfg);
+freeBuf(emptyMeta);
+
+const portMap = new Map();
+for (const spec of portFiles) {
+  const idx = spec.indexOf('=');
+  portMap.set(spec.slice(0, idx), spec.slice(idx + 1));
+}
+
+if (mode === 'execute-v1' || mode === 'execute-v2') {
+  const cfg = allocWrite(Buffer.from('{}'));
+  let inputBytes;
+  if (mode === 'execute-v1') {
+    inputBytes = fs.readFileSync(portMap.get(actualOrder[0]));
+  } else {
+    const entries = actualOrder.map(name => ({
+      name,
+      nameBytes: Buffer.from(name, 'utf8'),
+      data: fs.readFileSync(portMap.get(name)),
+    }));
+    inputBytes = encodeV2(entries);
+  }
+  const inp = allocWrite(inputBytes);
+  const st = ex.mw_execute(inp.ptr, inp.len, cfg.ptr, cfg.len);
+  assert.equal(st, 0, 'mw_execute failed: ' + Buffer.from(readOut()).toString('utf8'));
+  const out = readOut();
+  freeBuf(inp);
+  freeBuf(cfg);
+  const sha = crypto.createHash('sha256').update(out).digest('hex');
+  assert.equal(out.length, Number(expectedBytesStr));
+  assert.equal(sha, expectedSha);
+  console.log(JSON.stringify({ mode, bytes: out.length, sha }));
+} else if (mode === 'stream') {
+  const chunkSize = Number(chunkSizeStr);
+  const cfg = allocWrite(Buffer.from('{}'));
+  const meta = allocWrite(Buffer.from('{}'));
+  const stBegin = ex.mw_stream_begin(cfg.ptr, cfg.len, meta.ptr, meta.len);
+  freeBuf(cfg);
+  freeBuf(meta);
+  assert.equal(stBegin, 0, 'mw_stream_begin failed: ' + Buffer.from(readOut()).toString('utf8'));
+
+  const hash = crypto.createHash('sha256');
+  let outBytes = 0;
+  let emittedChunks = 0;
+  const readBuf = Buffer.allocUnsafe(chunkSize);
+  for (const port of actualOrder) {
+    const portBuf = allocWrite(Buffer.from(port, 'utf8'));
+    const fd = fs.openSync(portMap.get(port), 'r');
+    try {
+      while (true) {
+        const n = fs.readSync(fd, readBuf, 0, chunkSize, null);
+        if (n === 0) break;
+        const slice = readBuf.subarray(0, n);
+        const cBuf = allocWrite(slice);
+        const st = ex.mw_stream_push(portBuf.ptr, portBuf.len, cBuf.ptr, cBuf.len);
+        freeBuf(cBuf);
+        assert.equal(st, 0, 'mw_stream_push failed on ' + port + ': ' + Buffer.from(readOut()).toString('utf8'));
+        const emitted = readOut();
+        if (emitted.length > 0) {
+          emittedChunks += 1;
+          outBytes += emitted.length;
+          hash.update(emitted);
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    const stEnd = ex.mw_stream_end_port(portBuf.ptr, portBuf.len);
+    freeBuf(portBuf);
+    assert.equal(stEnd, 0, 'mw_stream_end_port failed on ' + port + ': ' + Buffer.from(readOut()).toString('utf8'));
+    const emittedEnd = readOut();
+    if (emittedEnd.length > 0) {
+      emittedChunks += 1;
+      outBytes += emittedEnd.length;
+      hash.update(emittedEnd);
+    }
+  }
+  const stFin = ex.mw_stream_finish();
+  assert.equal(stFin, 0, 'mw_stream_finish failed: ' + Buffer.from(readOut()).toString('utf8'));
+  const emittedFin = readOut();
+  if (emittedFin.length > 0) {
+    emittedChunks += 1;
+    outBytes += emittedFin.length;
+    hash.update(emittedFin);
+  }
+  const sha = hash.digest('hex');
+  assert.equal(outBytes, Number(expectedBytesStr), 'output byte count mismatch');
+  assert.equal(sha, expectedSha, 'output SHA-256 mismatch');
+  console.log(JSON.stringify({ mode, chunkSize, outBytes, emittedChunks, sha, memBytes: mem.buffer.byteLength }));
+} else {
+  throw new Error('unknown mode ' + mode);
+}
+"#;
+
+        // 1. Streaming transform (seq-filter -> seq-revcomp) over > 17 MiB FASTA (exceeds 16 MiB MAX_ALLOC_BYTES).
+        let transform_recipe = r#"{
+  "ref": { "id": "test.filter-revcomp-stream", "version": "1.0.0" },
+  "steps": [
+    {
+      "id": "filter",
+      "tool": { "id": "moonwater.seq-filter", "version": "1.0.0" },
+      "config": {
+        "format": "fasta",
+        "lineWidth": 0,
+        "maxLength": 1000000000,
+        "maxNBases": 10,
+        "minLength": 20
+      }
+    },
+    {
+      "id": "revcomp",
+      "tool": { "id": "moonwater.seq-revcomp", "version": "1.0.0" },
+      "config": {
+        "alphabet": "dna",
+        "format": "fasta",
+        "lineWidth": 0,
+        "unknownBytePolicy": "reject"
+      }
+    }
+  ],
+  "edges": [
+    { "fromStep": "filter", "fromPort": "filtered", "toStep": "revcomp", "toPort": "sequences" }
+  ],
+  "scientificValidation": "not-provided"
+}"#;
+        let transform_recipe_path = tmp.path().join("filter-revcomp.json");
+        std::fs::write(&transform_recipe_path, transform_recipe).unwrap();
+
+        let large_fa_path = tmp.path().join("large.fa");
+        let kept_rec = format!(">read_keep\n{}\n", "ACGTTGCATG".repeat(100)); // 1012 bytes
+        let drop_rec = ">read_drop\nACGT\n";
+        let mut large_fa = Vec::with_capacity(18 * 1024 * 1024);
+        let mut idx = 0usize;
+        while large_fa.len() < 17 * 1024 * 1024 + 64 * 1024 {
+            if idx.is_multiple_of(20) {
+                large_fa.extend_from_slice(drop_rec.as_bytes());
+            } else {
+                large_fa.extend_from_slice(kept_rec.as_bytes());
+            }
+            idx += 1;
+        }
+        assert!(large_fa.len() > 17 * 1024 * 1024);
+        std::fs::write(&large_fa_path, &large_fa).unwrap();
+
+        let transform_expected_path = tmp.path().join("transform.expected.fa");
+        let cli_tx = moonwater_bin()
+            .args([
+                "run-recipe",
+                transform_recipe_path.to_str().unwrap(),
+                "--input",
+                large_fa_path.to_str().unwrap(),
+                "--output",
+                transform_expected_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            cli_tx.status.success(),
+            "run-recipe transform failed: {}",
+            String::from_utf8_lossy(&cli_tx.stderr)
+        );
+        let tx_expected_bytes = std::fs::read(&transform_expected_path).unwrap();
+        assert!(
+            tx_expected_bytes.len() > 16 * 1024 * 1024,
+            "expected output should exceed 16 MiB ABI buffer cap"
+        );
+        let tx_expected_sha = sha256_hex(&tx_expected_bytes);
+        drop(tx_expected_bytes);
+        let tx_expected_len = std::fs::metadata(&transform_expected_path)
+            .unwrap()
+            .len()
+            .to_string();
+
+        let tx_report = compile_recipe_str(
+            transform_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("tx-wasm-ws"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Release,
+                emit_only: false,
+                offline: true,
+                force: false,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let tx_wasm = tx_report.artifact_path.unwrap();
+        let tx_res = run_node(
+            harness,
+            &[
+                "stream",
+                tx_wasm.to_str().unwrap(),
+                r#"["sequences"]"#,
+                &tx_expected_sha,
+                &tx_expected_len,
+                "65536",
+                &format!("sequences={}", large_fa_path.display()),
+            ],
+        );
+        let tx_parsed = parse_json(tx_res.trim()).unwrap();
+        let tx_chunks = match tx_parsed.as_object().unwrap().get("emittedChunks") {
+            Some(JsonValue::Int(n)) => *n,
+            other => panic!("expected emittedChunks integer, got {other:?}"),
+        };
+        assert!(
+            tx_chunks > 10,
+            "expected incremental chunk emissions, got {tx_chunks}"
+        );
+
+        // 2. 1->3 fan-out recipe `recipes/fastq-qc-bundle.json`.
+        let fq_recipe_path = root.join("recipes/fastq-qc-bundle.json");
+        let fq_recipe_text = std::fs::read_to_string(&fq_recipe_path).unwrap();
+        let fq_input = root.join("crates/seq-filter/fixtures/reads.fq");
+        let fq_cli = moonwater_bin()
+            .args([
+                "run-recipe",
+                fq_recipe_path.to_str().unwrap(),
+                "--input",
+                fq_input.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(fq_cli.status.success());
+        let fq_sha = sha256_hex(&fq_cli.stdout);
+        let fq_len = fq_cli.stdout.len().to_string();
+
+        let fq_report = compile_recipe_str(
+            &fq_recipe_text,
+            &CompileOptions {
+                out_dir: tmp.path().join("fq-wasm-ws"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let fq_wasm = fq_report.artifact_path.unwrap();
+        let fq_manifest = parse_json(&fq_report.manifest_json).unwrap();
+        assert_eq!(
+            fq_manifest
+                .as_object()
+                .unwrap()
+                .get("abi")
+                .and_then(JsonValue::as_str),
+            Some("moonwater-abi-v1")
+        );
+        assert_eq!(
+            fq_manifest
+                .as_object()
+                .unwrap()
+                .get("streamingAbi")
+                .and_then(JsonValue::as_str),
+            Some("moonwater-stream-v1")
+        );
+        for (mode, chunk) in [("execute-v1", "0"), ("stream", "13"), ("stream", "65536")] {
+            run_node(
+                harness,
+                &[
+                    mode,
+                    fq_wasm.to_str().unwrap(),
+                    r#"["sequences"]"#,
+                    &fq_sha,
+                    &fq_len,
+                    chunk,
+                    &format!("sequences={}", fq_input.display()),
+                ],
+            );
+        }
+
+        // 3. Multi-port DAG recipe `recipes/clinical-panel-vcf-qc.json`.
+        let cp_recipe_path = root.join("recipes/clinical-panel-vcf-qc.json");
+        let cp_recipe_text = std::fs::read_to_string(&cp_recipe_path).unwrap();
+        let vcf_input = root.join("crates/vcf-filter/fixtures/sample.vcf");
+        let panel_input = root.join("crates/bed-merge/fixtures/unsorted.bed");
+        let cp_cli = moonwater_bin()
+            .args([
+                "run-recipe",
+                cp_recipe_path.to_str().unwrap(),
+                "--input-port",
+                &format!("variants={}", vcf_input.display()),
+                "--input-port",
+                &format!("panel={}", panel_input.display()),
+            ])
+            .output()
+            .unwrap();
+        assert!(cp_cli.status.success());
+        let cp_sha = sha256_hex(&cp_cli.stdout);
+        let cp_len = cp_cli.stdout.len().to_string();
+
+        let cp_report = compile_recipe_str(
+            &cp_recipe_text,
+            &CompileOptions {
+                out_dir: tmp.path().join("cp-wasm-ws"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let cp_wasm = cp_report.artifact_path.unwrap();
+        let cp_manifest = parse_json(&cp_report.manifest_json).unwrap();
+        assert_eq!(
+            cp_manifest
+                .as_object()
+                .unwrap()
+                .get("abi")
+                .and_then(JsonValue::as_str),
+            Some("moonwater-abi-v2")
+        );
+        assert_eq!(
+            cp_manifest
+                .as_object()
+                .unwrap()
+                .get("streamingAbi")
+                .and_then(JsonValue::as_str),
+            Some("moonwater-stream-v1")
+        );
+        for (mode, chunk) in [("execute-v2", "0"), ("stream", "13"), ("stream", "65536")] {
+            run_node(
+                harness,
+                &[
+                    mode,
+                    cp_wasm.to_str().unwrap(),
+                    r#"["panel","variants"]"#,
+                    &cp_sha,
+                    &cp_len,
+                    chunk,
+                    &format!("panel={}", panel_input.display()),
+                    &format!("variants={}", vcf_input.display()),
+                ],
+            );
+        }
     }
 }

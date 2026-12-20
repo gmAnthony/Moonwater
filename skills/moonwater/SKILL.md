@@ -3,24 +3,23 @@ name: moonwater
 description: Discover, validate, run, compose, and copy zero-dependency Project Moonwater bioinformatics microtools via the unified `moonwater` CLI.
 ---
 
-# Using Project Moonwater (`v1.6.0`)
+# Using Project Moonwater (`v1.7.0`)
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0023,
-41 Tier A microtools and 14 curated recipes are frozen at `1.0.0`
-(`maturity: "released"`), while only 1 Tier B tool (`moonwater.mlp-infer@0.1.0`)
-and its 2 Nanopore MLP recipes (`nanopore-intraoperative-methylation-step`, whose
-`mod-pileup-merge` step pin is now `1.0.0`, and
-`nanopore-methylation-to-mlp-infer`) remain `0.1.0` (`maturity: "experimental"`).
-All 42 microtools and 16 recipes declare `scientificValidation: "not-provided"`.
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0024,
+all **42 / 42 microtools and 16 / 16 curated recipes are frozen at `1.0.0`
+(`maturity: "released"`, `0` `experimental`)** (zero clinical model weights
+shipped with `moonwater.mlp-infer@1.0.0`). All 42 microtools and 16 recipes
+declare `scientificValidation: "not-provided"`.
 
 Always invoke Moonwater through the unified `moonwater` CLI (including `doctor`,
 `--version`, `faidx`, `slice` for pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random
 access, `--decompress-port <port>=gzip`, `--reference-fai` for GRCh38-safe
-reference streaming, `compile-recipe`, and the offline `mcp` stdio server) or
-copy a tool's source directly into the target project rather than guessing flags
-or re-implementing parsers ad hoc.
+reference streaming, `compile-recipe`, and the offline `mcp` stdio server), via
+the zero-third-party composite GitHub Action (`uses: gmAnthony/Moonwater@v1.7.0`),
+or copy a tool's source directly into the target project rather than guessing
+flags or re-implementing parsers ad hoc.
 
 ## 1. Discover available tools, health-check & schemas
 
@@ -634,10 +633,10 @@ quality strings, patient/sample/genotype payloads, or unbounded input lines.
 - Never coerce `null` summary fields (e.g. `n50: null` or `precision: null` on
   empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
-  recorded in the tool's evidence (see `CONSTITUTION.md` v0.7 and
+  recorded in the tool's evidence (see `CONSTITUTION.md` v0.8 and
   `docs/roadmap.md`).
 
-## 7. Compile a recipe locally (`moonwater compile-recipe`, ADR-0022)
+## 7. Compile a recipe locally (`moonwater compile-recipe`, ADR-0022 & ADR-0024)
 
 Emit an inspectable standalone Cargo workspace plus `COMPILED_RECIPE_MANIFEST.json`
 from a version-pinned `recipe.json` (Constitution Article 13 Phase D):
@@ -651,9 +650,10 @@ moonwater compile-recipe recipes/filter-and-stats.json \
   --json
 ```
 
-- Flags: `--target native|wasm32-unknown-unknown|wasm32-wasip1`,
-  `--profile release|dev`, `--emit-only`, `--offline` (default),
-  `--verify-input <FILE>` / `--verify-input-port <NAME>=<FILE>`,
+- Flags: `--target native|wasm32-unknown-unknown|wasm32-wasip1` (including
+  streaming zero-host-import browser WASM targeting `moonwater-stream-v1` +
+  `moonwater-abi-v2`), `--profile release|dev`, `--emit-only`, `--offline`
+  (default), `--verify-input <FILE>` / `--verify-input-port <NAME>=<FILE>`,
   `./artifact/compiled-recipe --inspect-intermediates <DIR>` (diagnostic mode without forcing
   production intermediate materialization), `--target-dir <DIR>`, `--force`,
   `--json`.
@@ -666,13 +666,15 @@ moonwater compile-recipe recipes/filter-and-stats.json \
   pre-approved pure-Rust crates (`adler2`, `cfg-if`, `crc32fast`, `flate2`,
   `miniz_oxide`, `simd-adler32`) in local cache.
 - Keep `scientificValidation: "not-provided"` honest; compiling a recipe does
-  not graduate `0.1.0` tools or certify biological/clinical validity.
+  not certify biological/clinical validity.
 
 ## 8. Run the offline MCP stdio server (`moonwater mcp`, ADR-0022)
 
 `moonwater mcp` is a zero-dependency, `#![forbid(unsafe_code)]`, strictly
 offline JSON-RPC 2.0 stdio server supporting newline-delimited and
-`Content-Length:` framing:
+`Content-Length:` framing (copy-pasteable read-only client templates live in
+`examples/mcp/` for Claude Desktop, Cursor, VS Code, and Gemini CLI, verified
+by `examples/mcp/test_mcp_configs.py`):
 
 ```bash
 moonwater mcp --root /path/to/workspace --read-only --max-inline-bytes 262144
@@ -680,7 +682,8 @@ moonwater mcp --root /path/to/workspace --read-only --max-inline-bytes 262144
 
 - **Flags:** `--root <DIR>` (strict filesystem sandbox), `--read-only` (blocks
   mutating/write actions), `--max-inline-bytes <BYTES>` (response size cap).
-- **4 resources:** `moonwater://catalog/tools`, `moonwater://catalog/recipes`,
+- **Resources (2 catalog + 16 recipes via 4 URI patterns):**
+  `moonwater://catalog/tools`, `moonwater://catalog/recipes`,
   `moonwater://catalog/tool/<id>`, `moonwater://recipes/<id-or-slug>`.
 - **10 tools:** `moonwater_doctor`, `moonwater_list_tools`,
   `moonwater_describe_tool`, `moonwater_check_recipe`, `moonwater_run_tool`,
@@ -693,3 +696,11 @@ moonwater mcp --root /path/to/workspace --read-only --max-inline-bytes 262144
   PHI-safe error recovery & scrubbing, receipt tamper detection &
   compiled-recipe equivalence)—not an LLM reasoning benchmark or clinical
   validation.
+
+## 9. GitHub Actions CI integration (`action.yml`, ADR-0024)
+
+Use the zero-third-party composite GitHub Action (`uses: gmAnthony/Moonwater@v1.7.0`,
+verified in CI by `scripts/ci/test-action.py`) to install Moonwater via
+`scripts/packaging/install.{sh,ps1}` with fail-closed `SHA256SUMS.txt`
+verification, run `moonwater doctor --json`, validate recipes (`check-recipe`),
+verify ADR-0008 receipts (`verify-receipt`), or execute commands (`run`).

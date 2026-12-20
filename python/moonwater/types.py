@@ -2072,7 +2072,7 @@ class MlpPrediction:
 
 @dataclass(frozen=True)
 class MlpInferResult:
-    """Canonical JSON report emitted by ``moonwater.mlp-infer`` v0.1.0."""
+    """Canonical JSON report emitted by ``moonwater.mlp-infer`` v1.0.0."""
 
     model_sha256: str
     input_dim: int

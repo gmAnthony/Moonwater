@@ -11,6 +11,7 @@ import {
   Play,
   ShieldCheck,
   Square,
+  Trash2,
 } from 'lucide-react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
@@ -25,6 +26,7 @@ import { Checkbox } from '../components/ui/checkbox.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import type { StreamInputSource } from '../workbench/adapter.ts';
+import { hasSaveFilePickerSupport, pickSaveFileSink } from '../workbench/diskSink.ts';
 import { formatStreamingBadge } from '../workbench/environment.ts';
 import {
   GZIP_DECOMPRESS_TOOL_ID,
@@ -33,6 +35,10 @@ import {
   hasGzipMagic,
   isBinaryUpload,
 } from '../workbench/gzipBoundary.ts';
+import {
+  clearBrowserOpfsCheckpoints,
+  hasBrowserOpfsSupport,
+} from '../workbench/opfsStageStore.ts';
 import { sitePolicy } from '../workbench/policy.ts';
 import { buildRecipeReceipt } from '../workbench/receipt.ts';
 import {
@@ -47,6 +53,7 @@ import {
   type StepStatus,
 } from '../workbench/recipeRunner.ts';
 import { useRecipeRunner } from '../workbench/useRecipeRunner.ts';
+import type { OutputWritableSink } from '../workbench/useWorkbench.ts';
 import {
   buildCustomRunReport,
   type ByoWasmModule,
@@ -413,6 +420,11 @@ function ComposerRunnerActive({
   const [decompressGzip, setDecompressGzip] = useState(false);
   const [prettyOutput, setPrettyOutput] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [enableOpfsCheckpoints, setEnableOpfsCheckpoints] = useState(false);
+  const [opfsClearNotice, setOpfsClearNotice] = useState<string | null>(null);
+  const [streamedFilename, setStreamedFilename] = useState<string | null>(null);
+  const opfsSupported = hasBrowserOpfsSupport();
+  const diskSinkSupported = hasSaveFilePickerSupport();
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const presetsByPort = useMemo(() => {
@@ -612,25 +624,62 @@ function ComposerRunnerActive({
     }
   }
 
-  function handleRun() {
+  function suggestedOutputFilename(): string {
+    const outType = sinkStepIds.length === 1
+      ? (steps.find((s) => s.stepId === sinkStepIds[0])?.tool.outputs[0]?.type.id ?? '')
+      : '';
+    const ext = sinkStepIds.length >= 2 || outType.includes('json') ? 'json' : 'out';
+    return `${recipe.ref.id}-${recipe.ref.version}-output.${ext}`;
+  }
+
+  function startComposerRun(outputSink?: OutputWritableSink) {
     if (busy || presetLoading || inputError) return;
     setCopyState('idle');
     setPrettyOutput(false);
+    setOpfsClearNotice(null);
+    setStreamedFilename(outputSink?.filename ?? null);
     if (hasExplicitInputs) {
       const portMap: Record<string, StreamInputSource> = {};
       for (const binding of recipeInputs) {
         const buf = portBuffers[binding.name];
         portMap[binding.name] = buf?.file ?? buf?.bytes ?? new Uint8Array(0);
       }
-      void runner.run(portMap);
+      void runner.run(portMap, {
+        outputSink,
+        enableOpfsCheckpoints,
+        resumeFromCheckpoints: enableOpfsCheckpoints,
+      });
     } else {
       const primaryName = recipeInputs[0]?.name ?? 'input';
       const buf = portBuffers[primaryName];
       const source: StreamInputSource = buf?.file ?? buf?.bytes ?? new Uint8Array(0);
       void runner.run(source, {
         gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
+        outputSink,
+        enableOpfsCheckpoints,
+        resumeFromCheckpoints: enableOpfsCheckpoints,
       });
     }
+  }
+
+  function handleRun() {
+    startComposerRun();
+  }
+
+  async function handleStreamToDisk() {
+    if (busy || presetLoading || inputError) return;
+    const sink = await pickSaveFileSink(suggestedOutputFilename());
+    if (!sink) return;
+    startComposerRun(sink);
+  }
+
+  async function handleClearOpfsCheckpoints() {
+    const removed = await clearBrowserOpfsCheckpoints();
+    setOpfsClearNotice(
+      removed > 0
+        ? `Cleared ${removed} OPFS checkpoint ${removed === 1 ? 'file' : 'files'}.`
+        : 'OPFS checkpoints cleared (0 files present).',
+    );
   }
 
   const finalText = runner.state.finalPreview ?? '';
@@ -639,7 +688,9 @@ function ComposerRunnerActive({
     return tryFormatJson(finalText);
   }, [finalText, runner.state.phase, runner.state.finalPreviewTruncated]);
   const displayedOutput = prettyOutput && formattedJson !== null ? formattedJson : finalText;
-  const hasFinalOutput = Boolean(runner.state.finalOutputBytes || runner.state.finalOutputBlob);
+  const hasFinalOutput = Boolean(
+    runner.state.finalOutputBytes || runner.state.finalOutputBlob || runner.state.streamedToSink,
+  );
   const finalOutputByteLength =
     runner.state.finalOutputByteLength
     ?? runner.state.finalOutputBytes?.byteLength
@@ -890,6 +941,42 @@ function ComposerRunnerActive({
             </Alert>
           ) : null}
 
+          {opfsSupported ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-2.5 py-2 text-xs">
+              <label htmlFor="composer-opfs-checkpoints-toggle" className="flex cursor-pointer items-center gap-2">
+                <Checkbox
+                  id="composer-opfs-checkpoints-toggle"
+                  data-testid="recipe-opfs-checkpoints-toggle"
+                  checked={enableOpfsCheckpoints}
+                  disabled={busy}
+                  onCheckedChange={(checked) => {
+                    setEnableOpfsCheckpoints(checked === true);
+                    setOpfsClearNotice(null);
+                  }}
+                />
+                <span>
+                  <span className="font-medium text-foreground">OPFS StageCut Checkpoints (Crash-Resumable)</span>
+                </span>
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {opfsClearNotice ? (
+                  <span className="text-[11px] text-muted-foreground">{opfsClearNotice}</span>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-[11px]"
+                  data-testid="recipe-clear-opfs-checkpoints"
+                  disabled={busy}
+                  onClick={() => void handleClearOpfsCheckpoints()}
+                >
+                  <Trash2 className="size-3" /> Clear OPFS checkpoints
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
@@ -898,6 +985,17 @@ function ComposerRunnerActive({
             >
               <Play /> Run composed recipe
             </Button>
+            {diskSinkSupported ? (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="recipe-stream-to-disk"
+                disabled={busy || presetLoading || Boolean(inputError)}
+                onClick={() => void handleStreamToDisk()}
+              >
+                <Download /> Stream output to disk
+              </Button>
+            ) : null}
             <Button type="button" variant="outline" disabled={!busy} onClick={runner.cancel}>
               <Square /> Cancel
             </Button>
@@ -1009,7 +1107,13 @@ function ComposerRunnerActive({
                   {copyState === 'copied' ? <Check /> : <Copy />}
                   {copyState === 'copied' ? 'Copied' : 'Copy output'}
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={handleDownloadOutput}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={Boolean(runner.state.streamedToSink)}
+                  onClick={handleDownloadOutput}
+                >
                   <Download /> Output
                 </Button>
                 {runner.state.inputDigests && runner.state.finalOutputSha256 ? (
@@ -1049,6 +1153,18 @@ function ComposerRunnerActive({
             </div>
           </CardHeader>
           <CardContent className="space-y-3 px-5">
+            {runner.state.streamedToSink ? (
+              <div
+                data-testid="recipe-streamed-to-disk-notice"
+                className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+              >
+                <StatusBadge kind="pass">Disk sink</StatusBadge>
+                <span>
+                  Streamed directly to{' '}
+                  <Mono className="text-foreground">{streamedFilename ?? 'selected file'}</Mono> without buffering the full terminal output in JS heap RAM.
+                </span>
+              </div>
+            ) : null}
             <CodeBlock
               aria-label="Composer final output"
               className="max-h-80 min-h-20 whitespace-pre-wrap break-all"
@@ -1087,6 +1203,7 @@ function StepTraceCard({
     stepId: string;
     toolName: string;
     status: StepStatus;
+    resumedFromCheckpoint?: boolean;
     elapsedMs?: number;
     outputBytes?: number;
     preview?: string;
@@ -1098,7 +1215,12 @@ function StepTraceCard({
     <div className="rounded-lg border bg-card p-3 text-xs space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono font-medium text-foreground">{trace.stepId}</span>
-        <StatusBadge kind={stepBadgeKind(trace.status)}>{trace.status}</StatusBadge>
+        <div className="flex items-center gap-1.5">
+          {trace.resumedFromCheckpoint ? (
+            <Badge variant="secondary" className="font-mono text-[10px]">Resumed (OPFS)</Badge>
+          ) : null}
+          <StatusBadge kind={stepBadgeKind(trace.status)}>{trace.status}</StatusBadge>
+        </div>
       </div>
       <div className="flex items-center justify-between gap-2 text-muted-foreground">
         <span className="truncate">{trace.toolName}</span>

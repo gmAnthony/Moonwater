@@ -7,7 +7,7 @@ const seqStatsWasmPath = fileURLToPath(
 );
 
 test('runs moonwater.mlp-infer (TSV, bed_values, F64 BatchNorm, fail-closed errors, streaming badge, and ADR-0008 receipt) in Chrome', async ({ page }) => {
-  await page.goto('/tools/moonwater.mlp-infer/versions/0.1.0?tab=examples');
+  await page.goto('/tools/moonwater.mlp-infer/versions/1.0.0?tab=examples');
   await expect(page.getByRole('heading', { name: 'Frozen-model MLP inference' })).toBeVisible();
   const observed = page.getByLabel('Observed output');
 
@@ -31,7 +31,7 @@ test('runs moonwater.mlp-infer (TSV, bed_values, F64 BatchNorm, fail-closed erro
     inputs: Record<string, { bytes: number; sha256: string }>;
     output: { bytes: number; sha256: string };
   };
-  expect(receipt.tool).toEqual({ id: 'moonwater.mlp-infer', version: '0.1.0' });
+  expect(receipt.tool).toEqual({ id: 'moonwater.mlp-infer', version: '1.0.0' });
   expect(receipt.inputs.model?.sha256).toMatch(/^[a-f0-9]{64}$/);
   expect(receipt.inputs.features?.sha256).toMatch(/^[a-f0-9]{64}$/);
 
@@ -59,7 +59,7 @@ test('runs moonwater.mlp-infer (TSV, bed_values, F64 BatchNorm, fail-closed erro
 });
 
 test('runs the 13th curated recipe moonwater.nanopore-methylation-to-mlp-infer end-to-end in Chrome with streaming badges and ADR-0008 receipt', async ({ page }) => {
-  await page.goto('/recipes/moonwater.nanopore-methylation-to-mlp-infer/versions/0.1.0');
+  await page.goto('/recipes/moonwater.nanopore-methylation-to-mlp-infer/versions/1.0.0');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
   await page.getByRole('button', { name: 'Run recipe' }).click();
@@ -220,7 +220,7 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('validation/tier2b/run_conformance.py');
   expect(body).toContain('42 sealed microtools across 9 domains');
   expect(body).toContain('32 supporting `moonwater-stream-v1`');
-  expect(body).toContain('41 `released`, 1 `experimental`');
+  expect(body).toContain('Maturity: 42 `released`;');
   expect(body).toContain('moonwater.seq-stats@1.0.0');
   expect(body).toContain('moonwater.allele-concordance@1.0.0');
   expect(body).toContain('moonwater.bam-chimeric@1.0.0');
@@ -228,15 +228,15 @@ test('publishes the /about/agents guide and auto-generated /llms.txt machine-rea
   expect(body).toContain('moonwater.bam-filter@1.0.0');
   expect(body).toContain('moonwater.bcf-to-vcf@1.0.0');
   expect(body).toContain('moonwater.mod-pileup-merge@1.0.0');
-  expect(body).toContain('moonwater.mlp-infer@0.1.0');
+  expect(body).toContain('moonwater.mlp-infer@1.0.0');
   expect(body).toContain('moonwater.vcf-to-bcf@1.0.0');
   expect(body).toContain('moonwater-stream-v1 [sampleA -> sampleB]');
   expect(body).toContain('moonwater-stream-v1 [genes -> alignments]');
   expect(body).toContain('moonwater-stream-v1 [model -> features]');
   expect(body).toContain('moonwater-stream-v1 [left -> right]');
   expect(body).toContain('moonwater-stream-v1 [r1 -> r2]');
-  expect(body).toContain('moonwater.nanopore-intraoperative-methylation-step@0.1.0');
-  expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@0.1.0');
+  expect(body).toContain('moonwater.nanopore-intraoperative-methylation-step@1.0.0');
+  expect(body).toContain('moonwater.nanopore-methylation-to-mlp-infer@1.0.0');
   expect(body).toContain('moonwater.rna-chimeric-fusion-candidates@1.0.0');
   expect(body).toContain('moonwater.somatic-panel-tumor-normal-qc@1.0.0');
 });

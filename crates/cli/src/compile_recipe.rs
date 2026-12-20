@@ -14,11 +14,11 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::json::JsonValue;
+use crate::json::{parse_json, JsonValue};
 use crate::receipt::canonical_recipe_sha256;
 use crate::registry::{
     check_recipe, plan_recipe_waves, tool_input_ports, CliError, RecipeEdgeFlowKind,
-    RecipeWavePlan, ValidatedRecipe, EXIT_OK,
+    RecipeWavePlan, ToolEntry, ValidatedRecipe, EXIT_OK,
 };
 use crate::sha256::sha256_hex;
 use crate::vendor::{self, VendorFile, VendorTool};
@@ -433,6 +433,90 @@ fn build_wave_plan_json(validated: &ValidatedRecipe, wave_plan: &RecipeWavePlan)
     JsonValue::Object(plan)
 }
 
+fn is_probe_port(tool: &ToolEntry, port_name: &str) -> bool {
+    let Ok(parsed) = parse_json(tool.manifest_json) else {
+        return true;
+    };
+    let Some(ports) = parsed
+        .as_object()
+        .and_then(|root| root.get("documentation"))
+        .and_then(JsonValue::as_object)
+        .and_then(|doc| doc.get("dataFlow"))
+        .and_then(JsonValue::as_object)
+        .and_then(|df| df.get("inputPorts"))
+        .and_then(JsonValue::as_array)
+    else {
+        return true;
+    };
+    for entry in ports {
+        if let Some(obj) = entry.as_object() {
+            if obj.get("port").and_then(JsonValue::as_str) == Some(port_name) {
+                return obj.get("role").and_then(JsonValue::as_str) == Some("stream-probe");
+            }
+        }
+    }
+    true
+}
+
+/// Deterministic `moonwater-stream-v1` external port ingestion order.
+///
+/// - Single-input recipes use the root step's declared input port name.
+/// - Multi-port recipes order unique external ports by
+///   `(min_wave_of_consumer, is_probe_only_in_min_wave, port_name)` so Wave-0
+///   and `materialize-index` static ports finish before `stream-probe` ports.
+fn compute_stream_port_order(
+    validated: &ValidatedRecipe,
+    wave_plan: &RecipeWavePlan,
+) -> Result<Vec<String>, CliError> {
+    if !validated.has_explicit_inputs() {
+        let root_step = validated.ordered_steps.first().ok_or_else(|| {
+            CliError::incompatible_recipe("recipe must contain at least one step")
+        })?;
+        let ports = tool_input_ports(root_step.tool)?;
+        let (first_port, _) = ports.first().ok_or_else(|| {
+            CliError::io(format!(
+                "tool {} declares no input ports",
+                root_step.tool.id
+            ))
+        })?;
+        return Ok(vec![first_port.clone()]);
+    }
+
+    let step_idx_by_id: BTreeMap<&str, usize> = validated
+        .ordered_steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.id.as_str(), i))
+        .collect();
+
+    let mut bindings_by_ext: BTreeMap<&str, Vec<(usize, &str)>> = BTreeMap::new();
+    for binding in &validated.inputs {
+        let idx = step_idx_by_id[binding.to_step.as_str()];
+        bindings_by_ext
+            .entry(binding.name.as_str())
+            .or_default()
+            .push((idx, binding.to_port.as_str()));
+    }
+
+    let mut ranked: Vec<(usize, bool, String)> = bindings_by_ext
+        .into_iter()
+        .map(|(ext_name, consumers)| {
+            let min_wave = consumers
+                .iter()
+                .map(|&(idx, _)| wave_plan.wave_of_step[idx])
+                .min()
+                .unwrap_or(0);
+            let is_probe_only_in_min_wave = consumers
+                .iter()
+                .filter(|&&(idx, _)| wave_plan.wave_of_step[idx] == min_wave)
+                .all(|&(idx, to_port)| is_probe_port(validated.ordered_steps[idx].tool, to_port));
+            (min_wave, is_probe_only_in_min_wave, ext_name.to_string())
+        })
+        .collect();
+    ranked.sort();
+    Ok(ranked.into_iter().map(|(_, _, name)| name).collect())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_manifest_json(
     validated: &ValidatedRecipe,
@@ -440,6 +524,7 @@ fn build_manifest_json(
     builder_version: &str,
     opts: &CompileOptions,
     abi: &str,
+    stream_port_order: &[String],
     external_dependencies: i64,
     cache_key_sha256: &str,
     unique_tools: &[&'static VendorTool],
@@ -492,6 +577,21 @@ fn build_manifest_json(
         "scientificValidation".to_string(),
         JsonValue::String("not-provided".to_string()),
     );
+    if opts.target == CompileTarget::Wasm32UnknownUnknown {
+        root.insert(
+            "streamPortOrder".to_string(),
+            JsonValue::Array(
+                stream_port_order
+                    .iter()
+                    .map(|p| JsonValue::String(p.clone()))
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "streamingAbi".to_string(),
+            JsonValue::String("moonwater-stream-v1".to_string()),
+        );
+    }
     root.insert(
         "target".to_string(),
         JsonValue::String(opts.target.as_str().to_string()),
@@ -640,8 +740,14 @@ fn generate_wasm_lib_rs(validated: &ValidatedRecipe, recipe_sha256: &str) -> Str
             "use std::collections::BTreeMap;\n\
              use std::io::{BufRead, Cursor};\n\n\
              use compiled_recipe_runner::json::{parse_json, JsonValue};\n\
-             use compiled_recipe_runner::{execute_recipe_multi, ExecLimits, RunnerError};\n\
-             use moonwater_wasm_abi::{export_moonwater_abi_v2, AbiError};\n\n\
+             use compiled_recipe_runner::{\n\
+                 execute_recipe_multi, CompiledRecipeStream, ExecLimits, RunnerError,\n\
+                 STREAM_PORT_ORDER,\n\
+             };\n\
+             use moonwater_wasm_abi::{\n\
+                 export_moonwater_abi_v2, export_moonwater_stream_v1, AbiError, StreamMeta,\n\
+                 StreamSession,\n\
+             };\n\n\
              fn map_runner_error(err: RunnerError) -> AbiError {\n\
                  match err.exit_code {\n\
                      3 => AbiError::config(err.message),\n\
@@ -662,6 +768,23 @@ fn generate_wasm_lib_rs(validated: &ValidatedRecipe, recipe_sha256: &str) -> Str
                      _ => Err(AbiError::config(\n\
                          \"compiled recipe parameters are pinned at build time; pass empty config `{}`\",\n\
                      )),\n\
+                 }\n\
+             }\n\n\
+             fn saturate_usize(v: u64) -> usize {\n\
+                 usize::try_from(v).unwrap_or(usize::MAX)\n\
+             }\n\n\
+             fn meta_to_exec_limits(meta: StreamMeta) -> ExecLimits {\n\
+                 let defaults = ExecLimits::default();\n\
+                 ExecLimits {\n\
+                     max_record_bytes: saturate_usize(meta.effective_max_record_bytes()),\n\
+                     max_line_bytes: saturate_usize(meta.effective_max_line_bytes()),\n\
+                     max_records: saturate_usize(meta.effective_max_records()),\n\
+                     max_distinct_kmers: defaults.max_distinct_kmers,\n\
+                     max_leading_empty_lines: defaults.max_leading_empty_lines,\n\
+                     max_input_bytes: saturate_usize(meta.effective_max_input_bytes()),\n\
+                     max_output_bytes: saturate_usize(meta.effective_max_output_bytes()),\n\
+                     max_decompressed_bytes: meta.effective_max_decompressed_bytes(),\n\
+                     threads: 1,\n\
                  }\n\
              }\n\n\
              fn handle(inputs: &[(&str, &[u8])], config_json: &[u8]) -> Result<Vec<u8>, AbiError> {\n\
@@ -675,14 +798,42 @@ fn generate_wasm_lib_rs(validated: &ValidatedRecipe, recipe_sha256: &str) -> Str
                      .map_err(map_runner_error)?;\n\
                  Ok(out)\n\
              }\n\n\
-             export_moonwater_abi_v2!(handle);\n",
+             struct CompiledRecipeStreamSession(CompiledRecipeStream);\n\n\
+             impl StreamSession for CompiledRecipeStreamSession {\n\
+                 fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {\n\
+                     self.0.push(port, chunk, out).map_err(map_runner_error)\n\
+                 }\n\n\
+                 fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {\n\
+                     self.0.end_port(port, out).map_err(map_runner_error)\n\
+                 }\n\n\
+                 fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {\n\
+                     self.0.finish(out).map_err(map_runner_error)\n\
+                 }\n\
+             }\n\n\
+             fn begin_compiled_stream(\n\
+                 config_json: &[u8],\n\
+                 meta: StreamMeta,\n\
+             ) -> Result<Box<dyn StreamSession>, AbiError> {\n\
+                 check_pinned_config(config_json)?;\n\
+                 let stream = CompiledRecipeStream::new(meta_to_exec_limits(meta))\n\
+                     .map_err(map_runner_error)?;\n\
+                 Ok(Box::new(CompiledRecipeStreamSession(stream)))\n\
+             }\n\n\
+             export_moonwater_abi_v2!(handle);\n\
+             export_moonwater_stream_v1!(STREAM_PORT_ORDER, begin_compiled_stream);\n",
         );
     } else {
         out.push_str(
             "use std::io::Cursor;\n\n\
              use compiled_recipe_runner::json::{parse_json, JsonValue};\n\
-             use compiled_recipe_runner::{execute_recipe_single, ExecLimits, RunnerError};\n\
-             use moonwater_wasm_abi::{export_moonwater_abi_v1, AbiError};\n\n\
+             use compiled_recipe_runner::{\n\
+                 execute_recipe_single, CompiledRecipeStream, ExecLimits, RunnerError,\n\
+                 STREAM_PORT_ORDER,\n\
+             };\n\
+             use moonwater_wasm_abi::{\n\
+                 export_moonwater_abi_v1, export_moonwater_stream_v1, AbiError, StreamMeta,\n\
+                 StreamSession,\n\
+             };\n\n\
              fn map_runner_error(err: RunnerError) -> AbiError {\n\
                  match err.exit_code {\n\
                      3 => AbiError::config(err.message),\n\
@@ -705,6 +856,23 @@ fn generate_wasm_lib_rs(validated: &ValidatedRecipe, recipe_sha256: &str) -> Str
                      )),\n\
                  }\n\
              }\n\n\
+             fn saturate_usize(v: u64) -> usize {\n\
+                 usize::try_from(v).unwrap_or(usize::MAX)\n\
+             }\n\n\
+             fn meta_to_exec_limits(meta: StreamMeta) -> ExecLimits {\n\
+                 let defaults = ExecLimits::default();\n\
+                 ExecLimits {\n\
+                     max_record_bytes: saturate_usize(meta.effective_max_record_bytes()),\n\
+                     max_line_bytes: saturate_usize(meta.effective_max_line_bytes()),\n\
+                     max_records: saturate_usize(meta.effective_max_records()),\n\
+                     max_distinct_kmers: defaults.max_distinct_kmers,\n\
+                     max_leading_empty_lines: defaults.max_leading_empty_lines,\n\
+                     max_input_bytes: saturate_usize(meta.effective_max_input_bytes()),\n\
+                     max_output_bytes: saturate_usize(meta.effective_max_output_bytes()),\n\
+                     max_decompressed_bytes: meta.effective_max_decompressed_bytes(),\n\
+                     threads: 1,\n\
+                 }\n\
+             }\n\n\
              fn handle(input: &[u8], config_json: &[u8]) -> Result<Vec<u8>, AbiError> {\n\
                  check_pinned_config(config_json)?;\n\
                  let mut out = Vec::new();\n\
@@ -712,7 +880,29 @@ fn generate_wasm_lib_rs(validated: &ValidatedRecipe, recipe_sha256: &str) -> Str
                      .map_err(map_runner_error)?;\n\
                  Ok(out)\n\
              }\n\n\
-             export_moonwater_abi_v1!(handle);\n",
+             struct CompiledRecipeStreamSession(CompiledRecipeStream);\n\n\
+             impl StreamSession for CompiledRecipeStreamSession {\n\
+                 fn push(&mut self, port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), AbiError> {\n\
+                     self.0.push(port, chunk, out).map_err(map_runner_error)\n\
+                 }\n\n\
+                 fn end_port(&mut self, port: &str, out: &mut Vec<u8>) -> Result<(), AbiError> {\n\
+                     self.0.end_port(port, out).map_err(map_runner_error)\n\
+                 }\n\n\
+                 fn finish(self: Box<Self>, out: &mut Vec<u8>) -> Result<(), AbiError> {\n\
+                     self.0.finish(out).map_err(map_runner_error)\n\
+                 }\n\
+             }\n\n\
+             fn begin_compiled_stream(\n\
+                 config_json: &[u8],\n\
+                 meta: StreamMeta,\n\
+             ) -> Result<Box<dyn StreamSession>, AbiError> {\n\
+                 check_pinned_config(config_json)?;\n\
+                 let stream = CompiledRecipeStream::new(meta_to_exec_limits(meta))\n\
+                     .map_err(map_runner_error)?;\n\
+                 Ok(Box::new(CompiledRecipeStreamSession(stream)))\n\
+             }\n\n\
+             export_moonwater_abi_v1!(handle);\n\
+             export_moonwater_stream_v1!(STREAM_PORT_ORDER, begin_compiled_stream);\n",
         );
     }
     out
@@ -1281,7 +1471,7 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     writer.flush().map_err(|e| RunnerError::io(format!("failed to write output: {e}")))
 }"#,
         ),
-        ("moonwater.mlp-infer", "0.1.0") => (
+        ("moonwater.mlp-infer", "1.0.0") => (
             true,
             r#"{
     let config = moonwater_mlp_infer::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
@@ -1584,6 +1774,649 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     Ok((is_multi, body.to_string()))
 }
 
+struct StreamToolSpec {
+    variant: &'static str,
+    state_type: &'static str,
+    err_mapper_def: &'static str,
+    init_expr: &'static str,
+    /// Body with `s`, `port`, `chunk`, `target_out` in scope. Returns `Result<(), RunnerError>`.
+    push_body: &'static str,
+    /// Body with `s_opt` (`&mut Option<_>` or `&mut TwoPortState<_>`), `port`, `target_out` in scope.
+    /// Evaluates to `Result<bool, RunnerError>` where `bool` is `just_finished`.
+    end_body: &'static str,
+}
+
+fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec> {
+    let spec = match (tool_id, tool_version) {
+        ("moonwater.bam-filter", "1.0.0") => StreamToolSpec {
+            variant: "BamFilter",
+            state_type: "Option<moonwater_bam_filter::BamFilterStream>",
+            err_mapper_def: "fn map_stream_bam_filter(err: moonwater_bam_filter::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_filter::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_filter::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_filter::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BamFilter(Some(moonwater_bam_filter::BamFilterStream::new(config, lim).map_err(map_stream_bam_filter)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_bam_filter)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_filter)?; Ok(true) }",
+        },
+        ("moonwater.bam-redact", "1.0.0") => StreamToolSpec {
+            variant: "BamRedact",
+            state_type: "Option<moonwater_bam_redact::BamRedactStream>",
+            err_mapper_def: "fn map_stream_bam_redact(err: moonwater_bam_redact::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_redact::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_redact::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_redact::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BamRedact(Some(moonwater_bam_redact::BamRedactStream::new(config, lim).map_err(map_stream_bam_redact)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_bam_redact)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_redact)?; Ok(true) }",
+        },
+        ("moonwater.bcf-to-vcf", "1.0.0") => StreamToolSpec {
+            variant: "BcfToVcf",
+            state_type: "Option<moonwater_bcf_to_vcf::BcfToVcfStream>",
+            err_mapper_def: "fn map_stream_bcf_to_vcf(err: moonwater_bcf_to_vcf::Error) -> RunnerError {\n    match &err {\n        moonwater_bcf_to_vcf::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bcf_to_vcf::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bcf_to_vcf::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BcfToVcf(Some(moonwater_bcf_to_vcf::BcfToVcfStream::new(config, lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_bcf_to_vcf)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bcf_to_vcf)?; Ok(true) }",
+        },
+        ("moonwater.gzip-decompress", "1.0.0") => StreamToolSpec {
+            variant: "GzipDecompress",
+            state_type: "Option<moonwater_gzip_decompress::PushDecompressor>",
+            err_mapper_def: "fn map_stream_gzip_decompress(err: moonwater_gzip_decompress::Error) -> RunnerError {\n    match err {\n        moonwater_gzip_decompress::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_gzip_decompress::Error::EmptyInput => RunnerError::input(\"empty_input\", err.to_string(), None, None),\n        moonwater_gzip_decompress::Error::InvalidGzip(_) => RunnerError::input(\"invalid_gzip\", err.to_string(), None, None),\n        moonwater_gzip_decompress::Error::OutputTooLarge { .. } => RunnerError::limit(\"output_too_large\", err.to_string()),\n        moonwater_gzip_decompress::Error::Io(e) => RunnerError::io(e.to_string()),\n    }\n}",
+            init_expr: "{\n    let _config = moonwater_gzip_decompress::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    StepState::GzipDecompress(Some(moonwater_gzip_decompress::PushDecompressor::new(limits.max_decompressed_bytes)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push_into(chunk, target_out).map_err(map_stream_gzip_decompress)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let (rem, _report) = s.finish().map_err(map_stream_gzip_decompress)?; target_out.extend_from_slice(&rem); Ok(true) }",
+        },
+        ("moonwater.redact", "1.0.0") => StreamToolSpec {
+            variant: "Redact",
+            state_type: "Option<moonwater_redact::RedactStream>",
+            err_mapper_def: "fn map_stream_redact(err: moonwater_redact::Error) -> RunnerError {\n    match err {\n        moonwater_redact::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_redact::Error::TooManyRecords { .. } => RunnerError::limit(\"too_many_records\", err.to_string()),\n        moonwater_redact::Error::CoordinateOverflow { line, record } => { let mut e = RunnerError::limit(\"coordinate_overflow\", err.to_string()); e.line = line; e.record = record; e }\n        moonwater_redact::Error::Io(e) => RunnerError::io(e.to_string()),\n        moonwater_redact::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n        moonwater_redact::Error::BedIo(bed_err) => map_bedio_err(&format!(\"{:?}\", bed_err.kind()), bed_err.to_string(), bed_err.line(), bed_err.record_index()),\n        moonwater_redact::Error::VcfIo(vcf_err) => map_vcfio_err(&format!(\"{:?}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_redact::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_redact::Limits::new(limits.max_record_bytes, limits.max_line_bytes, limits.max_records);\n    StepState::Redact(Some(moonwater_redact::RedactStream::new(config, &lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_redact)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_redact)?; Ok(true) }",
+        },
+        ("moonwater.seq-filter", "1.0.0") => StreamToolSpec {
+            variant: "SeqFilter",
+            state_type: "Option<moonwater_seq_filter::FilterStream>",
+            err_mapper_def: "fn map_stream_seq_filter(err: moonwater_seq_filter::Error) -> RunnerError {\n    match err {\n        moonwater_seq_filter::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_seq_filter::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_seq_filter::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_seq_filter::Limits::new(limits.max_record_bytes).with_threads(limits.threads);\n    StepState::SeqFilter(Some(moonwater_seq_filter::FilterStream::new(config, &lim).map_err(map_stream_seq_filter)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_seq_filter)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_seq_filter)?; Ok(true) }",
+        },
+        ("moonwater.seq-revcomp", "1.0.0") => StreamToolSpec {
+            variant: "SeqRevcomp",
+            state_type: "Option<moonwater_seq_revcomp::RevCompStream>",
+            err_mapper_def: "fn map_stream_seq_revcomp(err: moonwater_seq_revcomp::Error) -> RunnerError {\n    match err {\n        moonwater_seq_revcomp::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_seq_revcomp::Error::InvalidAlphabetByte { record, .. } => RunnerError::input(\"invalid_alphabet_byte\", err.to_string(), None, Some(record)),\n        moonwater_seq_revcomp::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_seq_revcomp::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_seq_revcomp::Limits::new(limits.max_record_bytes).with_threads(limits.threads);\n    StepState::SeqRevcomp(Some(moonwater_seq_revcomp::RevCompStream::new(config, &lim).map_err(map_stream_seq_revcomp)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_seq_revcomp)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_seq_revcomp)?; Ok(true) }",
+        },
+        ("moonwater.seq-trim", "1.0.0") => StreamToolSpec {
+            variant: "SeqTrim",
+            state_type: "Option<moonwater_seq_trim::TrimStream>",
+            err_mapper_def: "fn map_stream_seq_trim(err: moonwater_seq_trim::Error) -> RunnerError {\n    match err {\n        moonwater_seq_trim::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_seq_trim::Error::InvalidQualityScore { record, .. } => RunnerError::input(\"invalid_quality_score\", err.to_string(), None, Some(record)),\n        moonwater_seq_trim::Error::TooManyRecords { .. } => RunnerError::limit(\"too_many_records\", err.to_string()),\n        moonwater_seq_trim::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_seq_trim::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_seq_trim::Limits::new(limits.max_record_bytes, limits.max_records).with_threads(limits.threads);\n    StepState::SeqTrim(Some(moonwater_seq_trim::TrimStream::new(config, &lim).map_err(map_stream_seq_trim)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_seq_trim)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_seq_trim)?; Ok(true) }",
+        },
+        ("moonwater.vcf-filter", "1.0.0") => StreamToolSpec {
+            variant: "VcfFilter",
+            state_type: "Option<moonwater_vcf_filter::VcfFilterStream>",
+            err_mapper_def: "fn map_stream_vcf_filter(err: moonwater_vcf_filter::Error) -> RunnerError {\n    match err {\n        moonwater_vcf_filter::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_vcf_filter::Error::InvalidQual { line, record, .. } => RunnerError::input(\"invalid_qual\", format!(\"invalid VCF QUAL value; expected `.` or a non-negative finite decimal number (line {line}) (record {record})\"), Some(line), Some(record)),\n        moonwater_vcf_filter::Error::MissingSample { .. } => RunnerError::input(\"missing_sample\", err.to_string(), None, None),\n        moonwater_vcf_filter::Error::InvalidFormatValue { line, record, .. } => RunnerError::input(\"invalid_format_value\", err.to_string(), Some(line), Some(record)),\n        moonwater_vcf_filter::Error::Io(io_err) => RunnerError::io(io_err.to_string()),\n        moonwater_vcf_filter::Error::VcfIo(vcf_err) => map_vcfio_err(&format!(\"{:?}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_filter::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_filter::Limits::new(limits.max_line_bytes, limits.max_records).with_threads(limits.threads);\n    StepState::VcfFilter(Some(moonwater_vcf_filter::VcfFilterStream::new(config, &lim).map_err(map_stream_vcf_filter)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_vcf_filter)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_vcf_filter)?; Ok(true) }",
+        },
+        ("moonwater.vcf-to-bcf", "1.0.0") => StreamToolSpec {
+            variant: "VcfToBcf",
+            state_type: "Option<moonwater_vcf_to_bcf::VcfToBcfStream>",
+            err_mapper_def: "fn map_stream_vcf_to_bcf(err: moonwater_vcf_to_bcf::Error) -> RunnerError {\n    match &err {\n        moonwater_vcf_to_bcf::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_to_bcf::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_to_bcf::Limits::new(limits.max_line_bytes, limits.max_records as u64).with_threads(limits.threads);\n    StepState::VcfToBcf(Some(moonwater_vcf_to_bcf::VcfToBcfStream::new(config, lim).map_err(map_stream_vcf_to_bcf)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_vcf_to_bcf)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_vcf_to_bcf)?; Ok(true) }",
+        },
+        ("moonwater.bam-mod-pileup", "1.0.0") => StreamToolSpec {
+            variant: "BamModPileup",
+            state_type: "Option<moonwater_bam_mod_pileup::BamModPileupStream>",
+            err_mapper_def: "fn map_stream_bam_mod_pileup(err: moonwater_bam_mod_pileup::Error) -> RunnerError {\n    match err {\n        moonwater_bam_mod_pileup::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_bam_mod_pileup::Error::DecompressedTooLarge { .. } | moonwater_bam_mod_pileup::Error::TooManyReferences { .. } | moonwater_bam_mod_pileup::Error::RefNameTooLong { .. } | moonwater_bam_mod_pileup::Error::Overflow => RunnerError::limit(err.kind_name(), err.to_string()),\n        moonwater_bam_mod_pileup::Error::Io(e) => RunnerError::io(e.to_string()),\n        other => RunnerError::input(other.kind_name(), other.to_string(), None, other.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_mod_pileup::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_mod_pileup::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BamModPileup(Some(moonwater_bam_mod_pileup::BamModPileupStream::new(config, lim).map_err(map_stream_bam_mod_pileup)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_bam_mod_pileup)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let result = s.finish().map_err(map_stream_bam_mod_pileup)?; target_out.extend_from_slice(&result.to_bed_bytes()); Ok(true) }",
+        },
+        ("moonwater.bam-stats", "1.0.0") => StreamToolSpec {
+            variant: "BamStats",
+            state_type: "Option<moonwater_bam_stats::BamStatsStream>",
+            err_mapper_def: "fn map_stream_bam_stats(err: moonwater_bam_stats::Error) -> RunnerError {\n    match err {\n        moonwater_bam_stats::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_bam_stats::Error::DecompressedTooLarge { .. } | moonwater_bam_stats::Error::TooManyReferences { .. } | moonwater_bam_stats::Error::RefNameTooLong { .. } | moonwater_bam_stats::Error::Overflow => RunnerError::limit(err.kind_name(), err.to_string()),\n        moonwater_bam_stats::Error::Io(e) => RunnerError::io(e.to_string()),\n        other => RunnerError::input(other.kind_name(), other.to_string(), None, other.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_stats::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_stats::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BamStats(Some(moonwater_bam_stats::BamStatsStream::new(config, lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_bam_stats)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let stats = s.finish().map_err(map_stream_bam_stats)?; target_out.extend_from_slice(&stats.to_canonical_json()); target_out.push(b'\\n'); Ok(true) }",
+        },
+        ("moonwater.bam-umi-stats", "1.0.0") => StreamToolSpec {
+            variant: "BamUmiStats",
+            state_type: "Option<moonwater_bam_umi_stats::BamUmiStatsStream>",
+            err_mapper_def: "fn map_stream_bam_umi_stats(err: moonwater_bam_umi_stats::Error) -> RunnerError {\n    match err {\n        moonwater_bam_umi_stats::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        e if e.is_limit() => RunnerError::limit(e.kind_name(), e.to_string()),\n        other => RunnerError::input(other.kind_name(), other.to_string(), None, other.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_umi_stats::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_umi_stats::Limits::new(limits.max_decompressed_bytes, moonwater_bam_umi_stats::DEFAULT_MAX_FAMILIES).with_threads(limits.threads);\n    StepState::BamUmiStats(Some(moonwater_bam_umi_stats::BamUmiStatsStream::new(config, lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_bam_umi_stats)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let stats = s.finish().map_err(map_stream_bam_umi_stats)?; target_out.extend_from_slice(&stats.to_canonical_json()); target_out.push(b'\\n'); Ok(true) }",
+        },
+        ("moonwater.bed-sample", "1.0.0") => StreamToolSpec {
+            variant: "BedSample",
+            state_type: "Option<moonwater_bed_sample::BedSampleStream>",
+            err_mapper_def: "fn map_stream_bed_sample(err: moonwater_bed_sample::Error) -> RunnerError {\n    match err {\n        moonwater_bed_sample::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_bed_sample::Error::InsufficientRecords { .. } => RunnerError::input(\"insufficient_records\", err.to_string(), None, None),\n        moonwater_bed_sample::Error::Io(e) => RunnerError::io(e.to_string()),\n        moonwater_bed_sample::Error::BedIo(bed_err) => map_bedio_err(&format!(\"{:?}\", bed_err.kind()), bed_err.to_string(), bed_err.line(), bed_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bed_sample::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bed_sample::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::BedSample(Some(moonwater_bed_sample::BedSampleStream::new(config, &lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_bed_sample)",
+            end_body: "{ let mut s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.end_intervals().map_err(map_stream_bed_sample)?; s.finish(target_out).map_err(map_stream_bed_sample)?; Ok(true) }",
+        },
+        ("moonwater.seq-kmer", "1.0.0") => StreamToolSpec {
+            variant: "SeqKmer",
+            state_type: "Option<moonwater_seq_kmer::KmerStream>",
+            err_mapper_def: "fn map_stream_seq_kmer(err: moonwater_seq_kmer::Error) -> RunnerError {\n    match err {\n        moonwater_seq_kmer::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_seq_kmer::Error::InvalidBase { record, .. } => RunnerError::input(\"invalid_base\", err.to_string(), None, Some(record)),\n        moonwater_seq_kmer::Error::TooManyDistinctKmers { .. } => RunnerError::limit(\"too_many_distinct_kmers\", err.to_string()),\n        moonwater_seq_kmer::Error::CountOverflow => RunnerError::limit(\"count_overflow\", err.to_string()),\n        moonwater_seq_kmer::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_seq_kmer::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_seq_kmer::Limits::new(limits.max_record_bytes, limits.max_distinct_kmers).with_threads(limits.threads);\n    StepState::SeqKmer(Some(moonwater_seq_kmer::KmerStream::new(&config, &lim).map_err(map_stream_seq_kmer)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_seq_kmer)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let counts = s.finish().map_err(map_stream_seq_kmer)?; target_out.extend_from_slice(&counts.to_canonical_json()); target_out.push(b'\\n'); Ok(true) }",
+        },
+        ("moonwater.seq-qual", "1.0.0") => StreamToolSpec {
+            variant: "SeqQual",
+            state_type: "Option<moonwater_seq_qual::QualStream>",
+            err_mapper_def: "fn map_stream_seq_qual(err: moonwater_seq_qual::Error) -> RunnerError {\n    match err {\n        moonwater_seq_qual::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_seq_qual::Error::InvalidQualityScore { record, .. } => RunnerError::input(\"invalid_quality_score\", err.to_string(), None, Some(record)),\n        moonwater_seq_qual::Error::Overflow => RunnerError::limit(\"overflow\", err.to_string()),\n        moonwater_seq_qual::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_seq_qual::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_seq_qual::Limits::new(limits.max_record_bytes).with_threads(limits.threads);\n    StepState::SeqQual(Some(moonwater_seq_qual::QualStream::new(&config, &lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_seq_qual)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let summary = s.finish().map_err(map_stream_seq_qual)?; target_out.extend_from_slice(&summary.to_canonical_json()); target_out.push(b'\\n'); Ok(true) }",
+        },
+        ("moonwater.seq-stats", "1.0.0") => StreamToolSpec {
+            variant: "SeqStats",
+            state_type: "Option<moonwater_seq_stats::StatsStream>",
+            err_mapper_def: "fn map_stream_seq_stats(err: moonwater_seq_stats::Error) -> RunnerError {\n    match err {\n        moonwater_seq_stats::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_seq_stats::Error::TooManyRecords { .. } => RunnerError::limit(\"too_many_records\", err.to_string()),\n        moonwater_seq_stats::Error::LengthOverflow => RunnerError::limit(\"length_overflow\", err.to_string()),\n        moonwater_seq_stats::Error::SeqIo(seq_err) => map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_seq_stats::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_seq_stats::Limits::new(limits.max_record_bytes, limits.max_records).with_threads(limits.threads);\n    StepState::SeqStats(Some(moonwater_seq_stats::StatsStream::new(&config, &lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_seq_stats)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let stats = s.finish().map_err(map_stream_seq_stats)?; target_out.extend_from_slice(&stats.to_canonical_json()); target_out.push(b'\\n'); Ok(true) }",
+        },
+        ("moonwater.vcf-stats", "1.0.0") => StreamToolSpec {
+            variant: "VcfStats",
+            state_type: "Option<moonwater_vcf_stats::VcfStatsStream>",
+            err_mapper_def: "fn map_stream_vcf_stats(err: moonwater_vcf_stats::Error) -> RunnerError {\n    match err {\n        moonwater_vcf_stats::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_vcf_stats::Error::Overflow => RunnerError::limit(\"overflow\", err.to_string()),\n        moonwater_vcf_stats::Error::VcfIo(vcf_err) => map_vcfio_err(&format!(\"{:?}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_stats::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_stats::Limits::new(limits.max_line_bytes, limits.max_records).with_threads(limits.threads);\n    StepState::VcfStats(Some(moonwater_vcf_stats::VcfStatsStream::new(&config, &lim)))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_vcf_stats)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; let stats = s.finish().map_err(map_stream_vcf_stats)?; target_out.extend_from_slice(&stats.to_canonical_json()); target_out.push(b'\\n'); Ok(true) }",
+        },
+        ("moonwater.vcf-bed-intersect", "1.0.0") => StreamToolSpec {
+            variant: "VcfBedIntersect",
+            state_type: "TwoPortState<moonwater_vcf_bed_intersect::VcfBedIntersectStream>",
+            err_mapper_def: "fn map_stream_vcf_bed_intersect(err: moonwater_vcf_bed_intersect::Error) -> RunnerError {\n    match err {\n        moonwater_vcf_bed_intersect::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_vcf_bed_intersect::Error::Overflow => RunnerError::limit(\"overflow\", err.to_string()),\n        moonwater_vcf_bed_intersect::Error::ChromNamingMismatch { .. } => RunnerError::input(\"chrom_naming_mismatch\", err.to_string(), None, None),\n        moonwater_vcf_bed_intersect::Error::Io(io_err) => RunnerError::io(io_err.to_string()),\n        moonwater_vcf_bed_intersect::Error::BedIo(bed_err) => { let mut m = map_bedio_err(&format!(\"{:?}\", bed_err.kind()), bed_err.to_string(), bed_err.line(), bed_err.record_index()); m.message = format!(\"port `regions`: {}\", m.message); m.with_port(\"regions\") }\n        moonwater_vcf_bed_intersect::Error::VcfIo(vcf_err) => { let mut m = map_vcfio_err(&format!(\"{:?}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()); m.message = format!(\"port `variants`: {}\", m.message); m.with_port(\"variants\") }\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_bed_intersect::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_bed_intersect::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::VcfBedIntersect(TwoPortState::new(moonwater_vcf_bed_intersect::VcfBedIntersectStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"regions\", \"variants\", chunk, target_out, |s, c| s.push_regions(c).map_err(map_stream_vcf_bed_intersect), |s, c, o| s.push_variants(c, o).map_err(map_stream_vcf_bed_intersect))",
+            end_body: "s_opt.end(port, \"regions\", \"variants\", target_out, |s| s.end_regions().map_err(map_stream_vcf_bed_intersect), |s, c, o| s.push_variants(c, o).map_err(map_stream_vcf_bed_intersect), |s, o| s.end_variants(o).map_err(map_stream_vcf_bed_intersect), |s, _o| { let _r = s.finish().map_err(map_stream_vcf_bed_intersect)?; Ok(()) })",
+        },
+        ("moonwater.vcf-normalize", "1.0.0") => StreamToolSpec {
+            variant: "VcfNormalize",
+            state_type: "TwoPortState<moonwater_vcf_normalize::VcfNormalizeStream>",
+            err_mapper_def: "fn map_stream_vcf_normalize(err: moonwater_vcf_normalize::Error) -> RunnerError {\n    match err {\n        moonwater_vcf_normalize::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_vcf_normalize::Error::Overflow => RunnerError::limit(\"overflow\", err.to_string()).with_port(\"variants\"),\n        moonwater_vcf_normalize::Error::TooManyReferenceContigs { .. } => RunnerError::limit(\"too_many_records\", err.to_string()).with_port(\"reference\"),\n        moonwater_vcf_normalize::Error::ReferenceTooLarge { .. } => RunnerError::limit(\"reference_too_large\", err.to_string()).with_port(\"reference\"),\n        moonwater_vcf_normalize::Error::EmptyReference => RunnerError::input(\"empty_reference\", err.to_string(), None, None).with_port(\"reference\"),\n        moonwater_vcf_normalize::Error::InvalidRefChrom { record } => RunnerError::input(\"invalid_chrom\", err.to_string(), None, Some(record)).with_port(\"reference\"),\n        moonwater_vcf_normalize::Error::DuplicateChrom { record, .. } => RunnerError::input(\"duplicate_chrom\", err.to_string(), None, Some(record)).with_port(\"reference\"),\n        moonwater_vcf_normalize::Error::ChromNamingMismatch { .. } => RunnerError::input(\"chrom_naming_mismatch\", err.to_string(), None, None),\n        moonwater_vcf_normalize::Error::UnknownChrom { line, record, .. } => RunnerError::input(\"unknown_chrom\", err.to_string(), Some(line), Some(record)).with_port(\"variants\"),\n        moonwater_vcf_normalize::Error::CoordinateOutOfBounds { line, record, .. } => RunnerError::input(\"coordinate_out_of_bounds\", err.to_string(), Some(line), Some(record)).with_port(\"variants\"),\n        moonwater_vcf_normalize::Error::RefMismatch { line, record, .. } => RunnerError::input(\"ref_mismatch\", err.to_string(), Some(line), Some(record)).with_port(\"variants\"),\n        moonwater_vcf_normalize::Error::Io(io_err) => RunnerError::io(io_err.to_string()),\n        moonwater_vcf_normalize::Error::Fai(fai_err) => {\n            if fai_err.is_io() { RunnerError::io(fai_err.to_string()).with_port(\"reference\") }\n            else if fai_err.is_limit() { RunnerError::limit(\"limit_exceeded\", fai_err.to_string()).with_port(\"reference\") }\n            else { RunnerError::input(\"invalid_fai\", fai_err.to_string(), None, None).with_port(\"reference\") }\n        }\n        moonwater_vcf_normalize::Error::SeqIo(seq_err) => { let mut m = map_seqio_err(&format!(\"{:?}\", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index()); m.message = format!(\"port `reference`: {}\", m.message); m.with_port(\"reference\") }\n        moonwater_vcf_normalize::Error::VcfIo(vcf_err) => { let mut m = map_vcfio_err(&format!(\"{:?}\", vcf_err.kind()), vcf_err.to_string(), vcf_err.line(), vcf_err.record_index()); m.message = format!(\"port `variants`: {}\", m.message); m.with_port(\"variants\") }\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_normalize::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_normalize::Limits::new(limits.max_line_bytes, limits.max_record_bytes, moonwater_vcf_normalize::Limits::DEFAULT_MAX_REFERENCE_BYTES, limits.max_records);\n    StepState::VcfNormalize(TwoPortState::new(moonwater_vcf_normalize::VcfNormalizeStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"reference\", \"variants\", chunk, target_out, |s, c| s.push_reference(c).map_err(map_stream_vcf_normalize), |s, c, o| s.push_variants(c, o).map_err(map_stream_vcf_normalize))",
+            end_body: "s_opt.end(port, \"reference\", \"variants\", target_out, |s| s.end_reference().map_err(map_stream_vcf_normalize), |s, c, o| s.push_variants(c, o).map_err(map_stream_vcf_normalize), |s, o| s.end_variants(o).map_err(map_stream_vcf_normalize), |s, _o| { let _r = s.finish().map_err(map_stream_vcf_normalize)?; Ok(()) })",
+        },
+        ("moonwater.bed-nuc", "1.0.0") => StreamToolSpec {
+            variant: "BedNuc",
+            state_type: "TwoPortState<moonwater_bed_nuc::BedNucStream>",
+            err_mapper_def: "fn map_stream_bed_nuc(err: moonwater_bed_nuc::Error) -> RunnerError {\n    let port = err.port();\n    let mapped = match err {\n        moonwater_bed_nuc::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        other if other.is_limit() => RunnerError::limit(other.kind_name(), other.to_string()),\n        other if other.is_io() => RunnerError::io(other.to_string()),\n        other => RunnerError::input(other.kind_name(), other.to_string(), other.line(), other.record()),\n    };\n    match port { Some(p) => mapped.with_port(p), None => mapped }\n}",
+            init_expr: "{\n    let config = moonwater_bed_nuc::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bed_nuc::Limits::new(limits.max_line_bytes, limits.max_record_bytes, limits.max_records, limits.max_input_bytes, limits.max_output_bytes);\n    StepState::BedNuc(TwoPortState::new(moonwater_bed_nuc::BedNucStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"reference\", \"intervals\", chunk, target_out, |s, c| s.push_reference(c).map_err(map_stream_bed_nuc), |s, c, o| s.push_intervals(c, o).map_err(map_stream_bed_nuc))",
+            end_body: "s_opt.end(port, \"reference\", \"intervals\", target_out, |s| s.end_reference().map_err(map_stream_bed_nuc), |s, c, o| s.push_intervals(c, o).map_err(map_stream_bed_nuc), |s, o| s.end_intervals(o).map_err(map_stream_bed_nuc), |s, _o| { let _r = s.finish().map_err(map_stream_bed_nuc)?; Ok(()) })",
+        },
+        ("moonwater.chrom-rename", "1.0.0") => StreamToolSpec {
+            variant: "ChromRename",
+            state_type: "TwoPortState<moonwater_chrom_rename::ChromRenameStream>",
+            err_mapper_def: "fn map_stream_chrom_rename(err: moonwater_chrom_rename::Error) -> RunnerError {\n    let mut e = if err.is_io() {\n        RunnerError::io(err.to_string())\n    } else if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    };\n    if let Some(p) = err.port() { e = e.with_port(p); }\n    e\n}",
+            init_expr: "{\n    let config = moonwater_chrom_rename::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_chrom_rename::Limits::new(limits.max_line_bytes, limits.max_records, limits.max_input_bytes, limits.max_output_bytes);\n    StepState::ChromRename(TwoPortState::new(moonwater_chrom_rename::ChromRenameStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"aliases\", \"input\", chunk, target_out, |s, c| s.push_aliases(c).map_err(map_stream_chrom_rename), |s, c, o| s.push_input(c, o).map_err(map_stream_chrom_rename))",
+            end_body: "s_opt.end(port, \"aliases\", \"input\", target_out, |s| s.end_aliases().map_err(map_stream_chrom_rename), |s, c, o| s.push_input(c, o).map_err(map_stream_chrom_rename), |s, o| s.end_input(o).map_err(map_stream_chrom_rename), |s, _o| { let _r = s.finish().map_err(map_stream_chrom_rename)?; Ok(()) })",
+        },
+        ("moonwater.bed-liftover", "1.0.0") => StreamToolSpec {
+            variant: "BedLiftover",
+            state_type: "TwoPortState<moonwater_bed_liftover::BedLiftoverStream>",
+            err_mapper_def: "fn map_stream_bed_liftover(err: moonwater_bed_liftover::Error) -> RunnerError {\n    let mut e = if err.is_io() {\n        RunnerError::io(err.to_string())\n    } else if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    };\n    if let Some(p) = err.port() { e = e.with_port(p); }\n    e\n}",
+            init_expr: "{\n    let config = moonwater_bed_liftover::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bed_liftover::Limits::new(limits.max_line_bytes, limits.max_records, moonwater_bed_liftover::Limits::DEFAULT_MAX_CHAINS, moonwater_bed_liftover::Limits::DEFAULT_MAX_CHAIN_BLOCKS);\n    StepState::BedLiftover(TwoPortState::new(moonwater_bed_liftover::BedLiftoverStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"chains\", \"intervals\", chunk, target_out, |s, c| s.push_chains(c).map_err(map_stream_bed_liftover), |s, c, o| s.push_intervals(c, o).map_err(map_stream_bed_liftover))",
+            end_body: "s_opt.end(port, \"chains\", \"intervals\", target_out, |s| s.end_chains().map_err(map_stream_bed_liftover), |s, c, o| s.push_intervals(c, o).map_err(map_stream_bed_liftover), |s, o| s.end_intervals(o).map_err(map_stream_bed_liftover), |s, o| s.finish(o).map_err(map_stream_bed_liftover))",
+        },
+        ("moonwater.bed-map", "1.0.0") => StreamToolSpec {
+            variant: "BedMap",
+            state_type: "TwoPortState<moonwater_bed_map::BedMapStream>",
+            err_mapper_def: "fn map_stream_bed_map(err: moonwater_bed_map::Error) -> RunnerError {\n    match err {\n        moonwater_bed_map::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_bed_map::Error::InvalidValueColumn { line, record, .. } => RunnerError::input(\"invalid_value_column\", err.to_string(), Some(line), Some(record)).with_port(\"values\"),\n        moonwater_bed_map::Error::InvalidNumericValue { line, record, .. } => RunnerError::input(\"invalid_numeric_value\", err.to_string(), Some(line), Some(record)).with_port(\"values\"),\n        moonwater_bed_map::Error::ChromNamingMismatch { .. } => RunnerError::input(\"chrom_naming_mismatch\", err.to_string(), None, None),\n        moonwater_bed_map::Error::Overflow => RunnerError::limit(\"overflow\", err.to_string()),\n        moonwater_bed_map::Error::Io(io_err) => RunnerError::io(io_err.to_string()),\n        moonwater_bed_map::Error::BedIo { port, source } => { let mut m = map_bedio_err(&format!(\"{:?}\", source.kind()), source.to_string(), source.line(), source.record_index()); m.message = format!(\"port `{port}`: {}\", m.message); m.with_port(port.to_string()) }\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bed_map::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bed_map::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::BedMap(TwoPortState::new(moonwater_bed_map::BedMapStream::new(config, lim).map_err(map_stream_bed_map)?))\n}",
+            push_body: "s_opt.push(port, \"targets\", \"values\", chunk, target_out, |s, c| s.push_targets(c).map_err(map_stream_bed_map), |s, c, _o| s.push_values(c).map_err(map_stream_bed_map))",
+            end_body: "s_opt.end(port, \"targets\", \"values\", target_out, |s| s.end_targets().map_err(map_stream_bed_map), |s, c, _o| s.push_values(c).map_err(map_stream_bed_map), |s, _o| s.end_values().map_err(map_stream_bed_map), |s, o| s.finish(o).map(|_| ()).map_err(map_stream_bed_map))",
+        },
+        ("moonwater.bam-depth", "1.0.0") => StreamToolSpec {
+            variant: "BamDepth",
+            state_type: "TwoPortState<moonwater_bam_depth::BamDepthStream>",
+            err_mapper_def: "fn map_stream_bam_depth(err: moonwater_bam_depth::Error) -> RunnerError {\n    let mut e = match &err {\n        moonwater_bam_depth::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        moonwater_bam_depth::Error::Io(io_e) => RunnerError::io(io_e.to_string()),\n        moonwater_bam_depth::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        moonwater_bam_depth::Error::BedIo(bed_err) if kind_tag(&format!(\"{:?}\", bed_err.kind())) == \"Io\" => RunnerError::io(err.to_string()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),\n    };\n    if let Some(p) = err.port() { e = e.with_port_if_none(p); }\n    e\n}",
+            init_expr: "{\n    let config = moonwater_bam_depth::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_depth::Limits::new(limits.max_decompressed_bytes, moonwater_bam_depth::DEFAULT_MAX_TOTAL_TARGET_BASES, limits.max_line_bytes, limits.max_records).with_threads(limits.threads);\n    StepState::BamDepth(TwoPortState::new(moonwater_bam_depth::BamDepthStream::new(config, lim).map_err(map_stream_bam_depth)?))\n}",
+            push_body: "s_opt.push(port, \"targets\", \"alignments\", chunk, target_out, |s, c| s.push_targets(c).map_err(map_stream_bam_depth), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_depth))",
+            end_body: "s_opt.end(port, \"targets\", \"alignments\", target_out, |s| s.end_targets().map_err(map_stream_bam_depth), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_depth), |s, _o| s.end_alignments().map_err(map_stream_bam_depth), |s, o| { let summary = s.finish().map_err(map_stream_bam_depth)?; o.extend_from_slice(&summary.to_canonical_json_line()); Ok(()) })",
+        },
+        ("moonwater.bam-allele-counts", "1.0.0") => StreamToolSpec {
+            variant: "BamAlleleCounts",
+            state_type: "TwoPortState<moonwater_bam_allele_counts::BamAlleleCountsStream>",
+            err_mapper_def: "fn map_stream_bam_allele_counts(err: moonwater_bam_allele_counts::Error) -> RunnerError {\n    let mut e = match &err {\n        moonwater_bam_allele_counts::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        moonwater_bam_allele_counts::Error::Io(io_e) => RunnerError::io(io_e.to_string()),\n        moonwater_bam_allele_counts::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        moonwater_bam_allele_counts::Error::VcfIo(vcf_err) if kind_tag(&format!(\"{:?}\", vcf_err.kind())) == \"Io\" => RunnerError::io(err.to_string()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),\n    };\n    if let Some(p) = err.port() { e = e.with_port_if_none(p); }\n    e\n}",
+            init_expr: "{\n    let config = moonwater_bam_allele_counts::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_allele_counts::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records).with_threads(limits.threads);\n    StepState::BamAlleleCounts(TwoPortState::new(moonwater_bam_allele_counts::BamAlleleCountsStream::new(config, lim).map_err(map_stream_bam_allele_counts)?))\n}",
+            push_body: "s_opt.push(port, \"sites\", \"alignments\", chunk, target_out, |s, c| s.push_sites(c).map_err(map_stream_bam_allele_counts), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_allele_counts))",
+            end_body: "s_opt.end(port, \"sites\", \"alignments\", target_out, |s| s.end_sites().map_err(map_stream_bam_allele_counts), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_allele_counts), |s, _o| s.end_alignments().map_err(map_stream_bam_allele_counts), |s, o| { let summary = s.finish().map_err(map_stream_bam_allele_counts)?; o.extend_from_slice(&summary.to_canonical_json_line()); Ok(()) })",
+        },
+        ("moonwater.bam-chimeric", "1.0.0") => StreamToolSpec {
+            variant: "BamChimeric",
+            state_type: "TwoPortState<moonwater_bam_chimeric::BamChimericStream>",
+            err_mapper_def: "fn map_stream_bam_chimeric(err: moonwater_bam_chimeric::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_chimeric::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        moonwater_bam_chimeric::Error::Io(io_e) => RunnerError::io(io_e.to_string()),\n        moonwater_bam_chimeric::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        moonwater_bam_chimeric::Error::BedIo(bed_err) if kind_tag(&format!(\"{:?}\", bed_err.kind())) == \"Io\" => RunnerError::io(err.to_string()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_chimeric::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_chimeric::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records, moonwater_bam_chimeric::DEFAULT_MAX_UNIQUE_BREAKPOINTS).with_threads(limits.threads);\n    StepState::BamChimeric(TwoPortState::new(moonwater_bam_chimeric::BamChimericStream::new(config, lim).map_err(map_stream_bam_chimeric)?))\n}",
+            push_body: "s_opt.push(port, \"genes\", \"alignments\", chunk, target_out, |s, c| s.push_genes(c).map_err(map_stream_bam_chimeric), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_chimeric))",
+            end_body: "s_opt.end(port, \"genes\", \"alignments\", target_out, |s| s.end_genes().map_err(map_stream_bam_chimeric), |s, c, _o| s.push_alignments(c).map_err(map_stream_bam_chimeric), |s, _o| s.end_alignments().map_err(map_stream_bam_chimeric), |s, o| { let report = s.finish().map_err(map_stream_bam_chimeric)?; o.extend_from_slice(&report.to_canonical_json_line()); Ok(()) })",
+        },
+        ("moonwater.mod-pileup-merge", "1.0.0") => StreamToolSpec {
+            variant: "ModPileupMerge",
+            state_type: "TwoPortState<moonwater_mod_pileup_merge::ModPileupMergeStream>",
+            err_mapper_def: "fn map_stream_mod_pileup_merge(err: moonwater_mod_pileup_merge::Error) -> RunnerError {\n    let mut e = if matches!(err, moonwater_mod_pileup_merge::Error::Io(_)) {\n        RunnerError::io(err.to_string())\n    } else if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    };\n    if let Some(p) = err.port() { e = e.with_port(p); }\n    e\n}",
+            init_expr: "{\n    let config = moonwater_mod_pileup_merge::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_mod_pileup_merge::Limits::new(limits.max_line_bytes, limits.max_records as u64, limits.max_records);\n    StepState::ModPileupMerge(TwoPortState::new(moonwater_mod_pileup_merge::ModPileupMergeStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"left\", \"right\", chunk, target_out, |s, c| s.push_left(c).map_err(map_stream_mod_pileup_merge), |s, c, _o| s.push_right(c).map_err(map_stream_mod_pileup_merge))",
+            end_body: "s_opt.end(port, \"left\", \"right\", target_out, |s| s.end_left().map_err(map_stream_mod_pileup_merge), |s, c, _o| s.push_right(c).map_err(map_stream_mod_pileup_merge), |s, _o| s.end_right().map_err(map_stream_mod_pileup_merge), |s, o| { let merged = s.finish().map_err(map_stream_mod_pileup_merge)?; o.extend_from_slice(&merged); Ok(()) })",
+        },
+        ("moonwater.allele-concordance", "1.0.0") => StreamToolSpec {
+            variant: "AlleleConcordance",
+            state_type: "TwoPortState<moonwater_allele_concordance::AlleleConcordanceStream>",
+            err_mapper_def: "fn map_stream_allele_concordance(err: moonwater_allele_concordance::Error) -> RunnerError {\n    let port = err.port();\n    let mut e = if matches!(err, moonwater_allele_concordance::Error::Io(_)) {\n        RunnerError::io(err.to_string())\n    } else if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        RunnerError::limit(err.kind_name(), err.to_string())\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), None, None)\n    };\n    if let Some(p) = port { e = e.with_port(p); }\n    e\n}",
+            init_expr: "{\n    let config = moonwater_allele_concordance::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_allele_concordance::Limits::new(usize::try_from(limits.max_decompressed_bytes).unwrap_or(usize::MAX), limits.max_records);\n    StepState::AlleleConcordance(TwoPortState::new(moonwater_allele_concordance::AlleleConcordanceStream::new(config, lim).map_err(map_stream_allele_concordance)?))\n}",
+            push_body: "s_opt.push(port, \"sampleA\", \"sampleB\", chunk, target_out, |s, c| s.push_sample_a(c).map_err(map_stream_allele_concordance), |s, c, _o| s.push_sample_b(c).map_err(map_stream_allele_concordance))",
+            end_body: "s_opt.end(port, \"sampleA\", \"sampleB\", target_out, |s| s.end_sample_a().map_err(map_stream_allele_concordance), |s, c, _o| s.push_sample_b(c).map_err(map_stream_allele_concordance), |s, _o| s.end_sample_b().map_err(map_stream_allele_concordance), |s, o| { let summary = s.finish().map_err(map_stream_allele_concordance)?; o.extend_from_slice(summary.to_canonical_json().as_bytes()); Ok(()) })",
+        },
+        ("moonwater.mlp-infer", "1.0.0") => StreamToolSpec {
+            variant: "MlpInfer",
+            state_type: "TwoPortState<moonwater_mlp_infer::MlpInferStream>",
+            err_mapper_def: "fn map_stream_mlp_infer(err: moonwater_mlp_infer::Error) -> RunnerError {\n    if matches!(err, moonwater_mlp_infer::Error::Io(_)) {\n        RunnerError::io(err.to_string())\n    } else if err.is_config() {\n        RunnerError::config(err.to_string())\n    } else if err.is_limit() {\n        let mut le = RunnerError::limit(err.kind_name(), err.to_string());\n        le.line = err.line();\n        le.record = err.record();\n        le\n    } else {\n        RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record())\n    }\n}",
+            init_expr: "{\n    let config = moonwater_mlp_infer::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_mlp_infer::Limits::new(moonwater_mlp_infer::Limits::DEFAULT_MAX_HEADER_BYTES, limits.max_input_bytes, limits.max_input_bytes, limits.max_line_bytes, limits.max_records, limits.max_output_bytes);\n    StepState::MlpInfer(TwoPortState::new(moonwater_mlp_infer::MlpInferStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"model\", \"features\", chunk, target_out, |s, c| s.push_model(c).map_err(map_stream_mlp_infer), |s, c, _o| s.push_features(c).map_err(map_stream_mlp_infer))",
+            end_body: "s_opt.end(port, \"model\", \"features\", target_out, |s| s.end_model().map_err(map_stream_mlp_infer), |s, c, _o| s.push_features(c).map_err(map_stream_mlp_infer), |s, _o| s.end_features().map_err(map_stream_mlp_infer), |s, o| { let (_report, json) = s.finish().map_err(map_stream_mlp_infer)?; o.extend_from_slice(&json); Ok(()) })",
+        },
+        ("moonwater.vcf-concordance", "1.0.0") => StreamToolSpec {
+            variant: "VcfConcordance",
+            state_type: "TwoPortState<moonwater_vcf_concordance::VcfConcordanceStream>",
+            err_mapper_def: "fn map_stream_vcf_concordance(err: moonwater_vcf_concordance::Error) -> RunnerError {\n    match err {\n        moonwater_vcf_concordance::Error::InvalidConfig(msg) => RunnerError::config(msg),\n        moonwater_vcf_concordance::Error::Overflow => RunnerError::limit(\"overflow\", err.to_string()),\n        moonwater_vcf_concordance::Error::ChromNamingMismatch { .. } => RunnerError::input(\"chrom_naming_mismatch\", err.to_string(), None, None),\n        moonwater_vcf_concordance::Error::MissingSample { port, .. } => RunnerError::input(\"missing_sample\", err.to_string(), None, None).with_port(port.to_string()),\n        moonwater_vcf_concordance::Error::UnsortedInput { port, line, record, .. } => RunnerError::input(\"unsorted_input\", err.to_string(), Some(line), Some(record)).with_port(port.to_string()),\n        moonwater_vcf_concordance::Error::VcfIo { port, source } => { let mut m = map_vcfio_err(&format!(\"{:?}\", source.kind()), source.to_string(), source.line(), source.record_index()); m.message = format!(\"port `{port}`: {}\", m.message); m.with_port(port.to_string()) }\n    }\n}",
+            init_expr: "{\n    let config = moonwater_vcf_concordance::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_vcf_concordance::Limits::new(limits.max_line_bytes, limits.max_records);\n    StepState::VcfConcordance(TwoPortState::new(moonwater_vcf_concordance::VcfConcordanceStream::new(config, lim)))\n}",
+            push_body: "s_opt.push(port, \"truth\", \"query\", chunk, target_out, |s, c| s.push_truth(c).map_err(map_stream_vcf_concordance), |s, c, _o| s.push_query(c).map_err(map_stream_vcf_concordance))",
+            end_body: "s_opt.end(port, \"truth\", \"query\", target_out, |s| s.end_truth().map_err(map_stream_vcf_concordance), |s, c, _o| s.push_query(c).map_err(map_stream_vcf_concordance), |s, _o| s.end_query().map_err(map_stream_vcf_concordance), |s, o| { let report = s.finish().map_err(map_stream_vcf_concordance)?; o.extend_from_slice(&report.to_canonical_json_line()); Ok(()) })",
+        },
+        _ => return None,
+    };
+    Some(spec)
+}
+
+fn generate_stream_runner_code(
+    validated: &ValidatedRecipe,
+    stream_port_order: &[String],
+) -> String {
+    let mut port_order_lit = String::new();
+    for p in stream_port_order {
+        let _ = write!(port_order_lit, "{}, ", rust_str(p));
+    }
+
+    // Emit each distinct streaming tool's helper and enum variant at most once.
+    let mut seen_variants = BTreeSet::new();
+    let mut err_mappers = String::new();
+    let mut enum_variants = String::new();
+    let mut init_arms = String::new();
+    let mut push_arms = String::new();
+    let mut end_arms = String::new();
+
+    for (idx, step) in validated.ordered_steps.iter().enumerate() {
+        if let Some(spec) = stream_tool_spec(step.tool.id, step.tool.version) {
+            if seen_variants.insert(spec.variant) {
+                let _ = writeln!(err_mappers, "{}\n", spec.err_mapper_def);
+                let _ = writeln!(enum_variants, "    {}({}),", spec.variant, spec.state_type);
+                let _ = writeln!(
+                    push_arms,
+                    "            StepState::{}(s_opt) => {},",
+                    spec.variant, spec.push_body
+                );
+                let _ = writeln!(
+                    end_arms,
+                    "            StepState::{}(s_opt) => {},",
+                    spec.variant, spec.end_body
+                );
+            }
+            let _ = writeln!(init_arms, "            {idx} => {},", spec.init_expr);
+        } else {
+            let _ = writeln!(
+                init_arms,
+                "            {idx} => StepState::BufferedFallback {{ bufs: BTreeMap::new(), ended: BTreeSet::new() }},"
+            );
+        }
+    }
+
+    let _ = seen_variants;
+
+    format!(
+        r##"
+pub const STREAM_PORT_ORDER: &[&str] = &[{port_order_lit}];
+
+struct TwoPortState<S> {{
+    stream: Option<S>,
+    first_ended: bool,
+    second_ended: bool,
+    pending_second: Vec<u8>,
+    pending_second_ended: bool,
+}}
+
+impl<S> TwoPortState<S> {{
+    fn new(stream: S) -> Self {{
+        Self {{
+            stream: Some(stream),
+            first_ended: false,
+            second_ended: false,
+            pending_second: Vec::new(),
+            pending_second_ended: false,
+        }}
+    }}
+
+    fn push<F1, F2>(
+        &mut self,
+        port: &str,
+        first_name: &str,
+        second_name: &str,
+        chunk: &[u8],
+        out: &mut Vec<u8>,
+        mut push_first: F1,
+        mut push_second: F2,
+    ) -> Result<(), RunnerError>
+    where
+        F1: FnMut(&mut S, &[u8]) -> Result<(), RunnerError>,
+        F2: FnMut(&mut S, &[u8], &mut Vec<u8>) -> Result<(), RunnerError>,
+    {{
+        if port == first_name {{
+            if self.first_ended {{
+                return Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port));
+            }}
+            let s = self.stream.as_mut().ok_or_else(|| RunnerError::config("stream already finished"))?;
+            push_first(s, chunk)
+        }} else if port == second_name {{
+            if self.second_ended || self.pending_second_ended {{
+                return Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port));
+            }}
+            if !self.first_ended {{
+                self.pending_second.extend_from_slice(chunk);
+                return Ok(());
+            }}
+            let s = self.stream.as_mut().ok_or_else(|| RunnerError::config("stream already finished"))?;
+            push_second(s, chunk, out)
+        }} else {{
+            Err(RunnerError::config(format!("unknown streaming port `{{port}}`")).with_port(port))
+        }}
+    }}
+
+    #[allow(clippy::too_many_arguments)]
+    fn end<E1, P2, E2, F>(
+        &mut self,
+        port: &str,
+        first_name: &str,
+        second_name: &str,
+        out: &mut Vec<u8>,
+        mut end_first: E1,
+        mut push_second: P2,
+        mut end_second: E2,
+        mut finish: F,
+    ) -> Result<bool, RunnerError>
+    where
+        E1: FnMut(&mut S) -> Result<(), RunnerError>,
+        P2: FnMut(&mut S, &[u8], &mut Vec<u8>) -> Result<(), RunnerError>,
+        E2: FnMut(&mut S, &mut Vec<u8>) -> Result<(), RunnerError>,
+        F: FnMut(S, &mut Vec<u8>) -> Result<(), RunnerError>,
+    {{
+        if port == first_name {{
+            if self.first_ended {{
+                return Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port));
+            }}
+            let s = self.stream.as_mut().ok_or_else(|| RunnerError::config("stream already finished"))?;
+            end_first(s)?;
+            self.first_ended = true;
+            let pending = std::mem::take(&mut self.pending_second);
+            if !pending.is_empty() {{
+                push_second(s, &pending, out)?;
+            }}
+            if self.pending_second_ended {{
+                self.pending_second_ended = false;
+                self.second_ended = true;
+                end_second(s, out)?;
+                let owned = self.stream.take().ok_or_else(|| RunnerError::config("stream already finished"))?;
+                finish(owned, out)?;
+                return Ok(true);
+            }}
+            Ok(false)
+        }} else if port == second_name {{
+            if self.second_ended || self.pending_second_ended {{
+                return Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port));
+            }}
+            if !self.first_ended {{
+                self.pending_second_ended = true;
+                return Ok(false);
+            }}
+            self.second_ended = true;
+            let s = self.stream.as_mut().ok_or_else(|| RunnerError::config("stream already finished"))?;
+            end_second(s, out)?;
+            let owned = self.stream.take().ok_or_else(|| RunnerError::config("stream already finished"))?;
+            finish(owned, out)?;
+            Ok(true)
+        }} else {{
+            Err(RunnerError::config(format!("unknown streaming port `{{port}}`")).with_port(port))
+        }}
+    }}
+}}
+
+{err_mappers}enum StepState {{
+{enum_variants}    BufferedFallback {{
+        bufs: BTreeMap<String, Vec<u8>>,
+        ended: BTreeSet<String>,
+    }},
+}}
+
+/// Incremental push-streaming DAG session (`moonwater-stream-v1`).
+pub struct CompiledRecipeStream {{
+    limits: ExecLimits,
+    steps: Vec<Option<StepState>>,
+    stage_cut_bufs: Vec<Vec<u8>>,
+    sink_bufs: Vec<Vec<u8>>,
+}}
+
+impl CompiledRecipeStream {{
+    pub fn new(limits: ExecLimits) -> Result<Self, RunnerError> {{
+        let n = STEP_IDS.len();
+        let mut steps = Vec::with_capacity(n);
+        for idx in 0..n {{
+            let cfg = STEP_CONFIGS[idx].as_bytes();
+            let state = match idx {{
+{init_arms}                _ => StepState::BufferedFallback {{ bufs: BTreeMap::new(), ended: BTreeSet::new() }},
+            }};
+            steps.push(Some(state));
+        }}
+        Ok(Self {{
+            limits,
+            steps,
+            stage_cut_bufs: vec![Vec::new(); n],
+            sink_bufs: vec![Vec::new(); n],
+        }})
+    }}
+
+    pub fn push(&mut self, ext_port: &str, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), RunnerError> {{
+        if !HAS_EXPLICIT_INPUTS {{
+            if ext_port != STREAM_PORT_ORDER[0] {{
+                return Err(RunnerError::config(format!("unknown streaming port `{{ext_port}}`")).with_port(ext_port));
+            }}
+            return self
+                .push_step_port(0, ext_port, chunk, out)
+                .map_err(|e| e.with_port_if_none(ext_port));
+        }}
+        let mut matched = false;
+        for &(name, to_idx, to_port) in DECLARED_INPUTS {{
+            if name == ext_port {{
+                matched = true;
+                self.push_step_port(to_idx, to_port, chunk, out)
+                    .map_err(|e| e.with_port_if_none(ext_port))?;
+            }}
+        }}
+        if !matched {{
+            return Err(RunnerError::config(format!("unknown streaming port `{{ext_port}}`")).with_port(ext_port));
+        }}
+        Ok(())
+    }}
+
+    pub fn end_port(&mut self, ext_port: &str, out: &mut Vec<u8>) -> Result<(), RunnerError> {{
+        if !HAS_EXPLICIT_INPUTS {{
+            if ext_port != STREAM_PORT_ORDER[0] {{
+                return Err(RunnerError::config(format!("unknown streaming port `{{ext_port}}`")).with_port(ext_port));
+            }}
+            return self
+                .end_step_port(0, ext_port, out)
+                .map_err(|e| e.with_port_if_none(ext_port));
+        }}
+        let mut matched = false;
+        for &(name, to_idx, to_port) in DECLARED_INPUTS {{
+            if name == ext_port {{
+                matched = true;
+                self.end_step_port(to_idx, to_port, out)
+                    .map_err(|e| e.with_port_if_none(ext_port))?;
+            }}
+        }}
+        if !matched {{
+            return Err(RunnerError::config(format!("unknown streaming port `{{ext_port}}`")).with_port(ext_port));
+        }}
+        Ok(())
+    }}
+
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<(), RunnerError> {{
+        if SINK_STEPS.len() >= 2 {{
+            let mut sink_outputs = Vec::with_capacity(SINK_STEPS.len());
+            for &idx in SINK_STEPS {{
+                sink_outputs.push((idx, std::mem::take(&mut self.sink_bufs[idx])));
+            }}
+            write_fanout_bundle(sink_outputs, out)?;
+        }}
+        Ok(())
+    }}
+
+    fn push_step_port(
+        &mut self,
+        step_idx: usize,
+        port: &str,
+        chunk: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), RunnerError> {{
+        let is_direct_sink = SINK_STEPS.len() == 1 && SINK_STEPS[0] == step_idx;
+        let mut state = self.steps[step_idx]
+            .take()
+            .ok_or_else(|| RunnerError::config(format!("step `{{}}` state missing", STEP_IDS[step_idx])))?;
+        let mut local_out = Vec::new();
+        let target_out: &mut Vec<u8> = if is_direct_sink {{ out }} else {{ &mut local_out }};
+        let res = match &mut state {{
+{push_arms}            StepState::BufferedFallback {{ bufs, ended }} => {{
+                if ended.contains(port) {{
+                    Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port))
+                }} else {{
+                    bufs.entry(port.to_string()).or_default().extend_from_slice(chunk);
+                    Ok(())
+                }}
+            }}
+        }};
+        self.steps[step_idx] = Some(state);
+        res.map_err(|e| e.with_step_if_none(STEP_IDS[step_idx]).with_tool_if_none(STEP_TOOL_IDS[step_idx]))?;
+        if !is_direct_sink {{
+            self.emit_and_propagate(step_idx, &local_out, false, out)?;
+        }}
+        Ok(())
+    }}
+
+    fn end_step_port(
+        &mut self,
+        step_idx: usize,
+        port: &str,
+        out: &mut Vec<u8>,
+    ) -> Result<(), RunnerError> {{
+        let is_direct_sink = SINK_STEPS.len() == 1 && SINK_STEPS[0] == step_idx;
+        let mut state = self.steps[step_idx]
+            .take()
+            .ok_or_else(|| RunnerError::config(format!("step `{{}}` state missing", STEP_IDS[step_idx])))?;
+        let mut local_out = Vec::new();
+        let target_out: &mut Vec<u8> = if is_direct_sink {{ out }} else {{ &mut local_out }};
+        let limits = &self.limits;
+        let res: Result<bool, RunnerError> = match &mut state {{
+{end_arms}            StepState::BufferedFallback {{ bufs, ended }} => {{
+                if !ended.insert(port.to_string()) {{
+                    Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port))
+                }} else if ended.len() == STEP_PORT_COUNTS[step_idx] {{
+                    if STEP_PORT_COUNTS[step_idx] == 1 {{
+                        let data = bufs.remove(port).unwrap_or_default();
+                        run_step_single(step_idx, Cursor::new(data), target_out, limits)?;
+                    }} else {{
+                        let mut readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+                        for (k, v) in std::mem::take(bufs) {{
+                            readers.insert(k, Box::new(Cursor::new(v)));
+                        }}
+                        run_step_multi(step_idx, &mut readers, target_out, limits)?;
+                    }}
+                    Ok(true)
+                }} else {{
+                    Ok(false)
+                }}
+            }}
+        }};
+        self.steps[step_idx] = Some(state);
+        let just_finished = res.map_err(|e| e.with_step_if_none(STEP_IDS[step_idx]).with_tool_if_none(STEP_TOOL_IDS[step_idx]))?;
+        if !is_direct_sink {{
+            self.emit_and_propagate(step_idx, &local_out, just_finished, out)?;
+        }}
+        Ok(())
+    }}
+
+    fn emit_and_propagate(
+        &mut self,
+        step_idx: usize,
+        emitted: &[u8],
+        just_finished: bool,
+        out: &mut Vec<u8>,
+    ) -> Result<(), RunnerError> {{
+        let is_multi_sink = SINK_STEPS.len() >= 2 && SINK_STEPS.contains(&step_idx);
+        let mut has_stage_cut = false;
+        for &(from_idx, _, _, is_stream) in EDGES {{
+            if from_idx == step_idx && !is_stream {{
+                has_stage_cut = true;
+                break;
+            }}
+        }}
+        if !emitted.is_empty() {{
+            if is_multi_sink {{
+                self.sink_bufs[step_idx].extend_from_slice(emitted);
+            }} else {{
+                if has_stage_cut {{
+                    self.stage_cut_bufs[step_idx].extend_from_slice(emitted);
+                }}
+                for &(from_idx, to_idx, to_port, is_stream) in EDGES {{
+                    if from_idx == step_idx && is_stream {{
+                        self.push_step_port(to_idx, to_port, emitted, out)?;
+                    }}
+                }}
+            }}
+        }}
+        if just_finished {{
+            if has_stage_cut {{
+                let buf = std::mem::take(&mut self.stage_cut_bufs[step_idx]);
+                for &(from_idx, to_idx, to_port, is_stream) in EDGES {{
+                    if from_idx == step_idx && !is_stream {{
+                        self.push_step_port(to_idx, to_port, &buf, out)?;
+                        self.end_step_port(to_idx, to_port, out)?;
+                    }}
+                }}
+            }}
+            for &(from_idx, to_idx, to_port, is_stream) in EDGES {{
+                if from_idx == step_idx && is_stream {{
+                    self.end_step_port(to_idx, to_port, out)?;
+                }}
+            }}
+        }}
+        Ok(())
+    }}
+}}
+"##
+    )
+}
+
 fn generate_runner_lib_rs(
     validated: &ValidatedRecipe,
     recipe_sha256: &str,
@@ -1591,6 +2424,7 @@ fn generate_runner_lib_rs(
     builder_version: &str,
     wave_plan: &RecipeWavePlan,
     build_metadata_json: &str,
+    stream_port_order: &[String],
 ) -> Result<String, CliError> {
     let header = provenance_header(
         "Standalone compiled recipe runner library",
@@ -3054,6 +3888,7 @@ pub fn build_recipe_receipt(
         single_arms = single_arms,
         multi_arms = multi_arms,
     );
+    out.push_str(&generate_stream_runner_code(validated, stream_port_order));
     Ok(out)
 }
 
@@ -3710,6 +4545,7 @@ pub fn compile_recipe_str(
 
     let builder_version = env!("CARGO_PKG_VERSION");
     let abi = abi_for(opts.target, validated.has_explicit_inputs()).to_string();
+    let stream_port_order = compute_stream_port_order(&validated, &wave_plan)?;
     let cache_key_sha256 = compute_cache_key_sha256(
         &validated,
         &vendor_by_tool,
@@ -3726,6 +4562,7 @@ pub fn compile_recipe_str(
         builder_version,
         opts,
         &abi,
+        &stream_port_order,
         external_dependencies,
         &cache_key_sha256,
         &unique_tools,
@@ -3765,6 +4602,7 @@ pub fn compile_recipe_str(
         builder_version,
         &wave_plan,
         &build_metadata_json,
+        &stream_port_order,
     )?;
     let runner_main_rs = generate_runner_main_rs(&validated, &recipe_sha256);
 
@@ -3864,6 +4702,7 @@ pub fn compile_recipe_str(
         builder_version,
         opts,
         &abi,
+        &stream_port_order,
         external_dependencies,
         &cache_key_sha256,
         &unique_tools,
@@ -4192,6 +5031,7 @@ mod tests {
             let recipe_sha256 = canonical_recipe_sha256(recipe_text).expect(name);
             let canonical_recipe_json = parse_json(recipe_text).expect(name).to_canonical_string();
             let wave_plan = plan_recipe_waves(&validated);
+            let stream_port_order = compute_stream_port_order(&validated, &wave_plan).expect(name);
 
             let mut vendor_by_tool = BTreeMap::new();
             for step in &validated.ordered_steps {
@@ -4224,6 +5064,7 @@ mod tests {
                     env!("CARGO_PKG_VERSION"),
                     &opts,
                     abi,
+                    &stream_port_order,
                     ext_deps,
                     &cache_key,
                     &unique_tools,
@@ -4247,6 +5088,27 @@ mod tests {
                 );
                 assert!(root.contains_key("wavePlan"), "{name}");
                 assert!(root.contains_key("cacheKeySha256"), "{name}");
+                if target == CompileTarget::Wasm32UnknownUnknown {
+                    assert_eq!(
+                        root.get("streamingAbi").and_then(JsonValue::as_str),
+                        Some("moonwater-stream-v1"),
+                        "{name}"
+                    );
+                    assert_eq!(
+                        root.get("streamPortOrder").and_then(JsonValue::as_array),
+                        Some(
+                            stream_port_order
+                                .iter()
+                                .map(|p| JsonValue::String(p.clone()))
+                                .collect::<Vec<_>>()
+                                .as_slice()
+                        ),
+                        "{name}"
+                    );
+                } else {
+                    assert!(!root.contains_key("streamingAbi"), "{name}");
+                    assert!(!root.contains_key("streamPortOrder"), "{name}");
+                }
 
                 let runner_lib = generate_runner_lib_rs(
                     &validated,
@@ -4255,11 +5117,16 @@ mod tests {
                     env!("CARGO_PKG_VERSION"),
                     &wave_plan,
                     &manifest,
+                    &stream_port_order,
                 )
                 .expect(name);
                 assert!(runner_lib.contains("#![forbid(unsafe_code)]"), "{name}");
                 assert!(runner_lib.contains("MIT OR Apache-2.0"), "{name}");
                 assert!(runner_lib.contains("Provenance notice:"), "{name}");
+                assert!(
+                    runner_lib.contains("pub struct CompiledRecipeStream"),
+                    "{name}"
+                );
 
                 let runner_main = generate_runner_main_rs(&validated, &recipe_sha256);
                 assert!(runner_main.contains("#![forbid(unsafe_code)]"), "{name}");
@@ -4274,6 +5141,7 @@ mod tests {
                         "export_moonwater_abi_v1!"
                     };
                     assert!(wasm_lib.contains(expected_macro), "{name}");
+                    assert!(wasm_lib.contains("export_moonwater_stream_v1!"), "{name}");
                 }
             }
         }
@@ -4354,6 +5222,7 @@ mod tests {
                 tool.id
             );
             let wave_plan = plan_recipe_waves(&validated);
+            let stream_port_order = compute_stream_port_order(&validated, &wave_plan).unwrap();
             let sha = canonical_recipe_sha256(&recipe_json).unwrap();
             let runner_lib = generate_runner_lib_rs(
                 &validated,
@@ -4362,6 +5231,7 @@ mod tests {
                 env!("CARGO_PKG_VERSION"),
                 &wave_plan,
                 "{}",
+                &stream_port_order,
             )
             .unwrap();
             assert!(runner_lib.contains(tool.id));

@@ -26,19 +26,19 @@ EXPECTED_TOOLS = (
     "moonwater.bam-umi-stats@1.0.0",
     "moonwater.bcf-to-vcf@1.0.0",
     "moonwater.bed-liftover@1.0.0",
-    "moonwater.mlp-infer@0.1.0",
+    "moonwater.mlp-infer@1.0.0",
     "moonwater.mod-pileup-merge@1.0.0",
     "moonwater.vcf-to-bcf@1.0.0",
 )
 
 EXPECTED_RECIPES = (
-    "moonwater.nanopore-intraoperative-methylation-step@0.1.0",
-    "moonwater.nanopore-methylation-to-mlp-infer@0.1.0",
+    "moonwater.nanopore-intraoperative-methylation-step@1.0.0",
+    "moonwater.nanopore-methylation-to-mlp-infer@1.0.0",
     "moonwater.rna-chimeric-fusion-candidates@1.0.0",
     "moonwater.somatic-panel-tumor-normal-qc@1.0.0",
 )
 
-EXPECTED_RECOMMENDATION = "TIER_A_GRADUATED_1_0_0_MLP_EXPERIMENTAL"
+EXPECTED_RECOMMENDATION = "ALL_10_GRADUATED_1_0_0"
 
 
 def _cli_args() -> list[str]:
@@ -88,17 +88,19 @@ class TestV150GraduationAudit(unittest.TestCase):
             self.assertNotIn("/home/", js1_text)
             self.assertNotIn("/tmp/", js1_text)
 
-            # All 10 audited tools (9 @1.0.0 + mlp-infer @0.1.0) and all 4 recipes present
+            # All 10 audited tools @1.0.0 and all 4 recipes @1.0.0 present
             for tool in EXPECTED_TOOLS:
                 self.assertIn(tool, md1_text)
             for recipe in EXPECTED_RECIPES:
                 self.assertIn(recipe, md1_text)
 
-            # Scientific honesty & ADR-0023 Gate 6 graduation state
+            # Scientific honesty & ADR-0023 + ADR-0024 Gate 6 graduation state
             self.assertIn('scientificValidation: "not-provided"', md1_text)
             self.assertIn(EXPECTED_RECOMMENDATION, md1_text)
-            self.assertIn("APPROVED_TIER_A_GRADUATED", md1_text)
+            self.assertIn("APPROVED_ALL_GRADUATED", md1_text)
             self.assertIn("ADR-0023", md1_text)
+            self.assertIn("ADR-0024", md1_text)
+            self.assertIn("run_v170_mlp_soak.py", md1_text)
 
             data = json.loads(js1_text)
             self.assertEqual(data["scientificValidation"], "not-provided")
@@ -108,13 +110,13 @@ class TestV150GraduationAudit(unittest.TestCase):
                 self.assertEqual(data["gates"][idx]["status"], "PASS", f"Gate {idx + 1} not PASS")
             self.assertEqual(data["gates"][0]["toolsPassed"], 10)
             self.assertEqual(data["gates"][5]["gate"], 6)
-            self.assertEqual(data["gates"][5]["status"], "APPROVED_TIER_A_GRADUATED")
+            self.assertEqual(data["gates"][5]["status"], "APPROVED_ALL_GRADUATED")
             self.assertEqual(len(data["auditedTools"]), 10)
-            self.assertEqual(len(data["graduatedTools"]), 9)
-            self.assertEqual(data["experimentalTools"], ["moonwater.mlp-infer@0.1.0"])
+            self.assertEqual(len(data["graduatedTools"]), 10)
+            self.assertEqual(data["experimentalTools"], [])
             self.assertEqual(len(data["auditedRecipes"]), 4)
-            self.assertEqual(len(data["graduatedRecipes"]), 2)
-            self.assertEqual(len(data["experimentalRecipes"]), 2)
+            self.assertEqual(len(data["graduatedRecipes"]), 4)
+            self.assertEqual(data["experimentalRecipes"], [])
 
     def test_checked_in_report_matches_full_audit(self) -> None:
         self.assertTrue(DOC_REPORT.is_file(), f"Missing generated report: {DOC_REPORT}")

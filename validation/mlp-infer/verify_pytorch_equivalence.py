@@ -8,7 +8,7 @@ and honestly reports `torchAvailable: false` otherwise).
 Verifies three realistic high-dimensional frozen-model architectures across ALL
 THREE execution paths:
   1. Independent pure-Python IEEE-754 f64 oracle (+ optional live `torch` nn.Module)
-  2. Native Rust `moonwater run moonwater.mlp-infer@0.1.0 --receipt` + `verify-receipt`
+  2. Native Rust `moonwater run moonwater.mlp-infer@1.0.0 --receipt` + `verify-receipt`
   3. Sealed WebAssembly `moonwater_mlp_infer_wasm.wasm` via Node 22 + `@moonwater/wasm`
      (`runMoonwaterTool`, `moonwater-stream-v1`, 0 host imports), asserting exact
      byte-for-byte CLI == WASM output AND identical ADR-0008 SHA-256 receipt.
@@ -26,7 +26,7 @@ Models tested:
     verifying 6-decimal round-half-to-even stability and 0 argmax flips.
 
 Scientific honesty notice: Numerical equivalence verifies deterministic arithmetic
-reproducibility (`scientificValidation: "not-provided"`, `maturity: "experimental"`).
+reproducibility (`scientificValidation: "not-provided"`, `maturity: "released"`).
 It does NOT claim clinical or biological validation of any model.
 """
 
@@ -58,7 +58,7 @@ DEFAULT_WASM_PATH = (
     / "catalog"
     / "assets"
     / "moonwater.mlp-infer"
-    / "0.1.0"
+    / "1.0.0"
     / "moonwater_mlp_infer_wasm.wasm"
 )
 WASM_SDK_ENTRY = REPO_ROOT / "packages" / "moonwater-wasm" / "dist" / "index.js"
@@ -397,7 +397,7 @@ const featBytes = new Uint8Array(featBuf.buffer, featBuf.byteOffset, featBuf.byt
 const config = JSON.parse(cfgJson);
 const res = await sdk.runMoonwaterTool({
   module: wasmBytes,
-  tool: { id: 'moonwater.mlp-infer', version: '0.1.0' },
+  tool: { id: 'moonwater.mlp-infer', version: '1.0.0' },
   inputs: { model: modelBytes, features: featBytes },
   config,
   moonwaterVersion: mwVersion,
@@ -711,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Moonwater binary : {cli_bin}")
     print(f"  Sealed WASM      : {wasm_path.relative_to(REPO_ROOT)}")
     print(f"  PyTorch installed: {torch_available}" + (f" ({torch_version})" if torch_version else " (pure-Python IEEE-754 f64 oracle active)"))
-    print("  Scientific validation: not-provided (`maturity: experimental`, Tier 2 numerical equivalence)")
+    print("  Scientific validation: not-provided (`maturity: released`, Tier 2 numerical equivalence)")
     print()
 
     t_start = time.monotonic()
@@ -742,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
                 [
                     str(cli_bin),
                     "run",
-                    "moonwater.mlp-infer@0.1.0",
+                    "moonwater.mlp-infer@1.0.0",
                     "--config",
                     cfg_json,
                     "--input-port",
@@ -922,7 +922,7 @@ def main(argv: list[str] | None = None) -> int:
     report: dict[str, Any] = {
         "schemaVersion": "1",
         "tier": "2-component-numerical-equivalence",
-        "tool": {"id": "moonwater.mlp-infer", "version": "0.1.0", "maturity": "experimental"},
+        "tool": {"id": "moonwater.mlp-infer", "version": "1.0.0", "maturity": "released"},
         "scientificValidation": "not-provided",
         "recordedAtUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "platform": f"{platform.platform()} ({platform.machine()})",

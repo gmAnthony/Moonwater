@@ -7,6 +7,7 @@ import {
 } from './adapter.ts';
 import type { BrowserExecutionProfileOptions } from './environment.ts';
 import { WorkbenchError } from './errors.ts';
+import { openBrowserOpfsStageStore } from './opfsStageStore.ts';
 import {
   createAdapterStepExecutor,
   runRecipePipeline,
@@ -60,6 +61,16 @@ let adapter: DemoAdapter | null = null;
 const recipeAborts = new Map<number, AbortController>();
 const pendingChunkAcks = new Map<string, { resolve: () => void; reject: (err: Error) => void }>();
 
+function rejectPendingChunkAcks(runId: number, reason: string): void {
+  const runPrefix = `${runId}:`;
+  for (const [key, pending] of pendingChunkAcks) {
+    if (key.startsWith(runPrefix)) {
+      pendingChunkAcks.delete(key);
+      pending.reject(new WorkbenchError('preparation', reason));
+    }
+  }
+}
+
 type WorkerRequest = {
   type: string;
   runId: number;
@@ -74,6 +85,8 @@ type WorkerRequest = {
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
   streamToSink?: boolean;
+  enableOpfsCheckpoints?: boolean;
+  resumeFromCheckpoints?: boolean;
   seq?: number;
   message?: string;
   steps?: ResolvedRecipeStep[];
@@ -118,6 +131,7 @@ async function handle(message: WorkerRequest) {
     if (message.type === 'cancel-recipe') {
       recipeAborts.get(message.runId)?.abort();
       recipeAborts.delete(message.runId);
+      rejectPendingChunkAcks(message.runId, 'Recipe execution was canceled before output chunk write completed.');
       return;
     }
     if (message.type === 'run-recipe') {
@@ -135,6 +149,27 @@ async function handle(message: WorkerRequest) {
       const executeStep = createAdapterStepExecutor({
         compileModule: compileCachedModule,
       });
+
+      const stageCutStore = message.enableOpfsCheckpoints
+        ? (await openBrowserOpfsStageStore({ keepCheckpoints: true })) ?? undefined
+        : undefined;
+
+      let nextChunkSeq = 0;
+      const runPrefix = `${message.runId}:`;
+      const onOutputChunk = message.streamToSink
+        ? (chunk: Uint8Array) =>
+            new Promise<void>((resolve, reject) => {
+              if (abort.signal.aborted) {
+                reject(new DOMException('The recipe run was canceled.', 'AbortError'));
+                return;
+              }
+              const seq = nextChunkSeq++;
+              const key = `${runPrefix}${seq}`;
+              pendingChunkAcks.set(key, { resolve, reject });
+              const buf = chunk.slice().buffer;
+              scope.postMessage({ type: 'output-chunk', runId: message.runId, seq, chunk: buf }, [buf]);
+            })
+        : undefined;
 
       let lastPostTime = 0;
       let lastKey = '';
@@ -154,8 +189,12 @@ async function handle(message: WorkerRequest) {
           executionProfileOptions: message.executionProfileOptions,
           chunkBytes: message.chunkBytes,
           signal: abort.signal,
+          streamToSink: message.streamToSink,
+          onOutputChunk,
+          stageCutStore,
+          resumeFromCheckpoints: message.resumeFromCheckpoints ?? message.enableOpfsCheckpoints,
           onUpdate: (snapshot: RecipeRunState) => {
-            const statusKey = `${snapshot.phase}|${snapshot.activeStepIndex ?? -1}|${snapshot.steps.map((s) => s.status).join(',')}|${snapshot.streaming?.port ?? ''}`;
+            const statusKey = `${snapshot.phase}|${snapshot.activeStepIndex ?? -1}|${snapshot.steps.map((s) => `${s.status}${s.resumedFromCheckpoint ? 'R' : ''}`).join(',')}|${snapshot.streaming?.port ?? ''}`;
             const nowMs = performance.now();
             const isTerminalTick =
               snapshot.phase !== 'running'
@@ -174,6 +213,7 @@ async function handle(message: WorkerRequest) {
         scope.postMessage({ type: 'recipe-done', runId: message.runId, state: finalState });
       } finally {
         recipeAborts.delete(message.runId);
+        rejectPendingChunkAcks(message.runId, 'Streaming recipe execution ended before output chunk write completed.');
       }
       return;
     }

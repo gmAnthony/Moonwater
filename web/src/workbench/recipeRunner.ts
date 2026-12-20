@@ -26,6 +26,12 @@ import { GZIP_DECOMPRESS_TOOL_ID, type GzipDecompressionSummary } from './gzipBo
 import { assertAssetBudget } from './limits.ts';
 import { capTimeout, sitePolicy } from './policy.ts';
 import type { StreamDigest } from './receipt.ts';
+import {
+  computeBrowserStageCutKey,
+  type StageCutEntry,
+  type StageCutStore,
+  type StageCutWriter,
+} from './opfsStageStore.ts';
 import { IncrementalSha256 } from './sha256.ts';
 
 export const RECIPE_RUNNER_ABI = 'moonwater-abi-v1';
@@ -130,6 +136,7 @@ export type RecipeStepTrace = {
   config: Record<string, unknown>;
   status: StepStatus;
   streamed?: boolean;
+  resumedFromCheckpoint?: boolean;
   elapsedMs?: number;
   inputBytes?: number;
   outputBytes?: number;
@@ -157,6 +164,9 @@ export type RecipeRunState = {
   decompression?: GzipDecompressionSummary;
   streaming?: RecipeStreamingProgress;
   streamingStepIds: string[];
+  resumedStepIds?: string[];
+  checkpointCount?: number;
+  streamedToSink?: boolean;
   activeStepIndex?: number;
   totalElapsedMs?: number;
   inputBytes?: number;
@@ -188,6 +198,7 @@ export type StepExecutionInput = {
   timeoutMs: number;
   signal?: AbortSignal;
   onStreamProgress?: (event: StreamProgressEvent) => void;
+  onOutputChunk?: (chunk: Uint8Array) => void | Promise<void>;
 };
 
 export type StepExecutionOutput = {
@@ -199,6 +210,7 @@ export type StepExecutionOutput = {
   outputDigest?: StreamDigest;
   portOrder?: string[];
   streamed?: boolean;
+  streamedToSink?: boolean;
   chunkBytes?: number;
   warnings: string[];
 };
@@ -231,6 +243,14 @@ export type RunRecipeOptions = {
   signal?: AbortSignal;
   now?: () => number;
   onUpdate?: (state: RecipeRunState) => void;
+  /** Stream final output chunks incrementally to disk without retaining terminal output chunks in JS heap RAM. */
+  onOutputChunk?: (chunk: Uint8Array) => void | Promise<void>;
+  /** Explicit flag indicating `onOutputChunk` acts as the terminal disk sink. */
+  streamToSink?: boolean;
+  /** Optional OPFS / in-memory StageCut checkpoint store for crash-resumable multi-wave DAG recipes. */
+  stageCutStore?: StageCutStore;
+  /** When `true` and `stageCutStore` provides `getCommitted`, skip verified StageCut-producing waves. */
+  resumeFromCheckpoints?: boolean;
 };
 
 function resolveDynamicSemantic(
@@ -895,11 +915,26 @@ export async function runRecipePipeline(
   const executorSupportsStreaming = Boolean(options.executeStep.supportsStreaming);
   const traces = createInitialStepTraces(steps);
 
+  const wantsOutputSink = Boolean(
+    typeof options.onOutputChunk === 'function' && (options.streamToSink ?? true),
+  );
+  const stageCutStore = options.stageCutStore;
+  const resumeFromCheckpoints = Boolean(
+    options.resumeFromCheckpoints && stageCutStore && typeof stageCutStore.getCommitted === 'function',
+  );
+  const resumedStepIds: string[] = [];
+  const stageCutKeyByStepId = new Map<string, string>();
+  let checkpointCount = 0;
+  let finalStreamedToSink = false;
+
   const emit = (state: RecipeRunState): RecipeRunState => {
     const snapshot: RecipeRunState = {
       ...state,
       streaming: state.streaming ? { ...state.streaming } : undefined,
       streamingStepIds: [...state.streamingStepIds],
+      ...(resumedStepIds.length > 0 ? { resumedStepIds: [...resumedStepIds] } : {}),
+      ...(checkpointCount > 0 ? { checkpointCount } : {}),
+      ...(state.streamedToSink !== undefined ? { streamedToSink: state.streamedToSink } : {}),
       steps: state.steps.map((trace) => ({ ...trace, warnings: [...trace.warnings] })),
     };
     options.onUpdate?.(snapshot);
@@ -972,6 +1007,96 @@ export async function runRecipePipeline(
       out[key] = externalInputDigests.get(key)!;
     }
     return out;
+  };
+
+  const getExternalInputDigest = async (name: string): Promise<StreamDigest> => {
+    const cached = externalInputDigests.get(name);
+    if (cached) return cached;
+    const src = externalInputSources.get(name);
+    if (!src) {
+      throw new WorkbenchError('preparation', `Missing external recipe input "${name}" for checkpoint hashing.`);
+    }
+    const digest = await hashStreamSource(src, effectiveChunkBytes, options.signal);
+    throwIfAborted(options.signal);
+    externalInputDigests.set(name, digest);
+    if (!isMultiInput && name === 'input') {
+      inputSha256 = digest.sha256;
+    }
+    return digest;
+  };
+
+  const resolvedRecipeRef = options.recipeRef ?? steps[0]?.recipeRef;
+  const recipeIdForKey = resolvedRecipeRef?.id ?? '';
+  const recipeVersionForKey = resolvedRecipeRef?.version ?? '';
+
+  const streamBytesToSink = async (
+    source: StreamInputSource,
+    chunkBytes: number,
+  ): Promise<void> => {
+    if (!options.onOutputChunk) return;
+    const isBlob = !(source instanceof Uint8Array);
+    const total = isBlob ? source.size : source.byteLength;
+    if (total === 0) return;
+    const step = Math.max(1, Math.min(chunkBytes, MAX_STREAM_CHUNK_BYTES));
+    for (let offset = 0; offset < total; offset += step) {
+      throwIfAborted(options.signal);
+      if (now() > deadline) {
+        throw new RecipeTimeoutError('Timed out while streaming output to disk sink. The execution worker was terminated.');
+      }
+      const end = Math.min(total, offset + step);
+      const chunk = isBlob
+        ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+        : source.subarray(offset, end);
+      await options.onOutputChunk(chunk);
+      deadline = Math.max(deadline, now() + timeoutMs);
+    }
+  };
+
+  const writeSourceToStageWriter = async (
+    writer: StageCutWriter,
+    source: StreamInputSource,
+    chunkBytes: number,
+  ): Promise<void> => {
+    const isBlob = !(source instanceof Uint8Array);
+    const total = isBlob ? source.size : source.byteLength;
+    if (total === 0) return;
+    const step = Math.max(1, Math.min(chunkBytes, MAX_STREAM_CHUNK_BYTES));
+    for (let offset = 0; offset < total; offset += step) {
+      throwIfAborted(options.signal);
+      const end = Math.min(total, offset + step);
+      const chunk = isBlob
+        ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+        : source.subarray(offset, end);
+      await writer.sink.write(chunk);
+    }
+  };
+
+  const buildPreviewFromSource = async (
+    source: StreamInputSource,
+    totalBytes: number,
+  ): Promise<{ text: string; truncated: boolean }> => {
+    const take = Math.min(totalBytes, previewBudget);
+    const headBytes = source instanceof Uint8Array
+      ? source.subarray(0, take)
+      : new Uint8Array(await source.slice(0, take).arrayBuffer());
+    if (totalBytes > previewBudget) {
+      return {
+        text: `${new TextDecoder().decode(headBytes)}\n… Preview truncated.`,
+        truncated: true,
+      };
+    }
+    return previewOutput(headBytes, previewBudget);
+  };
+
+  const normalizeStageCutSource = async (
+    source: StageCutEntry['source'],
+  ): Promise<StreamInputSource> => {
+    if (source instanceof Uint8Array || source instanceof Blob) return source;
+    const buf = typeof source.arrayBuffer === 'function'
+      ? await source.arrayBuffer()
+      : await source.slice(0, source.size).arrayBuffer();
+    const raw = new Uint8Array(buf);
+    return new Blob([raw.slice().buffer], { type: 'application/octet-stream' });
   };
 
   try {
@@ -1187,8 +1312,26 @@ export async function runRecipePipeline(
         consumerCounts.set(edge.fromStep, (consumerCounts.get(edge.fromStep) ?? 0) + 1);
       }
     }
+    const stageCutProducerIds = new Set<string>(consumerCounts.keys());
     const sinkSteps = steps.filter((step) => (step.isSink ?? !consumerCounts.has(step.stepId)));
+    const finalSingleSinkStepId = sinkSteps.length === 1 ? sinkSteps[0].stepId : undefined;
     const outputsByStepId = new Map<string, StepArtifactBuffer>();
+
+    const releaseUpstreamStageCuts = async (edges: readonly ResolvedIncomingEdge[]) => {
+      for (const edge of edges) {
+        const remaining = (consumerCounts.get(edge.fromStep) ?? 1) - 1;
+        if (remaining <= 0) {
+          consumerCounts.set(edge.fromStep, 0);
+          outputsByStepId.delete(edge.fromStep);
+          const storedKey = stageCutKeyByStepId.get(edge.fromStep);
+          if (storedKey !== undefined && stageCutStore) {
+            await stageCutStore.release(storedKey);
+          }
+        } else {
+          consumerCounts.set(edge.fromStep, remaining);
+        }
+      }
+    };
 
     const runIsolatedStep = async (step: ResolvedRecipeStep, chunkOverride?: number) => {
       const index = step.index;
@@ -1211,6 +1354,8 @@ export async function runRecipePipeline(
       const extInputs = step.externalInputs ?? [];
       const isMultiPortStep = step.artifact.interface === RECIPE_RUNNER_V2_ABI || step.tool.inputs.length > 1;
       const stepChunkBytes = chunkOverride ?? effectiveChunkBytes;
+      const useFinalSink = wantsOutputSink && finalSingleSinkStepId === step.stepId;
+      const useStageStore = !useFinalSink && stageCutStore !== undefined && stageCutProducerIds.has(step.stepId);
 
       let stepInputSource: StreamInputSource | undefined;
       let stepInputPortSources: Record<string, StreamInputSource> | undefined;
@@ -1264,6 +1409,99 @@ export async function runRecipePipeline(
         }
         stepInputSource = resolved;
         stepTotalInputBytes = sourceByteLength(resolved);
+      }
+
+      let stageCutKey: string | undefined;
+      let stageWriter: StageCutWriter | undefined;
+
+      if (useStageStore && stageCutStore) {
+        const upstreamDigests: Record<string, StreamDigest> = {};
+        if (extInputs.length > 0) {
+          for (const ext of extInputs) {
+            upstreamDigests[ext.toPort] = !isMultiInput && ext.name === 'input' && decompression
+              ? { bytes: decompression.outputBytes, sha256: decompression.decompressedSha256 }
+              : await getExternalInputDigest(ext.name);
+          }
+        } else if (!isMultiInput && inEdges.length === 0) {
+          upstreamDigests.input = decompression
+            ? { bytes: decompression.outputBytes, sha256: decompression.decompressedSha256 }
+            : await getExternalInputDigest('input');
+        }
+        for (const edge of inEdges) {
+          const upstream = outputsByStepId.get(edge.fromStep);
+          if (!upstream) {
+            activeStepIndex = index;
+            throw new WorkbenchError(
+              'preparation',
+              `Missing upstream output digest from step "${edge.fromStep}" for step "${step.stepId}" port "${edge.toPort}".`,
+            );
+          }
+          upstreamDigests[edge.toPort] = upstream.digest;
+        }
+
+        stageCutKey = computeBrowserStageCutKey({
+          recipeId: recipeIdForKey,
+          recipeVersion: recipeVersionForKey,
+          stepId: step.stepId,
+          toolId: step.tool.ref.id,
+          toolVersion: step.tool.ref.version,
+          config: step.config,
+          upstreamDigests,
+        });
+
+        if (resumeFromCheckpoints && typeof stageCutStore.getCommitted === 'function') {
+          const verifyStart = now();
+          const committed = await stageCutStore.getCommitted(stageCutKey);
+          throwIfAborted(options.signal);
+          if (committed) {
+            const verifyElapsedMs = Math.max(0, now() - verifyStart);
+            stageCutKeyByStepId.set(step.stepId, stageCutKey);
+            if (!resumedStepIds.includes(step.stepId)) {
+              resumedStepIds.push(step.stepId);
+            }
+            checkpointCount += 1;
+            const normalizedSource = await normalizeStageCutSource(committed.source);
+            const preview = await buildPreviewFromSource(normalizedSource, committed.digest.bytes);
+            const resumedBlob = normalizedSource instanceof Blob
+              ? normalizedSource
+              : new Blob([normalizedSource.slice().buffer], { type: 'application/octet-stream' });
+            outputsByStepId.set(step.stepId, {
+              source: normalizedSource,
+              bytes: undefined,
+              blob: resumedBlob,
+              digest: committed.digest,
+            });
+            traces[index] = {
+              ...traces[index],
+              status: 'ok',
+              streamed: false,
+              resumedFromCheckpoint: true,
+              elapsedMs: verifyElapsedMs,
+              inputBytes: stepTotalInputBytes,
+              outputBytes: committed.digest.bytes,
+              outputSha256: committed.digest.sha256,
+              preview: preview.text,
+              previewTruncated: preview.truncated,
+              warnings: [],
+            };
+            await releaseUpstreamStageCuts(inEdges);
+            emit({
+              phase: 'running',
+              summary: `Resumed step ${index + 1} of ${steps.length} (${step.stepId}) from verified OPFS checkpoint.`,
+              steps: traces,
+              decompression,
+              streaming: lastStreaming,
+              streamingStepIds,
+              activeStepIndex: index,
+              inputBytes: totalInitialBytes,
+              inputSha256,
+              inputDigests: buildCurrentInputDigests(),
+            });
+            return;
+          }
+        }
+
+        stageWriter = await stageCutStore.openWriter(stageCutKey);
       }
 
       const configBytes = new TextEncoder().encode(canonicalJson(step.config));
@@ -1322,50 +1560,76 @@ export async function runRecipePipeline(
         inputDigests: buildCurrentInputDigests(),
       });
 
+      const stepOutputChunkHandler = useFinalSink
+        ? async (chunk: Uint8Array) => {
+            await options.onOutputChunk!(chunk);
+            deadline = Math.max(deadline, now() + timeoutMs);
+          }
+        : stageWriter
+          ? async (chunk: Uint8Array) => {
+              await stageWriter!.sink.write(chunk);
+              deadline = Math.max(deadline, now() + timeoutMs);
+            }
+          : undefined;
+
       const stepStart = now();
       activeStepStart = stepStart;
-      const result = await options.executeStep({
-        step,
-        moduleBytes,
-        inputBytes: stepInputBytes,
-        inputPorts: stepInputPorts,
-        inputSource: stepInputSource,
-        inputPortSources: stepInputPortSources,
-        config: step.config,
-        streamProfile: profile,
-        chunkBytes: stepChunkBytes,
-        totalModuleBytes: actualModuleBytes,
-        timeoutMs: remainingMs,
-        signal: options.signal,
-        onStreamProgress: (event) => {
-          deadline = Math.max(deadline, now() + timeoutMs);
-          lastStreaming = {
-            stepId: step.stepId,
-            port: event.port,
-            bytesProcessed: event.bytesProcessed,
-            totalBytes: event.totalBytes,
-            chunkBytes: event.chunkBytes,
-            tier: profile.tier,
-            note: profile.note,
-            active: true,
-          };
-          emit({
-            phase: 'running',
-            summary: `Streaming step ${index + 1} of ${steps.length}: ${step.stepId} (${step.tool.name}).`,
-            steps: traces,
-            decompression,
-            streaming: lastStreaming,
-            streamingStepIds,
-            activeStepIndex: index,
-            inputBytes: totalInitialBytes,
-            inputSha256,
-            inputDigests: buildCurrentInputDigests(),
-          });
-        },
-      });
+      let result: StepExecutionOutput;
+      try {
+        result = await options.executeStep({
+          step,
+          moduleBytes,
+          inputBytes: stepInputBytes,
+          inputPorts: stepInputPorts,
+          inputSource: stepInputSource,
+          inputPortSources: stepInputPortSources,
+          config: step.config,
+          streamProfile: profile,
+          chunkBytes: stepChunkBytes,
+          totalModuleBytes: actualModuleBytes,
+          timeoutMs: remainingMs,
+          signal: options.signal,
+          onOutputChunk: stepOutputChunkHandler,
+          onStreamProgress: (event) => {
+            deadline = Math.max(deadline, now() + timeoutMs);
+            lastStreaming = {
+              stepId: step.stepId,
+              port: event.port,
+              bytesProcessed: event.bytesProcessed,
+              totalBytes: event.totalBytes,
+              chunkBytes: event.chunkBytes,
+              tier: profile.tier,
+              note: profile.note,
+              active: true,
+            };
+            emit({
+              phase: 'running',
+              summary: `Streaming step ${index + 1} of ${steps.length}: ${step.stepId} (${step.tool.name}).`,
+              steps: traces,
+              decompression,
+              streaming: lastStreaming,
+              streamingStepIds,
+              activeStepIndex: index,
+              inputBytes: totalInitialBytes,
+              inputSha256,
+              inputDigests: buildCurrentInputDigests(),
+            });
+          },
+        });
+      } catch (err) {
+        if (stageWriter) {
+          await stageWriter.discard();
+        }
+        throw err;
+      }
       const stepElapsedMs = Math.max(0, now() - stepStart);
       activeStepStart = undefined;
-      throwIfAborted(options.signal);
+      if (options.signal?.aborted) {
+        if (stageWriter) {
+          await stageWriter.discard();
+        }
+        throwIfAborted(options.signal);
+      }
 
       const stepStreamed = Boolean(result.streamed);
       if (stepStreamed) {
@@ -1411,10 +1675,76 @@ export async function runRecipePipeline(
         }
       }
 
-      const artifactBuffer = await buildStepArtifactBuffer(result, stepChunkBytes, options.signal);
-      throwIfAborted(options.signal);
+      let artifactBuffer: StepArtifactBuffer;
+      let preview: { text: string; truncated: boolean };
 
-      const preview = buildStepPreview(result, artifactBuffer, previewBudget);
+      if (useFinalSink) {
+        if (!result.streamedToSink) {
+          const rawBuf = await buildStepArtifactBuffer(result, stepChunkBytes, options.signal);
+          await streamBytesToSink(rawBuf.source, stepChunkBytes);
+          preview = buildStepPreview(result, rawBuf, previewBudget);
+          artifactBuffer = {
+            source: new Blob([], { type: 'application/octet-stream' }),
+            bytes: undefined,
+            blob: new Blob([], { type: 'application/octet-stream' }),
+            digest: rawBuf.digest,
+          };
+        } else {
+          const digest = result.outputDigest ?? { bytes: 0, sha256: await sha256Hex(new Uint8Array(0)) };
+          artifactBuffer = {
+            source: new Blob([], { type: 'application/octet-stream' }),
+            bytes: undefined,
+            blob: new Blob([], { type: 'application/octet-stream' }),
+            digest,
+          };
+          preview = buildStepPreview(result, artifactBuffer, previewBudget);
+        }
+        finalStreamedToSink = true;
+      } else if (stageWriter && stageCutKey !== undefined) {
+        try {
+          let outDigest: StreamDigest;
+          if (result.streamedToSink) {
+            outDigest = result.outputDigest ?? { bytes: 0, sha256: await sha256Hex(new Uint8Array(0)) };
+            preview = buildStepPreview(
+              result,
+              {
+                source: new Blob([], { type: 'application/octet-stream' }),
+                bytes: undefined,
+                blob: new Blob([], { type: 'application/octet-stream' }),
+                digest: outDigest,
+              },
+              previewBudget,
+            );
+          } else {
+            const rawBuf = await buildStepArtifactBuffer(result, stepChunkBytes, options.signal);
+            outDigest = rawBuf.digest;
+            preview = buildStepPreview(result, rawBuf, previewBudget);
+            await writeSourceToStageWriter(stageWriter, rawBuf.source, stepChunkBytes);
+          }
+          throwIfAborted(options.signal);
+          const entry = await stageWriter.commit(outDigest);
+          stageCutKeyByStepId.set(step.stepId, stageCutKey);
+          checkpointCount += 1;
+          const normalizedSource = await normalizeStageCutSource(entry.source);
+          const entryBlob = normalizedSource instanceof Blob
+            ? normalizedSource
+            : new Blob([normalizedSource.slice().buffer], { type: 'application/octet-stream' });
+          // Release JS heap byte arrays immediately after committing the StageCut to OPFS.
+          artifactBuffer = {
+            source: normalizedSource,
+            bytes: undefined,
+            blob: entryBlob,
+            digest: entry.digest,
+          };
+        } catch (err) {
+          await stageWriter.discard();
+          throw err;
+        }
+      } else {
+        artifactBuffer = await buildStepArtifactBuffer(result, stepChunkBytes, options.signal);
+        throwIfAborted(options.signal);
+        preview = buildStepPreview(result, artifactBuffer, previewBudget);
+      }
 
       traces[index] = {
         ...traces[index],
@@ -1430,14 +1760,7 @@ export async function runRecipePipeline(
       };
 
       outputsByStepId.set(step.stepId, artifactBuffer);
-      for (const edge of inEdges) {
-        const remaining = (consumerCounts.get(edge.fromStep) ?? 1) - 1;
-        if (remaining <= 0) {
-          outputsByStepId.delete(edge.fromStep);
-        } else {
-          consumerCounts.set(edge.fromStep, remaining);
-        }
-      }
+      await releaseUpstreamStageCuts(inEdges);
       emit({
         phase: 'running',
         summary: `Completed step ${index + 1} of ${steps.length}: ${step.stepId}.`,
@@ -1513,8 +1836,148 @@ export async function runRecipePipeline(
             continue;
           }
 
+          // Compute deterministic StageCut checkpoint keys for the lockstep tree when a StageCut store is active.
+          const treeLeafNodes = treeOrder.filter(
+            (node) => streamOutgoingByStep.get(node.stepId)!.length === 0,
+          );
+          const treeHasFinalSinkLeaf = wantsOutputSink
+            && finalSingleSinkStepId !== undefined
+            && treeLeafNodes.some((node) => node.stepId === finalSingleSinkStepId);
+          const treeStageCutLeafNodes = stageCutStore
+            ? treeLeafNodes.filter(
+                (node) =>
+                  !(wantsOutputSink && node.stepId === finalSingleSinkStepId)
+                  && stageCutProducerIds.has(node.stepId),
+              )
+            : [];
+          const treeKeyByStep = new Map<string, string>();
+          if (stageCutStore && treeStageCutLeafNodes.length > 0) {
+            for (const node of treeOrder) {
+              const upstreamDigests: Record<string, StreamDigest> = {};
+              const extInputs = node.externalInputs ?? [];
+              const stageCuts = stageCutInByStep.get(node.stepId) ?? [];
+              const streamInEdge = streamInByStep.get(node.stepId);
+              if (!isMultiInput && node.index === 0 && extInputs.length === 0 && stageCuts.length === 0 && !streamInEdge) {
+                upstreamDigests.input = decompression
+                  ? { bytes: decompression.outputBytes, sha256: decompression.decompressedSha256 }
+                  : await getExternalInputDigest('input');
+              } else {
+                for (const ext of extInputs) {
+                  upstreamDigests[ext.toPort] = !isMultiInput && ext.name === 'input' && decompression
+                    ? { bytes: decompression.outputBytes, sha256: decompression.decompressedSha256 }
+                    : await getExternalInputDigest(ext.name);
+                }
+                for (const edge of stageCuts) {
+                  upstreamDigests[edge.toPort] = outputsByStepId.get(edge.fromStep)!.digest;
+                }
+                if (streamInEdge) {
+                  upstreamDigests[streamInEdge.toPort] = {
+                    bytes: 0,
+                    sha256: treeKeyByStep.get(streamInEdge.fromStep) ?? '',
+                  };
+                }
+              }
+              treeKeyByStep.set(
+                node.stepId,
+                computeBrowserStageCutKey({
+                  recipeId: recipeIdForKey,
+                  recipeVersion: recipeVersionForKey,
+                  stepId: node.stepId,
+                  toolId: node.tool.ref.id,
+                  toolVersion: node.tool.ref.version,
+                  config: node.config,
+                  upstreamDigests,
+                }),
+              );
+            }
+
+            const canResumeWholeTree =
+              resumeFromCheckpoints
+              && !treeHasFinalSinkLeaf
+              && treeStageCutLeafNodes.length === treeLeafNodes.length
+              && typeof stageCutStore.getCommitted === 'function';
+            if (canResumeWholeTree) {
+              const verifyStart = now();
+              const hits = new Map<string, Awaited<ReturnType<NonNullable<StageCutStore['getCommitted']>>>>();
+              let allHit = true;
+              for (const leaf of treeStageCutLeafNodes) {
+                const key = treeKeyByStep.get(leaf.stepId)!;
+                const entry = await stageCutStore.getCommitted!(key);
+                throwIfAborted(options.signal);
+                if (!entry) {
+                  allHit = false;
+                  break;
+                }
+                hits.set(leaf.stepId, entry);
+              }
+              if (allHit) {
+                const verifyElapsedMs = Math.max(0, now() - verifyStart);
+                for (const node of treeOrder) {
+                  const hit = hits.get(node.stepId);
+                  if (hit) {
+                    stageCutKeyByStepId.set(node.stepId, hit.key);
+                    if (!resumedStepIds.includes(node.stepId)) {
+                      resumedStepIds.push(node.stepId);
+                    }
+                    checkpointCount += 1;
+                    const normalizedSource = await normalizeStageCutSource(hit.source);
+                    const preview = await buildPreviewFromSource(normalizedSource, hit.digest.bytes);
+                    const resumedBlob = normalizedSource instanceof Blob
+                      ? normalizedSource
+                      : new Blob([normalizedSource.slice().buffer], { type: 'application/octet-stream' });
+                    outputsByStepId.set(node.stepId, {
+                      source: normalizedSource,
+                      bytes: undefined,
+                      blob: resumedBlob,
+                      digest: hit.digest,
+                    });
+                    traces[node.index] = {
+                      ...traces[node.index],
+                      status: 'ok',
+                      streamed: false,
+                      resumedFromCheckpoint: true,
+                      elapsedMs: verifyElapsedMs,
+                      outputBytes: hit.digest.bytes,
+                      outputSha256: hit.digest.sha256,
+                      preview: preview.text,
+                      previewTruncated: preview.truncated,
+                      warnings: [],
+                    };
+                  } else {
+                    if (!resumedStepIds.includes(node.stepId)) {
+                      resumedStepIds.push(node.stepId);
+                    }
+                    traces[node.index] = {
+                      ...traces[node.index],
+                      status: 'ok',
+                      streamed: false,
+                      resumedFromCheckpoint: true,
+                      elapsedMs: verifyElapsedMs,
+                      warnings: [],
+                    };
+                  }
+                  await releaseUpstreamStageCuts(stageCutInByStep.get(node.stepId) ?? []);
+                }
+                emit({
+                  phase: 'running',
+                  summary: `Resumed lockstep wave (${treeOrder.map((n) => n.stepId).join(' → ')}) from verified OPFS checkpoint.`,
+                  steps: traces,
+                  decompression,
+                  streaming: lastStreaming,
+                  streamingStepIds,
+                  activeStepIndex: treeOrder[treeOrder.length - 1].index,
+                  inputBytes: totalInitialBytes,
+                  inputSha256,
+                  inputDigests: buildCurrentInputDigests(),
+                });
+                continue;
+              }
+            }
+          }
+
           // Try instantiating lockstep moonwater-stream-v1 sessions for every node in the tree.
           const sessions = new Map<string, BrowserStreamSession>();
+          const stageWritersByStep = new Map<string, { key: string; writer: StageCutWriter }>();
           let canFuseTree = true;
           const meta = { maxDecompressedBytes: profile.maxDecompressedBytes };
 
@@ -1573,8 +2036,11 @@ export async function runRecipePipeline(
             const outHashers = new Map<string, IncrementalSha256>();
             const outChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
             const outTotalByStep = new Map<string, number>();
+            const pendingSinkChunks: Uint8Array<ArrayBuffer>[] = [];
+            const pendingStageChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
             const previewChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
             const previewLenByStep = new Map<string, number>();
+            let sinkLeafStepId: string | undefined;
 
             for (const node of treeOrder) {
               const session = sessions.get(node.stepId)!;
@@ -1638,8 +2104,19 @@ export async function runRecipePipeline(
               previewChunksByStep.set(node.stepId, []);
               previewLenByStep.set(node.stepId, 0);
               if (streamOutgoingByStep.get(node.stepId)!.length === 0) {
-                outChunksByStep.set(node.stepId, []);
-                outTotalByStep.set(node.stepId, 0);
+                const isFinalLeaf = wantsOutputSink && finalSingleSinkStepId === node.stepId;
+                const isStageLeaf = !isFinalLeaf && stageCutStore !== undefined && stageCutProducerIds.has(node.stepId);
+                if (isFinalLeaf) {
+                  sinkLeafStepId = node.stepId;
+                } else if (isStageLeaf && stageCutStore) {
+                  const key = treeKeyByStep.get(node.stepId)!;
+                  const writer = await stageCutStore.openWriter(key);
+                  stageWritersByStep.set(node.stepId, { key, writer });
+                  pendingStageChunksByStep.set(node.stepId, []);
+                } else {
+                  outChunksByStep.set(node.stepId, []);
+                  outTotalByStep.set(node.stepId, 0);
+                }
               }
             }
 
@@ -1682,6 +2159,15 @@ export async function runRecipePipeline(
               const children = streamOutgoingByStep.get(stepId)!;
               if (children.length === 0) {
                 const owned = new Uint8Array(view);
+                if (stepId === sinkLeafStepId) {
+                  pendingSinkChunks.push(owned);
+                  return;
+                }
+                const pendingStage = pendingStageChunksByStep.get(stepId);
+                if (pendingStage) {
+                  pendingStage.push(owned);
+                  return;
+                }
                 outChunksByStep.get(stepId)!.push(owned);
                 outTotalByStep.set(stepId, outTotalByStep.get(stepId)! + owned.byteLength);
                 return;
@@ -1693,6 +2179,28 @@ export async function runRecipePipeline(
                 inBytesByStep.set(child.toStep, (inBytesByStep.get(child.toStep) ?? 0) + view.byteLength);
                 activeStepIndex = childStep.index;
                 childSession.push(child.toPort, view, (childView) => emitFromStep(child.toStep, childView));
+              }
+            };
+
+            const flushPendingLeafWrites = async () => {
+              if (pendingSinkChunks.length > 0 && options.onOutputChunk) {
+                const batch = pendingSinkChunks.splice(0, pendingSinkChunks.length);
+                for (const chunk of batch) {
+                  throwIfAborted(options.signal);
+                  await options.onOutputChunk(chunk);
+                  deadline = Math.max(deadline, now() + timeoutMs);
+                }
+              }
+              for (const [stepId, queue] of pendingStageChunksByStep.entries()) {
+                if (queue.length === 0) continue;
+                const writerEntry = stageWritersByStep.get(stepId);
+                if (!writerEntry) continue;
+                const batch = queue.splice(0, queue.length);
+                for (const chunk of batch) {
+                  throwIfAborted(options.signal);
+                  await writerEntry.writer.sink.write(chunk);
+                  deadline = Math.max(deadline, now() + timeoutMs);
+                }
               }
             };
 
@@ -1749,11 +2257,13 @@ export async function runRecipePipeline(
                   hasher.update(chunk);
                   activeStepIndex = node.index;
                   session.push(port, chunk, (view) => emitFromStep(node.stepId, view));
+                  await flushPendingLeafWrites();
                   emitProgress(end);
                 }
               }
               activeStepIndex = node.index;
               session.endPort(port, (view) => emitFromStep(node.stepId, view));
+              await flushPendingLeafWrites();
 
               if (extName && !externalInputDigests.has(extName)) {
                 const digest: StreamDigest = {
@@ -1794,6 +2304,7 @@ export async function runRecipePipeline(
             );
             activeStepIndex = rootStep.index;
             rootSession.finish((view) => emitFromStep(rootStep.stepId, view));
+            await flushPendingLeafWrites();
 
             // Step C: Propagate EOF and finish downstream tree nodes in DFS parent-before-child order.
             for (let i = 1; i < treeOrder.length; i += 1) {
@@ -1802,13 +2313,15 @@ export async function runRecipePipeline(
               const streamInEdge = streamInByStep.get(node.stepId)!;
               activeStepIndex = node.index;
               session.endPort(streamInEdge.toPort, (view) => emitFromStep(node.stepId, view));
+              await flushPendingLeafWrites();
               session.finish((view) => emitFromStep(node.stepId, view));
+              await flushPendingLeafWrites();
             }
 
             const totalComponentMs = Math.max(0, now() - componentStart);
             activeStepStart = undefined;
 
-            // Populate step traces, store leaf outputs ONLY, and free consumed StageCuts.
+            // Populate step traces, commit StageCut leaves / terminal sink state, and free consumed StageCuts.
             for (const node of treeOrder) {
               if (!streamingStepIds.includes(node.stepId)) {
                 streamingStepIds.push(node.stepId);
@@ -1840,28 +2353,47 @@ export async function runRecipePipeline(
               };
 
               if (streamOutgoingByStep.get(node.stepId)!.length === 0) {
-                const outChunks = outChunksByStep.get(node.stepId)!;
-                const outBlob = new Blob(outChunks, { type: 'application/octet-stream' });
-                const outBytes =
-                  outTotal <= STREAM_INLINE_OUTPUT_LIMIT_BYTES
-                    ? concatStepBytes(outChunks, outTotal)
-                    : undefined;
-                outputsByStepId.set(node.stepId, {
-                  source: outBlob,
-                  bytes: outBytes,
-                  blob: outBlob,
-                  digest: outDigest,
-                });
-              }
-
-              for (const edge of stageCutInByStep.get(node.stepId) ?? []) {
-                const remaining = (consumerCounts.get(edge.fromStep) ?? 1) - 1;
-                if (remaining <= 0) {
-                  outputsByStepId.delete(edge.fromStep);
+                if (node.stepId === sinkLeafStepId) {
+                  finalStreamedToSink = true;
+                  outputsByStepId.set(node.stepId, {
+                    source: new Blob([], { type: 'application/octet-stream' }),
+                    bytes: undefined,
+                    blob: new Blob([], { type: 'application/octet-stream' }),
+                    digest: outDigest,
+                  });
+                } else if (stageWritersByStep.has(node.stepId)) {
+                  const { key, writer } = stageWritersByStep.get(node.stepId)!;
+                  stageWritersByStep.delete(node.stepId);
+                  const entry = await writer.commit(outDigest);
+                  stageCutKeyByStepId.set(node.stepId, key);
+                  checkpointCount += 1;
+                  const normalizedSource = await normalizeStageCutSource(entry.source);
+                  const entryBlob = normalizedSource instanceof Blob
+                    ? normalizedSource
+                    : new Blob([normalizedSource.slice().buffer], { type: 'application/octet-stream' });
+                  outputsByStepId.set(node.stepId, {
+                    source: normalizedSource,
+                    bytes: undefined,
+                    blob: entryBlob,
+                    digest: entry.digest,
+                  });
                 } else {
-                  consumerCounts.set(edge.fromStep, remaining);
+                  const outChunks = outChunksByStep.get(node.stepId)!;
+                  const outBlob = new Blob(outChunks, { type: 'application/octet-stream' });
+                  const outBytes =
+                    outTotal <= STREAM_INLINE_OUTPUT_LIMIT_BYTES
+                      ? concatStepBytes(outChunks, outTotal)
+                      : undefined;
+                  outputsByStepId.set(node.stepId, {
+                    source: outBlob,
+                    bytes: outBytes,
+                    blob: outBlob,
+                    digest: outDigest,
+                  });
                 }
               }
+
+              await releaseUpstreamStageCuts(stageCutInByStep.get(node.stepId) ?? []);
             }
 
             emit({
@@ -1877,6 +2409,10 @@ export async function runRecipePipeline(
               inputDigests: buildCurrentInputDigests(),
             });
           } finally {
+            for (const { writer } of stageWritersByStep.values()) {
+              await writer.discard();
+            }
+            stageWritersByStep.clear();
             for (const session of sessions.values()) {
               session.dispose();
             }
@@ -1913,12 +2449,13 @@ export async function runRecipePipeline(
         decompression,
         streaming: completedStreaming,
         streamingStepIds,
+        ...(finalStreamedToSink ? { streamedToSink: true } : {}),
         totalElapsedMs,
         inputBytes: totalInitialBytes,
         inputSha256,
         inputDigests,
-        finalOutputBytes: finalBuf?.bytes,
-        finalOutputBlob: finalBuf?.blob,
+        finalOutputBytes: finalStreamedToSink ? undefined : finalBuf?.bytes,
+        finalOutputBlob: finalStreamedToSink ? undefined : finalBuf?.blob,
         finalOutputByteLength: finalBuf?.digest.bytes ?? finalTrace?.outputBytes,
         finalOutputSha256: finalBuf?.digest.sha256 ?? finalTrace?.outputSha256,
         finalPreview: finalTrace?.preview ?? '',
@@ -1966,9 +2503,15 @@ export async function runRecipePipeline(
       schemaVersion: '1',
     })}\n`;
     const finalOutputBytes = new TextEncoder().encode(bundleText);
-    const finalOutputBlob = new Blob([finalOutputBytes.slice().buffer], { type: 'application/json' });
     const finalOutputSha256 = await sha256Hex(finalOutputBytes);
     const finalPreview = previewOutput(finalOutputBytes, previewBudget);
+    if (wantsOutputSink) {
+      await streamBytesToSink(finalOutputBytes, effectiveChunkBytes);
+      finalStreamedToSink = true;
+    }
+    const finalOutputBlob = finalStreamedToSink
+      ? undefined
+      : new Blob([finalOutputBytes.slice().buffer], { type: 'application/json' });
     return emit({
       phase: 'completed',
       summary: `Completed ${steps.length} steps (${sinkSteps.length} fan-out sinks) in ${formatDurationMs(totalElapsedMs)}.`,
@@ -1976,11 +2519,12 @@ export async function runRecipePipeline(
       decompression,
       streaming: completedStreaming,
       streamingStepIds,
+      ...(finalStreamedToSink ? { streamedToSink: true } : {}),
       totalElapsedMs,
       inputBytes: totalInitialBytes,
       inputSha256,
       inputDigests,
-      finalOutputBytes,
+      finalOutputBytes: finalStreamedToSink ? undefined : finalOutputBytes,
       finalOutputBlob,
       finalOutputByteLength: finalOutputBytes.byteLength,
       finalOutputSha256,
@@ -2104,6 +2648,7 @@ export function createAdapterStepExecutor(
     timeoutMs,
     signal,
     onStreamProgress,
+    onOutputChunk,
   }) => {
     throwIfAborted(signal);
     if (timeoutMs <= 0) throw new RecipeTimeoutError();
@@ -2134,6 +2679,7 @@ export function createAdapterStepExecutor(
           meta: { maxDecompressedBytes: profile.maxDecompressedBytes },
           chunkBytes: chunkBytes ?? profile.chunkBytes,
           onProgress: onStreamProgress,
+          onOutputChunk,
         });
         throwIfAborted(signal);
         return {
@@ -2145,6 +2691,7 @@ export function createAdapterStepExecutor(
           outputDigest: result.outputDigest,
           portOrder: result.portOrder,
           streamed: true,
+          ...(result.streamedToSink ? { streamedToSink: true } : {}),
           chunkBytes: result.chunkBytes,
           warnings: result.warnings,
         };

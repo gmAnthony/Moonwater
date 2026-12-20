@@ -107,7 +107,7 @@
     },
     {
       "id": "moonwater.mlp-infer",
-      "defaultVersion": "0.1.0"
+      "defaultVersion": "1.0.0"
     },
     {
       "id": "moonwater.mod-pileup-merge",
@@ -1709,8 +1709,8 @@
       "markdown": "Streaming RFC 1952 gzip and BGZF boundary adapter (`moonwater-gzip-decompress`).\n\n- **Optional adapter dependency (ADR-0004)**: uses pure-Rust `flate2` (`rust_backend` via `miniz_oxide` + `crc32fast`, zero C dependencies, zero WASM host imports) while keeping all scientific-core crates strictly zero-dependency.\n- **BGZF-native**: handles concatenated multi-member gzip and BGZF streams (including the 28-byte empty BGZF EOF block) identically across CLI, WASI, and browser WASM.\n- **Bomb-safe**: enforces incremental `max_output_bytes` limits before allocating unbounded memory."
     },
     {
-      "id": "doc.moonwater.mlp-infer.0.1.0",
-      "title": "Frozen-model MLP inference 0.1.0",
+      "id": "doc.moonwater.mlp-infer.1.0.0",
+      "title": "Frozen-model MLP inference 1.0.0",
       "whenToUse": "Use it to run deterministic, offline, zero-dependency forward inference on user-supplied frozen MLP / dense classifiers exported in HuggingFace safetensors format (F32 or F64) over headered TSV feature tables or BED4+ genomic probe vectors (such as moonwater.bed-map / moonwater.bed-sample output), or copy crates/mlp-infer/src/lib.rs directly into your Rust crate.",
       "whenNotToUse": "Do not use it for convolutional, attention/transformer, recurrent, quantized (F16/BF16/INT8), or arbitrary ONNX computation graphs; do not use it for training or cohort normalization; and do not treat synthetic demo fixtures or component conformance as clinical or biological validation.",
       "assumptions": [
@@ -1729,7 +1729,7 @@
       "references": [
         {
           "label": "specs/tools/mlp-infer-v1.md",
-          "note": "Approved scientific contract for moonwater.mlp-infer 0.1.0 (ADR-0014 Option 3A, Decision 4A format-resolved `features` port typing)."
+          "note": "Graduated 1.0.0 scientific contract (ADR-0024) for moonwater.mlp-infer 1.0.0 (ADR-0014 Option 3A, Decision 4A format-resolved `features` port typing)."
         },
         {
           "label": "docs/decisions/0014-embeddable-wasm-sdk-byo-wasm-and-frozen-model-inference.md",
@@ -6340,7 +6340,7 @@
       },
       "subject": {
         "id": "moonwater.mlp-infer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       }
     },
     {
@@ -6373,7 +6373,7 @@
       },
       "subject": {
         "id": "moonwater.mlp-infer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       }
     },
     {
@@ -8285,7 +8285,7 @@
       "summary": "Release build of moonwater-gzip-decompress-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
-      "id": "manifest.mlp-infer-wasm.0.1.0",
+      "id": "manifest.mlp-infer-wasm.1.0.0",
       "summary": "Release build of moonwater-mlp-infer-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
@@ -8600,7 +8600,7 @@
       "id": "moonwater.mlp-infer.predictions",
       "version": "1",
       "name": "moonwater.mlp-infer.predictions",
-      "summary": "Canonical JSON prediction report emitted by moonwater.mlp-infer v0.1.0."
+      "summary": "Canonical JSON prediction report emitted by moonwater.mlp-infer v1.0.0."
     },
     {
       "id": "moonwater.seq-detect.result",
@@ -9572,7 +9572,7 @@
     {
       "ref": {
         "id": "moonwater.nanopore-intraoperative-methylation-step",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "Intraoperative Nanopore methylation streaming tick (batch 5mC+5hmC pileup → monoid merge → probe map → bipolar abstaining MLP)",
       "summary": "Five-step multi-port DAG recipe for one incremental intraoperative Nanopore sequencing tick (STURGEON / TUCAN / LAMPREY-style, ADR-0018 Phase 1): extracts 5mC+5hmC counts from the latest 1–5 minute BAM batch (moonwater.bam-mod-pileup), accumulates them identically into the prior cumulative pileup via the exact commutative monoid (moonwater.mod-pileup-merge), windows CpG probes by ±25 bp clamped to reference .chrom.sizes (moonwater.bed-slop), maps exact rational methylation fractions onto probe windows (moonwater.bed-map), and runs zero-dependency frozen-model MLP classification with sparse {-1, 0, +1} bipolar encoding, temperature scaling, and an explicit abstention gate (moonwater.mlp-infer). Zero clinical weights shipped; scientificValidation is not-provided.",
@@ -9669,7 +9669,7 @@
           "id": "infer_mlp",
           "tool": {
             "id": "moonwater.mlp-infer",
-            "version": "0.1.0"
+            "version": "1.0.0"
           },
           "config": {
             "abstention": {
@@ -9868,7 +9868,7 @@
     {
       "ref": {
         "id": "moonwater.nanopore-methylation-to-mlp-infer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "Nanopore methylation to frozen-model MLP inference (5mC+5hmC pileup + ±25 bp slop → map → sample → MLP)",
       "summary": "Five-step multi-port DAG recipe composing Nanopore BAM 5mC+5hmC methylation extraction (moonwater.bam-mod-pileup), +/-25 bp CpG probe windowing clamped to reference .chrom.sizes (moonwater.bed-slop), exact rational threshold calling >= 0.5 onto probe windows (moonwater.bed-map), deterministic genomic-order probe subsampling (moonwater.bed-sample), and zero-dependency frozen-model MLP inference via Decision 4A format=bed_values port typing (moonwater.mlp-infer) in a single self-certifying SHA-256 provenance receipt. Zero clinical weights shipped; scientificValidation is not-provided.",
@@ -9961,7 +9961,7 @@
           "id": "infer_mlp",
           "tool": {
             "id": "moonwater.mlp-infer",
-            "version": "0.1.0"
+            "version": "1.0.0"
           },
           "config": {
             "classLabels": [
@@ -10649,7 +10649,7 @@
     {
       "subject": {
         "id": "moonwater.mlp-infer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10824,7 +10824,7 @@
     {
       "subject": {
         "id": "moonwater.nanopore-intraoperative-methylation-step",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },
@@ -10838,7 +10838,7 @@
     {
       "subject": {
         "id": "moonwater.nanopore-methylation-to-mlp-infer",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "state": "not-provided"
     },

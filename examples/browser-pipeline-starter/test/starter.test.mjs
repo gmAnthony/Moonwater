@@ -44,7 +44,7 @@ describe('examples/browser-pipeline-starter (@moonwater/wasm)', () => {
     const alignments = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
     const probes = readAsset('moonwater.bed-slop/1.0.0/intervals-unstranded.bed');
     const genome = readAsset('moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes');
-    const model = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
+    const model = readAsset('moonwater.mlp-infer/1.0.0/demo-mlp.safetensors');
 
     const progressEvents = [];
     const run64 = await runMethylationClassifierPipeline({
@@ -145,7 +145,7 @@ describe('examples/browser-pipeline-starter (@moonwater/wasm)', () => {
   it('maps real BAM 5mC+5hmC pileup calls onto BED4 CpG probes and formats multi-sample predictions', async () => {
     const alignments = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
     const genome = readAsset('moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes');
-    const model = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
+    const model = readAsset('moonwater.mlp-infer/1.0.0/demo-mlp.safetensors');
     const cpgProbesBed4 = new TextEncoder().encode(
       [
         'chr1\t10\t12\tcg000001',
@@ -172,7 +172,7 @@ describe('examples/browser-pipeline-starter (@moonwater/wasm)', () => {
 
     // Multi-sample formatting check using sealed expected-tsv.json
     const multiSample = JSON.parse(
-      new TextDecoder().decode(readAsset('moonwater.mlp-infer/0.1.0/expected-tsv.json')),
+      new TextDecoder().decode(readAsset('moonwater.mlp-infer/1.0.0/expected-tsv.json')),
     );
     const formatted = formatPredictionSummary(multiSample);
     assert.equal(formatted.sampleCount, 3);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent pure-Python reference oracle for `moonwater.mlp-infer` v0.1.0.
+"""Independent pure-Python reference oracle for `moonwater.mlp-infer` v1.0.0.
 
 Independently implements the complete `specs/tools/mlp-infer-v1.md` contract
 using only Python stdlib (`struct`, `json`, `math`, `hashlib`, `decimal`) and

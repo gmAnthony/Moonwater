@@ -5,6 +5,43 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] — 2026-12-20
+
+Full-catalog **`1.0.0` freeze** release (**ADR-0024**), bringing Project
+Moonwater to **42 / 42 microtools and 16 / 16 curated recipes frozen at `1.0.0`
+(`maturity: "released"`, `0` `experimental`)** under explicit human maintainer
+Gate 6 sign-off (Constitution Article 12, conditional on the soak suite passing
+Gates 1–5 with zero defects). Ships compiled browser WASM targeting
+`moonwater-stream-v1` + `abi-v2`, crash-resumable opt-in OPFS `StageCut` +
+disk-sink Recipe Runner with route code-splitting, the `bcfio` `is_limit()` I/O
+exit-code fix, `/about/roadmap` refresh, `v1.7.0` cohort/compiled-recipe quick
+benchmarks, the zero-third-party composite GitHub Action (`action.yml`), and
+copy-pasteable offline MCP client templates (`examples/mcp/`). Retains **40 Lean
+4 theorems** (zero `sorry`), **0 new external dependencies**, **0 third-party
+GitHub Actions in `action.yml`**, `#![forbid(unsafe_code)]`, **0 browser WASM
+host imports**, **0 network capability**, and `scientificValidation:
+"not-provided"` everywhere.
+
+### Added
+- **Architecture Decision Record:** `docs/decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md` (published on `/about/decisions`).
+- **Track 1 — Compiled browser WASM (`moonwater-stream-v1` + `abi-v2`):** compiled recipes support streaming zero-host-import browser WASM emission targeting `moonwater-stream-v1` + `moonwater-abi-v2` alongside native and WASI targets.
+- **Track 2 — OPFS `StageCut` & disk-sink Recipe Runner + route code-splitting:** browser Recipe Runner integrates opt-in, crash-resumable OPFS `StageCut` checkpoints and streaming output-to-disk sinks alongside route-level code-splitting in `moonwater.dev`.
+- **Track 3 — `v1.7.0` cohort & compiled-recipe benchmarks:** recorded quick benchmark artifacts in `benchmarks/results/v1.7.0-cohort-and-compiled-quick.md` (see file and PR evidence report for exact measured values).
+- **Track 5 — Composite GitHub Action (`action.yml`) & offline MCP quickstart templates (`examples/mcp/`):**
+  - Root **`action.yml`** (`uses: gmAnthony/Moonwater@v1.7.0`, `runs.using: "composite"`, **zero third-party GitHub Actions**) wrapping `scripts/packaging/install.{sh,ps1}` with fail-closed `SHA256SUMS.txt` verification and optional `doctor`, `check-recipe`, `verify-receipt`, and `run` steps (outputs: `version`, `binary-path`, `doctor-json`).
+  - Pure-stdlib **`scripts/ci/test-action.py`** validating `action.yml` structure, local `file://` mirror `install.sh` + `doctor` + `check-recipe` + `run-recipe --receipt` + `verify-receipt --recipe --json`, and fail-closed rejection on tampered tarball bytes and tampered `SHA256SUMS.txt`.
+  - Offline, read-only-by-default MCP templates under **`examples/mcp/`** (`claude_desktop_config.json`, `cursor_mcp.json`, `vscode_mcp.json`, `gemini_settings.json`, `README.md`) defaulting to `--root` + `--read-only` + `--max-inline-bytes 262144`, paired with pure-stdlib live stdio validator **`examples/mcp/test_mcp_configs.py`** (verifying `initialize` → `tools/list` → `resources/list` → `moonwater_doctor` and confirming `--read-only` blocks `moonwater_vendor_tool`).
+  - Both self-tests wired into `.github/workflows/ci.yml`.
+
+### Changed
+- **Track 4 — Final `0.1.0 → 1.0.0` contract graduation (ADR-0024, explicit Gate 6 maintainer sign-off conditional on soak Gates 1–5):**
+  - Promoted **`moonwater.mlp-infer`** (plus `crates/mlp-infer-wasm` and manifest) and both Nanopore recipes (**`nanopore-intraoperative-methylation-step`**, **`nanopore-methylation-to-mlp-infer`**) from `0.1.0` (`experimental`) to **`1.0.0` (`maturity: "released"`)** — lifting totals to **42 / 42 microtools and 16 / 16 curated recipes frozen at `1.0.0` (`0` `experimental`)**. Zero clinical model weights shipped; `scientificValidation` remains `"not-provided"`.
+- **Track 3 — `/about/roadmap` refresh:** updated roadmap surface to reflect `v1.7.0` full-catalog `1.0.0` freeze and platform tracks.
+- **Distribution & documentation bump (`1.7.0`):** bumped `crates/cli/Cargo.toml` (`1.7.0`), `examples/workflows/**` (`ghcr.io/gmanthony/moonwater:1.7.0-workflow` / `1.7.0`), `CONSTITUTION.md` (`v0.8`), `README.md`, `skills/moonwater/SKILL.md`, `docs/roadmap.md`, `docs/for-agents.md`, `docs/distribution.md`, and `docs/ecosystem-comparison.md`. Audited `.github/workflows/{release,publish-python,publish-npm,publish-oci}.yml` (all dynamically resolve versions with zero stale pins).
+
+### Fixed
+- **Track 3 — `bcfio` `is_limit()` I/O exit-code fix:** corrected `crates/bcfio` `is_limit()` classification so resource-limit errors preserve their contract exit-code boundary rather than collapsing into generic I/O errors.
+
 ## [1.6.0] — 2026-12-20
 
 Consolidated release bringing together the **Track 1** `v1.4.0` distribution &

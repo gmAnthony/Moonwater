@@ -57,7 +57,7 @@ const recipeRun = await runMoonwaterRecipe({
 console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 ```
 
-> **Versioning (`v1.6.0`):** Across all **42** sealed microtools (**32** `moonwater-stream-v1` WASM modules, zero host imports), the 41 Tier A scientific microtools ship at `1.0.0` (`maturity: "released"`). One tool (`moonwater.mlp-infer`) ships at `0.1.0` (`maturity: "experimental"`). `scientificValidation` is `"not-provided"` for all tools and recipes.
+> **Versioning (`v1.7.0`):** Across all **42** sealed microtools (**32** `moonwater-stream-v1` WASM modules, zero host imports) and **16** curated DAG recipes, **42/42 microtools and 16/16 recipes ship at `1.0.0` (`maturity: "released"`, `0` experimental)**. Compiled recipes (`moonwater compile-recipe`) emit matching `moonwater-stream-v1` / `StageCut` Rust workspaces. `scientificValidation` is `"not-provided"` for all tools and recipes.
 
 ## API Overview
 

@@ -15,11 +15,23 @@ import {
   type RecipeRunState,
   type ResolvedRecipeStep,
 } from './recipeRunner.ts';
+import type { OutputWritableSink } from './useWorkbench.ts';
 
 type WorkerRecipeResponse =
   | { type: 'recipe-state'; runId: number; state: RecipeRunState }
+  | { type: 'output-chunk'; runId: number; seq: number; chunk: ArrayBuffer }
   | { type: 'recipe-done'; runId: number; state: RecipeRunState }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
+
+export type UseRecipeRunnerOptions = {
+  timeoutMs?: number;
+  gzipDecompressArtifact?: Artifact;
+  executionProfileOptions?: BrowserExecutionProfileOptions;
+  chunkBytes?: number;
+  outputSink?: OutputWritableSink;
+  enableOpfsCheckpoints?: boolean;
+  resumeFromCheckpoints?: boolean;
+};
 
 export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?: Ref) {
   const [state, setState] = useState<RecipeRunState>(() => createIdleRecipeState(steps));
@@ -28,6 +40,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
   const abortRef = useRef<AbortController | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const activeRunMsgIdRef = useRef<number | null>(null);
+  const activeSinkRef = useRef<OutputWritableSink | null>(null);
 
   const stopWorker = useCallback((terminateWorker = true) => {
     abortRef.current?.abort();
@@ -39,6 +52,11 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
     if (terminateWorker) {
       workerRef.current?.terminate();
       workerRef.current = null;
+    }
+    const sink = activeSinkRef.current;
+    if (sink) {
+      activeSinkRef.current = null;
+      void sink.abort().catch(() => {});
     }
   }, []);
 
@@ -68,12 +86,7 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
   const run = useCallback(
     async (
       input: RecipeInitialInput,
-      options?: {
-        timeoutMs?: number;
-        gzipDecompressArtifact?: Artifact;
-        executionProfileOptions?: BrowserExecutionProfileOptions;
-        chunkBytes?: number;
-      },
+      options?: UseRecipeRunnerOptions,
     ) => {
       const runId = ++runSeq.current;
       // Abort any prior in-flight run without tearing down the warm cached Worker unless it is mid-execution.
@@ -81,8 +94,21 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
       const abort = new AbortController();
       abortRef.current = abort;
 
+      const outputSink = options?.outputSink;
+      activeSinkRef.current = outputSink ?? null;
+      let sinkHandled = false;
+      const abortThisSink = async (reason?: unknown) => {
+        if (!outputSink || sinkHandled) return;
+        sinkHandled = true;
+        if (activeSinkRef.current === outputSink) {
+          activeSinkRef.current = null;
+        }
+        await outputSink.abort(reason).catch(() => {});
+      };
+
       const traces = createInitialStepTraces(steps);
       if (steps.length === 0) {
+        await abortThisSink(new Error('Recipe defines no steps.'));
         setState({
           phase: 'failed',
           summary: 'Recipe defines no steps. Execution was not started.',
@@ -108,7 +134,9 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
 
       setState({
         phase: 'preparing',
-        summary: `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'}.`,
+        summary: outputSink
+          ? `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'} to stream to ${outputSink.filename}.`
+          : `Preparing ${uniqueArtifacts.size} verified WASM ${uniqueArtifacts.size === 1 ? 'module' : 'modules'}.`,
         steps: traces,
         streamingStepIds: [],
         inputBytes: totalInitialBytes,
@@ -121,7 +149,10 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
             return [artifact.id, bytes] as const;
           }),
         );
-        if (runSeq.current !== runId || abort.signal.aborted) return;
+        if (runSeq.current !== runId || abort.signal.aborted) {
+          await abortThisSink(new Error('Canceled.'));
+          return;
+        }
 
         if (!workerRef.current) {
           workerRef.current = new Worker(new URL('./calibration.worker.ts', import.meta.url), {
@@ -163,6 +194,9 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
         activeRunMsgIdRef.current = msgId;
         const timeoutMs = capTimeout(options?.timeoutMs);
 
+        let writeChain = Promise.resolve();
+        let sinkWriteError: Error | null = null;
+
         const finalState = await new Promise<RecipeRunState>((resolve, reject) => {
           let settled = false;
           let timer = 0;
@@ -194,6 +228,32 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
           const onMessage = (event: MessageEvent<WorkerRecipeResponse>) => {
             const msg = event.data;
             if (msg.runId !== msgId) return;
+            if (msg.type === 'output-chunk') {
+              if (!outputSink) return;
+              const chunkCopy = new Uint8Array(msg.chunk);
+              writeChain = writeChain.then(async () => {
+                if (sinkWriteError || sinkHandled || runSeq.current !== runId) return;
+                try {
+                  await outputSink.write(chunkCopy);
+                  armTimeout();
+                  if (runSeq.current === runId) {
+                    worker.postMessage({ type: 'output-chunk-ack', runId: msgId, seq: msg.seq });
+                  }
+                } catch (err) {
+                  const errorObj = err instanceof Error ? err : new Error(String(err));
+                  sinkWriteError = errorObj;
+                  if (runSeq.current === runId) {
+                    worker.postMessage({
+                      type: 'output-chunk-error',
+                      runId: msgId,
+                      seq: msg.seq,
+                      message: `Failed to write streamed output to "${outputSink.filename}": ${errorObj.message}`,
+                    });
+                  }
+                }
+              });
+              return;
+            }
             if (msg.type === 'recipe-state') {
               armTimeout();
               if (runSeq.current === runId) setState(msg.state);
@@ -242,15 +302,45 @@ export function useRecipeRunner(steps: readonly ResolvedRecipeStep[], recipeRef?
               timeoutMs: options?.timeoutMs,
               executionProfileOptions: options?.executionProfileOptions,
               chunkBytes: options?.chunkBytes,
+              ...(outputSink ? { streamToSink: true } : {}),
+              ...(options?.enableOpfsCheckpoints ? { enableOpfsCheckpoints: true } : {}),
+              ...(options?.resumeFromCheckpoints !== undefined
+                ? { resumeFromCheckpoints: options.resumeFromCheckpoints }
+                : {}),
             },
             transfers,
           );
         });
 
+        await writeChain;
+        if (sinkWriteError) {
+          throw sinkWriteError;
+        }
+        if (outputSink) {
+          if (finalState.phase === 'completed') {
+            try {
+              await outputSink.close();
+              sinkHandled = true;
+              if (activeSinkRef.current === outputSink) {
+                activeSinkRef.current = null;
+              }
+            } catch (closeErr) {
+              await abortThisSink(closeErr);
+              throw new WorkbenchError(
+                'preparation',
+                `Failed to finalize streamed output "${outputSink.filename}": ${closeErr instanceof Error ? closeErr.message : String(closeErr)}`,
+              );
+            }
+          } else {
+            await abortThisSink(new Error(finalState.summary));
+          }
+        }
+
         if (runSeq.current === runId) {
           setState(finalState);
         }
       } catch (error) {
+        await abortThisSink(error);
         if (runSeq.current !== runId) return;
         if (error instanceof DOMException && error.name === 'AbortError') {
           setState((previous) => ({

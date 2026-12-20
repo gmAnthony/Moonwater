@@ -114,7 +114,7 @@ impl Error {
 
     pub fn is_limit(&self) -> bool {
         match self {
-            Error::LineTooLong { .. } | Error::Io(_) => true,
+            Error::LineTooLong { .. } => true,
             Error::Bcf(err) => err.is_limit(),
             _ => false,
         }
@@ -781,5 +781,39 @@ impl<'a> JsonParser<'a> {
         }
         raw.parse::<u32>()
             .map_err(|_| Error::InvalidConfig(format!("integer out of range for `{field}`: {raw}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_classification_separates_io_from_limits() {
+        let io_err = Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"));
+        assert!(!io_err.is_limit());
+        assert_eq!(io_err.exit_code(), 1);
+        assert_eq!(io_err.kind_name(), "io_error");
+
+        let bcf_io = Error::Bcf(BcfError::Io(io::Error::other("disk failure")));
+        assert!(!bcf_io.is_limit());
+        assert_eq!(bcf_io.exit_code(), 1);
+        assert_eq!(bcf_io.kind_name(), "io_error");
+
+        let line_lim = Error::LineTooLong { line: 3, limit: 8 };
+        assert!(line_lim.is_limit());
+        assert_eq!(line_lim.exit_code(), 1);
+        assert_eq!(line_lim.kind_name(), "line_too_long");
+
+        let bcf_lim = Error::Bcf(BcfError::LimitExceeded {
+            detail: "too many records".to_string(),
+        });
+        assert!(bcf_lim.is_limit());
+        assert_eq!(bcf_lim.exit_code(), 1);
+        assert_eq!(bcf_lim.kind_name(), "limit_exceeded");
+
+        let bad_cfg = Error::InvalidConfig("bad level".to_string());
+        assert!(!bad_cfg.is_limit());
+        assert_eq!(bad_cfg.exit_code(), 2);
     }
 }

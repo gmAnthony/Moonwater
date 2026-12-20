@@ -252,7 +252,7 @@ test('streams a >17 MiB local FASTQ end-to-end through the 4-step fan-out DAG re
     output: { bytes: number; sha256: string };
   };
   expect(receipt.kind).toBe('recipe');
-  expect(receipt.moonwaterVersion).toBe('1.6.0');
+  expect(receipt.moonwaterVersion).toBe('1.7.0');
   expect(receipt.inputs.input).toEqual({
     bytes: fastqBytes.byteLength,
     sha256: expectedInputSha256,
@@ -281,4 +281,126 @@ test('streams Nanopore multi-port DAG recipes (nanopore-multimodal-bam-prep 3-si
   await expect(methStatus).toBeVisible();
   await expect(methStatus).toContainText(/Streaming · .* chunks \(execution setting only\)/);
   await expect(methStatus).toContainText('3 steps streamed');
+});
+
+test('persists OPFS StageCut checkpoints across page reload (Resumed (OPFS)), clears OPFS checkpoints, and streams clinical-panel-vcf-qc output directly to disk sink', async ({ page }) => {
+  // Inject a mock window.showSaveFilePicker sink capturing every chunk and tracking close/abort.
+  await page.addInitScript(() => {
+    const win = window as unknown as {
+      __capturedSink?: {
+        suggestedName?: string;
+        chunks: number[][];
+        closed: boolean;
+        aborted: boolean;
+        text: () => string;
+      };
+      showSaveFilePicker?: (options?: { suggestedName?: string }) => Promise<{
+        name: string;
+        createWritable: () => Promise<{
+          write: (data: Uint8Array) => Promise<void>;
+          close: () => Promise<void>;
+          abort: () => Promise<void>;
+        }>;
+      }>;
+    };
+    win.showSaveFilePicker = async (options) => {
+      const state = {
+        suggestedName: options?.suggestedName,
+        chunks: [] as number[][],
+        closed: false,
+        aborted: false,
+        text() {
+          const total = state.chunks.reduce((sum, c) => sum + c.length, 0);
+          const flat = new Uint8Array(total);
+          let off = 0;
+          for (const c of state.chunks) {
+            flat.set(c, off);
+            off += c.length;
+          }
+          return new TextDecoder().decode(flat);
+        },
+      };
+      win.__capturedSink = state;
+      return {
+        name: options?.suggestedName ?? 'recipe-output.json',
+        createWritable: async () => ({
+          write: async (data) => {
+            state.chunks.push(Array.from(data));
+          },
+          close: async () => {
+            state.closed = true;
+          },
+          abort: async () => {
+            state.aborted = true;
+          },
+        }),
+      };
+    };
+  });
+
+  const vcfInput = [
+    '##fileformat=VCFv4.2',
+    '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+    'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+    'chr1\t110\t.\tC\tT\t15\tPASS\t.',
+    'chr1\t500\t.\tT\tC\t80\tPASS\t.',
+    'chr2\t205\t.\tC\tG\t35\tPASS\t.',
+    '',
+  ].join('\n');
+  const panelInput = 'chr2\t200\t220\nchr1\t100\t120\n';
+
+  await page.goto('/recipes/moonwater.clinical-panel-vcf-qc/versions/1.0.0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+  // Start from clean OPFS state.
+  await expect(page.getByTestId('recipe-clear-opfs-checkpoints')).toBeVisible();
+  await page.getByTestId('recipe-clear-opfs-checkpoints').click();
+  await expect(page.getByText(/OPFS checkpoints cleared/i)).toBeVisible();
+
+  // Fill multi-port inputs (Wave 0: merge_panel StageCut; Wave 1: filter_vcf -> intersect -> stats).
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill(panelInput);
+
+  // Enable crash-resumable OPFS checkpoints and run Wave 0 + Wave 1.
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+  await page.getByRole('button', { name: 'Run recipe' }).click();
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible({ timeout: 30_000 });
+  const baselineOutput = (await page.getByLabel('Recipe final output').textContent()) ?? '';
+  expect(JSON.parse(baselineOutput)).toMatchObject({ recordCount: 2, chromCount: 2, snpCount: 2 });
+  await expect(page.getByText('Resumed (OPFS)')).toHaveCount(0);
+
+  // Reload the page to verify real OPFS persistence across document reloads.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByLabel('Recipe input variants').fill(vcfInput);
+  await page.getByLabel('Recipe input panel').fill(panelInput);
+  await page.getByTestId('recipe-opfs-checkpoints-toggle').click();
+
+  // Stream output directly to the mocked disk sink while resuming Wave 0 from OPFS!
+  await expect(page.getByTestId('recipe-stream-to-disk')).toBeVisible();
+  await page.getByTestId('recipe-stream-to-disk').click();
+  await expect(page.getByTestId('recipe-streamed-to-disk-notice')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Resumed (OPFS)')).toBeVisible();
+
+  // Verify streamed disk-sink bytes match baseline bit-for-bit and the writable stream was closed cleanly.
+  const captured = await page.evaluate(() => {
+    const sink = (window as unknown as {
+      __capturedSink?: { closed: boolean; aborted: boolean; chunks: number[][]; text: () => string };
+    }).__capturedSink;
+    return sink
+      ? { closed: sink.closed, aborted: sink.aborted, chunkCount: sink.chunks.length, text: sink.text() }
+      : null;
+  });
+  expect(captured).not.toBeNull();
+  expect(captured!.closed).toBe(true);
+  expect(captured!.aborted).toBe(false);
+  expect(captured!.chunkCount).toBeGreaterThan(0);
+  expect(captured!.text).toBe(baselineOutput);
+
+  // ADR-0008 recipe receipt remains available and verified even when streaming to disk!
+  await expect(page.getByRole('button', { name: 'Download receipt (.json)' })).toBeVisible();
+
+  // Clearing OPFS checkpoints deletes persisted .bin / .meta.json files.
+  await page.getByTestId('recipe-clear-opfs-checkpoints').click();
+  await expect(page.getByText(/Cleared \d+ OPFS checkpoint/i)).toBeVisible();
 });

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "moonwater": {
+      "command": "moonwater",
+      "args": [
+        "mcp",
+        "--root",
+        "/path/to/workspace",
+        "--read-only",
+        "--max-inline-bytes",
+        "262144"
+      ]
+    }
+  }
+}

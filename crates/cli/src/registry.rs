@@ -1238,7 +1238,7 @@ pub static TOOLS: &[ToolEntry] = &[
     },
     ToolEntry {
         id: "moonwater.mlp-infer",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-mlp-infer",
         uses_seqio: false,
         uses_bedio: false,
@@ -1706,7 +1706,7 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
                 .map(|_| ())
                 .map_err(|e| CliError::config(e.to_string()))
         }
-        ("moonwater.mlp-infer", "0.1.0") => moonwater_mlp_infer::parse_config(config_json)
+        ("moonwater.mlp-infer", "1.0.0") => moonwater_mlp_infer::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.mod-pileup-merge", "1.0.0") => {
@@ -1977,7 +1977,7 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.mlp-infer", "0.1.0") => Err(CliError::usage(
+        ("moonwater.mlp-infer", "1.0.0") => Err(CliError::usage(
             "moonwater.mlp-infer requires multiple named input ports (`model`, `features`); pass `--input-port model=<SAFETENSORS> --input-port features=<FILE>`",
         )),
         ("moonwater.mod-pileup-merge", "1.0.0") => Err(CliError::usage(
@@ -2488,7 +2488,7 @@ fn run_tool_multi_inner<W: Write>(
                 .and_then(|()| writer.flush())
                 .map_err(|e| CliError::io(format!("failed to write output: {e}")))
         }
-        ("moonwater.mlp-infer", "0.1.0") => {
+        ("moonwater.mlp-infer", "1.0.0") => {
             let config = moonwater_mlp_infer::parse_config(config_json)
                 .map_err(|e| CliError::config(e.to_string()))?;
             let mlp_limits = moonwater_mlp_infer::Limits::new(

@@ -77,7 +77,7 @@
           },
           {
             "id": "infer",
-            "tool": {"id": "moonwater.mlp-infer", "version": "0.1.0"},
+            "tool": {"id": "moonwater.mlp-infer", "version": "1.0.0"},
             "config": {
               "format": "bed_values",
               "featureNames": ["exon_1", "exon_2"],

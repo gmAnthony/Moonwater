@@ -1,0 +1,257 @@
+name: "Setup & Run Moonwater"
+description: "Install the prebuilt Moonwater CLI with fail-closed SHA-256 verification (zero third-party actions, zero telemetry), run offline self-checks, validate recipes, verify ADR-0008 provenance receipts, or execute commands with moonwater on PATH."
+author: "Project Moonwater"
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  version:
+    description: "Moonwater release version to install ('latest', 'X.Y.Z', or 'vX.Y.Z')."
+    required: false
+    default: "1.7.0"
+  base-url:
+    description: "Optional mirror base URL or file:// URI containing release archives and SHA256SUMS.txt (requires explicit version)."
+    required: false
+    default: ""
+  install-dir:
+    description: "Optional installation directory override (defaults to $RUNNER_TEMP/moonwater-bin)."
+    required: false
+    default: ""
+  doctor:
+    description: "Run offline 'moonwater doctor --json' self-check after installation ('true' or 'false')."
+    required: false
+    default: "true"
+  check-recipe:
+    description: "Optional whitespace- or newline-separated recipe JSON path(s) to validate via 'moonwater check-recipe <path> --json'."
+    required: false
+    default: ""
+  run:
+    description: "Optional post-install shell command(s) executed with moonwater on PATH."
+    required: false
+    default: ""
+  verify-receipt:
+    description: "Optional argument string passed directly to 'moonwater verify-receipt'."
+    required: false
+    default: ""
+
+outputs:
+  version:
+    description: "Resolved Moonwater CLI version reported by 'moonwater --version'."
+    value: ${{ steps.install-unix.outputs.version || steps.install-win.outputs.version }}
+  binary-path:
+    description: "Absolute path to the installed moonwater binary."
+    value: ${{ steps.install-unix.outputs.binary-path || steps.install-win.outputs.binary-path }}
+  doctor-json:
+    description: "Canonical JSON output from 'moonwater doctor --json' when doctor is 'true'."
+    value: ${{ steps.doctor-unix.outputs.doctor-json || steps.doctor-win.outputs.doctor-json }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install Moonwater CLI (Linux/macOS, SHA-256 verified)
+      id: install-unix
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BASE_URL: ${{ inputs.base-url }}
+        INPUT_INSTALL_DIR: ${{ inputs.install-dir }}
+      run: |
+        set -euo pipefail
+        install_dir="${INPUT_INSTALL_DIR:-${RUNNER_TEMP}/moonwater-bin}"
+        args=(--version "$INPUT_VERSION" --install-dir "$install_dir")
+        if [[ -n "$INPUT_BASE_URL" ]]; then
+          args+=(--base-url "$INPUT_BASE_URL")
+        fi
+
+        bash "$GITHUB_ACTION_PATH/scripts/packaging/install.sh" "${args[@]}"
+
+        bin_path="${install_dir}/moonwater"
+        echo "$install_dir" >> "$GITHUB_PATH"
+
+        ver_line="$("$bin_path" --version)"
+        resolved_version="${ver_line#moonwater }"
+        resolved_version="${resolved_version%% *}"
+
+        {
+          echo "version=${resolved_version}"
+          echo "binary-path=${bin_path}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Install Moonwater CLI (Windows, SHA-256 verified)
+      id: install-win
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BASE_URL: ${{ inputs.base-url }}
+        INPUT_INSTALL_DIR: ${{ inputs.install-dir }}
+      run: |
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = "Stop"
+
+        $InstallDir = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_INSTALL_DIR)) {
+          $env:INPUT_INSTALL_DIR
+        } else {
+          Join-Path $env:RUNNER_TEMP "moonwater-bin"
+        }
+
+        $InstallArgs = @{
+          Version    = $env:INPUT_VERSION
+          InstallDir = $InstallDir
+        }
+        if (-not [string]::IsNullOrWhiteSpace($env:INPUT_BASE_URL)) {
+          $InstallArgs["BaseUrl"] = $env:INPUT_BASE_URL
+        }
+
+        & "$env:GITHUB_ACTION_PATH/scripts/packaging/install.ps1" @InstallArgs
+
+        $BinPath = Join-Path $InstallDir "moonwater.exe"
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $InstallDir -Encoding utf8
+
+        $VerLine = (& $BinPath --version).Trim()
+        if ($LASTEXITCODE -ne 0) {
+          throw "error: '$BinPath --version' failed with exit code $LASTEXITCODE"
+        }
+        $ResolvedVersion = ($VerLine -replace '^moonwater\s+', '').Split(' ')[0]
+
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=$ResolvedVersion" -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "binary-path=$BinPath" -Encoding utf8
+
+    - name: Run offline Moonwater doctor self-check (Linux/macOS)
+      id: doctor-unix
+      if: inputs.doctor == 'true' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        doctor_json="$(moonwater doctor --json)"
+        echo "$doctor_json"
+        delim="EOF_MOONWATER_DOCTOR_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        {
+          echo "doctor-json<<${delim}"
+          echo "$doctor_json"
+          echo "$delim"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Run offline Moonwater doctor self-check (Windows)
+      id: doctor-win
+      if: inputs.doctor == 'true' && runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = "Stop"
+
+        $DoctorJson = (& moonwater doctor --json) -join "`n"
+        if ($LASTEXITCODE -ne 0) {
+          throw "error: 'moonwater doctor --json' failed with exit code $LASTEXITCODE"
+        }
+        Write-Output $DoctorJson
+        $Delim = "EOF_MOONWATER_DOCTOR_" + [System.Guid]::NewGuid().ToString("N")
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "doctor-json<<$Delim" -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value $DoctorJson -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value $Delim -Encoding utf8
+
+    - name: Validate recipe manifest(s) (Linux/macOS)
+      if: inputs.check-recipe != '' && runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_CHECK_RECIPE: ${{ inputs.check-recipe }}
+      run: |
+        set -euo pipefail
+        set -f
+        IFS=$' \t\r\n'
+        # shellcheck disable=SC2206
+        recipes=($INPUT_CHECK_RECIPE)
+        set +f
+        for recipe in "${recipes[@]}"; do
+          [[ -n "$recipe" ]] || continue
+          echo "::group::check-recipe ${recipe}"
+          moonwater check-recipe "$recipe" --json
+          echo "::endgroup::"
+        done
+
+    - name: Validate recipe manifest(s) (Windows)
+      if: inputs.check-recipe != '' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INPUT_CHECK_RECIPE: ${{ inputs.check-recipe }}
+      run: |
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = "Stop"
+
+        $Recipes = $env:INPUT_CHECK_RECIPE -split '\s+' | Where-Object { $_ -ne '' }
+        foreach ($Recipe in $Recipes) {
+          Write-Output "::group::check-recipe $Recipe"
+          & moonwater check-recipe $Recipe --json
+          if ($LASTEXITCODE -ne 0) {
+            throw "error: 'moonwater check-recipe $Recipe --json' failed with exit code $LASTEXITCODE"
+          }
+          Write-Output "::endgroup::"
+        }
+
+    - name: Verify ADR-0008 provenance receipt (Linux/macOS)
+      if: inputs.verify-receipt != '' && runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_VERIFY_RECEIPT: ${{ inputs.verify-receipt }}
+      run: |
+        set -euo pipefail
+        set -f
+        IFS=$' \t\r\n'
+        # shellcheck disable=SC2206
+        verify_args=($INPUT_VERIFY_RECEIPT)
+        set +f
+        moonwater verify-receipt "${verify_args[@]}"
+
+    - name: Verify ADR-0008 provenance receipt (Windows)
+      if: inputs.verify-receipt != '' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INPUT_VERIFY_RECEIPT: ${{ inputs.verify-receipt }}
+      run: |
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = "Stop"
+
+        $MatchesFound = [regex]::Matches($env:INPUT_VERIFY_RECEIPT, '(?:"([^"]*)"|''([^'']*)''|(\S+))')
+        $VerifyArgs = foreach ($Match in $MatchesFound) {
+          if ($Match.Groups[1].Success) { $Match.Groups[1].Value }
+          elseif ($Match.Groups[2].Success) { $Match.Groups[2].Value }
+          else { $Match.Groups[3].Value }
+        }
+        & moonwater verify-receipt @VerifyArgs
+        if ($LASTEXITCODE -ne 0) {
+          throw "error: 'moonwater verify-receipt' failed with exit code $LASTEXITCODE"
+        }
+
+    - name: Run post-install command(s) (Linux/macOS)
+      if: inputs.run != '' && runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_RUN: ${{ inputs.run }}
+      run: |
+        set -euo pipefail
+        bash -euo pipefail -c "$INPUT_RUN"
+
+    - name: Run post-install command(s) (Windows)
+      if: inputs.run != '' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INPUT_RUN: ${{ inputs.run }}
+      run: |
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = "Stop"
+
+        $ScriptPath = Join-Path ([System.IO.Path]::GetTempPath()) ("moonwater-action-run-" + [System.Guid]::NewGuid().ToString("N") + ".ps1")
+        try {
+          $ScriptContent = "`$ErrorActionPreference = 'Stop'`n" + $env:INPUT_RUN + "`n"
+          [System.IO.File]::WriteAllText($ScriptPath, $ScriptContent, [System.Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -File $ScriptPath
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+        } finally {
+          if (Test-Path -LiteralPath $ScriptPath) {
+            Remove-Item -LiteralPath $ScriptPath -Force -ErrorAction SilentlyContinue
+          }
+        }
