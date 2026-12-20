@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .cli import DataInput, Moonwater, PortInput, resolve_binary
 from .errors import (
@@ -465,6 +465,7 @@ def vcf_filter(
 def vcf_stats(
     data: DataInput,
     *,
+    include_sv_breakdown: bool = False,
     decompress: DecompressCodec | None = None,
     receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
@@ -472,6 +473,7 @@ def vcf_stats(
     """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
     return _DEFAULT_CLIENT.vcf_stats(
         data,
+        include_sv_breakdown=include_sv_breakdown,
         decompress=decompress,
         receipt_path=receipt_path,
         limits=limits,
@@ -484,15 +486,17 @@ def vcf_bed_intersect(
     *,
     mode: VcfBedIntersectMode = "keep",
     chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    use_sv_end: bool = False,
     receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> bytes:
-    """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span overlap."""
+    """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span (or opt-in SV/BND) overlap."""
     return _DEFAULT_CLIENT.vcf_bed_intersect(
         variants,
         regions,
         mode=mode,
         chrom_mismatch_policy=chrom_mismatch_policy,
+        use_sv_end=use_sv_end,
         receipt_path=receipt_path,
         limits=limits,
     )
@@ -584,6 +588,10 @@ def seq_trim(
     source: DataInput,
     *,
     phred_offset: PhredOffset,
+    umi_length: int = 0,
+    umi_skip: int = 0,
+    umi_read_end: Literal["5prime", "3prime"] = "5prime",
+    umi_header_separator: str = "_",
     trim_left: int = 0,
     trim_right: int = 0,
     poly_g_min_len: int | None = None,
@@ -600,10 +608,14 @@ def seq_trim(
     limits: ExecLimits | None = None,
     receipt_path: str | Path | None = None,
 ) -> bytes:
-    """Deterministically trim plain-text FASTQ reads (fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
+    """Deterministically trim plain-text FASTQ reads (optional UMI extraction, fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
     return _DEFAULT_CLIENT.seq_trim(
         source,
         phred_offset=phred_offset,
+        umi_length=umi_length,
+        umi_skip=umi_skip,
+        umi_read_end=umi_read_end,
+        umi_header_separator=umi_header_separator,
         trim_left=trim_left,
         trim_right=trim_right,
         poly_g_min_len=poly_g_min_len,
@@ -780,6 +792,38 @@ def bam_stats(
     )
 
 
+def bam_umi_stats(
+    input_data: DataInput,
+    *,
+    umi_tag: Literal["RX", "MI", "auto"] = "RX",
+    group_by: Literal["tag_only", "coord_and_tag"] = "tag_only",
+    primary_only: bool = True,
+    exclude_unmapped: bool = False,
+    min_mapq: int = 0,
+    require_bgzf_eof: bool = False,
+    threads: int | None = None,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> dict[str, Any]:
+    """Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size and duplex QC stats (experimental 0.1.0)."""
+    return _DEFAULT_CLIENT.bam_umi_stats(
+        input_data,
+        umi_tag=umi_tag,
+        group_by=group_by,
+        primary_only=primary_only,
+        exclude_unmapped=exclude_unmapped,
+        min_mapq=min_mapq,
+        require_bgzf_eof=require_bgzf_eof,
+        threads=threads,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 def bed_map(
     targets: DataInput,
     values: DataInput,
@@ -934,6 +978,46 @@ def bam_filter(
         compression_level=compression_level,
         require_bgzf_eof=require_bgzf_eof,
         max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bcf_to_vcf(
+    input_data: DataInput,
+    *,
+    require_bgzf_eof: bool = False,
+    strip_idx_attributes: bool = True,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Convert a BGZF/gzip GA4GH BCFv2.2 stream to plain-text VCF 4.x."""
+    return _DEFAULT_CLIENT.bcf_to_vcf(
+        input_data,
+        require_bgzf_eof=require_bgzf_eof,
+        strip_idx_attributes=strip_idx_attributes,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def vcf_to_bcf(
+    input_data: DataInput,
+    *,
+    compression_level: int = 6,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Convert a plain-text VCF 4.x stream to deterministic BGZF GA4GH BCFv2.2."""
+    return _DEFAULT_CLIENT.vcf_to_bcf(
+        input_data,
+        compression_level=compression_level,
         receipt=receipt,
         receipt_path=receipt_path,
         limits=limits,
@@ -1256,6 +1340,36 @@ def mod_pileup_merge(
     )
 
 
+def bed_liftover(
+    chains: DataInput,
+    intervals: DataInput,
+    *,
+    min_match: str = "0.95",
+    unmapped_policy: str = "drop",
+    multiple_match_policy: str = "highest_chain_score",
+    chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    preserve_extra_columns: bool = True,
+    output_path: str | Path | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Deterministically lift plain-text BED3+ intervals across builds using a UCSC `.chain` file."""
+    return _DEFAULT_CLIENT.bed_liftover(
+        chains,
+        intervals,
+        min_match=min_match,
+        unmapped_policy=unmapped_policy,
+        multiple_match_policy=multiple_match_policy,
+        chrom_mismatch_policy=chrom_mismatch_policy,
+        preserve_extra_columns=preserve_extra_columns,
+        output_path=output_path,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
 __all__ = [
     "AlleleConcordanceResult",
     "AlleleConcordanceVerdict",
@@ -1371,8 +1485,11 @@ __all__ = [
     "bam_mod_pileup",
     "bam_redact",
     "bam_stats",
+    "bam_umi_stats",
+    "bcf_to_vcf",
     "bed_complement",
     "bed_intersect",
+    "bed_liftover",
     "bed_map",
     "bed_merge",
     "bed_nuc",
@@ -1410,6 +1527,7 @@ __all__ = [
     "vcf_filter",
     "vcf_normalize",
     "vcf_stats",
+    "vcf_to_bcf",
     "vendor",
     "vendor_list",
     "verify_receipt",

@@ -62,9 +62,9 @@ console.log(recipeRun.outputDigest, recipeRun.receiptJson);
 ## API Overview
 
 - **ABI & Execution**: `inspectMoonwaterModule`, `createMoonwaterStreamSession`, `tryCreateMoonwaterStreamSession`, `runMoonwaterTool`, `encodeMultiInputs`, `MoonwaterWasmError`
-- **Streaming Output Sinks & Opt-In OPFS `StageCut` Checkpointing (ADR-0019)**: `createWritableStreamSink`, `createOpfsFileSink`, `createSyncAccessSource`, `createOpfsStageStore`, `createMemoryStageStore`
+- **Streaming Output Sinks & Opt-In OPFS `StageCut` Checkpointing (ADR-0020)**: `createWritableStreamSink`, `createOpfsFileSink`, `createSyncAccessSource`, `createOpfsStageStore`, `createMemoryStageStore`
 - **Recipes (DAGs, Lockstep Waves, OPFS `StageCut` Spill & Per-Port `.gz`/BGZF Streaming)**: `runMoonwaterRecipe`
-- **Random-Access Genomic Indexing (`Blob.slice()`, 0 runtime deps, ADR-0017 Pillar 5 & ADR-0019)**: `parseFaiIndex`, `sliceFastaBlob`, `parseBaiIndex`, `parseTbiIndex`, `parseCsiIndex`, `parseGenomicIndex`, `parseGenomicRegion`, `sliceIndexedBamBlob`, `sliceIndexedTabixBlob`, `runIndexedVcfNormalize`, `runIndexedBedNuc`
+- **Random-Access Genomic Indexing (`Blob.slice()`, 0 runtime deps, ADR-0017 Pillar 5 & ADR-0020)**: `parseFaiIndex`, `sliceFastaBlob`, `parseBaiIndex`, `parseTbiIndex`, `parseCsiIndex`, `parseGenomicIndex`, `parseGenomicRegion`, `sliceIndexedBamBlob`, `sliceIndexedTabixBlob`, `runIndexedVcfNormalize`, `runIndexedBedNuc`
 - **Provenance Receipts (ADR-0008 / ADR-0011)**: `buildToolReceipt`, `buildRecipeReceipt`, `parseReceiptJson`, `compareReceiptVerification`
 - **Hashing & Canonical JSON**: `IncrementalSha256`, `sha256Hex`, `canonicalJson`, `hexOfBytes`, `isDigest`
 - **Execution Profile (ADR-0013)**: `resolveBrowserExecutionProfile`, `clampStreamChunkBytes`, `formatStreamingBadge`, `formatChunkSizeLabel`, `formatByteCount`

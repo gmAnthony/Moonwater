@@ -28,6 +28,9 @@ PROOF_FILES=(
   "$LEAN_DIR/Moonwater/VcfNormalize.lean"
   "$LEAN_DIR/Moonwater/ParallelMonoid.lean"
   "$LEAN_DIR/Moonwater/RecipeDag.lean"
+  "$LEAN_DIR/Moonwater/ModPileupMonoid.lean"
+  "$LEAN_DIR/Moonwater/GenomicIndex.lean"
+  "$LEAN_DIR/Moonwater/ParallelBgzf.lean"
 )
 
 if grep -nE '\b(sorry|admit|partial)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' "${PROOF_FILES[@]}"; then
@@ -89,6 +92,26 @@ required_theorems = [
     "Moonwater.RecipeDag.stagedEval_all_inputs_ready",
     "Moonwater.RecipeDag.stagedEval_completes_all",
     "Moonwater.RecipeDag.tree_has_no_fanin",
+    "Moonwater.RecipeDag.wavePlan_stageCut_ready",
+    "Moonwater.RecipeDag.wavePlan_stream_no_fanin",
+    "Moonwater.RecipeDag.wavePlan_no_cross_wave_cycle",
+    "Moonwater.RecipeDag.wavePlan_completes_all",
+    "Moonwater.ModPileupMonoid.merge_empty_left",
+    "Moonwater.ModPileupMonoid.merge_empty_right",
+    "Moonwater.ModPileupMonoid.merge_assoc",
+    "Moonwater.ModPileupMonoid.merge_comm",
+    "Moonwater.ModPileupMonoid.merge_validCov_add",
+    "Moonwater.ModPileupMonoid.mergeBatches_append",
+    "Moonwater.ModPileupMonoid.mergeChunked_eq_mergeBatches",
+    "Moonwater.GenomicIndex.virtualOffset_roundtrip",
+    "Moonwater.GenomicIndex.virtualOffset_order_lex",
+    "Moonwater.GenomicIndex.levelOffset_disjoint",
+    "Moonwater.GenomicIndex.reg2bin_covers_interval",
+    "Moonwater.GenomicIndex.reg2bins_overlap_sound",
+    "Moonwater.ParallelBgzf.splitBlocks_concat",
+    "Moonwater.ParallelBgzf.compressParallel_eq_compressSerial",
+    "Moonwater.ParallelBgzf.bgzfFrame_deterministic",
+    "Moonwater.ParallelBgzf.bgzfBlocks_roundtrip",
 ]
 
 with open(log_path, "r", encoding="utf-8") as fh:

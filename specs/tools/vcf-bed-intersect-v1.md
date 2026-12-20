@@ -246,3 +246,12 @@ When `chromMismatchPolicy == "reject"`:
    fixtures, mismatch rejection, and seeded randomized trials byte-for-byte
    against standalone `moonwater-vcf-bed-intersect` and
    `moonwater run moonwater.vcf-bed-intersect --input-port regions=... --input-port variants=...`.
+
+## 7. Opt-In Structural Variant & Breakend Extension (`useSvEnd`, ADR-0019 Phase 2D)
+
+- Optional boolean config field `useSvEnd` (default `false`; CLI `--use-sv-end`).
+- When `useSvEnd == false` (or omitted): exact frozen `1.0.0` `REF`-span `[POS - 1, POS - 1 + REF.len())` behavior is preserved bit-for-bit.
+- When `useSvEnd == true`:
+  1. For records carrying a symbolic allele (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, etc.) or `INFO/SVTYPE` (excluding pure BND-only records), if `INFO/END` parses as an integer `>= POS`, the local interval expands to exact 0-based half-open `[POS - 1, END)`.
+  2. For records carrying VCF 4.x §5.4 bracketed breakend (`BND`) alleles (`t[chr:pos[`, `t]chr:pos]`, `[chr:pos[t`, `]chr:pos]t`, splitting on the last `:` to support colon-containing contigs), both the local breakend `[POS - 1, POS - 1 + REF.len())` on `CHROM` and each parsed mate breakend `[mate_pos - 1, mate_pos)` on `mate_chrom` are evaluated against `regions` (and tracked by `chromMismatchPolicy`). A record overlaps iff any evaluated interval overlaps at least one BED region.
+

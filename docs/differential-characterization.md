@@ -14,32 +14,34 @@ Any unexpected divergence or uncharacterized behavior causes the suite to fail w
 
 | Property | Recorded Value |
 | --- | --- |
-| **Recorded Date (UTC)** | `2026-12-15` |
-| **Host Platform** | `Linux-6.18.65-x86_64-with-glibc2.39` (`x86_64`) |
+| **Recorded Date (UTC)** | `2026-12-15` (`v1.1.0` full 5-incumbent baseline) & `2026-12-19` (`v1.2.0` oncology burn-in, ugly-data gauntlet, 4-incumbent fuzz, and parallel BGZF benchmarks) |
+| **Host Platform** | `Linux-6.18.65-x86_64-with-glibc2.39` (`x86_64`, 2 logical CPUs) |
 | **Python Runner** | Python `3.12.16` (zero external dependencies; stdlib only) |
 | **Node.js Runner** | `v22.23.5` (WASM parity via `@moonwater/wasm`, zero host imports) |
-| **Moonwater Binary** | `target/debug/moonwater` (`moonwater-cli v1.1.0`, sealed catalog `v1.1.0` — 32 `1.0.0` `released` tools + `moonwater.mlp-infer@0.1.0` `experimental`: 22 tools + `gzip-decompress` round-trip in the stress-fixture suite; 17 tools in the property-based fuzzer; `moonwater.mlp-infer@0.1.0` in the high-dimensional numerical equivalence harness; 17 tools + 1 multi-port DAG recipe in the real-corpus suite) |
-| **Reference — Sequence** | `seqkit v2.3.0` (`/usr/bin/seqkit`) |
+| **Moonwater Binary** | `target/debug/moonwater` (`moonwater-cli v1.2.0`, sealed catalog `v1.2.0` — 38 tools: 32 `1.0.0` `released` + 6 `0.1.0` `experimental`; 25 streaming WASMs; 16 recipes) |
+| **Reference — Sequence** | `seqkit v2.3.0` (`/usr/bin/seqkit` in `2026-12-15` baseline; absent on `2026-12-19` VM, skipped honestly without `--require-all-refs`) |
 | **Reference — Intervals & Annotations** | `bedtools v2.31.1` (`/usr/bin/bedtools`) |
 | **Reference — Variants** | `bcftools 1.19 / Using htslib 1.19` (`/usr/bin/bcftools`) |
 | **Reference — Alignments** | `samtools 1.19.2 / Using htslib 1.19` (`/usr/bin/samtools`) |
-| **Reference — Compression** | `bgzip (htslib) 1.19` (`/usr/bin/bgzip`) & `gzip 1.12` (`/usr/bin/gzip`) |
-| **Stress-Fixture Suite Result** | **63 / 63 passed** (`36 EXACT_AGREEMENT`, `27 DELIBERATE_DIVERGENCE`, `0 failed`) |
-| **Property-Based Fuzzer Result** | **510 / 510 passed** (`0` unexpected divergences across 5 suites, `--seed 20261214 --cases 30`, `14.34s`) |
+| **Reference — Compression & Indexing** | `bgzip (htslib) 1.19` (`/usr/bin/bgzip`), `tabix (htslib) 1.19` (`/usr/bin/tabix`), & `gzip 1.12` (`/usr/bin/gzip`) |
+| **Stress-Fixture Suite Result (`v1.1.0`)** | **63 / 63 passed** (`36 EXACT_AGREEMENT`, `27 DELIBERATE_DIVERGENCE`, `0 failed`) |
+| **Property-Based Fuzzer Result** | `2026-12-15` (5 incumbents): **510 / 510 passed** (`--seed 20261214 --cases 30`, `14.34s`); `2026-12-19` (`v1.2.0`, 4 installed incumbents, `seqkit` skipped): **195 / 195 passed** (`--seed 20261214 --cases 15`, `4.29s`, `0` divergences) |
+| **`v1.2.0` Oncology & Edge Burn-In (`2026-12-19`)** | **11 / 11 passed** (`0.62s`, live against `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `bgzip 1.19`, `tabix 1.19`) |
+| **Real-World Ugly-Data Gauntlet (`2026-12-19`)** | **28 / 28 passed** (`0 failed`, `0 skipped` across CRLF/missing-EOF, truncated/corrupt BGZF, DRAGEN/Clair3 VCFs, Dorado MM/ML, and clinic traps) |
 | **High-Dimensional `mlp-infer` Equivalence** | **4 / 4 suites passed** (`71` samples, `0` argmax flips, `maxAbsLogitDiff <= 4.99e-7`, `maxAbsProbDiff <= 5.00e-7`, `100%` CLI == WASM output & ADR-0008 receipt parity, `0` WASM host imports; `torchAvailable: false`) |
 
 ### Characterized Tool Coverage
 
-- **Sequence (`seqkit v2.3.0`):** `moonwater.seq-stats`, `moonwater.seq-filter`, `moonwater.seq-revcomp`, `moonwater.seq-qual`
+- **Sequence (`seqkit v2.3.0` + pure-Python Mott/Myers oracle):** `moonwater.seq-stats`, `moonwater.seq-filter`, `moonwater.seq-revcomp`, `moonwater.seq-qual`, `moonwater.seq-trim` (including `v1.2.0` two-color poly-G and Myers 1-edit adapter trimming)
 - **Genomic Intervals (`bedtools v2.31.1`):** `moonwater.bed-merge`, `moonwater.bed-stats`, `moonwater.bed-intersect`, `moonwater.bed-complement`, `moonwater.bed-slop`, `moonwater.bed-map`, `moonwater.bed-windows`, `moonwater.bed-nuc`
-- **Variants (`bcftools 1.19`):** `moonwater.vcf-stats`, `moonwater.vcf-filter`, `moonwater.vcf-bed-intersect`, `moonwater.vcf-normalize`
+- **Variants (`bcftools 1.19`):** `moonwater.vcf-stats`, `moonwater.vcf-filter` (including `v1.2.0` somatic `QUAL=.` + `FORMAT/AF`/`AD` filtering), `moonwater.vcf-bed-intersect`, `moonwater.vcf-normalize` (including `v1.2.0` `--reference-fai` constant-RAM mode)
 - **Annotations Interoperability (`bedtools v2.31.1`):** `moonwater.gff-to-bed`
-- **Privacy / Redaction Interoperability (`seqkit v2.3.0`, `bedtools v2.31.1`, `bcftools 1.19`):** `moonwater.redact` (FASTQ, BED, and VCF)
-- **Compression Adapters (`bgzip (htslib) 1.19`, `gzip 1.12`):** `moonwater.bgzf-compress` (verified alongside `moonwater.gzip-decompress`)
-- **Alignments Adapters (`samtools 1.19.2`):** `moonwater.bam-stats`, `moonwater.bam-depth`, `moonwater.bam-allele-counts`
+- **Privacy / Redaction Interoperability (`seqkit v2.3.0`, `bedtools v2.31.1`, `bcftools 1.19`, `samtools 1.19.2`):** `moonwater.redact` (FASTQ, BED, and VCF) and `moonwater.bam-redact@0.1.0` (`@RG`/`@PG`/`@CO`/QNAME/SEQ/aux-tag BAM PHI scrubbing)
+- **Compression & Indexing Adapters (`bgzip 1.19`, `tabix 1.19`, `gzip 1.12`, `samtools 1.19.2`):** `moonwater.bgzf-compress` (including `v1.2.0` `--threads` parallel BGZF), `moonwater.gzip-decompress`, `moonwater faidx`, and `moonwater slice` (`.bai`, `.tbi`, `.csi`)
+- **Alignments & Oncology Adapters (`samtools 1.19.2` + stdlib oracles):** `moonwater.bam-stats`, `moonwater.bam-depth` (including `v1.2.0` panel on-target % and exon drop-out intervals), `moonwater.bam-allele-counts` (including `v1.2.0` FFPE strand-split `includeStrandCounts`), `moonwater.bam-filter@0.1.0`, `moonwater.bam-chimeric@0.1.0`, `moonwater.mod-pileup-merge@0.1.0`, `moonwater.allele-concordance@0.1.0` (including `somatic-panel-tumor-normal-qc` recipe)
 - **Frozen-Model Inference (`experimental`, pure-Python IEEE-754 `f64` oracle + CLI==WASM parity):** `moonwater.mlp-infer@0.1.0` (`validation/mlp-infer/verify_pytorch_equivalence.py`; automatically includes live `torch` float64/float32 checks when PyTorch is installed)
 
-> **Additional `v1.1.0` tools verified by independent stdlib Python oracles (external incumbents not installed in this VM):** `moonwater.chrom-rename` (`validation/chrom-rename/verify_reference.py`), `moonwater.bam-mod-pileup` (`validation/bam-mod-pileup/verify_reference.py`; `modkit` not installed), `moonwater.bed-sample` (`validation/bed-sample/verify_reference.py`), `moonwater.seq-trim` (`validation/seq-trim/verify_reference.py`; `cutadapt`/`fastp` not installed), and `moonwater.seq-kmer` (`validation/seq-kmer/verify_reference.py`; `jellyfish` not installed) are cross-checked byte-for-byte against independent pure-Python reference implementations and native-vs-WASM parity tests. See [Optional External Incumbents Not Installed in This VM](#optional-external-incumbents-not-installed-in-this-vm) below.
+> **Additional tools verified by independent stdlib Python oracles (external incumbents not installed in this VM):** `moonwater.chrom-rename` (`validation/chrom-rename/verify_reference.py`), `moonwater.bam-mod-pileup` (`validation/bam-mod-pileup/verify_reference.py`; `modkit` not installed), `moonwater.bed-sample` (`validation/bed-sample/verify_reference.py`), `moonwater.seq-trim` (`validation/seq-trim/verify_reference.py`; `cutadapt`/`fastp` not installed), and `moonwater.seq-kmer` (`validation/seq-kmer/verify_reference.py`; `jellyfish` not installed) are cross-checked byte-for-byte against independent pure-Python reference implementations and native-vs-WASM parity tests. See [Optional External Incumbents Not Installed in This VM](#optional-external-incumbents-not-installed-in-this-vm) below.
 
 ## Real-World-Shaped Stress Corpus
 
@@ -149,17 +151,17 @@ Running the suite directly against `seqkit v2.3.0`, `bedtools v2.31.1`, `bcftool
 
 ## Known Scope Boundaries & Unsupported Real-World Constructs
 
-Moonwater scientific-core microtools are intentionally narrow, zero-dependency, `#![forbid(unsafe_code)]` components, supplemented by explicit ADR-0004/ADR-0012 pure-Rust boundary adapters (`gzip-decompress`, `bgzf-compress`, `bam-stats`, `bam-depth`, `bam-mod-pileup`, `bam-allele-counts`). The following constructs remain **out of scope** for the microtools characterized above (use `samtools`/`bcftools`/`bedtools`/`cutadapt` or explicit upstream preprocessing when needed):
+Moonwater scientific-core microtools are intentionally narrow, zero-dependency, `#![forbid(unsafe_code)]` components, supplemented by explicit ADR-0004/ADR-0012/ADR-0017/ADR-0018 pure-Rust boundary adapters (`gzip-decompress`, `bgzf-compress`, `bam-stats`, `bam-depth`, `bam-mod-pileup`, `bam-allele-counts`, `bam-filter`, `bam-redact`, `bam-chimeric`). The following constructs remain **out of scope** for the `v1.2.0` microtools characterized above (use `samtools`/`bcftools`/`bedtools`/`cutadapt` or explicit upstream preprocessing when needed):
 
-- **Binary formats & random-access indices:** `moonwater.bam-stats` (read-only SAMv1 §4.2 BAM summary), `moonwater.bam-depth` (exact BED target coverage depth from unindexed BAM), `moonwater.bam-mod-pileup` (SAMv1 `MM`/`ML` base-modification pileup), `moonwater.bam-allele-counts` (exact per-site SNP/deletion allele counts from unindexed BAM), and `moonwater.bgzf-compress` (deterministic SAMv1 §4.1 BGZF / RFC 1952 gzip output) are shipped as ADR-0012 optional boundary adapters alongside `moonwater.gzip-decompress` / `--decompress gzip`. BCF, CRAM, BigBed, BigWig, BAM writing/filtering/sorting, and indexed random access (`tabix`/`.bai`/`.csi`/`.tbi`) remain out of scope.
+- **Binary formats & random-access indices:** `v1.2.0` ships streaming BGZF BAM reading/writing (`bam-stats`, `bam-depth`, `bam-mod-pileup`, `bam-allele-counts`, `bam-filter@0.1.0`, `bam-redact@0.1.0`, `bam-chimeric@0.1.0`), deterministic `--threads` parallel BGZF (`bgzf-compress`, `bam-*`), and indexed random-access slicing (`moonwater faidx`, `moonwater slice` over `.bai`, `.tbi`, `.csi`, plus `vcf-normalize --reference-fai`). Binary BCF2, CRAM, BigBed, BigWig, and coordinate BAM sorting remain out of scope in `v1.2.0` (BCF2 is tracked under ADR-0019).
 - **BED12 exon-block awareness & BED4+ column preservation:** `bed-slop`, `bed-map`, and `bed-nuc` preserve BED3+/BED4+ columns verbatim (`bed-slop` also supports strand-aware 5'/3' extension via `strandAware: true`, and `bed-nuc` appends 10 headerless nucleotide-composition columns), `bed-windows` emits BED3 or `-i srcwinnum`-compatible BED4 (`emitName: true`) from `.chrom.sizes`/`.fa.fai`, while `bed-merge`, `bed-stats`, `bed-intersect`, and `bed-complement` operate strictly on BED3 0-based half-open `[start, end)` intervals. `gff-to-bed` projects single features to BED3 or BED6 rather than assembling multi-exon BED12 transcript blocks. BED12 `blockSizes`/`blockStarts`, multi-column simultaneous `bed-map` aggregations (`-c 4,5 -o sum,mean`), string collapse/mode operations, strand-specific merging/intersection/mapping/nuc (`-s`/`-S`), `bedtools makewindows -b`/`-n`/`-reverse`, `bedtools nuc -seq`/`-pattern`, fractional overlap (`-f`/`-r`), and fractional slop (`-pct`) are not implemented.
 - **Genome-order sorting (`-g genome.txt`):** `bed-complement` supports `chromOrder: "genome"` preserving `.chrom.sizes`/`.fa.fai` insertion order, `bed-windows` emits windows in exact `.chrom.sizes`/`.fa.fai` insertion order, and `bed-slop` preserves input record order against `.chrom.sizes`/`.fa.fai`, whereas `bed-merge` and `bed-intersect` sort chromosomes in deterministic ASCII lexicographical order (`chr1 < chr10 < chr2 < chrX`).
-- **Multiallelic splitting/joining & reference-overwriting normalization:** `moonwater.vcf-normalize` implements exact per-record joint parsimony and left-alignment (Tan, Abecasis & Kang 2015, Algorithm 1) with `refMismatchPolicy` (`"reject" | "skip"`), while `vcf-stats` and `vcf-filter` operate on raw records without implicit normalization. Multiallelic splitting/joining (`bcftools norm -m -/+`), duplicate record deduplication (`bcftools norm -d`), and reference-allele overwriting (`bcftools norm -c s`) remain out of scope for `vcf-normalize` v0.1.0.
-- **Genotype-level and INFO-expression filtering:** `vcf-filter` filters on site-level `FILTER`, biallelic status, `variantType`, `QUAL`, and `CHROM`; sample-level `GT`/`DP`/`GQ` filtering and arbitrary `INFO` expressions are out of scope.
-- **Symbolic SV `INFO/END` coordinate spans:** `vcf-bed-intersect` computes each variant's genomic span strictly from `POS` and `REF.len()` (`[POS - 1, POS - 1 + len(REF))`), not symbolic `INFO/END` tags.
-- **FASTQ quality & adapter trimming:** `moonwater.seq-trim` implements deterministic fixed cropping, exact 3' adapter removal, tail-threshold, and Cutadapt-style global 3' Mott quality trimming (verified against an independent Python oracle in `validation/seq-trim/verify_reference.py`), while fuzzy/mismatch-tolerant adapter alignment, paired-end overlap consensus trimming, and poly-G/poly-X auto-detection remain out of scope (`cutadapt`/`fastp` are not installed in this suite yet).
-- **`v0.6.0`/`v0.7.0` tools verified by independent stdlib Python oracles (`moonwater.chrom-rename`, `moonwater.bam-mod-pileup`, `moonwater.bed-sample`):** `moonwater.chrom-rename` (deterministic UCSC/Ensembl/custom contig renaming across BED, VCF, and GFF3; verified independently by `validation/chrom-rename/verify_reference.py` because there is no single standard CLI incumbent comparable to `bedtools`/`samtools`), `moonwater.bam-mod-pileup` (SAMv1 `MM`/`ML` base-modification pileup; `modkit` is not installed in this VM), and `moonwater.bed-sample` (deterministic seeded BED reservoir / Bernoulli sampling) are cross-checked byte-for-byte against independent pure-Python reference oracles (`validation/chrom-rename/verify_reference.py`, `validation/bam-mod-pileup/verify_reference.py`, and `validation/bed-sample/verify_reference.py`) and native-vs-WASM parity harnesses rather than external binaries in this suite.
-- **Non-cryptographic redaction scope (`moonwater.redact`):** `moonwater.redact` is a deterministic structural scrambler for safe bug reproducers, **not** cryptographic encryption and **not** a legal HIPAA Safe Harbor or GDPR anonymization certification; callers remain responsible for reviewing redacted files before sharing.
+- **Multiallelic splitting/joining & reference-overwriting normalization:** `moonwater.vcf-normalize` implements exact per-record joint parsimony and left-alignment (Tan, Abecasis & Kang 2015, Algorithm 1) with `refMismatchPolicy` (`"reject" | "skip"`) and optional `--reference-fai` constant-RAM slicing, while `vcf-stats` and `vcf-filter` operate on raw records without implicit normalization. Multiallelic splitting/joining (`bcftools norm -m -/+`), duplicate record deduplication (`bcftools norm -d`), and reference-allele overwriting (`bcftools norm -c s`) remain out of scope for `vcf-normalize` v1.0.0.
+- **Arbitrary INFO/genotype query languages:** `vcf-filter` supports site-level `FILTER`, biallelic status, `variantType`, exact decimal `QUAL` (including `QUAL=.` policies), `CHROM`, plus `v1.2.0` somatic sample-level `FORMAT/AF`, `FORMAT/AD`, and `FORMAT/DP` filtering (`minAf`/`maxAf`/`minAltCount`/`minDepth`/`sampleName`); arbitrary `bcftools` filter expression strings (`INFO/*`, phased `GT` expressions) remain out of scope.
+- **Symbolic SV `INFO/END` & `BND` coordinate spans:** `vcf-bed-intersect` v1.0.0 computes each variant's genomic span strictly from `POS` and `REF.len()` (`[POS - 1, POS - 1 + len(REF))`) by default (opt-in SV `INFO/END` / `BND` mate support is tracked under ADR-0019).
+- **FASTQ quality, adapter & UMI trimming:** `moonwater.seq-trim` implements deterministic fixed cropping, `v1.2.0` two-color chemistry 3' poly-G tail trimming (`polyGMinLen`, `polyGMaxMismatches`), exact or `u64` Myers bit-vector error-tolerant 3' adapter removal (`adapterMaxEdits`, `m <= 64`), tail-threshold, and Cutadapt-style global 3' Mott quality trimming (verified against an independent Python oracle in `validation/seq-trim/verify_reference.py`). Paired-end overlap consensus trimming and approximate matching for adapters `> 64 bp` remain out of scope (`cutadapt`/`fastp` are not installed in this VM; UMI extraction is tracked under ADR-0019).
+- **Tools verified by independent stdlib Python oracles (`moonwater.chrom-rename`, `moonwater.bam-mod-pileup`, `moonwater.bed-sample`, `moonwater.mod-pileup-merge`, `moonwater.bam-chimeric`, `moonwater.allele-concordance`):** Verified byte-for-byte against independent pure-Python reference oracles and native-vs-WASM parity harnesses (and, for `v1.2.0` oncology workflows, live `run_v120_oncology_burnin.py` checks against `samtools`/`bcftools`/`bedtools`/`bgzip`/`tabix`).
+- **Non-cryptographic redaction scope (`moonwater.redact`, `moonwater.bam-redact`):** Both tools are deterministic structural scramblers for safe bug reproducers, **not** cryptographic encryption and **not** a legal HIPAA Safe Harbor or GDPR anonymization certification; callers remain responsible for reviewing redacted files before sharing.
 
 ## Public Real-Data Differential Corpus (`v0.5.0`)
 
@@ -268,9 +270,60 @@ In keeping with [Constitution Article 2](../CONSTITUTION.md#article-2-evidence-b
 | **`cutadapt` / `fastp`** | `moonwater.seq-trim@1.0.0` | Verified byte-for-byte against independent pure-Python Mott/adapter oracle (`validation/seq-trim/verify_reference.py`) | Compare `moonwater run moonwater.seq-trim` (`qualityCutoff`, `adapter3p`) against `cutadapt -q <Q> -a <ADAPTER> -m <MINLEN>` |
 | **`jellyfish`** | `moonwater.seq-kmer@1.0.0` | Verified byte-for-byte against independent pure-Python k-mer oracle (`validation/seq-kmer/verify_reference.py`) | Compare `moonwater run moonwater.seq-kmer` (`k`, `canonical`) against `jellyfish count -m <K> [-C] && jellyfish dump -c` |
 
+
+## `v1.2.0` Oncology Burn-In, Ugly-Data Gauntlet & Parallel BGZF Benchmarks (`2026-12-19`)
+
+> **Tier 2 Component Burn-In & Same-Machine Linux Benchmarks — NOT Tier 3 Clinical Validation.**
+> Recorded live on `2026-12-19` on `Linux 6.18.65 x86_64` (2 logical CPUs, `rustc 1.100.0`, `Node v22.23.5`, `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `bgzip 1.19`, `tabix 1.19`; `seqkit` absent on this VM). Per [Constitution Article 9](../CONSTITUTION.md), these Linux `quick`-preset measurements are archived separately in [`benchmarks/results/v1.2.0-oncology-quick.json`](../benchmarks/results/v1.2.0-oncology-quick.json) and [`benchmarks/results/v1.2.0-oncology-quick.md`](../benchmarks/results/v1.2.0-oncology-quick.md) rather than mixed into the existing Apple M1 `standard`-preset catalog manifests.
+
+### 1. Live `v1.2.0` Oncology & Edge Differential Burn-In (`validation/differential/run_v120_oncology_burnin.py`)
+
+**Result: `11 / 11 passed` (`0.62s`, `0` divergences)** against live `samtools 1.19.2`, `bcftools 1.19`, `bedtools v2.31.1`, `bgzip 1.19`, and `tabix 1.19`:
+
+| # | Burn-In Check | Moonwater Surface | Live Incumbent / Property Verified |
+| ---: | --- | --- | --- |
+| 1 | `bam-filter` vs `samtools view` | `moonwater.bam-filter@0.1.0` | Exact parity against `samtools view -F 3844 -q 20` on defined-MAPQ BAMs, region filtering, and aux tag stripping |
+| 2 | `bam-redact` PHI scrubbing | `moonwater.bam-redact@0.1.0` | `0` leaked PHI sentinels in `@RG`/`@PG`/`@CO`/QNAME/tags while preserving exact `samtools flagstat` counters |
+| 3 | FFPE strand-split `bam-allele-counts` | `moonwater.bam-allele-counts@1.0.0` | Forward/reverse (`+`/`-`) allele counts match `samtools mpileup` case encoding identically (`includeStrandCounts: true`) |
+| 4 | Panel QC & exon drop-out | `moonwater.bam-depth@1.0.0` | `onTargetReads`, `dropoutTargetCount`, and `dropoutTargets` match `samtools view -c -L` and `samtools depth` |
+| 5 | Somatic `QUAL=.` `FORMAT/AF` & `FORMAT/AD` | `moonwater.vcf-filter@1.0.0` | Exact base-10 `minAf`/`minAltCount` parity against `bcftools view -i 'FORMAT/AF[0:0]>=...'` on Mutect2-style `QUAL=.` records |
+| 6 | Tumor-Normal identity recipe | `somatic-panel-tumor-normal-qc.json` | End-to-end 3-step recipe distinguishes matched+LOH (`lohCompatibleSites > 0`, `oppositeHomSites == 0`) from swapped pair |
+| 7 | Chimeric split-read fusion extraction | `moonwater.bam-chimeric@0.1.0` | Deterministic `SA:Z:` breakpoint clustering and BED6 gene annotation (`BCR::ABL1` / `FLT3-ITD`) |
+| 8 | Intraoperative methylation monoid | `moonwater.mod-pileup-merge@0.1.0` | Exact commutativity (`merge(A, B) == merge(B, A)`), associativity, and identity element byte-for-byte |
+| 9 | Indexed random-access slicing | `moonwater faidx`, `moonwater slice`, `vcf-normalize --reference-fai` | Exact parity against `samtools faidx`, `samtools view` (`.bai`), and `tabix` (`.tbi`/`.csi`) |
+| 10 | Two-color poly-G & Myers 1-edit adapter | `moonwater.seq-trim@1.0.0` | Exact poly-G tail removal and 1-edit Myers bit-vector 3' adapter trimming verified against exact Python oracle |
+| 11 | Parallel BGZF determinism | `--threads 1` vs `--threads 4` | Bit-for-bit identical SHA-256 across `bgzf-compress`, `bam-stats`, `bam-filter`, and `bam-redact` |
+
+### 2. Real-World Ugly-Data Gauntlet (`validation/differential/ugly_data_gauntlet.py`)
+
+- **Result (`2026-12-19`):** **`28 / 28 passed`** (`0 failed`, `0 skipped`) covering CRLF & missing-EOF-newline FASTA/FASTQ/BED/VCF/GFF3/`.chrom.sizes` (`UG-01..06`, `UG-28`), power-cut truncated and CRC32-corrupted BGZF/gzip (`UG-07..11`, `UG-23`), DRAGEN/Clair3/GATK VCF quirks (`UG-12..15`, `UG-26`), BAM flag precedence, CIGAR `D`/`N` and Nanopore Dorado `MM`/`ML` (`UG-16..19`, `UG-25`), and clinic upload traps including swapped mates, Excel-corrupted BEDs, PHI-safe errors, and Phred+64 contamination (`UG-20..22`, `UG-24`, `UG-27`).
+
+### 3. `v1.2.0` Native, WASM & Parallel BGZF `--threads` Quick Benchmarks (`Linux x86_64`, 2 vCPUs)
+
+Full artifact: [`benchmarks/results/v1.2.0-oncology-quick.md`](../benchmarks/results/v1.2.0-oncology-quick.md) (`--preset quick`, seed `20261208`, `opt-level=z`, `lto=true`, `Node v22.23.5`).
+
+| Tool (`v1.2.0` workload) | Native Median (ms) | Native MB/s | WASM Execute (ms) | WASM Core MB/s | `.wasm` (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `moonwater.bgzf-compress` (FASTQ -> BGZF L6) | `356.32` | `8.5` | `186.97` | `8.1` | `132.4` |
+| `moonwater.bam-stats` (4-chrom BGZF BAM) | `33.30` | `41.2` | `31.38` | `21.8` | `217.4` |
+| `moonwater.bam-redact@0.1.0` (headers+QNAME+SEQ) | `244.06` | `5.6` | `162.73` | `4.2` | `284.9` |
+| `moonwater.bam-filter@0.1.0` (`minMapq=20`, primary) | `154.88` | `8.9` | `104.49` | `6.5` | `334.4` |
+| `moonwater.mod-pileup-merge@0.1.0` (paired 8-col CpG) | `42.23` | `16.5` | `12.84` | `10.5` | `178.5` |
+| `moonwater.bam-chimeric@0.1.0` (BAM x 400 BED6 genes) | `33.77` | `41.0` | `31.11` | `22.4` | `378.8` |
+| `moonwater.allele-concordance@0.1.0` (200-SNP T/N) | `4.41` | `11.6` | `3.33` | `15.4` | `152.7` |
+
+**Parallel BGZF Scaling (ADR-0017 Pillar 4, 2 logical CPUs; every thread count verified bit-for-bit SHA-256 identical to `--threads 1`):**
+
+| Workload | `1T` (ms / MB/s) | `2T` (ms / MB/s / Speedup) | `4T` (ms / MB/s / Speedup) | Verified SHA-256 Prefix |
+| --- | ---: | ---: | ---: | --- |
+| `bgzf-compress` FASTA -> BGZF L6 | `570.10` / `4.5` | `303.34` / `8.5` (`1.88x`) | `292.79` / `8.8` (`1.95x`) | `5ad5a6a58565` |
+| `bam-stats` BGZF BAM | `32.83` / `41.8` | `22.00` / `62.4` (`1.49x`) | `23.80` / `57.7` (`1.38x`) | `28eb66985b3e` |
+| `bam-filter` BGZF BAM (`minMapq=20`) | `152.16` / `9.0` | `89.85` / `15.3` (`1.69x`) | `85.20` / `16.1` (`1.79x`) | `07769f718127` |
+| `bam-redact` BGZF BAM (`seed=20261214`) | `250.78` / `5.5` | `137.13` / `10.0` (`1.83x`) | `133.47` / `10.3` (`1.88x`) | `073ed74025e5` |
+
 ## Reproducing Locally
 
-From the repository root (with `seqkit`, `bedtools`, `bcftools`, `samtools`, `bgzip`, and `gzip` installed on `PATH`):
+From the repository root (with `seqkit`, `bedtools`, `bcftools`, `samtools`, `bgzip`, `tabix`, and `gzip` installed on `PATH`; omit `--require-all-refs` if any optional incumbent such as `seqkit` is absent):
 
 ```bash
 cargo build --bin moonwater --locked
@@ -278,13 +331,24 @@ cargo build --bin moonwater --locked
 # 1. Curated 63-case real-tool differential suite
 python3 validation/differential/run_differential.py --require-all-refs
 
-# 2. Seeded property-based differential fuzzer (510 randomized checks across 5 suites)
+# 2. v1.2.0 oncology & edge differential burn-in (11 checks) + 28-case ugly-data gauntlet
+python3 validation/differential/run_v120_oncology_burnin.py --cli-bin "$PWD/target/debug/moonwater"
+python3 validation/differential/ugly_data_gauntlet.py --moonwater "$PWD/target/debug/moonwater"
+
+# 3. Seeded property-based differential fuzzer (510 checks across 5 suites; skips missing incumbents unless --require-all-refs)
 python3 validation/differential/fuzz_differential.py --seed 20261214 --cases 30 --json /tmp/fuzz-diff.json
 
-# 3. High-dimensional moonwater.mlp-infer numerical equivalence & CLI==WASM parity
+# 4. High-dimensional moonwater.mlp-infer numerical equivalence & CLI==WASM parity
 python3 validation/mlp-infer/verify_pytorch_equivalence.py --json /tmp/mlp-equiv.json
 
-# 4. Full Tier 2b conformance + audit-ready Laboratory IQ/OQ Markdown report
+# 5. Quick v1.2.0 native + WASM + parallel BGZF benchmarks
+python3 benchmarks/run_benchmarks.py --preset quick \
+  --only bam-redact,bam-filter,mod-pileup-merge,bam-chimeric,allele-concordance,bgzf-compress,bam-stats \
+  --thread-counts 1,2,4 \
+  --out benchmarks/results/v1.2.0-oncology-quick.json \
+  --markdown benchmarks/results/v1.2.0-oncology-quick.md
+
+# 6. Full Tier 2b conformance + audit-ready Laboratory IQ/OQ Markdown report
 python3 validation/tier2b/run_conformance.py --skip-wasi --report-md /tmp/moonwater-iq-oq.md
 ```
 

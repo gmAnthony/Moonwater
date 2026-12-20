@@ -185,3 +185,13 @@ key, non-object JSON, invalid UTF-8, or trailing bytes are rejected as
 3. Independent Python reference verifier (`validation/vcf-stats/verify_reference.py`)
    cross-checking all fixtures and edge cases byte-for-byte against
    `moonwater-vcf-stats` and `moonwater run moonwater.vcf-stats`.
+
+## 7. Opt-In Structural Variant & Breakend Breakdown (`includeSvBreakdown`, ADR-0019 Phase 2D)
+
+- Optional boolean config field `includeSvBreakdown` (default `false`; CLI `--include-sv-breakdown`).
+- When `includeSvBreakdown == false` (or omitted): canonical JSON is byte-identical to `1.0.0` with zero additional keys.
+- When `includeSvBreakdown == true`: canonical JSON emits two additive lexicographically sorted keys:
+  - `bndCount`: exact count of records whose `INFO/SVTYPE == "BND"` or whose `ALT` contains a valid VCF 4.x §5.4 bracketed breakend (`t[chr:pos[`, `t]chr:pos]`, `[chr:pos[t`, `]chr:pos]t`).
+  - `svTypeCounts`: exact lexicographically sorted object mapping each observed SV class (from `INFO/SVTYPE`, `"BND"` fallback for bracketed breakends, or base symbolic `<TYPE[:SUBTYPE]>` token) to its exact integer record count.
+- Deterministic across single-threaded, multi-threaded (`--threads N`), and `moonwater-stream-v1` push execution.
+

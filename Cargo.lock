@@ -168,10 +168,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-umi-stats"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-umi-stats-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-umi-stats",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bamio"
 version = "1.0.0"
 dependencies = [
  "flate2",
+]
+
+[[package]]
+name = "moonwater-bcf-to-vcf"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bcfio",
+]
+
+[[package]]
+name = "moonwater-bcf-to-vcf-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bcf-to-vcf",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bcfio"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "moonwater-bamio",
 ]
 
 [[package]]
@@ -203,6 +241,21 @@ version = "1.0.0"
 dependencies = [
  "moonwater-bed-intersect",
  "moonwater-bedio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-bed-liftover"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bedio",
+]
+
+[[package]]
+name = "moonwater-bed-liftover-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bed-liftover",
  "moonwater-wasm-abi",
 ]
 
@@ -360,9 +413,12 @@ dependencies = [
  "moonwater-bam-mod-pileup",
  "moonwater-bam-redact",
  "moonwater-bam-stats",
+ "moonwater-bam-umi-stats",
  "moonwater-bamio",
+ "moonwater-bcf-to-vcf",
  "moonwater-bed-complement",
  "moonwater-bed-intersect",
+ "moonwater-bed-liftover",
  "moonwater-bed-map",
  "moonwater-bed-merge",
  "moonwater-bed-nuc",
@@ -394,6 +450,7 @@ dependencies = [
  "moonwater-vcf-filter",
  "moonwater-vcf-normalize",
  "moonwater-vcf-stats",
+ "moonwater-vcf-to-bcf",
  "moonwater-vcfio",
 ]
 
@@ -701,6 +758,21 @@ version = "1.0.0"
 dependencies = [
  "moonwater-vcf-stats",
  "moonwater-vcfio",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
+name = "moonwater-vcf-to-bcf"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bcfio",
+]
+
+[[package]]
+name = "moonwater-vcf-to-bcf-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-vcf-to-bcf",
  "moonwater-wasm-abi",
 ]
 

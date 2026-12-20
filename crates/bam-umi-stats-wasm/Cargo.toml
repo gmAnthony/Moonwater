@@ -1,0 +1,14 @@
+[package]
+name = "moonwater-bam-umi-stats-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly moonwater-abi-v1 + moonwater-stream-v1 entry point for moonwater.bam-umi-stats."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+moonwater-bam-umi-stats = { path = "../bam-umi-stats" }
+moonwater-wasm-abi = { path = "../wasm-abi" }

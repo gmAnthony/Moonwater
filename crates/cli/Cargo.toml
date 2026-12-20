@@ -25,9 +25,12 @@ moonwater-bam-filter = { path = "../bam-filter" }
 moonwater-bam-mod-pileup = { path = "../bam-mod-pileup" }
 moonwater-bam-redact = { path = "../bam-redact" }
 moonwater-bam-stats = { path = "../bam-stats" }
+moonwater-bam-umi-stats = { path = "../bam-umi-stats" }
 moonwater-bamio = { path = "../bamio" }
+moonwater-bcf-to-vcf = { path = "../bcf-to-vcf" }
 moonwater-bed-complement = { path = "../bed-complement" }
 moonwater-bed-intersect = { path = "../bed-intersect" }
+moonwater-bed-liftover = { path = "../bed-liftover" }
 moonwater-bed-map = { path = "../bed-map" }
 moonwater-bed-merge = { path = "../bed-merge" }
 moonwater-bed-nuc = { path = "../bed-nuc" }
@@ -59,4 +62,5 @@ moonwater-vcf-concordance = { path = "../vcf-concordance" }
 moonwater-vcf-filter = { path = "../vcf-filter" }
 moonwater-vcf-normalize = { path = "../vcf-normalize" }
 moonwater-vcf-stats = { path = "../vcf-stats" }
+moonwater-vcf-to-bcf = { path = "../vcf-to-bcf" }
 moonwater-vcfio = { path = "../vcfio" }

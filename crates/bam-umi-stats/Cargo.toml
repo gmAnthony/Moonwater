@@ -1,0 +1,20 @@
+[package]
+name = "moonwater-bam-umi-stats"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Exact streaming SAMv1 BAM UMI (RX/MI) family-size & duplex QC microtool (ADR-0019 Phase 2B)."
+
+[lib]
+name = "moonwater_bam_umi_stats"
+
+[[bin]]
+name = "moonwater-bam-umi-stats"
+path = "src/main.rs"
+
+# Optional adapter dependency recorded under Constitution Article 10 (ADR-0019 Phase 2B / ADR-0012 / ADR-0004).
+# Delegates BGZF/gzip + SAMv1 §4.2 binary BAM streaming to `moonwater-bamio`:
+# 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`.
+[dependencies]
+moonwater-bamio = { path = "../bamio" }

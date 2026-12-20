@@ -1,0 +1,6 @@
+chr1	110	160	EGFR_ex19	100	+
+chr1	190	220	EGFR_gap	50	+
+chr2	210	260	ALK_inv	200	+
+chr2	210	260	ALK_inv_rev	200	-
+chr1	510	560	MULTI_hit	300	+
+chr1	800	850	UNMAPPED_region	10	+

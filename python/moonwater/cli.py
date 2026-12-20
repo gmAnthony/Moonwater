@@ -817,14 +817,16 @@ class Moonwater:
         self,
         data: DataInput,
         *,
+        include_sv_breakdown: bool = False,
         decompress: DecompressCodec | None = None,
         receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> VcfStatsResult:
         """Compute exact genome-wide and per-chromosome VCF 4.x variant statistics."""
+        config: dict[str, Any] = {"includeSvBreakdown": True} if include_sv_breakdown else {}
         raw = self._run_data(
             "moonwater.vcf-stats",
-            {},
+            config,
             data,
             decompress=decompress,
             receipt_path=receipt_path,
@@ -840,18 +842,22 @@ class Moonwater:
         *,
         mode: VcfBedIntersectMode = "keep",
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        use_sv_end: bool = False,
         receipt_path: str | Path | None = None,
         limits: ExecLimits | None = None,
     ) -> bytes:
-        """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span overlap."""
+        """Filter plain-text VCF 4.x variants against unsorted BED3+ regions using exact REF-span (or opt-in SV/BND) overlap."""
         _split_data_input(variants)
         _split_data_input(regions)
+        config: dict[str, Any] = {
+            "mode": mode,
+            "chromMismatchPolicy": chrom_mismatch_policy,
+        }
+        if use_sv_end:
+            config["useSvEnd"] = True
         return self.run_multi(
             "moonwater.vcf-bed-intersect",
-            {
-                "mode": mode,
-                "chromMismatchPolicy": chrom_mismatch_policy,
-            },
+            config,
             input_ports={"variants": variants, "regions": regions},
             receipt_path=receipt_path,
             limits=limits,
@@ -958,6 +964,10 @@ class Moonwater:
         source: DataInput,
         *,
         phred_offset: PhredOffset,
+        umi_length: int = 0,
+        umi_skip: int = 0,
+        umi_read_end: Literal["5prime", "3prime"] = "5prime",
+        umi_header_separator: str = "_",
         trim_left: int = 0,
         trim_right: int = 0,
         poly_g_min_len: int | None = None,
@@ -974,7 +984,7 @@ class Moonwater:
         limits: ExecLimits | None = None,
         receipt_path: str | Path | None = None,
     ) -> bytes:
-        """Deterministically trim plain-text FASTQ reads (fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
+        """Deterministically trim plain-text FASTQ reads (optional UMI extraction, fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
         effective_limits = limits
         if threads is not None:
             if not isinstance(threads, int) or isinstance(threads, bool):
@@ -1002,6 +1012,14 @@ class Moonwater:
             "trim5PrimeQuality": trim_5prime_quality,
             "minLength": min_length,
         }
+        if umi_length != 0:
+            config["umiLength"] = umi_length
+        if umi_skip != 0:
+            config["umiSkip"] = umi_skip
+        if umi_read_end != "5prime":
+            config["umiReadEnd"] = umi_read_end
+        if umi_header_separator != "_":
+            config["umiHeaderSeparator"] = umi_header_separator
         if poly_g_min_len is not None:
             config["polyGMinLen"] = poly_g_min_len
         if poly_g_max_mismatches != 0:
@@ -1252,6 +1270,49 @@ class Moonwater:
         payload = _decode_json_output(raw, "moonwater.bam-stats")
         return BamStatsResult.from_dict(payload)
 
+    def bam_umi_stats(
+        self,
+        input_data: DataInput,
+        *,
+        umi_tag: Literal["RX", "MI", "auto"] = "RX",
+        group_by: Literal["tag_only", "coord_and_tag"] = "tag_only",
+        primary_only: bool = True,
+        exclude_unmapped: bool = False,
+        min_mapq: int = 0,
+        require_bgzf_eof: bool = False,
+        threads: int | None = None,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> dict[str, Any]:
+        """Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size and duplex QC stats (experimental 0.1.0)."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        if threads is not None:
+            effective_limits = (
+                ExecLimits(threads=threads)
+                if effective_limits is None
+                else replace(effective_limits, threads=threads)
+            )
+        raw = self._run_data(
+            "moonwater.bam-umi-stats",
+            {
+                "umiTag": umi_tag,
+                "groupBy": group_by,
+                "primaryOnly": primary_only,
+                "excludeUnmapped": exclude_unmapped,
+                "minMapq": min_mapq,
+                "requireBgzfEof": require_bgzf_eof,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+        return _decode_json_output(raw, "moonwater.bam-umi-stats")
+
     def bed_map(
         self,
         targets: DataInput,
@@ -1440,6 +1501,54 @@ class Moonwater:
             input_data,
             receipt_path=effective_receipt,
             limits=effective_limits,
+        )
+
+    def bcf_to_vcf(
+        self,
+        input_data: DataInput,
+        *,
+        require_bgzf_eof: bool = False,
+        strip_idx_attributes: bool = True,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Convert a BGZF/gzip GA4GH BCFv2.2 stream to plain-text VCF 4.x."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        return self._run_data(
+            "moonwater.bcf-to-vcf",
+            {
+                "requireBgzfEof": require_bgzf_eof,
+                "stripIdxAttributes": strip_idx_attributes,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def vcf_to_bcf(
+        self,
+        input_data: DataInput,
+        *,
+        compression_level: int = 6,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Convert a plain-text VCF 4.x stream to deterministic BGZF GA4GH BCFv2.2."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        return self._run_data(
+            "moonwater.vcf-to-bcf",
+            {
+                "compressionLevel": compression_level,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=limits,
         )
 
     def bam_depth(
@@ -1860,6 +1969,40 @@ class Moonwater:
                 "chromOrder": chrom_order,
             },
             input_ports={"left": left, "right": right},
+            output_path=output_path,
+            receipt_path=effective_receipt,
+            limits=limits,
+        )
+
+    def bed_liftover(
+        self,
+        chains: DataInput,
+        intervals: DataInput,
+        *,
+        min_match: str = "0.95",
+        unmapped_policy: str = "drop",
+        multiple_match_policy: str = "highest_chain_score",
+        chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        preserve_extra_columns: bool = True,
+        output_path: str | Path | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Deterministically lift plain-text BED3+ intervals across builds using a UCSC `.chain` file."""
+        _split_data_input(chains)
+        _split_data_input(intervals)
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        return self.run_multi(
+            "moonwater.bed-liftover",
+            {
+                "minMatch": min_match,
+                "unmappedPolicy": unmapped_policy,
+                "multipleMatchPolicy": multiple_match_policy,
+                "chromMismatchPolicy": chrom_mismatch_policy,
+                "preserveExtraColumns": preserve_extra_columns,
+            },
+            input_ports={"chains": chains, "intervals": intervals},
             output_path=output_path,
             receipt_path=effective_receipt,
             limits=limits,

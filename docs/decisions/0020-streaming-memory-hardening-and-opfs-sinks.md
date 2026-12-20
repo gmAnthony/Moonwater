@@ -1,4 +1,4 @@
-# ADR-0019: LMIC Browser-Scale Memory Hardening, Streaming Output Sinks, OPFS `StageCut` Checkpointing, and `.fai`-Indexed WASM Execution
+# ADR-0020: LMIC Browser-Scale Memory Hardening, Streaming Output Sinks, OPFS `StageCut` Checkpointing, and `.fai`-Indexed WASM Execution
 
 - **Date:** 2026-12-19
 - **Status:** Accepted (Approved by maintainer)
@@ -20,7 +20,7 @@ Across `v0.8.0`–`v1.2.0` ([ADR-0013](0013-streaming-wasm-abi-and-environment-a
 ### 2.1 Non-Negotiable Constitutional Invariants
 
 - **Zero new external dependencies:** `Cargo.lock` and `@moonwater/wasm` remain unchanged (0 new Rust crates, 0 runtime JS dependencies), mechanically enforced by `scripts/ci/check-deps.py`.
-- **`#![forbid(unsafe_code)]` & zero WASM host imports:** All scientific-core crates remain `#![forbid(unsafe_code)]`, and all 28 `moonwater-stream-v1` `.wasm` modules continue to declare `WebAssembly.Module.imports(mod).length === 0`.
+- **`#![forbid(unsafe_code)]` & zero WASM host imports:** All scientific-core crates remain `#![forbid(unsafe_code)]`, and all 32 `moonwater-stream-v1` `.wasm` modules continue to declare `WebAssembly.Module.imports(mod).length === 0`.
 - **Frozen `1.0.0` backwards compatibility:** All 32 frozen Tier A tools keep exact `1.0.0` outputs, receipts, and defaults. No approximate sketches (e.g., Count-Min Sketch / Bloom pre-filters) are introduced into `Exact`-profile tools.
 - **Privacy by default (Article 3):** OPFS persistence and checkpointing in `@moonwater/wasm` are strictly opt-in; default behavior never persists user data, and `StageCutStore.release(key)` removes temporary files immediately when `keepCheckpoints` is `false`.
 
@@ -34,7 +34,7 @@ Across `v0.8.0`–`v1.2.0` ([ADR-0013](0013-streaming-wasm-abi-and-environment-a
    - When `assumeSorted: true`, execute a two-cursor merge-join over non-decreasing ASCII `(CHROM, POS)` in `O(L_max + K_pos + C)` RAM while producing byte-for-byte identical reports and guardrails (`chrom_naming_mismatch`, `missing_sample`, duplicate-key first-occurrence tie-breaking).
    - Add `moonwater-stream-v1` (`["truth", "query"]`) to `moonwater-vcf-concordance-wasm`.
 3. **Browser-Scale `moonwater-stream-v1` & `.fai` Contig-Sliced Execution for `vcf-normalize` and `bed-nuc`:**
-   - Add `VcfNormalizeStream` / `BedNucStream` and `moonwater-stream-v1` (`["reference", "variants"]` and `["reference", "intervals"]`) to `moonwater-vcf-normalize-wasm` and `moonwater-bed-nuc-wasm` (lifting total streaming WASM coverage from **25 → 28**).
+   - Add `VcfNormalizeStream` / `BedNucStream` and `moonwater-stream-v1` (`["reference", "variants"]` and `["reference", "intervals"]`) to `moonwater-vcf-normalize-wasm` and `moonwater-bed-nuc-wasm` (lifting total streaming WASM coverage from **29 → 32**).
    - Add zero-dependency `runIndexedVcfNormalize` and `runIndexedBedNuc` to `@moonwater/wasm` (`packages/moonwater-wasm/src/indexed-ref.ts`) pairing `parseFaiIndex` + `sliceFastaBlob` (`Blob.slice()`) with per-contig `moonwater-stream-v1` sessions so 3.1 GB GRCh38 FASTA references execute in `O(single contig)` RAM with zero host imports and full `.fai`-level `chromMismatchPolicy` checks.
 4. **Streaming Output Sinks & Opt-In OPFS `StageCut` / Checkpoint Store in `@moonwater/wasm`:**
    - Add `packages/moonwater-wasm/src/sink.ts` exporting `StreamOutputSink`, `createWritableStreamSink`, `createOpfsFileSink` (supporting Worker `FileSystemSyncAccessHandle` and `FileSystemWritableFileStream`), `createSyncAccessSource`, `StageCutStore`, `createOpfsStageStore`, and `createMemoryStageStore`.
