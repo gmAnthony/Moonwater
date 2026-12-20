@@ -2,6 +2,7 @@
 
 use moonwater_vcf_concordance::{
     compare_vcf, parse_config, ChromMismatchPolicy, Config, Error, Limits, MatchMode, Port,
+    VcfConcordanceStream,
 };
 
 const TRUTH_VCF: &[u8] = include_bytes!("../fixtures/truth.vcf");
@@ -19,38 +20,49 @@ const EXPECTED_HEADER_ONLY: &[u8] = include_bytes!("../fixtures/expected-header-
 #[test]
 fn canonical_fixtures_match_goldens_byte_for_byte() {
     let default_cfg = Config::default();
-    let r1 = compare_vcf(TRUTH_VCF, QUERY_VCF, &default_cfg, &Limits::default()).unwrap();
-    assert_eq!(r1.to_canonical_json_line(), EXPECTED_EXACT_ALLELE);
-
     let pass_cfg = Config {
         pass_only: true,
         ..Config::default()
     };
-    let r2 = compare_vcf(TRUTH_VCF, QUERY_VCF, &pass_cfg, &Limits::default()).unwrap();
-    assert_eq!(r2.to_canonical_json_line(), EXPECTED_PASS_ONLY);
-
     let site_cfg = Config {
         match_mode: MatchMode::SitePos,
         ..Config::default()
     };
-    let r3 = compare_vcf(TRUTH_VCF, QUERY_VCF, &site_cfg, &Limits::default()).unwrap();
-    assert_eq!(r3.to_canonical_json_line(), EXPECTED_SITE_POS);
-
     let phase_cfg = Config {
         phase_sensitive: true,
         ..Config::default()
     };
-    let r4 = compare_vcf(TRUTH_VCF, QUERY_VCF, &phase_cfg, &Limits::default()).unwrap();
-    assert_eq!(r4.to_canonical_json_line(), EXPECTED_PHASE_SENSITIVE);
 
-    let r5 = compare_vcf(
-        HEADER_ONLY_VCF,
-        HEADER_ONLY_VCF,
-        &default_cfg,
-        &Limits::default(),
-    )
-    .unwrap();
-    assert_eq!(r5.to_canonical_json_line(), EXPECTED_HEADER_ONLY);
+    for &(t, q, cfg, expected) in &[
+        (TRUTH_VCF, QUERY_VCF, default_cfg, EXPECTED_EXACT_ALLELE),
+        (TRUTH_VCF, QUERY_VCF, pass_cfg, EXPECTED_PASS_ONLY),
+        (TRUTH_VCF, QUERY_VCF, site_cfg, EXPECTED_SITE_POS),
+        (TRUTH_VCF, QUERY_VCF, phase_cfg, EXPECTED_PHASE_SENSITIVE),
+        (
+            HEADER_ONLY_VCF,
+            HEADER_ONLY_VCF,
+            default_cfg,
+            EXPECTED_HEADER_ONLY,
+        ),
+    ] {
+        let r_unsorted = compare_vcf(t, q, &cfg, &Limits::default()).unwrap();
+        assert_eq!(r_unsorted.to_canonical_json_line(), expected);
+
+        let sorted_cfg = cfg.with_assume_sorted(true);
+        let r_sorted = compare_vcf(t, q, &sorted_cfg, &Limits::default()).unwrap();
+        assert_eq!(r_sorted.to_canonical_json_line(), expected);
+
+        let mut stream = VcfConcordanceStream::new(sorted_cfg, Limits::default());
+        for chunk in t.chunks(13) {
+            stream.push_truth(chunk).unwrap();
+        }
+        stream.end_truth().unwrap();
+        for chunk in q.chunks(13) {
+            stream.push_query(chunk).unwrap();
+        }
+        stream.end_query().unwrap();
+        assert_eq!(stream.finish().unwrap().to_canonical_json_line(), expected);
+    }
 }
 
 #[test]

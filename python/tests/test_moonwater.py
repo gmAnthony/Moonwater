@@ -78,7 +78,7 @@ class BinaryResolutionTests(unittest.TestCase):
             self.assertEqual(resolve_binary(real_bin), real_bin)
             client = Moonwater(binary=Path(real_bin))
             self.assertEqual(client.binary_path, real_bin)
-            self.assertEqual(len(client.list_tools()), 40)
+            self.assertEqual(len(client.list_tools()), 42)
 
     def test_env_var_takes_precedence_over_path(self) -> None:
         real_bin = resolve_binary()
@@ -138,6 +138,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.bam-redact",
                 "moonwater.bam-stats",
                 "moonwater.bam-umi-stats",
+                "moonwater.bcf-to-vcf",
                 "moonwater.bed-complement",
                 "moonwater.bed-intersect",
                 "moonwater.bed-liftover",
@@ -169,6 +170,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
                 "moonwater.vcf-filter",
                 "moonwater.vcf-normalize",
                 "moonwater.vcf-stats",
+                "moonwater.vcf-to-bcf",
             },
         )
 
@@ -179,7 +181,7 @@ class DiscoveryAndVendorTests(unittest.TestCase):
 
     def test_vendor_list_and_vendor_single_file_and_path_crates(self) -> None:
         entries = moonwater.vendor_list()
-        self.assertEqual(len(entries), 40)
+        self.assertEqual(len(entries), 42)
         by_id = {entry["id"]: entry for entry in entries}
         self.assertEqual(by_id["moonwater.chrom-rename"]["layout"], "single-file")
         self.assertEqual(by_id["moonwater.mlp-infer"]["layout"], "single-file")
@@ -4806,6 +4808,36 @@ class BamRedactAndFilterTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-filter")
+            self.assertEqual(verified.tool_version, "0.1.0")
+
+    def test_bcf_to_vcf_and_vcf_to_bcf_roundtrip_and_receipt(self) -> None:
+        b2v_fx = CRATES_DIR / "bcf-to-vcf" / "fixtures"
+        v2b_fx = CRATES_DIR / "vcf-to-bcf" / "fixtures"
+        decoded = moonwater.bcf_to_vcf(b2v_fx / "sample.bcf")
+        self.assertEqual(decoded, (b2v_fx / "expected-sample.vcf").read_bytes())
+
+        encoded = moonwater.vcf_to_bcf(v2b_fx / "sample.vcf")
+        self.assertEqual(encoded, (v2b_fx / "expected-sample.bcf").read_bytes())
+        self.assertEqual(moonwater.bcf_to_vcf(encoded), decoded)
+
+        with self.assertRaises(MoonwaterInputError):
+            moonwater.bcf_to_vcf(v2b_fx / "sample.vcf")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "bcf.receipt.json"
+            out_bytes = moonwater.vcf_to_bcf(
+                v2b_fx / "sample.vcf",
+                receipt_path=receipt_file,
+            )
+            out_file = Path(tmp) / "out.bcf"
+            out_file.write_bytes(out_bytes)
+            verified = moonwater.verify_receipt(
+                receipt_file,
+                input_path=v2b_fx / "sample.vcf",
+                output_path=out_file,
+            )
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.tool_id, "moonwater.vcf-to-bcf")
             self.assertEqual(verified.tool_version, "0.1.0")
 
 

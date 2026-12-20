@@ -68,6 +68,7 @@ enum SharedDep {
     VcfIo,
     GffIo,
     BamIo,
+    BcfIo,
 }
 
 /// One embedded file relative to a vendored crate root.
@@ -251,6 +252,39 @@ const BAMIO_SOURCES: &[EmbeddedSource] = &[
     },
 ];
 
+const BCFIO_CARGO_TOML: &str = include_str!("../../bcfio/Cargo.toml");
+
+const BCFIO_SOURCES: &[EmbeddedSource] = &[
+    EmbeddedSource {
+        rel_path: "src/lib.rs",
+        contents: include_str!("../../bcfio/src/lib.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/codec.rs",
+        contents: include_str!("../../bcfio/src/codec.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/error.rs",
+        contents: include_str!("../../bcfio/src/error.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/header.rs",
+        contents: include_str!("../../bcfio/src/header.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/push.rs",
+        contents: include_str!("../../bcfio/src/push.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/reader.rs",
+        contents: include_str!("../../bcfio/src/reader.rs"),
+    },
+    EmbeddedSource {
+        rel_path: "src/writer.rs",
+        contents: include_str!("../../bcfio/src/writer.rs"),
+    },
+];
+
 /// All registered Moonwater microtools supported by `moonwater vendor`.
 pub static VENDOR_TOOLS: &[VendorTool] = &[
     VendorTool {
@@ -351,6 +385,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         shared_deps: &[SharedDep::BamIo],
         cargo_toml: include_str!("../../bam-umi-stats/Cargo.toml"),
         lib_rs: include_str!("../../bam-umi-stats/src/lib.rs"),
+    },
+    VendorTool {
+        id: "moonwater.bcf-to-vcf",
+        version: "0.1.0",
+        crate_name: "moonwater-bcf-to-vcf",
+        lib_name: "moonwater_bcf_to_vcf",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BcfIo],
+        cargo_toml: include_str!("../../bcf-to-vcf/Cargo.toml"),
+        lib_rs: include_str!("../../bcf-to-vcf/src/lib.rs"),
     },
     VendorTool {
         id: "moonwater.bed-complement",
@@ -693,6 +738,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         cargo_toml: include_str!("../../vcf-stats/Cargo.toml"),
         lib_rs: include_str!("../../vcf-stats/src/lib.rs"),
     },
+    VendorTool {
+        id: "moonwater.vcf-to-bcf",
+        version: "0.1.0",
+        crate_name: "moonwater-vcf-to-bcf",
+        lib_name: "moonwater_vcf_to_bcf",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BcfIo],
+        cargo_toml: include_str!("../../vcf-to-bcf/Cargo.toml"),
+        lib_rs: include_str!("../../vcf-to-bcf/src/lib.rs"),
+    },
 ];
 
 /// Look up a vendoreable tool by `"id"` or `"id@version"`.
@@ -767,6 +823,9 @@ pub fn standalone_cargo_toml(workspace_toml: &str) -> String {
             }
             "moonwater-bamio = { path = \"../bamio\" }" => {
                 "moonwater-bamio = { path = \"../moonwater-bamio\" }".to_string()
+            }
+            "moonwater-bcfio = { path = \"../bcfio\" }" => {
+                "moonwater-bcfio = { path = \"../moonwater-bcfio\" }".to_string()
             }
             _ => line.to_string(),
         };
@@ -891,13 +950,31 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
         ],
         VendorLayout::PathCrates => {
             let mut files = Vec::new();
+            let mut emitted_bamio = false;
             for &dep in tool.shared_deps {
+                if dep == SharedDep::BamIo {
+                    emitted_bamio = true;
+                }
+                if dep == SharedDep::BcfIo && !emitted_bamio {
+                    emitted_bamio = true;
+                    files.push(VendorFile {
+                        rel_path: "moonwater-bamio/Cargo.toml".to_string(),
+                        contents: standalone_cargo_toml(BAMIO_CARGO_TOML),
+                    });
+                    for src in BAMIO_SOURCES {
+                        files.push(VendorFile {
+                            rel_path: format!("moonwater-bamio/{}", src.rel_path),
+                            contents: src.contents.to_string(),
+                        });
+                    }
+                }
                 let (dep_dir, dep_toml, dep_sources) = match dep {
                     SharedDep::SeqIo => ("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES),
                     SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
                     SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
                     SharedDep::GffIo => ("moonwater-gffio", GFFIO_CARGO_TOML, GFFIO_SOURCES),
                     SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
+                    SharedDep::BcfIo => ("moonwater-bcfio", BCFIO_CARGO_TOML, BCFIO_SOURCES),
                 };
                 files.push(VendorFile {
                     rel_path: format!("{dep_dir}/Cargo.toml"),
@@ -1253,6 +1330,9 @@ mod tests {
                             SharedDep::BamIo => assert!(tool_toml
                                 .contents
                                 .contains("moonwater-bamio = { path = \"../moonwater-bamio\" }")),
+                            SharedDep::BcfIo => assert!(tool_toml
+                                .contents
+                                .contains("moonwater-bcfio = { path = \"../moonwater-bcfio\" }")),
                         }
                     }
 

@@ -64,6 +64,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bam-mod-pileup",
         "moonwater.bam-redact",
         "moonwater.bam-stats",
+        "moonwater.bcf-to-vcf",
         "moonwater.bed-complement",
         "moonwater.bed-intersect",
         "moonwater.bed-map",
@@ -92,16 +93,19 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.vcf-filter",
         "moonwater.vcf-normalize",
         "moonwater.vcf-stats",
+        "moonwater.vcf-to-bcf",
     ] {
         assert!(stdout.contains(tool_id), "missing {tool_id} in:\n{stdout}");
     }
     assert!(stdout.contains("chrom_rename.rs"));
     assert!(stdout.contains("seq_detect.rs"));
     assert!(stdout.contains("moonwater-bamio/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bcfio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-allele-counts/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-depth/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-mod-pileup/Cargo.toml"));
     assert!(stdout.contains("moonwater-bam-stats/Cargo.toml"));
+    assert!(stdout.contains("moonwater-bcf-to-vcf/Cargo.toml"));
     assert!(stdout.contains("moonwater-bedio/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-complement/Cargo.toml"));
     assert!(stdout.contains("moonwater-bed-intersect/Cargo.toml"));
@@ -127,6 +131,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(stdout.contains("moonwater-vcf-filter/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-normalize/Cargo.toml"));
     assert!(stdout.contains("moonwater-vcf-stats/Cargo.toml"));
+    assert!(stdout.contains("moonwater-vcf-to-bcf/Cargo.toml"));
 
     let json_out = moonwater_bin()
         .args(["vendor", "--list", "--json"])
@@ -135,7 +140,7 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
     assert!(json_out.status.success());
     let parsed = parse_json(std::str::from_utf8(&json_out.stdout).unwrap()).unwrap();
     let arr = parsed.as_array().unwrap();
-    assert_eq!(arr.len(), 40);
+    assert_eq!(arr.len(), 42);
     for adapter_id in [
         "moonwater.bam-allele-counts",
         "moonwater.bam-depth",
@@ -143,8 +148,10 @@ fn vendor_list_reports_all_tools_and_emitted_files() {
         "moonwater.bam-mod-pileup",
         "moonwater.bam-redact",
         "moonwater.bam-stats",
+        "moonwater.bcf-to-vcf",
         "moonwater.bgzf-compress",
         "moonwater.gzip-decompress",
+        "moonwater.vcf-to-bcf",
     ] {
         let item = arr
             .iter()

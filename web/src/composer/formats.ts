@@ -167,6 +167,8 @@ export function portFormatBadge(port: Port, stepConfig?: Record<string, unknown>
       return 'Alias Map';
     case 'semantic.variants.plain-text-vcf4':
       return 'VCF4';
+    case 'semantic.variants.bcf-v1':
+      return 'BCF2';
     case 'semantic.annotations.gff3-or-gtf':
       return 'GFF3/GTF';
     case 'semantic.inference.safetensors-v1':

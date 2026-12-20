@@ -43,12 +43,12 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     title: 'Cohort Plumbing, LMIC Memory Hardening & Sprawl Freeze',
     summary:
       'Close the remaining clinical/cohort format gaps (liftover, UMI QC, SV/BND, binary BCF2) and remove browser JS-heap / GRCh38 FASTA memory cliffs on 2–4 GiB laptops.',
-    sprawlPolicy: 'Land open PR #125 & PR #127, then freeze new domains',
+    sprawlPolicy: 'PR #125 & PR #127 merged — post-v1.3 new-tool freeze active',
     highlights: [
-      'Merged on main: 40 Lean 4 proofs, workbench .bai/.tbi/.csi/.fai slicing UI, bed-liftover@0.1.0, seq-trim UMI + bam-umi-stats@0.1.0, and opt-in SV/BND intervals',
-      'In flight: pure-Rust GA4GH BCFv2.2 (bcf-to-vcf & vcf-to-bcf, PR #125) and OPFS StageCut sinks + .fai GRCh38 streaming WASM runners (PR #127)',
+      'Merged on main: 40 Lean 4 proofs, workbench .bai/.tbi/.csi/.fai slicing UI, bed-liftover@0.1.0, seq-trim UMI + bam-umi-stats@0.1.0, opt-in SV/BND intervals, and pure-Rust GA4GH BCFv2.2 (bcf-to-vcf & vcf-to-bcf, PR #125)',
+      'Merged on main (ADR-0020, PR #127): seq-stats exact hybrid histogram, vcf-concordance assumeSorted + streaming WASM, .fai GRCh38 vcf-normalize/bed-nuc streaming WASMs, and @moonwater/wasm streaming sinks + OPFS StageCut checkpoints',
     ],
-    exitCriterion: 'Unified 42-tool / 31-streaming-WASM catalog sealed with 0 new external crates; post-v1.3 new-tool freeze active.',
+    exitCriterion: 'Unified 42-tool / 32-streaming-WASM catalog sealed with 0 new external crates; post-v1.3 new-tool freeze active.',
     anchor: '#now-v130-cohort-plumbing-completion-lmic-memory-hardening-sprawl-freeze-active',
   },
   {

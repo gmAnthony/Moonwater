@@ -59,7 +59,7 @@
       "Exact integer N50/L50 sorts sequence lengths descending and selects the smallest prefix where 2 * cumulative_length >= totalBases."
     ],
     "limitations": [
-      "Exact N50/L50 stores one u64 length per record (bounded by max_records).",
+      "Exact N50/L50 uses an exact hybrid length histogram (dense u64 buckets for lengths 0..65,536 <= 512 KiB, plus a sparse BTreeMap for distinct lengths >= 65,536); total record count remains bounded by max_records.",
       "Shipped core has 0 external dependencies (uses internal moonwater-seqio only) and #![forbid(unsafe_code)].",
       "Component conformance is verified against an independent Python reference on synthetic fixtures; whole-workflow scientific validation is not-provided."
     ],
@@ -74,15 +74,17 @@
       }
     ],
     "complexity": {
-      "summary": "Near-linear time (sorts record lengths); memory grows with record count",
-      "time": "O(B + R log R)",
-      "space": "O(L_max + R)",
+      "summary": "Linear time in input bytes; bounded histogram memory independent of record count for reads < 65,536 bp",
+      "time": "O(B + R_long log D_long + min(L_max_seq, 65_536))",
+      "space": "O(L_max + min(L_max_seq, 65_536) + D_long)",
       "variables": [
         "B = total input bytes",
-        "R = number of records",
-        "L_max = largest single record in bytes"
+        "L_max = largest single record in bytes",
+        "L_max_seq = longest sequence length in bases",
+        "R_long = number of records with length >= 65,536 bp",
+        "D_long = number of distinct sequence lengths >= 65,536 bp"
       ],
-      "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 stores one u64 length per record (8 bytes/record, ~400 MiB at 50M records; bounded by max_records)."
+      "note": "Base counting and min/max stream in O(1) auxiliary space using one reused record buffer (bounded by max_record_bytes). Exact N50/L50 uses a hybrid length histogram: a grow-on-demand dense Vec<u64> for lengths 0..65,536 (<= 512 KiB max; ~1.2 KiB for 150 bp reads) plus a sparse BTreeMap<u64, u64> for distinct lengths >= 65,536 bp. Total record count remains bounded by max_records."
     },
     "dataFlow": {
       "memoryClass": "O(targets)-bounded-state",

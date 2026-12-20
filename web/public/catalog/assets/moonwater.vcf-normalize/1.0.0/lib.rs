@@ -42,10 +42,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, BufRead, Read, Seek, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FaiError, FaiIndex, FastaReader, FastaRecord,
-    ReaderLimits as SeqReaderLimits,
+    Format as SeqFormat, PushSeqDecoder, PushSeqError, ReaderLimits as SeqReaderLimits,
+    Record as SeqRecord,
 };
 use moonwater_vcfio::{Error as VcfIoError, Limits as VcfIoLimits, VcfReader, VcfRecord};
 
@@ -535,43 +537,33 @@ fn normalize_alleles_in_place(pos: &mut u64, alleles: &mut [VecDeque<u8>], chrom
     }
 }
 
-/// Normalize plain-text VCF 4.x variants (`variants_reader`) against an explicit
-/// plain-text FASTA reference (`reference_reader`) using exact Tan, Abecasis &
-/// Kang (2015) Algorithm 1 joint parsimony and left-alignment.
-///
-/// Time: `O(B_ref + B_v + S_shift)`.
-/// Space: `O(B_ref + H + L_max)` (`O(1)` VCF data records resident in memory).
-pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
-    variants_reader: RV,
-    reference_reader: RF,
-    mut writer: W,
-    config: &Config,
-    limits: &Limits,
-) -> Result<NormalizeReport, Error> {
-    // 1. Parse, uppercase, and index the entire FASTA reference.
-    let seq_limits = SeqReaderLimits::new(limits.max_record_bytes);
-    let mut fasta_reader = FastaReader::with_limits(reference_reader, seq_limits);
-    let mut fasta_rec = FastaRecord::default();
-    let mut reference: HashMap<String, Vec<u8>> = HashMap::new();
-    let mut total_ref_bytes: usize = 0;
+struct ReferenceBuilder {
+    reference: HashMap<String, Vec<u8>>,
+    total_ref_bytes: usize,
+    ref_records_seen: u64,
+    limits: Limits,
+}
 
-    while fasta_reader
-        .read_record(&mut fasta_rec)
-        .map_err(Error::SeqIo)?
-    {
-        let rec_idx = fasta_reader.records_read() - 1;
-        if rec_idx >= limits.max_records as u64 {
+impl ReferenceBuilder {
+    fn new(limits: Limits) -> Self {
+        Self {
+            reference: HashMap::new(),
+            total_ref_bytes: 0,
+            ref_records_seen: 0,
+            limits,
+        }
+    }
+
+    fn push_contig(&mut self, header: &[u8], mut seq: Vec<u8>) -> Result<(), Error> {
+        let rec_idx = self.ref_records_seen;
+        if rec_idx >= self.limits.max_records as u64 {
             return Err(Error::TooManyReferenceContigs {
-                limit: limits.max_records,
+                limit: self.limits.max_records,
             });
         }
 
         // First ASCII-whitespace-delimited token of the FASTA header.
-        let id_bytes = fasta_rec
-            .header
-            .split(u8::is_ascii_whitespace)
-            .next()
-            .unwrap_or(&[]);
+        let id_bytes = header.split(u8::is_ascii_whitespace).next().unwrap_or(&[]);
         if id_bytes.is_empty() || !id_bytes.iter().all(|&b| (0x21..=0x7E).contains(&b)) {
             return Err(Error::InvalidRefChrom { record: rec_idx });
         }
@@ -579,77 +571,98 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
             .expect("validated printable ASCII contig name is valid UTF-8")
             .to_string();
 
-        total_ref_bytes = match total_ref_bytes.checked_add(fasta_rec.seq.len()) {
-            Some(total) if total <= limits.max_reference_bytes => total,
+        self.total_ref_bytes = match self.total_ref_bytes.checked_add(seq.len()) {
+            Some(total) if total <= self.limits.max_reference_bytes => total,
             _ => {
                 return Err(Error::ReferenceTooLarge {
-                    limit: limits.max_reference_bytes,
+                    limit: self.limits.max_reference_bytes,
                 });
             }
         };
 
-        if reference.contains_key(&chrom) {
+        if self.reference.contains_key(&chrom) {
             return Err(Error::DuplicateChrom {
                 chrom,
                 record: rec_idx,
             });
         }
 
-        let mut seq = std::mem::take(&mut fasta_rec.seq);
         seq.make_ascii_uppercase();
-        reference.insert(chrom, seq);
+        self.reference.insert(chrom, seq);
+        self.ref_records_seen += 1;
+        Ok(())
     }
 
-    if reference.is_empty() {
-        return Err(Error::EmptyReference);
-    }
-    let reference_contigs = reference.len() as u64;
+    fn finish(self, config: Config) -> Result<NormalizeEngine, Error> {
+        if self.reference.is_empty() {
+            return Err(Error::EmptyReference);
+        }
+        let reference_contigs = self.reference.len() as u64;
 
-    // Build deterministic canonical contig index for silent-mismatch guardrail.
-    let ref_norm_to_min_chrom: Option<HashMap<String, String>> =
-        if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject {
-            let mut map: HashMap<String, String> = HashMap::with_capacity(reference.len());
-            for chrom in reference.keys() {
-                let norm = normalize_chrom(chrom);
-                match map.get_mut(&norm) {
-                    Some(existing) => {
-                        if chrom.as_bytes() < existing.as_bytes() {
-                            existing.clear();
-                            existing.push_str(chrom);
+        // Build deterministic canonical contig index for silent-mismatch guardrail.
+        let ref_norm_to_min_chrom: Option<HashMap<String, String>> =
+            if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject {
+                let mut map: HashMap<String, String> = HashMap::with_capacity(self.reference.len());
+                for chrom in self.reference.keys() {
+                    let norm = normalize_chrom(chrom);
+                    match map.get_mut(&norm) {
+                        Some(existing) => {
+                            if chrom.as_bytes() < existing.as_bytes() {
+                                existing.clear();
+                                existing.push_str(chrom);
+                            }
+                        }
+                        None => {
+                            map.insert(norm, chrom.clone());
                         }
                     }
-                    None => {
-                        map.insert(norm, chrom.clone());
-                    }
                 }
-            }
-            Some(map)
-        } else {
-            None
-        };
+                Some(map)
+            } else {
+                None
+            };
 
-    // 2. Open and validate the VCF 4.x header. Defer emitting header until the
-    // first accepted record (or clean EOF) so record-0 errors (especially
-    // `ChromNamingMismatch`) emit 0 output bytes.
-    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
-    let mut vcf_reader =
-        VcfReader::with_limits(variants_reader, vcf_limits).map_err(Error::VcfIo)?;
-    let mut vcf_rec = VcfRecord::default();
+        Ok(NormalizeEngine {
+            config,
+            reference: self.reference,
+            reference_contigs,
+            ref_norm_to_min_chrom,
+            header_written: false,
+            matched_exact: false,
+            records_emitted: 0,
+            records_normalized: 0,
+            records_skipped: 0,
+            alleles: Vec::new(),
+        })
+    }
+}
 
-    let mut header_written = false;
-    let mut matched_exact = false;
-    let mut records_emitted: u64 = 0;
-    let mut records_normalized: u64 = 0;
-    let mut records_skipped: u64 = 0;
-    let mut alleles: Vec<VecDeque<u8>> = Vec::new();
+struct NormalizeEngine {
+    config: Config,
+    reference: HashMap<String, Vec<u8>>,
+    reference_contigs: u64,
+    ref_norm_to_min_chrom: Option<HashMap<String, String>>,
+    header_written: bool,
+    matched_exact: bool,
+    records_emitted: u64,
+    records_normalized: u64,
+    records_skipped: u64,
+    alleles: Vec<VecDeque<u8>>,
+}
 
-    while vcf_reader.read_record(&mut vcf_rec).map_err(Error::VcfIo)? {
-        let line = vcf_reader.lines_read();
-        let rec_idx = vcf_reader.records_read() - 1;
-
-        let Some(chrom_seq) = reference.get(vcf_rec.chrom.as_str()) else {
-            if !matched_exact {
-                if let Some(ref norm_map) = ref_norm_to_min_chrom {
+impl NormalizeEngine {
+    fn observe_record<W: Write>(
+        &mut self,
+        header_lines: &[Vec<u8>],
+        vcf_rec: &VcfRecord,
+        raw_line: &[u8],
+        line: u64,
+        rec_idx: u64,
+        writer: &mut W,
+    ) -> Result<(), Error> {
+        let Some(chrom_seq) = self.reference.get(vcf_rec.chrom.as_str()) else {
+            if !self.matched_exact {
+                if let Some(ref norm_map) = self.ref_norm_to_min_chrom {
                     let norm = normalize_chrom(&vcf_rec.chrom);
                     if let Some(ref_chrom) = norm_map.get(&norm) {
                         return Err(Error::ChromNamingMismatch {
@@ -665,7 +678,7 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
                 record: rec_idx,
             });
         };
-        matched_exact = true;
+        self.matched_exact = true;
 
         // Validate 1-based POS and REF span against reference contig length.
         let start0 = vcf_rec.pos - 1;
@@ -691,7 +704,7 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
             .zip(ref_slice.iter())
             .position(|(v, &r)| v.to_ascii_uppercase() != r);
         if let Some(offset) = mismatch_offset {
-            match config.ref_mismatch_policy {
+            match self.config.ref_mismatch_policy {
                 RefMismatchPolicy::Reject => {
                     return Err(Error::RefMismatch {
                         chrom: vcf_rec.chrom.clone(),
@@ -703,15 +716,15 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
                     });
                 }
                 RefMismatchPolicy::Skip => {
-                    records_skipped += 1;
-                    continue;
+                    self.records_skipped += 1;
+                    return Ok(());
                 }
             }
         }
 
-        if !header_written {
-            write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
-            header_written = true;
+        if !self.header_written {
+            write_vcf_header(writer, header_lines)?;
+            self.header_written = true;
         }
 
         // Non-nucleotide pass-through: ALT == "." or any non-ACGTN allele in REF or ALT.
@@ -720,17 +733,15 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
             && vcf_rec.alt_alleles().all(is_nucleotide_allele);
 
         if !all_nucleotide {
-            writer
-                .write_all(vcf_reader.last_line())
-                .map_err(Error::Io)?;
+            writer.write_all(raw_line).map_err(Error::Io)?;
             writer.write_all(b"\n").map_err(Error::Io)?;
-            records_emitted += 1;
-            continue;
+            self.records_emitted += 1;
+            return Ok(());
         }
 
         // Prepare uppercase allele deques and apply exact Tan et al. Algorithm 1.
-        alleles.clear();
-        alleles.push(
+        self.alleles.clear();
+        self.alleles.push(
             vcf_rec
                 .ref_allele
                 .bytes()
@@ -738,48 +749,107 @@ pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
                 .collect(),
         );
         for alt in vcf_rec.alt_alleles() {
-            alleles.push(alt.bytes().map(|b| b.to_ascii_uppercase()).collect());
+            self.alleles
+                .push(alt.bytes().map(|b| b.to_ascii_uppercase()).collect());
         }
 
         // Degenerate all-identical alleles pass through verbatim.
-        if alleles[1..].iter().all(|a| a == &alleles[0]) {
-            writer
-                .write_all(vcf_reader.last_line())
-                .map_err(Error::Io)?;
+        if self.alleles[1..].iter().all(|a| a == &self.alleles[0]) {
+            writer.write_all(raw_line).map_err(Error::Io)?;
             writer.write_all(b"\n").map_err(Error::Io)?;
-            records_emitted += 1;
-            continue;
+            self.records_emitted += 1;
+            return Ok(());
         }
 
         let mut pos = vcf_rec.pos;
-        normalize_alleles_in_place(&mut pos, &mut alleles, chrom_seq);
+        normalize_alleles_in_place(&mut pos, &mut self.alleles, chrom_seq);
 
-        if pos == vcf_rec.pos && alleles_equal_raw(&alleles, &vcf_rec.ref_allele, &vcf_rec.alt_raw)
+        if pos == vcf_rec.pos
+            && alleles_equal_raw(&self.alleles, &vcf_rec.ref_allele, &vcf_rec.alt_raw)
         {
-            writer
-                .write_all(vcf_reader.last_line())
-                .map_err(Error::Io)?;
+            writer.write_all(raw_line).map_err(Error::Io)?;
             writer.write_all(b"\n").map_err(Error::Io)?;
         } else {
-            write_normalized_record(&mut writer, vcf_reader.last_line(), pos, &alleles)?;
-            records_normalized += 1;
+            write_normalized_record(writer, raw_line, pos, &self.alleles)?;
+            self.records_normalized += 1;
         }
-        records_emitted += 1;
+        self.records_emitted += 1;
+        Ok(())
     }
 
-    if !header_written {
-        write_vcf_header(&mut writer, &vcf_reader.header().header_lines)?;
+    fn finalize<W: Write>(
+        mut self,
+        header_lines: &[Vec<u8>],
+        records_read: u64,
+        writer: &mut W,
+    ) -> Result<NormalizeReport, Error> {
+        if !self.header_written {
+            write_vcf_header(writer, header_lines)?;
+            self.header_written = true;
+        }
+        writer.flush().map_err(Error::Io)?;
+        Ok(NormalizeReport {
+            reference_contigs: self.reference_contigs,
+            records_read,
+            records_emitted: self.records_emitted,
+            records_normalized: self.records_normalized,
+            records_skipped: self.records_skipped,
+        })
+    }
+}
+
+/// Normalize plain-text VCF 4.x variants (`variants_reader`) against an explicit
+/// plain-text FASTA reference (`reference_reader`) using exact Tan, Abecasis &
+/// Kang (2015) Algorithm 1 joint parsimony and left-alignment.
+///
+/// Time: `O(B_ref + B_v + S_shift)`.
+/// Space: `O(B_ref + H + L_max)` (`O(1)` VCF data records resident in memory).
+pub fn normalize_vcf<RV: BufRead, RF: BufRead, W: Write>(
+    variants_reader: RV,
+    reference_reader: RF,
+    mut writer: W,
+    config: &Config,
+    limits: &Limits,
+) -> Result<NormalizeReport, Error> {
+    // 1. Parse, uppercase, and index the entire FASTA reference.
+    let seq_limits = SeqReaderLimits::new(limits.max_record_bytes);
+    let mut fasta_reader = FastaReader::with_limits(reference_reader, seq_limits);
+    let mut fasta_rec = FastaRecord::default();
+    let mut ref_builder = ReferenceBuilder::new(*limits);
+
+    while fasta_reader
+        .read_record(&mut fasta_rec)
+        .map_err(Error::SeqIo)?
+    {
+        let seq = std::mem::take(&mut fasta_rec.seq);
+        ref_builder.push_contig(&fasta_rec.header, seq)?;
     }
 
-    writer.flush().map_err(Error::Io)?;
+    let mut engine = ref_builder.finish(*config)?;
 
-    Ok(NormalizeReport {
-        reference_contigs,
-        records_read: vcf_reader.records_read(),
-        records_emitted,
-        records_normalized,
-        records_skipped,
-    })
+    // 2. Open and validate the VCF 4.x header. Defer emitting header until the
+    // first accepted record (or clean EOF) so record-0 errors (especially
+    // `ChromNamingMismatch`) emit 0 output bytes.
+    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
+    let mut vcf_reader =
+        VcfReader::with_limits(variants_reader, vcf_limits).map_err(Error::VcfIo)?;
+    let mut vcf_rec = VcfRecord::default();
+
+    while vcf_reader.read_record(&mut vcf_rec).map_err(Error::VcfIo)? {
+        let line = vcf_reader.lines_read();
+        let rec_idx = vcf_reader.records_read() - 1;
+        engine.observe_record(
+            &vcf_reader.header().header_lines,
+            &vcf_rec,
+            vcf_reader.last_line(),
+            line,
+            rec_idx,
+            &mut writer,
+        )?;
+    }
+
+    let records_read = vcf_reader.records_read();
+    engine.finalize(&vcf_reader.header().header_lines, records_read, &mut writer)
 }
 
 /// Bounded single-window uppercase reference cache used by [`normalize_vcf_indexed`]
@@ -1122,6 +1192,596 @@ pub fn normalize_vcf_indexed<RV: BufRead, RF: Read + Seek, RI: BufRead, W: Write
         records_normalized,
         records_skipped,
     })
+}
+
+const VCF_MAGIC_LEN: usize = 6;
+
+fn vcf_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+fn is_valid_fileformat_line(trimmed: &[u8]) -> bool {
+    trimmed.strip_prefix(b"##fileformat=").is_some_and(|fmt| {
+        fmt.starts_with(b"VCFv")
+            && fmt.len() > b"VCFv".len()
+            && fmt.iter().all(|&b| (0x21..=0x7E).contains(&b))
+    })
+}
+
+fn map_push_seq_err(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(e) => Error::SeqIo(e),
+        PushSeqError::Callback(e) => e,
+    }
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self.inbox.lock().expect("vcf-normalize line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct VcfStreamBody {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: VcfReader<SharedLineFeed>,
+    record: VcfRecord,
+    pending_line: Vec<u8>,
+}
+
+enum VcfNormalizePhase {
+    ReceivingReference {
+        config: Config,
+        limits: Limits,
+        decoder: Box<PushSeqDecoder>,
+        builder: Box<ReferenceBuilder>,
+    },
+    VariantsHeader {
+        engine: Box<NormalizeEngine>,
+        vcf_limits: VcfIoLimits,
+        prefix: [u8; VCF_MAGIC_LEN],
+        prefix_len: usize,
+        magic_checked: bool,
+        seen_fileformat: bool,
+        header_buf: Vec<u8>,
+        pending_line: Vec<u8>,
+    },
+    VariantsBody {
+        engine: Box<NormalizeEngine>,
+        vcf_limits: VcfIoLimits,
+        body: Box<VcfStreamBody>,
+    },
+    Finished(NormalizeReport),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.vcf-normalize` session (`moonwater-stream-v1`).
+///
+/// Ingests port `reference` (plain-text FASTA) directly into the uppercase contig
+/// map via [`moonwater_seqio::PushSeqDecoder`] without retaining a raw FASTA copy,
+/// then streams port `variants` (plain-text VCF 4.x) line-by-line during
+/// [`Self::push_variants`], emitting the validated header and normalized records
+/// incrementally in `O(1)` per record with 100% byte-for-byte parity with
+/// [`normalize_vcf`].
+pub struct VcfNormalizeStream {
+    phase: VcfNormalizePhase,
+}
+
+impl VcfNormalizeStream {
+    /// Construct a push-streaming normalization session.
+    pub fn new(config: Config, limits: Limits) -> Self {
+        let seq_limits = SeqReaderLimits::new(limits.max_record_bytes);
+        Self {
+            phase: VcfNormalizePhase::ReceivingReference {
+                config,
+                limits,
+                decoder: Box::new(PushSeqDecoder::with_limits(SeqFormat::Fasta, seq_limits)),
+                builder: Box::new(ReferenceBuilder::new(limits)),
+            },
+        }
+    }
+
+    /// Push a chunk of plain-text FASTA bytes to port `reference`.
+    pub fn push_reference(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfNormalizePhase::Poisoned);
+        match phase {
+            VcfNormalizePhase::ReceivingReference {
+                config,
+                limits,
+                mut decoder,
+                mut builder,
+            } => {
+                decoder
+                    .push(chunk, &mut |rec: &SeqRecord| {
+                        builder.push_contig(rec.header(), rec.seq().to_vec())
+                    })
+                    .map_err(map_push_seq_err)?;
+                self.phase = VcfNormalizePhase::ReceivingReference {
+                    config,
+                    limits,
+                    decoder,
+                    builder,
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "cannot push port `reference` after reference EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Signal EOF on port `reference`, finalize the contig index (checking
+    /// [`Error::EmptyReference`] and preparing canonical mismatch detection),
+    /// drop the FASTA decoder buffers, and prepare to stream port `variants`.
+    pub fn end_reference(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfNormalizePhase::Poisoned);
+        match phase {
+            VcfNormalizePhase::ReceivingReference {
+                config,
+                limits,
+                mut decoder,
+                mut builder,
+            } => {
+                decoder
+                    .finish(&mut |rec: &SeqRecord| {
+                        builder.push_contig(rec.header(), rec.seq().to_vec())
+                    })
+                    .map_err(map_push_seq_err)?;
+                drop(decoder);
+                let engine = builder.finish(config)?;
+                let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
+                self.phase = VcfNormalizePhase::VariantsHeader {
+                    engine: Box::new(engine),
+                    vcf_limits,
+                    prefix: [0u8; VCF_MAGIC_LEN],
+                    prefix_len: 0,
+                    magic_checked: false,
+                    seen_fileformat: false,
+                    header_buf: Vec::new(),
+                    pending_line: Vec::new(),
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `reference` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    fn drain_body_lines<W: Write>(
+        body: &mut VcfStreamBody,
+        engine: &mut NormalizeEngine,
+        out: &mut W,
+    ) -> Result<(), Error> {
+        while body
+            .reader
+            .read_record(&mut body.record)
+            .map_err(Error::VcfIo)?
+        {
+            let line = body.reader.lines_read();
+            let rec_idx = body.reader.records_read() - 1;
+            engine.observe_record(
+                &body.reader.header().header_lines,
+                &body.record,
+                body.reader.last_line(),
+                line,
+                rec_idx,
+                out,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Push a chunk of plain-text VCF 4.x bytes to port `variants`, emitting the
+    /// validated header (once the first accepted record is seen) and normalized
+    /// variant rows incrementally to `out`.
+    pub fn push_variants<W: Write>(&mut self, mut chunk: &[u8], out: &mut W) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfNormalizePhase::Poisoned);
+        if !matches!(
+            phase,
+            VcfNormalizePhase::VariantsHeader { .. } | VcfNormalizePhase::VariantsBody { .. }
+        ) {
+            self.phase = phase;
+            return Err(Error::InvalidConfig(
+                "port `variants` is not active".to_string(),
+            ));
+        }
+        match Self::push_variants_phase(phase, &mut chunk, out) {
+            Ok(next_phase) => {
+                self.phase = next_phase;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn push_variants_phase<W: Write>(
+        mut phase: VcfNormalizePhase,
+        chunk: &mut &[u8],
+        out: &mut W,
+    ) -> Result<VcfNormalizePhase, Error> {
+        while !chunk.is_empty() {
+            match phase {
+                VcfNormalizePhase::VariantsHeader {
+                    engine,
+                    vcf_limits,
+                    mut prefix,
+                    mut prefix_len,
+                    mut magic_checked,
+                    mut seen_fileformat,
+                    mut header_buf,
+                    mut pending_line,
+                } => {
+                    let max_line = vcf_limits.max_line_bytes;
+                    let mut feed_prefix: Option<[u8; VCF_MAGIC_LEN]> = None;
+                    if !magic_checked {
+                        let need = VCF_MAGIC_LEN - prefix_len;
+                        let take = chunk.len().min(need);
+                        prefix[prefix_len..prefix_len + take].copy_from_slice(&chunk[..take]);
+                        prefix_len += take;
+                        *chunk = &chunk[take..];
+                        if prefix_len < VCF_MAGIC_LEN {
+                            return Ok(VcfNormalizePhase::VariantsHeader {
+                                engine,
+                                vcf_limits,
+                                prefix,
+                                prefix_len,
+                                magic_checked,
+                                seen_fileformat,
+                                header_buf,
+                                pending_line,
+                            });
+                        }
+                        if vcf_looks_compressed(&prefix) {
+                            let err = VcfReader::with_limits(&prefix[..], vcf_limits)
+                                .err()
+                                .expect("compressed magic must fail VcfReader");
+                            return Err(Error::VcfIo(err));
+                        }
+                        magic_checked = true;
+                        feed_prefix = Some(prefix);
+                    }
+
+                    let process_slice = |mut slice: &[u8],
+                                         header_buf: &mut Vec<u8>,
+                                         pending_line: &mut Vec<u8>,
+                                         seen_fileformat: &mut bool|
+                     -> Result<(usize, Option<Box<VcfStreamBody>>), Error> {
+                        let orig_len = slice.len();
+                        while !slice.is_empty() {
+                            match slice.iter().position(|&b| b == b'\n') {
+                                None => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(slice.len())
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(slice.len());
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(slice);
+                                    return Ok((orig_len, None));
+                                }
+                                Some(nl) => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(nl)
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(nl);
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let err =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("oversized header line must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    pending_line.extend_from_slice(&slice[..nl]);
+                                    slice = &slice[nl + 1..];
+
+                                    header_buf.extend_from_slice(pending_line);
+                                    header_buf.push(b'\n');
+
+                                    let trimmed = pending_line
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(pending_line.as_slice());
+
+                                    if !*seen_fileformat {
+                                        if trimmed.is_empty() {
+                                            pending_line.clear();
+                                            continue;
+                                        }
+                                        if !is_valid_fileformat_line(trimmed) {
+                                            let err = VcfReader::with_limits(
+                                                &header_buf[..],
+                                                vcf_limits,
+                                            )
+                                            .err()
+                                            .expect("invalid fileformat must fail VcfReader");
+                                            return Err(Error::VcfIo(err));
+                                        }
+                                        *seen_fileformat = true;
+                                        pending_line.clear();
+                                        continue;
+                                    }
+
+                                    if trimmed.is_empty() {
+                                        let err =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("empty line in header must fail VcfReader");
+                                        return Err(Error::VcfIo(err));
+                                    }
+                                    if trimmed.starts_with(b"##") {
+                                        pending_line.clear();
+                                        continue;
+                                    }
+                                    if trimmed.starts_with(b"#") {
+                                        pending_line.clear();
+                                        let inbox =
+                                            Arc::new(Mutex::new(std::mem::take(header_buf)));
+                                        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+                                        let reader = VcfReader::with_limits(feed, vcf_limits)
+                                            .map_err(Error::VcfIo)?;
+                                        return Ok((
+                                            orig_len - slice.len(),
+                                            Some(Box::new(VcfStreamBody {
+                                                inbox,
+                                                reader,
+                                                record: VcfRecord::default(),
+                                                pending_line: Vec::new(),
+                                            })),
+                                        ));
+                                    }
+
+                                    let err = VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                        .err()
+                                        .expect("missing #CHROM header must fail VcfReader");
+                                    return Err(Error::VcfIo(err));
+                                }
+                            }
+                        }
+                        Ok((orig_len, None))
+                    };
+
+                    if let Some(pref) = feed_prefix {
+                        let (consumed, transition) = process_slice(
+                            &pref[..],
+                            &mut header_buf,
+                            &mut pending_line,
+                            &mut seen_fileformat,
+                        )?;
+                        if let Some(body) = transition {
+                            phase = VcfNormalizePhase::VariantsBody {
+                                engine,
+                                vcf_limits,
+                                body,
+                            };
+                            let leftover = &pref[consumed..];
+                            if !leftover.is_empty() {
+                                let mut leftover_slice = leftover;
+                                phase = Self::push_variants_phase(phase, &mut leftover_slice, out)?;
+                            }
+                            continue;
+                        }
+                    }
+
+                    if !chunk.is_empty() {
+                        let (consumed, transition) = process_slice(
+                            chunk,
+                            &mut header_buf,
+                            &mut pending_line,
+                            &mut seen_fileformat,
+                        )?;
+                        *chunk = &chunk[consumed..];
+                        if let Some(body) = transition {
+                            phase = VcfNormalizePhase::VariantsBody {
+                                engine,
+                                vcf_limits,
+                                body,
+                            };
+                            continue;
+                        }
+                    }
+
+                    phase = VcfNormalizePhase::VariantsHeader {
+                        engine,
+                        vcf_limits,
+                        prefix,
+                        prefix_len,
+                        magic_checked,
+                        seen_fileformat,
+                        header_buf,
+                        pending_line,
+                    };
+                }
+
+                VcfNormalizePhase::VariantsBody {
+                    mut engine,
+                    vcf_limits,
+                    mut body,
+                } => {
+                    let max_line = vcf_limits.max_line_bytes;
+                    let bytes = *chunk;
+                    *chunk = &[];
+
+                    let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+                        {
+                            let mut buf =
+                                body.inbox.lock().expect("vcf-normalize line feed poisoned");
+                            buf.extend_from_slice(&body.pending_line);
+                            buf.extend_from_slice(&bytes[..=last_nl]);
+                        }
+                        body.pending_line.clear();
+                        Self::drain_body_lines(&mut body, &mut engine, out)?;
+                        &bytes[last_nl + 1..]
+                    } else {
+                        bytes
+                    };
+
+                    if !tail.is_empty() {
+                        if body
+                            .pending_line
+                            .len()
+                            .checked_add(tail.len())
+                            .is_none_or(|n| n > max_line)
+                        {
+                            let take = max_line
+                                .saturating_sub(body.pending_line.len())
+                                .saturating_add(1)
+                                .min(tail.len());
+                            {
+                                let mut buf =
+                                    body.inbox.lock().expect("vcf-normalize line feed poisoned");
+                                buf.extend_from_slice(&body.pending_line);
+                                buf.extend_from_slice(&tail[..take]);
+                            }
+                            body.pending_line.clear();
+                            Self::drain_body_lines(&mut body, &mut engine, out)?;
+                        } else {
+                            body.pending_line.extend_from_slice(tail);
+                        }
+                    }
+
+                    phase = VcfNormalizePhase::VariantsBody {
+                        engine,
+                        vcf_limits,
+                        body,
+                    };
+                }
+
+                _ => {
+                    return Err(Error::InvalidConfig(
+                        "port `variants` is not active".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(phase)
+    }
+
+    /// Signal EOF on port `variants`, validate any trailing line, emit the
+    /// deferred VCF header when no data records were emitted, and record the
+    /// final [`NormalizeReport`].
+    pub fn end_variants<W: Write>(&mut self, out: &mut W) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, VcfNormalizePhase::Poisoned);
+        match phase {
+            VcfNormalizePhase::VariantsHeader {
+                engine,
+                vcf_limits,
+                prefix,
+                prefix_len,
+                magic_checked,
+                mut header_buf,
+                pending_line,
+                ..
+            } => {
+                let raw = if !magic_checked {
+                    &prefix[..prefix_len]
+                } else {
+                    header_buf.extend_from_slice(&pending_line);
+                    &header_buf[..]
+                };
+                let reader = VcfReader::with_limits(raw, vcf_limits).map_err(Error::VcfIo)?;
+                let report = engine.finalize(&reader.header().header_lines, 0, out)?;
+                self.phase = VcfNormalizePhase::Finished(report);
+                Ok(())
+            }
+            VcfNormalizePhase::VariantsBody {
+                mut engine,
+                mut body,
+                ..
+            } => {
+                if !body.pending_line.is_empty() {
+                    {
+                        let mut buf = body.inbox.lock().expect("vcf-normalize line feed poisoned");
+                        buf.extend_from_slice(&body.pending_line);
+                    }
+                    body.pending_line.clear();
+                    Self::drain_body_lines(&mut body, &mut engine, out)?;
+                }
+                let records_read = body.reader.records_read();
+                let report =
+                    engine.finalize(&body.reader.header().header_lines, records_read, out)?;
+                self.phase = VcfNormalizePhase::Finished(report);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "port `variants` is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Return the final [`NormalizeReport`] after both `reference` and `variants` reached EOF.
+    pub fn finish(self) -> Result<NormalizeReport, Error> {
+        match self.phase {
+            VcfNormalizePhase::Finished(report) => Ok(report),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish vcf-normalize stream before both `reference` and `variants` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.vcf-normalize` v0.1.0.

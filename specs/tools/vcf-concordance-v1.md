@@ -9,7 +9,7 @@
 - **License:** `MIT OR Apache-2.0` ([ADR-0001](../../docs/decisions/0001-licensing-source-model-and-first-tool.md))
 - **Shipped-core dependencies:** `moonwater-vcfio` (internal workspace crate; 0 external dependencies)
 - **Unsafe code:** `#![forbid(unsafe_code)]` in the scientific core crate (`crates/vcf-concordance`)
-- **WASM ABI:** `moonwater-abi-v2` (`specs/types/moonwater-abi-v2.md`)
+- **WASM ABI:** `moonwater-abi-v2` (`specs/types/moonwater-abi-v2.md`) and `moonwater-stream-v1` (`specs/types/moonwater-stream-v1.md`, port order `["truth", "query"]`)
 
 ## 1. Purpose
 
@@ -100,6 +100,7 @@ Both streams enforce `moonwater-vcfio` validation:
 | `sampleIndex` | `integer` (`u64`) | `0..=1000000` (schema) / any `u64` (core) | `0` | 0-based index into sample columns (after `FORMAT`). Used only when `compareGenotypes == true`. |
 | `phaseSensitive` | `boolean` | `true \| false` | `false` | When `true`, concordant genotypes require identical phasing separators (`\|` vs `/`) and exact allele order; `/` unphased never matches `\|` phased. |
 | `chromMismatchPolicy` | `enum` (`string`) | `"reject" \| "ignore"` | `"reject"` | Guardrail against silent chromosome-naming mismatches (`chr1` vs `1`, `chrX` vs `X`, `chrM` vs `MT`/`M`). |
+| `assumeSorted` | `boolean` | `true \| false` | `false` | Opt-in coordinate-sorted streaming mode: requires both `truth` and `query` to be sorted in non-decreasing ASCII byte `(CHROM, POS)` order across all parsed data records; runs an `O(L_max + K_pos + C)` two-cursor merge-join with byte-for-byte identical output and fails closed with `unsorted_input` on out-of-order records. |
 
 Validation rules:
 - Must be a valid UTF-8 JSON object.
@@ -231,6 +232,27 @@ Under `chromMismatchPolicy == "ignore"`:
 - Bypass the guardrail and compare strictly on exact case-sensitive chromosome
   names.
 
+### 4.6 Coordinate-sorted streaming mode (`assumeSorted == true`)
+When `assumeSorted == true` (opt-in; default `false`):
+- **Monotonic sort-order requirement:** Both `truth` and `query` must be sorted
+  in non-decreasing `(CHROM_ascii_bytes, POS)` order across **all** parsed data
+  records (checked on every record as it is read, prior to `passOnly` and
+  `ALT == "."` filtering).
+- **Fail-closed rejection:** If any record has
+  `(rec.chrom.as_bytes(), rec.pos) < (prev_chrom.as_bytes(), prev_pos)`,
+  execution fails closed immediately with exit code `2` (WASM
+  `STATUS_INPUT = 2`), `kind: "unsorted_input"`, reporting the PHI-safe
+  `port` (`"truth"` or `"query"`), 1-based `line`, 0-based `record`,
+  `prev_chrom`, `prev_pos`, `chrom`, and `pos` (never sequences, alleles, or
+  sample identifiers).
+- **Exact output equivalence:** For any pair of sorted VCFs, the canonical JSON
+  output under `assumeSorted == true` is **100% byte-for-byte identical** to
+  `assumeSorted == false` across all `matchMode`, `passOnly`,
+  `compareGenotypes`, `sampleIndex`, `phaseSensitive`, duplicate-key
+  tie-breaking (§4.2), and `chromMismatchPolicy` (§4.5) combinations.
+- **Sample availability order:** Identical to §4.3 (`truth` checked first, then
+  `query`, right after headers are validated).
+
 ## 5. Exact Output Schema & Conservation Laws
 
 Let $T$ be the set of distinct included variant keys in `truth` and $Q$ in `query`.
@@ -271,11 +293,21 @@ Canonical top-level JSON key order:
 
 - **Time:** `O(B_t + B_q + (K_t + K_q) + C log C)` expected (`O(1)` hash-table
   operations per key plus `O(C log C)` sort of distinct chromosomes).
-- **Space:** `O(L_max + K_t + K_q + C)` where:
-  - `B_t, B_q` = input bytes on `truth` and `query`
-  - `K_t, K_q` = distinct included variant keys on `truth` and `query`
-  - `L_max` = maximum line length in bytes
-  - `C` = distinct chromosomes across included variants
+- **Space:**
+  - Default (`assumeSorted == false`): `O(L_max + K_t + K_q + C)`.
+  - Coordinate-sorted merge-join (`assumeSorted == true`, native `compare_vcf`):
+    `O(L_max + K_pos + C)`.
+  - Sequential chunked push stream (`moonwater-stream-v1`, port order
+    `["truth", "query"]`): `O(L_max + K_t + K_pos + C)` when
+    `assumeSorted == true`, or `O(L_max + K_t + FP_q + C)` when
+    `assumeSorted == false`.
+  - Where:
+    - `B_t, B_q` = input bytes on `truth` and `query`
+    - `K_t, K_q` = distinct included variant keys on `truth` and `query`
+    - `K_pos` = maximum distinct included variant keys at a single `(CHROM, POS)` coordinate
+    - `FP_q` = distinct unmatched (`query \ truth`) variant keys
+    - `L_max` = maximum line length in bytes
+    - `C` = distinct chromosomes across included variants
 
 ## 7. Error Contract & Exit Codes
 
@@ -283,6 +315,6 @@ Canonical top-level JSON key order:
 | --- | --- | --- | --- |
 | `0` | `0` | Valid comparison completed | — |
 | `1` | — | Host filesystem/stdout I/O failure | `io_error` |
-| `2` | `2` | Malformed VCF on `truth` or `query`, compressed/empty input, `missing_sample`, or `chrom_naming_mismatch` | `vcfio` kinds (`port: "truth"\|"query"`), `missing_sample` (`port: "truth"\|"query"`), `chrom_naming_mismatch` |
+| `2` | `2` | Malformed VCF on `truth` or `query`, compressed/empty input, `missing_sample`, `unsorted_input` (under `assumeSorted == true`), or `chrom_naming_mismatch` | `vcfio` kinds (`port: "truth"\|"query"`), `missing_sample` (`port: "truth"\|"query"`), `unsorted_input` (`port: "truth"\|"query"`, `line`, `record`), `chrom_naming_mismatch` |
 | `3` | `3` | Invalid config JSON, unknown/duplicate keys, missing/unknown ports | `invalid_config`, `invalid_usage` |
 | `4` | `4` | `max_line_bytes`, `max_records`, or `u64` counter overflow | `line_too_long`, `too_many_records` (`port: "truth"\|"query"`), `overflow` |

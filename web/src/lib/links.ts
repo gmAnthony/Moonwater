@@ -60,6 +60,12 @@ export const SHARED_FORMAT_CRATES: Record<string, SharedFormatCrate> = {
     summary: 'Streaming SAMv1 §4.1/§4.2 BGZF BAM reader + writer with CG:B,I + MM/ML support (reuses ADR-0004 pure-Rust flate2).',
     depsNote: 'flate2 (pure-Rust miniz_oxide + crc32fast)',
   },
+  'moonwater-bcfio': {
+    crateName: 'moonwater-bcfio',
+    repoPath: 'crates/bcfio',
+    summary: 'Pure-Rust streaming GA4GH BCFv2.2 binary reader & writer with full IDX dictionary, typed INFO/FORMAT/GT, and BGZF support (reuses moonwater-bamio & ADR-0004 flate2).',
+    depsNote: 'flate2 (pure-Rust miniz_oxide + crc32fast)',
+  },
 };
 
 const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
@@ -72,6 +78,7 @@ const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.bam-redact': ['moonwater-bamio'],
   'moonwater.bam-stats': ['moonwater-bamio'],
   'moonwater.bam-umi-stats': ['moonwater-bamio'],
+  'moonwater.bcf-to-vcf': ['moonwater-bcfio', 'moonwater-bamio'],
   'moonwater.bed-complement': ['moonwater-bedio'],
   'moonwater.bed-intersect': ['moonwater-bedio'],
   'moonwater.bed-liftover': ['moonwater-bedio'],
@@ -103,6 +110,7 @@ const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.vcf-filter': ['moonwater-vcfio'],
   'moonwater.vcf-normalize': ['moonwater-vcfio', 'moonwater-seqio'],
   'moonwater.vcf-stats': ['moonwater-vcfio'],
+  'moonwater.vcf-to-bcf': ['moonwater-bcfio', 'moonwater-bamio'],
 };
 
 export function isRealMoonwaterTool(toolId: string): boolean {

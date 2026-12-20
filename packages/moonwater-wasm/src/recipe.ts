@@ -36,6 +36,7 @@ import {
   type ReceiptDigest,
 } from './receipt.js';
 import { IncrementalSha256, sha256Hex } from './sha256.js';
+import type { StageCutStore, StageCutWriter, StreamOutputSink } from './sink.js';
 
 export type RecipeToolRef = {
   id: string;
@@ -129,6 +130,25 @@ export type RunMoonwaterRecipeOptions = {
   decompress?: ReceiptDecompressCodec;
   moonwaterVersion?: string;
   toolDataFlow?: Record<string, ToolDataFlowHint>;
+  /**
+   * Optional streaming destination for the recipe's final output (`WritableStream`,
+   * OPFS file handle, etc.). Single-sink recipes stream directly from the terminal
+   * step without accumulating `outputChunks` in JS heap RAM; multi-sink recipes
+   * stream the canonical ADR-0009 JSON bundle bytes to `outputSink`.
+   */
+  outputSink?: StreamOutputSink;
+  /**
+   * Optional persistent or disk-backed `StageCutStore` (e.g. `createOpfsStageStore`)
+   * for streaming `StageCut` boundary intermediates out of JS heap RAM and
+   * optionally resuming across crashes/reloads.
+   */
+  stageStore?: StageCutStore;
+  /**
+   * When `true` and `stageStore` implements `getCommitted(key)`, reuse verified
+   * committed `StageCut` checkpoints instead of re-executing already-completed
+   * earlier-wave steps. Default: `false`.
+   */
+  resumeFromCheckpoints?: boolean;
   onProgress?: (event: RecipeProgressEvent) => void;
 };
 
@@ -144,6 +164,8 @@ export type RunMoonwaterRecipeResult = {
   outputBytes?: Uint8Array<ArrayBuffer>;
   outputBlob: Blob;
   outputTextPreview?: string;
+  outputStreamedToSink?: boolean;
+  resumedStepIds?: string[];
   receiptJson: string;
 };
 
@@ -656,6 +678,26 @@ function concatOwnedChunks(chunks: Uint8Array<ArrayBuffer>[], totalBytes: number
   return out;
 }
 
+function computeStageCutCheckpointKey(params: {
+  recipeSha256: string;
+  stepId: string;
+  tool: RecipeToolRef;
+  config: Record<string, unknown>;
+  inputDigestsOfStep: Record<string, ReceiptDigest>;
+}): string {
+  return sha256Hex(
+    new TextEncoder().encode(
+      canonicalJson({
+        recipeSha256: params.recipeSha256,
+        stepId: params.stepId,
+        tool: { id: params.tool.id, version: params.tool.version },
+        config: params.config,
+        inputDigestsOfStep: params.inputDigestsOfStep,
+      }),
+    ),
+  );
+}
+
 async function pumpSourceIntoSessionPort(
   session: MoonwaterStreamSession,
   port: string,
@@ -664,6 +706,7 @@ async function pumpSourceIntoSessionPort(
   portHasher: IncrementalSha256,
   onEmit: (view: Uint8Array) => void,
   onProgress?: (bytesProcessed: number, totalBytes: number) => void,
+  afterStep?: () => Promise<void>,
 ): Promise<void> {
   if (source instanceof Uint8Array) {
     const totalBytes = source.byteLength;
@@ -675,10 +718,12 @@ async function pumpSourceIntoSessionPort(
         const slice = source.subarray(offset, end);
         portHasher.update(slice);
         session.push(port, slice, onEmit);
+        if (afterStep) await afterStep();
         onProgress?.(end, totalBytes);
       }
     }
     session.endPort(port, onEmit);
+    if (afterStep) await afterStep();
     return;
   }
 
@@ -691,10 +736,12 @@ async function pumpSourceIntoSessionPort(
       const chunk = new Uint8Array(await source.slice(offset, end).arrayBuffer());
       portHasher.update(chunk);
       session.push(port, chunk, onEmit);
+      if (afterStep) await afterStep();
       onProgress?.(end, totalBytes);
     }
   }
   session.endPort(port, onEmit);
+  if (afterStep) await afterStep();
 }
 
 /**
@@ -703,591 +750,851 @@ async function pumpSourceIntoSessionPort(
  * Uses placement-aware wave decomposition and lockstep multi-instance
  * `moonwater-stream-v1` trees within each wave (avoiding intermediate `Blob`
  * materializations across compatible streaming edges), falls back cleanly at
- * `StageCut` boundaries and for legacy `abi-v1`/`abi-v2` steps, assembles
- * canonical ADR-0009 multi-sink JSON bundles, and emits CLI-identical ADR-0008
- * receipts.
+ * `StageCut` boundaries and for legacy `abi-v1`/`abi-v2` steps, supports
+ * streaming final outputs to `outputSink` and spilling/resuming `StageCut`
+ * intermediates through `stageStore` (e.g. OPFS), assembles canonical ADR-0009
+ * multi-sink JSON bundles, and emits CLI-identical ADR-0008 receipts.
  */
 export async function runMoonwaterRecipe(
   options: RunMoonwaterRecipeOptions,
 ): Promise<RunMoonwaterRecipeResult> {
-  const recipe = parseRecipeInput(options.recipe);
-  const plan = planRecipeDag(recipe);
-
-  // Validate supplied external inputs match the recipe contract.
-  const requiredSet = new Set(plan.requiredInputNames);
-  for (const name of plan.requiredInputNames) {
-    if (!Object.prototype.hasOwnProperty.call(options.inputs, name)) {
-      throw new MoonwaterWasmError({
-        kind: 'config',
-        status: 3,
-        message: `Missing required recipe input "${name}".`,
-      });
+  const finalSink = options.outputSink;
+  let finalSinkHandled = false;
+  const abortFinalSinkSafely = async (reason: unknown) => {
+    if (!finalSink || finalSinkHandled) return;
+    finalSinkHandled = true;
+    try {
+      await finalSink.abort?.(reason);
+    } catch {
+      // Preserve the original failure reason.
     }
-  }
-  for (const suppliedName of Object.keys(options.inputs)) {
-    if (!requiredSet.has(suppliedName)) {
-      throw new MoonwaterWasmError({
-        kind: 'config',
-        status: 3,
-        message: `Unexpected recipe input "${suppliedName}".`,
-      });
-    }
-  }
-
-  const profile = resolveBrowserExecutionProfile();
-  const defaultChunkBytes = options.chunkBytes ?? profile.chunkBytes;
-  const inlineOutputLimitBytes =
-    options.inlineOutputLimitBytes !== undefined
-      ? Math.max(0, Math.floor(options.inlineOutputLimitBytes))
-      : STREAM_INLINE_OUTPUT_LIMIT_BYTES;
-  const previewLimitBytes =
-    options.previewLimitBytes !== undefined
-      ? Math.max(0, Math.floor(options.previewLimitBytes))
-      : DEFAULT_PREVIEW_LIMIT_BYTES;
-
-  // Cache compiled + inspected zero-import WebAssembly.Module per tool@version.
-  const moduleCache = new Map<string, CachedModuleInfo>();
-  async function getModuleInfo(tool: RecipeToolRef): Promise<CachedModuleInfo> {
-    const key = `${tool.id}@${tool.version}`;
-    const existing = moduleCache.get(key);
-    if (existing) return existing;
-    const raw = await options.resolveModule(tool.id, tool.version);
-    const info = await compileCachedModuleInfo(raw);
-    moduleCache.set(key, info);
-    return info;
-  }
-
-  const moduleByStepId = new Map<string, CachedModuleInfo>();
-  for (const planned of plan.orderedSteps) {
-    moduleByStepId.set(planned.spec.id, await getModuleInfo(planned.spec.tool));
-  }
-
-  const wavePlan = planRecipeWaves(recipe, plan, moduleByStepId, options.toolDataFlow);
-
-  // Map StreamEdge parent/children relationships & StageCut consumers cleanly.
-  const stepIndexById = new Map<string, number>();
-  const plannedById = new Map<string, PlannedStep>();
-  for (const [idx, planned] of plan.orderedSteps.entries()) {
-    stepIndexById.set(planned.spec.id, idx);
-    plannedById.set(planned.spec.id, planned);
-  }
-
-  const streamInByStep = new Map<string, RecipeEdgeSpec>();
-  const streamChildrenByStep = new Map<string, RecipeEdgeSpec[]>();
-  const stageCutInByStep = new Map<string, RecipeEdgeSpec[]>();
-  const stageCutRemaining = new Map<string, number>();
-
-  for (const planned of plan.orderedSteps) {
-    streamChildrenByStep.set(planned.spec.id, []);
-    stageCutInByStep.set(planned.spec.id, []);
-    stageCutRemaining.set(planned.spec.id, 0);
-  }
-
-  for (let ei = 0; ei < recipe.edges.length; ei += 1) {
-    const edge = recipe.edges[ei];
-    if (wavePlan.edgeKinds[ei] === 'stream-edge') {
-      streamInByStep.set(edge.toStep, edge);
-      streamChildrenByStep.get(edge.fromStep)!.push(edge);
-    } else {
-      stageCutInByStep.get(edge.toStep)!.push(edge);
-      stageCutRemaining.set(edge.fromStep, (stageCutRemaining.get(edge.fromStep) ?? 0) + 1);
-    }
-  }
-
-  type StepBuffer = {
-    blob: Blob;
-    bytes?: Uint8Array<ArrayBuffer>;
-    textPreview?: string;
-    digest: ReceiptDigest;
   };
 
-  const outputsByStepId = new Map<string, StepBuffer>();
-  const externalInputDigests = new Map<string, ReceiptDigest>();
-  const stepResultsById = new Map<string, RecipeStepResult>();
-  const totalSteps = plan.orderedSteps.length;
-  const resolvedMeta: StreamExecutionMeta = {
-    maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
-    ...options.meta,
-  };
+  try {
+    const recipe = parseRecipeInput(options.recipe);
+    const plan = planRecipeDag(recipe);
+    const recipeSha256 = sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
 
-  const runSingleStep = async (planned: PlannedStep, componentChunkBytes: number) => {
-    const { spec, inEdges, extInputs } = planned;
-    const stepIndex = stepIndexById.get(spec.id)!;
-    const info = moduleByStepId.get(spec.id)!;
-    const isLegacyRoot = !plan.hasExplicitInputs && spec.id === plan.legacyRootStepId;
-
-    const progressHandler = options.onProgress
-      ? (event: { port: string; bytesProcessed: number; totalBytes: number; chunkBytes: number }) => {
-          options.onProgress!({
-            stepId: spec.id,
-            stepIndex,
-            totalSteps,
-            port: event.port,
-            bytesProcessed: event.bytesProcessed,
-            totalBytes: event.totalBytes,
-            chunkBytes: event.chunkBytes,
-          });
-        }
-      : undefined;
-
-    let toolResult;
-    if (isLegacyRoot) {
-      toolResult = await runMoonwaterTool({
-        module: info.compiled,
-        tool: spec.tool,
-        input: options.inputs.input,
-        config: spec.config ?? {},
-        meta: options.meta,
-        chunkBytes: componentChunkBytes,
-        inlineOutputLimitBytes,
-        previewLimitBytes,
-        onProgress: progressHandler,
-      });
-
-      if (!externalInputDigests.has('input')) {
-        const portName = toolResult.portOrder?.[0] ?? Object.keys(toolResult.inputDigests)[0];
-        if (portName && toolResult.inputDigests[portName]) {
-          externalInputDigests.set('input', toolResult.inputDigests[portName]);
-        }
+    // Validate supplied external inputs match the recipe contract.
+    const requiredSet = new Set(plan.requiredInputNames);
+    for (const name of plan.requiredInputNames) {
+      if (!Object.prototype.hasOwnProperty.call(options.inputs, name)) {
+        throw new MoonwaterWasmError({
+          kind: 'config',
+          status: 3,
+          message: `Missing required recipe input "${name}".`,
+        });
       }
-    } else {
-      const stepInputs: Record<string, StreamInputSource> = {};
-      for (const ext of extInputs) {
-        stepInputs[ext.toPort] = options.inputs[ext.name];
-      }
-      for (const edge of inEdges) {
-        const upstream = outputsByStepId.get(edge.fromStep);
-        if (!upstream) {
-          throw new MoonwaterWasmError({
-            kind: 'preparation',
-            message: `Missing upstream output from step "${edge.fromStep}" for "${spec.id}.${edge.toPort}".`,
-          });
-        }
-        stepInputs[edge.toPort] = upstream.blob;
-      }
-
-      toolResult = await runMoonwaterTool({
-        module: info.compiled,
-        tool: spec.tool,
-        inputs: stepInputs,
-        config: spec.config ?? {},
-        meta: options.meta,
-        chunkBytes: componentChunkBytes,
-        inlineOutputLimitBytes,
-        previewLimitBytes,
-        onProgress: progressHandler,
-      });
-
-      for (const ext of extInputs) {
-        if (!externalInputDigests.has(ext.name)) {
-          const digest = toolResult.inputDigests[ext.toPort];
-          if (digest) externalInputDigests.set(ext.name, digest);
-        }
+    }
+    for (const suppliedName of Object.keys(options.inputs)) {
+      if (!requiredSet.has(suppliedName)) {
+        throw new MoonwaterWasmError({
+          kind: 'config',
+          status: 3,
+          message: `Unexpected recipe input "${suppliedName}".`,
+        });
       }
     }
 
-    outputsByStepId.set(spec.id, {
-      blob: toolResult.outputBlob,
-      bytes: toolResult.outputBytes,
-      textPreview: toolResult.outputTextPreview,
-      digest: toolResult.outputDigest,
-    });
+    const profile = resolveBrowserExecutionProfile();
+    const defaultChunkBytes = options.chunkBytes ?? profile.chunkBytes;
+    const inlineOutputLimitBytes =
+      options.inlineOutputLimitBytes !== undefined
+        ? Math.max(0, Math.floor(options.inlineOutputLimitBytes))
+        : STREAM_INLINE_OUTPUT_LIMIT_BYTES;
+    const previewLimitBytes =
+      options.previewLimitBytes !== undefined
+        ? Math.max(0, Math.floor(options.previewLimitBytes))
+        : DEFAULT_PREVIEW_LIMIT_BYTES;
 
-    stepResultsById.set(spec.id, {
-      stepId: spec.id,
-      tool: spec.tool,
-      streamed: toolResult.streamed,
-      ...(toolResult.chunkBytes !== undefined ? { chunkBytes: toolResult.chunkBytes } : {}),
-      outputDigest: toolResult.outputDigest,
-    });
+    // Cache compiled + inspected zero-import WebAssembly.Module per tool@version.
+    const moduleCache = new Map<string, CachedModuleInfo>();
+    async function getModuleInfo(tool: RecipeToolRef): Promise<CachedModuleInfo> {
+      const key = `${tool.id}@${tool.version}`;
+      const existing = moduleCache.get(key);
+      if (existing) return existing;
+      const raw = await options.resolveModule(tool.id, tool.version);
+      const info = await compileCachedModuleInfo(raw);
+      moduleCache.set(key, info);
+      return info;
+    }
 
-    for (const edge of inEdges) {
-      const remaining = (stageCutRemaining.get(edge.fromStep) ?? 1) - 1;
-      if (remaining <= 0) {
-        outputsByStepId.delete(edge.fromStep);
+    const moduleByStepId = new Map<string, CachedModuleInfo>();
+    for (const planned of plan.orderedSteps) {
+      moduleByStepId.set(planned.spec.id, await getModuleInfo(planned.spec.tool));
+    }
+
+    const wavePlan = planRecipeWaves(recipe, plan, moduleByStepId, options.toolDataFlow);
+
+    // Map StreamEdge parent/children relationships & StageCut consumers cleanly.
+    const stepIndexById = new Map<string, number>();
+    const plannedById = new Map<string, PlannedStep>();
+    for (const [idx, planned] of plan.orderedSteps.entries()) {
+      stepIndexById.set(planned.spec.id, idx);
+      plannedById.set(planned.spec.id, planned);
+    }
+
+    const streamInByStep = new Map<string, RecipeEdgeSpec>();
+    const streamChildrenByStep = new Map<string, RecipeEdgeSpec[]>();
+    const stageCutInByStep = new Map<string, RecipeEdgeSpec[]>();
+    const stageCutRemaining = new Map<string, number>();
+
+    for (const planned of plan.orderedSteps) {
+      streamChildrenByStep.set(planned.spec.id, []);
+      stageCutInByStep.set(planned.spec.id, []);
+      stageCutRemaining.set(planned.spec.id, 0);
+    }
+
+    for (let ei = 0; ei < recipe.edges.length; ei += 1) {
+      const edge = recipe.edges[ei];
+      if (wavePlan.edgeKinds[ei] === 'stream-edge') {
+        streamInByStep.set(edge.toStep, edge);
+        streamChildrenByStep.get(edge.fromStep)!.push(edge);
       } else {
-        stageCutRemaining.set(edge.fromStep, remaining);
+        stageCutInByStep.get(edge.toStep)!.push(edge);
+        stageCutRemaining.set(edge.fromStep, (stageCutRemaining.get(edge.fromStep) ?? 0) + 1);
       }
     }
-  };
 
-  for (let waveIdx = 0; waveIdx < wavePlan.numWaves; waveIdx += 1) {
-    const waveSteps = plan.orderedSteps.filter(
-      (planned) => wavePlan.waveByStepId[planned.spec.id] === waveIdx,
-    );
-    const waveRoots = waveSteps.filter((planned) => !streamInByStep.has(planned.spec.id));
+    type StepBuffer = {
+      source: StreamInputSource;
+      blob: Blob;
+      bytes?: Uint8Array<ArrayBuffer>;
+      textPreview?: string;
+      digest: ReceiptDigest;
+    };
 
-    for (const rootPlanned of waveRoots) {
-      const treeOrder: PlannedStep[] = [];
-      const collectTree = (stepId: string) => {
-        treeOrder.push(plannedById.get(stepId)!);
-        for (const childEdge of streamChildrenByStep.get(stepId)!) {
-          collectTree(childEdge.toStep);
+    const outputsByStepId = new Map<string, StepBuffer>();
+    const externalInputDigests = new Map<string, ReceiptDigest>();
+    const stepResultsById = new Map<string, RecipeStepResult>();
+    const stageCutKeyByStepId = new Map<string, string>();
+    const resumedStepIds: string[] = [];
+    let finalOutputStreamedToSink = false;
+
+    const totalSteps = plan.orderedSteps.length;
+    const resolvedMeta: StreamExecutionMeta = {
+      maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+      ...options.meta,
+    };
+
+    const getExternalInputDigest = async (name: string): Promise<ReceiptDigest> => {
+      const existing = externalInputDigests.get(name);
+      if (existing) return existing;
+      const computed = await hashSourceIncrementally(options.inputs[name], defaultChunkBytes);
+      externalInputDigests.set(name, computed);
+      return computed;
+    };
+
+    const releaseUpstreamStageCuts = async (edges: RecipeEdgeSpec[]): Promise<void> => {
+      for (const edge of edges) {
+        const remaining = (stageCutRemaining.get(edge.fromStep) ?? 1) - 1;
+        if (remaining <= 0) {
+          stageCutRemaining.set(edge.fromStep, 0);
+          outputsByStepId.delete(edge.fromStep);
+          const key = stageCutKeyByStepId.get(edge.fromStep);
+          if (key !== undefined && options.stageStore) {
+            stageCutKeyByStepId.delete(edge.fromStep);
+            await options.stageStore.release(key);
+          }
+        } else {
+          stageCutRemaining.set(edge.fromStep, remaining);
         }
-      };
-      collectTree(rootPlanned.spec.id);
+      }
+    };
 
-      const rootFeedsStream = streamChildrenByStep.get(rootPlanned.spec.id)!.length > 0;
-      const componentChunkBytes = chooseComponentChunkBytes(
-        options.chunkBytes,
-        defaultChunkBytes,
-        rootPlanned.spec,
-        rootFeedsStream,
-        options.toolDataFlow,
-      );
+    const runSingleStep = async (planned: PlannedStep, componentChunkBytes: number) => {
+      const { spec, inEdges, extInputs } = planned;
+      const stepIndex = stepIndexById.get(spec.id)!;
+      const info = moduleByStepId.get(spec.id)!;
+      const isLegacyRoot = !plan.hasExplicitInputs && spec.id === plan.legacyRootStepId;
+      const isFinalSingleSink = plan.sinkStepIds.length === 1 && plan.sinkStepIds[0] === spec.id;
+      const isStageCutProducer = (stageCutRemaining.get(spec.id) ?? 0) > 0;
+      const useFinalSink = isFinalSingleSink && finalSink !== undefined;
+      const useStageStore = !useFinalSink && isStageCutProducer && options.stageStore !== undefined;
 
-      if (treeOrder.length === 1) {
-        await runSingleStep(rootPlanned, componentChunkBytes);
-        continue;
+      let stageCutKey: string | undefined;
+      let stageWriter: StageCutWriter | undefined;
+
+      if (useStageStore && options.stageStore) {
+        const inputDigestsOfStep: Record<string, ReceiptDigest> = {};
+        if (isLegacyRoot) {
+          const portName = info.inspection.streamPortOrder?.[0] ?? 'input';
+          inputDigestsOfStep[portName] = await getExternalInputDigest('input');
+        } else {
+          for (const ext of extInputs) {
+            inputDigestsOfStep[ext.toPort] = await getExternalInputDigest(ext.name);
+          }
+          for (const edge of inEdges) {
+            const upstream = outputsByStepId.get(edge.fromStep);
+            if (!upstream) {
+              throw new MoonwaterWasmError({
+                kind: 'preparation',
+                message: `Missing upstream output from step "${edge.fromStep}" for "${spec.id}.${edge.toPort}".`,
+              });
+            }
+            inputDigestsOfStep[edge.toPort] = upstream.digest;
+          }
+        }
+
+        stageCutKey = computeStageCutCheckpointKey({
+          recipeSha256,
+          stepId: spec.id,
+          tool: spec.tool,
+          config: spec.config ?? {},
+          inputDigestsOfStep,
+        });
+
+        if (options.resumeFromCheckpoints && typeof options.stageStore.getCommitted === 'function') {
+          const committed = await options.stageStore.getCommitted(stageCutKey);
+          if (committed) {
+            resumedStepIds.push(spec.id);
+            stageCutKeyByStepId.set(spec.id, stageCutKey);
+            outputsByStepId.set(spec.id, {
+              source: committed.source,
+              blob:
+                committed.source instanceof Blob
+                  ? committed.source
+                  : new Blob([], { type: 'application/octet-stream' }),
+              digest: committed.digest,
+            });
+            stepResultsById.set(spec.id, {
+              stepId: spec.id,
+              tool: spec.tool,
+              streamed: info.inspection.supportsStreaming,
+              ...(info.inspection.supportsStreaming ? { chunkBytes: componentChunkBytes } : {}),
+              outputDigest: committed.digest,
+            });
+            await releaseUpstreamStageCuts(inEdges);
+            return;
+          }
+        }
+
+        stageWriter = await options.stageStore.openWriter(stageCutKey);
       }
 
-      // Multi-step lockstep streaming tree inside this wave.
-      const sessions = new Map<string, MoonwaterStreamSession>();
-      const outHashers = new Map<string, IncrementalSha256>();
-      const outChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
-      const outTotalByStep = new Map<string, number>();
-      const previewChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
-      const previewLenByStep = new Map<string, number>();
-      const portSourceByNode = new Map<string, Map<string, { source: StreamInputSource; extName?: string }>>();
+      const progressHandler = options.onProgress
+        ? (event: { port: string; bytesProcessed: number; totalBytes: number; chunkBytes: number }) => {
+            options.onProgress!({
+              stepId: spec.id,
+              stepIndex,
+              totalSteps,
+              port: event.port,
+              bytesProcessed: event.bytesProcessed,
+              totalBytes: event.totalBytes,
+              chunkBytes: event.chunkBytes,
+            });
+          }
+        : undefined;
 
+      const stepOutputSink = useFinalSink ? finalSink : stageWriter?.sink;
+      if (useFinalSink) {
+        finalSinkHandled = true;
+      }
+
+      let toolResult;
       try {
-        for (const node of treeOrder) {
-          const info = moduleByStepId.get(node.spec.id)!;
-          const session = await createMoonwaterStreamSession(info.compiled, {
-            config: node.spec.config ?? {},
-            meta: resolvedMeta,
-            chunkCapacityBytes: componentChunkBytes,
+        if (isLegacyRoot) {
+          toolResult = await runMoonwaterTool({
+            module: info.compiled,
+            tool: spec.tool,
+            input: options.inputs.input,
+            config: spec.config ?? {},
+            meta: options.meta,
+            chunkBytes: componentChunkBytes,
+            inlineOutputLimitBytes,
+            previewLimitBytes,
+            ...(stepOutputSink !== undefined ? { outputSink: stepOutputSink } : {}),
+            onProgress: progressHandler,
           });
-          sessions.set(node.spec.id, session);
-          outHashers.set(node.spec.id, new IncrementalSha256());
+
+          if (!externalInputDigests.has('input')) {
+            const portName = toolResult.portOrder?.[0] ?? Object.keys(toolResult.inputDigests)[0];
+            if (portName && toolResult.inputDigests[portName]) {
+              externalInputDigests.set('input', toolResult.inputDigests[portName]);
+            }
+          }
+        } else {
+          const stepInputs: Record<string, StreamInputSource> = {};
+          for (const ext of extInputs) {
+            stepInputs[ext.toPort] = options.inputs[ext.name];
+          }
+          for (const edge of inEdges) {
+            const upstream = outputsByStepId.get(edge.fromStep);
+            if (!upstream) {
+              throw new MoonwaterWasmError({
+                kind: 'preparation',
+                message: `Missing upstream output from step "${edge.fromStep}" for "${spec.id}.${edge.toPort}".`,
+              });
+            }
+            stepInputs[edge.toPort] = upstream.source;
+          }
+
+          toolResult = await runMoonwaterTool({
+            module: info.compiled,
+            tool: spec.tool,
+            inputs: stepInputs,
+            config: spec.config ?? {},
+            meta: options.meta,
+            chunkBytes: componentChunkBytes,
+            inlineOutputLimitBytes,
+            previewLimitBytes,
+            ...(stepOutputSink !== undefined ? { outputSink: stepOutputSink } : {}),
+            onProgress: progressHandler,
+          });
+
+          for (const ext of extInputs) {
+            if (!externalInputDigests.has(ext.name)) {
+              const digest = toolResult.inputDigests[ext.toPort];
+              if (digest) externalInputDigests.set(ext.name, digest);
+            }
+          }
+        }
+      } catch (error) {
+        if (stageWriter) {
+          try {
+            await stageWriter.discard();
+          } catch {
+            // Preserve the original failure reason.
+          }
+        }
+        throw error;
+      }
+
+      if (useFinalSink) {
+        finalOutputStreamedToSink = true;
+      }
+
+      if (stageWriter && stageCutKey !== undefined) {
+        const entry = await stageWriter.commit(toolResult.outputDigest);
+        stageCutKeyByStepId.set(spec.id, stageCutKey);
+        outputsByStepId.set(spec.id, {
+          source: entry.source,
+          blob:
+            entry.source instanceof Blob
+              ? entry.source
+              : new Blob([], { type: 'application/octet-stream' }),
+          textPreview: toolResult.outputTextPreview,
+          digest: toolResult.outputDigest,
+        });
+      } else {
+        outputsByStepId.set(spec.id, {
+          source: toolResult.outputBlob,
+          blob: toolResult.outputBlob,
+          bytes: toolResult.outputBytes,
+          textPreview: toolResult.outputTextPreview,
+          digest: toolResult.outputDigest,
+        });
+      }
+
+      stepResultsById.set(spec.id, {
+        stepId: spec.id,
+        tool: spec.tool,
+        streamed: toolResult.streamed,
+        ...(toolResult.chunkBytes !== undefined ? { chunkBytes: toolResult.chunkBytes } : {}),
+        outputDigest: toolResult.outputDigest,
+      });
+
+      await releaseUpstreamStageCuts(inEdges);
+    };
+
+    for (let waveIdx = 0; waveIdx < wavePlan.numWaves; waveIdx += 1) {
+      const waveSteps = plan.orderedSteps.filter(
+        (planned) => wavePlan.waveByStepId[planned.spec.id] === waveIdx,
+      );
+      const waveRoots = waveSteps.filter((planned) => !streamInByStep.has(planned.spec.id));
+
+      for (const rootPlanned of waveRoots) {
+        const treeOrder: PlannedStep[] = [];
+        const collectTree = (stepId: string) => {
+          treeOrder.push(plannedById.get(stepId)!);
+          for (const childEdge of streamChildrenByStep.get(stepId)!) {
+            collectTree(childEdge.toStep);
+          }
+        };
+        collectTree(rootPlanned.spec.id);
+
+        const rootFeedsStream = streamChildrenByStep.get(rootPlanned.spec.id)!.length > 0;
+        const componentChunkBytes = chooseComponentChunkBytes(
+          options.chunkBytes,
+          defaultChunkBytes,
+          rootPlanned.spec,
+          rootFeedsStream,
+          options.toolDataFlow,
+        );
+
+        if (treeOrder.length === 1) {
+          await runSingleStep(rootPlanned, componentChunkBytes);
+          continue;
+        }
+
+        // Multi-step lockstep streaming tree inside this wave.
+        const sessions = new Map<string, MoonwaterStreamSession>();
+        const outHashers = new Map<string, IncrementalSha256>();
+        const outChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
+        const outTotalByStep = new Map<string, number>();
+        const previewChunksByStep = new Map<string, Uint8Array<ArrayBuffer>[]>();
+        const previewLenByStep = new Map<string, number>();
+        const portSourceByNode = new Map<string, Map<string, { source: StreamInputSource; extName?: string }>>();
+        const leafSinkByStep = new Map<string, StreamOutputSink>();
+        const stageWritersByStep = new Map<string, { key: string; writer: StageCutWriter }>();
+        const pendingSinkWrites: Array<{ sink: StreamOutputSink; chunk: Uint8Array<ArrayBuffer> }> = [];
+        const provenanceKeyByStep = new Map<string, string>();
+        let finalSinkLeafStepId: string | undefined;
+
+        const discardOpenStageWriters = async () => {
+          for (const { writer } of stageWritersByStep.values()) {
+            try {
+              await writer.discard();
+            } catch {
+              // Preserve the original failure reason.
+            }
+          }
+          stageWritersByStep.clear();
+        };
+
+        const flushPendingSinkWrites = async (): Promise<void> => {
+          if (pendingSinkWrites.length === 0) return;
+          const batch = pendingSinkWrites.splice(0, pendingSinkWrites.length);
+          for (const item of batch) {
+            await item.sink.write(item.chunk);
+          }
+        };
+
+        try {
+          const treeHasStageCutLeaf =
+            options.stageStore !== undefined
+            && treeOrder.some(
+              (node) =>
+                streamChildrenByStep.get(node.spec.id)!.length === 0
+                && (stageCutRemaining.get(node.spec.id) ?? 0) > 0,
+            );
+
+          for (const node of treeOrder) {
+            const info = moduleByStepId.get(node.spec.id)!;
+            const session = await createMoonwaterStreamSession(info.compiled, {
+              config: node.spec.config ?? {},
+              meta: resolvedMeta,
+              chunkCapacityBytes: componentChunkBytes,
+            });
+            sessions.set(node.spec.id, session);
+            outHashers.set(node.spec.id, new IncrementalSha256());
+
+            const nodePorts = new Map<string, { source: StreamInputSource; extName?: string }>();
+            const isLegacyRoot = !plan.hasExplicitInputs && node.spec.id === plan.legacyRootStepId;
+            if (isLegacyRoot) {
+              if (session.portOrder.length !== 1) {
+                throw new MoonwaterWasmError({
+                  kind: 'config',
+                  status: 3,
+                  message: `Multi-port module requires named \`inputs\` for ports [${session.portOrder.join(', ')}].`,
+                });
+              }
+              nodePorts.set(session.portOrder[0], { source: options.inputs.input, extName: 'input' });
+            } else {
+              for (const ext of node.extInputs) {
+                nodePorts.set(ext.toPort, { source: options.inputs[ext.name], extName: ext.name });
+              }
+              for (const edge of stageCutInByStep.get(node.spec.id)!) {
+                const upstream = outputsByStepId.get(edge.fromStep);
+                if (!upstream) {
+                  throw new MoonwaterWasmError({
+                    kind: 'preparation',
+                    message: `Missing upstream StageCut output from "${edge.fromStep}" for "${node.spec.id}.${edge.toPort}".`,
+                  });
+                }
+                nodePorts.set(edge.toPort, { source: upstream.source });
+              }
+            }
+            portSourceByNode.set(node.spec.id, nodePorts);
+
+            // Verify every declared streaming port is accounted for before emitting any bytes.
+            const streamInEdge = streamInByStep.get(node.spec.id);
+            for (const port of session.portOrder) {
+              const suppliedByStream = streamInEdge?.toPort === port;
+              if (!suppliedByStream && !nodePorts.has(port)) {
+                throw new MoonwaterWasmError({
+                  kind: 'config',
+                  status: 3,
+                  message: `Missing required streaming input port "${port}" on step "${node.spec.id}".`,
+                });
+              }
+            }
+
+            if (treeHasStageCutLeaf) {
+              const inputDigestsOfStep: Record<string, ReceiptDigest> = {};
+              if (isLegacyRoot) {
+                inputDigestsOfStep[session.portOrder[0]] = await getExternalInputDigest('input');
+              } else {
+                for (const ext of node.extInputs) {
+                  inputDigestsOfStep[ext.toPort] = await getExternalInputDigest(ext.name);
+                }
+                for (const edge of stageCutInByStep.get(node.spec.id)!) {
+                  inputDigestsOfStep[edge.toPort] = outputsByStepId.get(edge.fromStep)!.digest;
+                }
+                if (streamInEdge) {
+                  inputDigestsOfStep[streamInEdge.toPort] = {
+                    bytes: 0,
+                    sha256: provenanceKeyByStep.get(streamInEdge.fromStep)!,
+                  };
+                }
+              }
+              provenanceKeyByStep.set(
+                node.spec.id,
+                computeStageCutCheckpointKey({
+                  recipeSha256,
+                  stepId: node.spec.id,
+                  tool: node.spec.tool,
+                  config: node.spec.config ?? {},
+                  inputDigestsOfStep,
+                }),
+              );
+            }
+
+            const isTreeSink = streamChildrenByStep.get(node.spec.id)!.length === 0;
+            if (isTreeSink) {
+              previewChunksByStep.set(node.spec.id, []);
+              previewLenByStep.set(node.spec.id, 0);
+
+              const isFinalSingleSink =
+                plan.sinkStepIds.length === 1 && plan.sinkStepIds[0] === node.spec.id;
+              const isStageCutProducer = (stageCutRemaining.get(node.spec.id) ?? 0) > 0;
+
+              if (isFinalSingleSink && finalSink) {
+                leafSinkByStep.set(node.spec.id, finalSink);
+                finalSinkLeafStepId = node.spec.id;
+              } else if (isStageCutProducer && options.stageStore) {
+                const key = provenanceKeyByStep.get(node.spec.id)!;
+                const writer = await options.stageStore.openWriter(key);
+                stageWritersByStep.set(node.spec.id, { key, writer });
+                leafSinkByStep.set(node.spec.id, writer.sink);
+              } else {
+                outChunksByStep.set(node.spec.id, []);
+                outTotalByStep.set(node.spec.id, 0);
+              }
+            }
+          }
+
+          const emitFromStep = (stepId: string, view: Uint8Array): void => {
+            if (view.byteLength === 0) return;
+            outHashers.get(stepId)!.update(view);
+            const children = streamChildrenByStep.get(stepId)!;
+            if (children.length === 0) {
+              const owned = new Uint8Array(view);
+              const leafSink = leafSinkByStep.get(stepId);
+              if (leafSink) {
+                pendingSinkWrites.push({ sink: leafSink, chunk: owned });
+              } else {
+                outChunksByStep.get(stepId)!.push(owned);
+                outTotalByStep.set(stepId, outTotalByStep.get(stepId)! + owned.byteLength);
+              }
+              const prevLen = previewLenByStep.get(stepId)!;
+              if (prevLen < previewLimitBytes) {
+                const rem = previewLimitBytes - prevLen;
+                const take = owned.byteLength <= rem ? owned : owned.slice(0, rem);
+                previewChunksByStep.get(stepId)!.push(take);
+                previewLenByStep.set(stepId, prevLen + take.byteLength);
+              }
+              return;
+            }
+
+            for (const edge of children) {
+              const childSession = sessions.get(edge.toStep)!;
+              childSession.push(edge.toPort, view, (childView) => emitFromStep(edge.toStep, childView));
+            }
+          };
+
+          // Step A: Prime all materialize-index / non-probe ports across all tree nodes BEFORE streaming.
+          for (const node of treeOrder) {
+            const session = sessions.get(node.spec.id)!;
+            const nodePorts = portSourceByNode.get(node.spec.id)!;
+            const probePort = session.portOrder[session.portOrder.length - 1];
+            const nodeIndex = stepIndexById.get(node.spec.id)!;
+
+            for (const port of session.portOrder) {
+              if (port === probePort) break;
+              const binding = nodePorts.get(port);
+              if (!binding) continue;
+              const portHasher = new IncrementalSha256();
+              await pumpSourceIntoSessionPort(
+                session,
+                port,
+                binding.source,
+                componentChunkBytes,
+                portHasher,
+                (view) => emitFromStep(node.spec.id, view),
+                options.onProgress
+                  ? (bytesProcessed, totalBytes) => {
+                      options.onProgress!({
+                        stepId: node.spec.id,
+                        stepIndex: nodeIndex,
+                        totalSteps,
+                        port,
+                        bytesProcessed,
+                        totalBytes,
+                        chunkBytes: componentChunkBytes,
+                      });
+                    }
+                  : undefined,
+                leafSinkByStep.size > 0 ? flushPendingSinkWrites : undefined,
+              );
+              if (binding.extName && !externalInputDigests.has(binding.extName)) {
+                externalInputDigests.set(binding.extName, {
+                  bytes: portHasher.totalBytes(),
+                  sha256: portHasher.digestHex(),
+                });
+              }
+            }
+          }
+
+          // Step B: Stream root probe port in lockstep recursively through the entire wave tree.
+          const rootSession = sessions.get(rootPlanned.spec.id)!;
+          const rootProbePort = rootSession.portOrder[rootSession.portOrder.length - 1];
+          const rootBinding = portSourceByNode.get(rootPlanned.spec.id)!.get(rootProbePort)!;
+          const rootHasher = new IncrementalSha256();
+          const rootStepIdx = stepIndexById.get(rootPlanned.spec.id)!;
+
+          await pumpSourceIntoSessionPort(
+            rootSession,
+            rootProbePort,
+            rootBinding.source,
+            componentChunkBytes,
+            rootHasher,
+            (view) => emitFromStep(rootPlanned.spec.id, view),
+            options.onProgress
+              ? (bytesProcessed, totalBytes) => {
+                  options.onProgress!({
+                    stepId: rootPlanned.spec.id,
+                    stepIndex: rootStepIdx,
+                    totalSteps,
+                    port: rootProbePort,
+                    bytesProcessed,
+                    totalBytes,
+                    chunkBytes: componentChunkBytes,
+                  });
+                }
+              : undefined,
+            leafSinkByStep.size > 0 ? flushPendingSinkWrites : undefined,
+          );
+          if (rootBinding.extName && !externalInputDigests.has(rootBinding.extName)) {
+            externalInputDigests.set(rootBinding.extName, {
+              bytes: rootHasher.totalBytes(),
+              sha256: rootHasher.digestHex(),
+            });
+          }
+          rootSession.finish((view) => emitFromStep(rootPlanned.spec.id, view));
+          await flushPendingSinkWrites();
+
+          // Step C: Propagate EOF and finish downstream tree nodes in DFS parent-before-child order.
+          for (let i = 1; i < treeOrder.length; i += 1) {
+            const node = treeOrder[i];
+            const session = sessions.get(node.spec.id)!;
+            const streamInEdge = streamInByStep.get(node.spec.id)!;
+            session.endPort(streamInEdge.toPort, (view) => emitFromStep(node.spec.id, view));
+            await flushPendingSinkWrites();
+            session.finish((view) => emitFromStep(node.spec.id, view));
+            await flushPendingSinkWrites();
+          }
+        } catch (error) {
+          await discardOpenStageWriters();
+          throw error;
+        } finally {
+          for (const session of sessions.values()) {
+            session.dispose();
+          }
+        }
+
+        // Record per-step digests, finalize/commit ONLY tree leaf outputs (sink or next-wave StageCut),
+        // and release consumed earlier-wave StageCut buffers.
+        for (const node of treeOrder) {
+          const outHasher = outHashers.get(node.spec.id)!;
+          const outputDigest: ReceiptDigest = {
+            bytes: outHasher.totalBytes(),
+            sha256: outHasher.digestHex(),
+          };
+          stepResultsById.set(node.spec.id, {
+            stepId: node.spec.id,
+            tool: node.spec.tool,
+            streamed: true,
+            chunkBytes: componentChunkBytes,
+            outputDigest,
+          });
 
           const isTreeSink = streamChildrenByStep.get(node.spec.id)!.length === 0;
           if (isTreeSink) {
-            outChunksByStep.set(node.spec.id, []);
-            outTotalByStep.set(node.spec.id, 0);
-            previewChunksByStep.set(node.spec.id, []);
-            previewLenByStep.set(node.spec.id, 0);
-          }
+            const prevChunks = previewChunksByStep.get(node.spec.id)!;
+            const prevLen = previewLenByStep.get(node.spec.id)!;
+            const previewBytes = concatOwnedChunks(prevChunks, prevLen);
+            const textPreview = new TextDecoder('utf-8', { fatal: false }).decode(previewBytes);
 
-          const nodePorts = new Map<string, { source: StreamInputSource; extName?: string }>();
-          const isLegacyRoot = !plan.hasExplicitInputs && node.spec.id === plan.legacyRootStepId;
-          if (isLegacyRoot) {
-            if (session.portOrder.length !== 1) {
-              throw new MoonwaterWasmError({
-                kind: 'config',
-                status: 3,
-                message: `Multi-port module requires named \`inputs\` for ports [${session.portOrder.join(', ')}].`,
+            if (finalSinkLeafStepId === node.spec.id && finalSink) {
+              finalSinkHandled = true;
+              await finalSink.finish?.();
+              finalOutputStreamedToSink = true;
+              const emptyBlob = new Blob([], { type: 'application/octet-stream' });
+              outputsByStepId.set(node.spec.id, {
+                source: emptyBlob,
+                blob: emptyBlob,
+                bytes: undefined,
+                textPreview,
+                digest: outputDigest,
               });
-            }
-            nodePorts.set(session.portOrder[0], { source: options.inputs.input, extName: 'input' });
-          } else {
-            for (const ext of node.extInputs) {
-              nodePorts.set(ext.toPort, { source: options.inputs[ext.name], extName: ext.name });
-            }
-            for (const edge of stageCutInByStep.get(node.spec.id)!) {
-              const upstream = outputsByStepId.get(edge.fromStep);
-              if (!upstream) {
-                throw new MoonwaterWasmError({
-                  kind: 'preparation',
-                  message: `Missing upstream StageCut output from "${edge.fromStep}" for "${node.spec.id}.${edge.toPort}".`,
-                });
-              }
-              nodePorts.set(edge.toPort, { source: upstream.blob });
-            }
-          }
-          portSourceByNode.set(node.spec.id, nodePorts);
-
-          // Verify every declared streaming port is accounted for before emitting any bytes.
-          const streamInEdge = streamInByStep.get(node.spec.id);
-          for (const port of session.portOrder) {
-            const suppliedByStream = streamInEdge?.toPort === port;
-            if (!suppliedByStream && !nodePorts.has(port)) {
-              throw new MoonwaterWasmError({
-                kind: 'config',
-                status: 3,
-                message: `Missing required streaming input port "${port}" on step "${node.spec.id}".`,
+            } else if (stageWritersByStep.has(node.spec.id)) {
+              const { key, writer } = stageWritersByStep.get(node.spec.id)!;
+              stageWritersByStep.delete(node.spec.id);
+              const entry = await writer.commit(outputDigest);
+              stageCutKeyByStepId.set(node.spec.id, key);
+              outputsByStepId.set(node.spec.id, {
+                source: entry.source,
+                blob:
+                  entry.source instanceof Blob
+                    ? entry.source
+                    : new Blob([], { type: 'application/octet-stream' }),
+                textPreview,
+                digest: outputDigest,
               });
-            }
-          }
-        }
-
-        const emitFromStep = (stepId: string, view: Uint8Array): void => {
-          if (view.byteLength === 0) return;
-          outHashers.get(stepId)!.update(view);
-          const children = streamChildrenByStep.get(stepId)!;
-          if (children.length === 0) {
-            const owned = new Uint8Array(view);
-            outChunksByStep.get(stepId)!.push(owned);
-            outTotalByStep.set(stepId, outTotalByStep.get(stepId)! + owned.byteLength);
-            const prevLen = previewLenByStep.get(stepId)!;
-            if (prevLen < previewLimitBytes) {
-              const rem = previewLimitBytes - prevLen;
-              const take = owned.byteLength <= rem ? owned : owned.slice(0, rem);
-              previewChunksByStep.get(stepId)!.push(take);
-              previewLenByStep.set(stepId, prevLen + take.byteLength);
-            }
-            return;
-          }
-
-          for (const edge of children) {
-            const childSession = sessions.get(edge.toStep)!;
-            childSession.push(edge.toPort, view, (childView) => emitFromStep(edge.toStep, childView));
-          }
-        };
-
-        // Step A: Prime all materialize-index / non-probe ports across all tree nodes BEFORE streaming.
-        for (const node of treeOrder) {
-          const session = sessions.get(node.spec.id)!;
-          const nodePorts = portSourceByNode.get(node.spec.id)!;
-          const probePort = session.portOrder[session.portOrder.length - 1];
-          const nodeIndex = stepIndexById.get(node.spec.id)!;
-
-          for (const port of session.portOrder) {
-            if (port === probePort) break;
-            const binding = nodePorts.get(port);
-            if (!binding) continue;
-            const portHasher = new IncrementalSha256();
-            await pumpSourceIntoSessionPort(
-              session,
-              port,
-              binding.source,
-              componentChunkBytes,
-              portHasher,
-              (view) => emitFromStep(node.spec.id, view),
-              options.onProgress
-                ? (bytesProcessed, totalBytes) => {
-                    options.onProgress!({
-                      stepId: node.spec.id,
-                      stepIndex: nodeIndex,
-                      totalSteps,
-                      port,
-                      bytesProcessed,
-                      totalBytes,
-                      chunkBytes: componentChunkBytes,
-                    });
-                  }
-                : undefined,
-            );
-            if (binding.extName && !externalInputDigests.has(binding.extName)) {
-              externalInputDigests.set(binding.extName, {
-                bytes: portHasher.totalBytes(),
-                sha256: portHasher.digestHex(),
+            } else {
+              const outChunks = outChunksByStep.get(node.spec.id)!;
+              const outTotal = outTotalByStep.get(node.spec.id)!;
+              const outputBlob = new Blob(outChunks, { type: 'application/octet-stream' });
+              const outputBytes =
+                outTotal <= inlineOutputLimitBytes ? concatOwnedChunks(outChunks, outTotal) : undefined;
+              outputsByStepId.set(node.spec.id, {
+                source: outputBlob,
+                blob: outputBlob,
+                bytes: outputBytes,
+                textPreview,
+                digest: outputDigest,
               });
             }
           }
-        }
 
-        // Step B: Stream root probe port in lockstep recursively through the entire wave tree.
-        const rootSession = sessions.get(rootPlanned.spec.id)!;
-        const rootProbePort = rootSession.portOrder[rootSession.portOrder.length - 1];
-        const rootBinding = portSourceByNode.get(rootPlanned.spec.id)!.get(rootProbePort)!;
-        const rootHasher = new IncrementalSha256();
-        const rootStepIdx = stepIndexById.get(rootPlanned.spec.id)!;
-
-        await pumpSourceIntoSessionPort(
-          rootSession,
-          rootProbePort,
-          rootBinding.source,
-          componentChunkBytes,
-          rootHasher,
-          (view) => emitFromStep(rootPlanned.spec.id, view),
-          options.onProgress
-            ? (bytesProcessed, totalBytes) => {
-                options.onProgress!({
-                  stepId: rootPlanned.spec.id,
-                  stepIndex: rootStepIdx,
-                  totalSteps,
-                  port: rootProbePort,
-                  bytesProcessed,
-                  totalBytes,
-                  chunkBytes: componentChunkBytes,
-                });
-              }
-            : undefined,
-        );
-        if (rootBinding.extName && !externalInputDigests.has(rootBinding.extName)) {
-          externalInputDigests.set(rootBinding.extName, {
-            bytes: rootHasher.totalBytes(),
-            sha256: rootHasher.digestHex(),
-          });
-        }
-        rootSession.finish((view) => emitFromStep(rootPlanned.spec.id, view));
-
-        // Step C: Propagate EOF and finish downstream tree nodes in DFS parent-before-child order.
-        for (let i = 1; i < treeOrder.length; i += 1) {
-          const node = treeOrder[i];
-          const session = sessions.get(node.spec.id)!;
-          const streamInEdge = streamInByStep.get(node.spec.id)!;
-          session.endPort(streamInEdge.toPort, (view) => emitFromStep(node.spec.id, view));
-          session.finish((view) => emitFromStep(node.spec.id, view));
-        }
-      } finally {
-        for (const session of sessions.values()) {
-          session.dispose();
-        }
-      }
-
-      // Record per-step digests, materialize ONLY tree leaf outputs (sink or next-wave StageCut),
-      // and release consumed earlier-wave StageCut buffers.
-      for (const node of treeOrder) {
-        const outHasher = outHashers.get(node.spec.id)!;
-        const outputDigest: ReceiptDigest = {
-          bytes: outHasher.totalBytes(),
-          sha256: outHasher.digestHex(),
-        };
-        stepResultsById.set(node.spec.id, {
-          stepId: node.spec.id,
-          tool: node.spec.tool,
-          streamed: true,
-          chunkBytes: componentChunkBytes,
-          outputDigest,
-        });
-
-        const isTreeSink = streamChildrenByStep.get(node.spec.id)!.length === 0;
-        if (isTreeSink) {
-          const outChunks = outChunksByStep.get(node.spec.id)!;
-          const outTotal = outTotalByStep.get(node.spec.id)!;
-          const prevChunks = previewChunksByStep.get(node.spec.id)!;
-          const prevLen = previewLenByStep.get(node.spec.id)!;
-          const outputBlob = new Blob(outChunks, { type: 'application/octet-stream' });
-          const outputBytes =
-            outTotal <= inlineOutputLimitBytes ? concatOwnedChunks(outChunks, outTotal) : undefined;
-          const previewBytes = concatOwnedChunks(prevChunks, prevLen);
-          const textPreview = new TextDecoder('utf-8', { fatal: false }).decode(previewBytes);
-          outputsByStepId.set(node.spec.id, {
-            blob: outputBlob,
-            bytes: outputBytes,
-            textPreview,
-            digest: outputDigest,
-          });
-        }
-
-        for (const edge of stageCutInByStep.get(node.spec.id)!) {
-          const remaining = (stageCutRemaining.get(edge.fromStep) ?? 1) - 1;
-          if (remaining <= 0) {
-            outputsByStepId.delete(edge.fromStep);
-          } else {
-            stageCutRemaining.set(edge.fromStep, remaining);
-          }
+          await releaseUpstreamStageCuts(stageCutInByStep.get(node.spec.id)!);
         }
       }
     }
-  }
 
-  const stepResults = plan.orderedSteps.map((planned) => stepResultsById.get(planned.spec.id)!);
+    const stepResults = plan.orderedSteps.map((planned) => stepResultsById.get(planned.spec.id)!);
 
-  // Ensure every required external input has an exact ADR-0008 digest.
-  const normalizedInputDigests: Record<string, ReceiptDigest> = {};
-  for (const name of [...plan.requiredInputNames].sort()) {
-    const existing = externalInputDigests.get(name);
-    if (existing) {
-      normalizedInputDigests[name] = existing;
+    // Ensure every required external input has an exact ADR-0008 digest.
+    const normalizedInputDigests: Record<string, ReceiptDigest> = {};
+    for (const name of [...plan.requiredInputNames].sort()) {
+      normalizedInputDigests[name] = await getExternalInputDigest(name);
+    }
+
+    let finalOutputBytes: Uint8Array<ArrayBuffer> | undefined;
+    let finalOutputBlob: Blob;
+    let finalOutputDigest: ReceiptDigest;
+    let finalOutputTextPreview: string | undefined;
+
+    if (plan.sinkStepIds.length === 1) {
+      const sinkBuf = outputsByStepId.get(plan.sinkStepIds[0])!;
+      finalOutputBytes = sinkBuf.bytes;
+      finalOutputBlob = sinkBuf.blob;
+      finalOutputDigest = sinkBuf.digest;
+      finalOutputTextPreview = sinkBuf.textPreview;
     } else {
-      normalizedInputDigests[name] = await hashSourceIncrementally(
-        options.inputs[name],
-        defaultChunkBytes,
+      // ADR-0009 deterministic multi-sink canonical JSON bundle:
+      // {"outputs":{...},"recipe":{"id":"...","version":"..."},"schemaVersion":"1"}\n
+      const sortedSinks = [...plan.sinkStepIds].sort((left, right) =>
+        left < right ? -1 : left > right ? 1 : 0,
       );
+      const outputs: Record<string, unknown> = {};
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      for (const sinkId of sortedSinks) {
+        const sinkBuf = outputsByStepId.get(sinkId);
+        if (!sinkBuf) {
+          throw new MoonwaterWasmError({
+            kind: 'preparation',
+            message: `Missing output for multi-sink step "${sinkId}".`,
+          });
+        }
+        if (!sinkBuf.bytes && sinkBuf.digest.bytes > STREAM_INLINE_OUTPUT_LIMIT_BYTES) {
+          throw new MoonwaterWasmError({
+            kind: 'limit',
+            status: 4,
+            message: `Multi-sink step "${sinkId}" output (${formatByteCount(sinkBuf.digest.bytes)}) exceeds the ${formatByteCount(STREAM_INLINE_OUTPUT_LIMIT_BYTES)} inline JSON bundle limit.`,
+          });
+        }
+        const sinkBytes = sinkBuf.bytes ?? new Uint8Array(await sinkBuf.blob.arrayBuffer());
+        try {
+          outputs[sinkId] = JSON.parse(decoder.decode(sinkBytes)) as unknown;
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new MoonwaterWasmError({
+            kind: 'invalid_sink_output',
+            message: `Multi-sink step "${sinkId}" did not emit valid UTF-8 JSON: ${detail}`,
+          });
+        }
+      }
+
+      const bundleText = `${canonicalJson({
+        outputs,
+        recipe: { id: recipe.ref.id, version: recipe.ref.version },
+        schemaVersion: '1',
+      })}\n`;
+      const encoded = new TextEncoder().encode(bundleText);
+      const bundleBytes = new Uint8Array(encoded.byteLength);
+      bundleBytes.set(encoded);
+
+      finalOutputDigest = {
+        bytes: bundleBytes.byteLength,
+        sha256: sha256Hex(bundleBytes),
+      };
+      const previewSlice =
+        bundleBytes.byteLength <= previewLimitBytes
+          ? bundleBytes
+          : bundleBytes.subarray(0, previewLimitBytes);
+      finalOutputTextPreview = new TextDecoder('utf-8', { fatal: false }).decode(previewSlice);
+
+      if (finalSink) {
+        if (bundleBytes.byteLength > 0) {
+          await finalSink.write(bundleBytes);
+        }
+        finalSinkHandled = true;
+        await finalSink.finish?.();
+        finalOutputStreamedToSink = true;
+        finalOutputBytes = undefined;
+        finalOutputBlob = new Blob([], { type: 'application/octet-stream' });
+      } else {
+        finalOutputBytes = bundleBytes.byteLength <= inlineOutputLimitBytes ? bundleBytes : undefined;
+        finalOutputBlob = new Blob([bundleBytes], { type: 'application/json' });
+      }
     }
-  }
 
-  const recipeSha256 = sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
+    const receiptJson = buildRecipeReceipt({
+      recipe: {
+        id: recipe.ref.id,
+        version: recipe.ref.version,
+        sha256: recipeSha256,
+      },
+      decompress: options.decompress ?? null,
+      inputs: normalizedInputDigests,
+      output: finalOutputDigest,
+      moonwaterVersion: options.moonwaterVersion,
+    });
 
-  let finalOutputBytes: Uint8Array<ArrayBuffer> | undefined;
-  let finalOutputBlob: Blob;
-  let finalOutputDigest: ReceiptDigest;
-  let finalOutputTextPreview: string | undefined;
-
-  if (plan.sinkStepIds.length === 1) {
-    const sinkBuf = outputsByStepId.get(plan.sinkStepIds[0])!;
-    finalOutputBytes = sinkBuf.bytes;
-    finalOutputBlob = sinkBuf.blob;
-    finalOutputDigest = sinkBuf.digest;
-    finalOutputTextPreview = sinkBuf.textPreview;
-  } else {
-    // ADR-0009 deterministic multi-sink canonical JSON bundle:
-    // {"outputs":{...},"recipe":{"id":"...","version":"..."},"schemaVersion":"1"}\n
-    const sortedSinks = [...plan.sinkStepIds].sort((left, right) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
-    const outputs: Record<string, unknown> = {};
-    const decoder = new TextDecoder('utf-8', { fatal: true });
-    for (const sinkId of sortedSinks) {
-      const sinkBuf = outputsByStepId.get(sinkId);
-      if (!sinkBuf) {
-        throw new MoonwaterWasmError({
-          kind: 'preparation',
-          message: `Missing output for multi-sink step "${sinkId}".`,
-        });
-      }
-      if (!sinkBuf.bytes && sinkBuf.digest.bytes > STREAM_INLINE_OUTPUT_LIMIT_BYTES) {
-        throw new MoonwaterWasmError({
-          kind: 'limit',
-          status: 4,
-          message: `Multi-sink step "${sinkId}" output (${formatByteCount(sinkBuf.digest.bytes)}) exceeds the ${formatByteCount(STREAM_INLINE_OUTPUT_LIMIT_BYTES)} inline JSON bundle limit.`,
-        });
-      }
-      const sinkBytes = sinkBuf.bytes ?? new Uint8Array(await sinkBuf.blob.arrayBuffer());
-      try {
-        outputs[sinkId] = JSON.parse(decoder.decode(sinkBytes)) as unknown;
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new MoonwaterWasmError({
-          kind: 'invalid_sink_output',
-          message: `Multi-sink step "${sinkId}" did not emit valid UTF-8 JSON: ${detail}`,
-        });
-      }
-    }
-
-    const bundleText = `${canonicalJson({
-      outputs,
-      recipe: { id: recipe.ref.id, version: recipe.ref.version },
-      schemaVersion: '1',
-    })}\n`;
-    const encoded = new TextEncoder().encode(bundleText);
-    const bundleBytes = new Uint8Array(encoded.byteLength);
-    bundleBytes.set(encoded);
-
-    finalOutputBytes = bundleBytes.byteLength <= inlineOutputLimitBytes ? bundleBytes : undefined;
-    finalOutputBlob = new Blob([bundleBytes], { type: 'application/json' });
-    finalOutputDigest = {
-      bytes: bundleBytes.byteLength,
-      sha256: sha256Hex(bundleBytes),
+    return {
+      recipe: {
+        id: recipe.ref.id,
+        version: recipe.ref.version,
+        sha256: recipeSha256,
+      },
+      topology: plan.topology,
+      wavePlan,
+      stepOrder: plan.orderedSteps.map((step) => step.spec.id),
+      sinkStepIds: plan.sinkStepIds,
+      steps: stepResults,
+      inputDigests: normalizedInputDigests,
+      outputDigest: finalOutputDigest,
+      outputBytes: finalOutputBytes,
+      outputBlob: finalOutputBlob,
+      outputTextPreview: finalOutputTextPreview,
+      ...(finalOutputStreamedToSink ? { outputStreamedToSink: true } : {}),
+      ...(resumedStepIds.length > 0 || options.resumeFromCheckpoints ? { resumedStepIds } : {}),
+      receiptJson,
     };
-    const previewSlice =
-      bundleBytes.byteLength <= previewLimitBytes
-        ? bundleBytes
-        : bundleBytes.subarray(0, previewLimitBytes);
-    finalOutputTextPreview = new TextDecoder('utf-8', { fatal: false }).decode(previewSlice);
+  } catch (error) {
+    await abortFinalSinkSafely(error);
+    throw error;
   }
-
-  const receiptJson = buildRecipeReceipt({
-    recipe: {
-      id: recipe.ref.id,
-      version: recipe.ref.version,
-      sha256: recipeSha256,
-    },
-    decompress: options.decompress ?? null,
-    inputs: normalizedInputDigests,
-    output: finalOutputDigest,
-    moonwaterVersion: options.moonwaterVersion,
-  });
-
-  return {
-    recipe: {
-      id: recipe.ref.id,
-      version: recipe.ref.version,
-      sha256: recipeSha256,
-    },
-    topology: plan.topology,
-    wavePlan,
-    stepOrder: plan.orderedSteps.map((step) => step.spec.id),
-    sinkStepIds: plan.sinkStepIds,
-    steps: stepResults,
-    inputDigests: normalizedInputDigests,
-    outputDigest: finalOutputDigest,
-    outputBytes: finalOutputBytes,
-    outputBlob: finalOutputBlob,
-    outputTextPreview: finalOutputTextPreview,
-    receiptJson,
-  };
 }

@@ -1125,22 +1125,26 @@ class Moonwater:
         sample_index: int = 0,
         phase_sensitive: bool = False,
         chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+        assume_sorted: bool = False,
         limits: ExecLimits | None = None,
         receipt_path: str | Path | None = None,
     ) -> VcfConcordanceResult:
         """Compute exact site/allele and single-sample genotype concordance between ``truth`` and ``query`` VCFs."""
         _split_data_input(truth)
         _split_data_input(query)
+        cfg: dict[str, object] = {
+            "matchMode": match_mode,
+            "passOnly": pass_only,
+            "compareGenotypes": compare_genotypes,
+            "sampleIndex": sample_index,
+            "phaseSensitive": phase_sensitive,
+            "chromMismatchPolicy": chrom_mismatch_policy,
+        }
+        if assume_sorted:
+            cfg["assumeSorted"] = True
         raw = self.run_multi(
             "moonwater.vcf-concordance",
-            {
-                "matchMode": match_mode,
-                "passOnly": pass_only,
-                "compareGenotypes": compare_genotypes,
-                "sampleIndex": sample_index,
-                "phaseSensitive": phase_sensitive,
-                "chromMismatchPolicy": chrom_mismatch_policy,
-            },
+            cfg,
             input_ports={"truth": truth, "query": query},
             receipt_path=receipt_path,
             limits=limits,
@@ -1497,6 +1501,54 @@ class Moonwater:
             input_data,
             receipt_path=effective_receipt,
             limits=effective_limits,
+        )
+
+    def bcf_to_vcf(
+        self,
+        input_data: DataInput,
+        *,
+        require_bgzf_eof: bool = False,
+        strip_idx_attributes: bool = True,
+        max_decompressed_bytes: int | None = None,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Convert a BGZF/gzip GA4GH BCFv2.2 stream to plain-text VCF 4.x."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        effective_limits = self._resolve_decompressed_limit(
+            max_decompressed_bytes, limits
+        )
+        return self._run_data(
+            "moonwater.bcf-to-vcf",
+            {
+                "requireBgzfEof": require_bgzf_eof,
+                "stripIdxAttributes": strip_idx_attributes,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=effective_limits,
+        )
+
+    def vcf_to_bcf(
+        self,
+        input_data: DataInput,
+        *,
+        compression_level: int = 6,
+        receipt: str | Path | None = None,
+        receipt_path: str | Path | None = None,
+        limits: ExecLimits | None = None,
+    ) -> bytes:
+        """Convert a plain-text VCF 4.x stream to deterministic BGZF GA4GH BCFv2.2."""
+        effective_receipt = self._resolve_receipt(receipt, receipt_path)
+        return self._run_data(
+            "moonwater.vcf-to-bcf",
+            {
+                "compressionLevel": compression_level,
+            },
+            input_data,
+            receipt_path=effective_receipt,
+            limits=limits,
         )
 
     def bam_depth(

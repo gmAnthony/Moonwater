@@ -710,6 +710,7 @@ def vcf_concordance(
     sample_index: int = 0,
     phase_sensitive: bool = False,
     chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    assume_sorted: bool = False,
     limits: ExecLimits | None = None,
     receipt_path: str | Path | None = None,
 ) -> VcfConcordanceResult:
@@ -723,6 +724,7 @@ def vcf_concordance(
         sample_index=sample_index,
         phase_sensitive=phase_sensitive,
         chrom_mismatch_policy=chrom_mismatch_policy,
+        assume_sorted=assume_sorted,
         limits=limits,
         receipt_path=receipt_path,
     )
@@ -976,6 +978,46 @@ def bam_filter(
         compression_level=compression_level,
         require_bgzf_eof=require_bgzf_eof,
         max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def bcf_to_vcf(
+    input_data: DataInput,
+    *,
+    require_bgzf_eof: bool = False,
+    strip_idx_attributes: bool = True,
+    max_decompressed_bytes: int | None = None,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Convert a BGZF/gzip GA4GH BCFv2.2 stream to plain-text VCF 4.x."""
+    return _DEFAULT_CLIENT.bcf_to_vcf(
+        input_data,
+        require_bgzf_eof=require_bgzf_eof,
+        strip_idx_attributes=strip_idx_attributes,
+        max_decompressed_bytes=max_decompressed_bytes,
+        receipt=receipt,
+        receipt_path=receipt_path,
+        limits=limits,
+    )
+
+
+def vcf_to_bcf(
+    input_data: DataInput,
+    *,
+    compression_level: int = 6,
+    receipt: str | Path | None = None,
+    receipt_path: str | Path | None = None,
+    limits: ExecLimits | None = None,
+) -> bytes:
+    """Convert a plain-text VCF 4.x stream to deterministic BGZF GA4GH BCFv2.2."""
+    return _DEFAULT_CLIENT.vcf_to_bcf(
+        input_data,
+        compression_level=compression_level,
         receipt=receipt,
         receipt_path=receipt_path,
         limits=limits,
@@ -1444,6 +1486,7 @@ __all__ = [
     "bam_redact",
     "bam_stats",
     "bam_umi_stats",
+    "bcf_to_vcf",
     "bed_complement",
     "bed_intersect",
     "bed_liftover",
@@ -1484,6 +1527,7 @@ __all__ = [
     "vcf_filter",
     "vcf_normalize",
     "vcf_stats",
+    "vcf_to_bcf",
     "vendor",
     "vendor_list",
     "verify_receipt",

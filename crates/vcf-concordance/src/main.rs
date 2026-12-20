@@ -35,6 +35,7 @@ Scientific configuration:
   --sample-index <INDEX>          0-based sample column index (default: 0)
   --phase-sensitive               Require matching phase separator and allele order
   --chrom-mismatch <POLICY>       reject | ignore (default: reject)
+  --assume-sorted                 Stream O(L_max + K_pos + C) merge-join on ASCII (CHROM, POS)-sorted VCFs
 
 Execution settings (never change scientific results):
   --max-records <COUNT>           Maximum records per input port (default: 50000000)
@@ -115,6 +116,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliArgs>
                 config.chrom_mismatch_policy =
                     ChromMismatchPolicy::parse(&value).map_err(|e| e.to_string())?;
             }
+            "--assume-sorted" => config.assume_sorted = true,
             "--max-records" => {
                 let value = iter
                     .next()
@@ -185,7 +187,8 @@ fn run() -> Result<ExitCode, (u8, String)> {
                 Error::VcfIo { source, .. } if source.kind() == moonwater_vcfio::ErrorKind::Io => 1,
                 Error::VcfIo { .. }
                 | Error::MissingSample { .. }
-                | Error::ChromNamingMismatch { .. } => 2,
+                | Error::ChromNamingMismatch { .. }
+                | Error::UnsortedInput { .. } => 2,
                 Error::Overflow => 4,
             };
             (code, err.to_string())
