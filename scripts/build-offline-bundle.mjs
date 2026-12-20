@@ -92,7 +92,9 @@ function toPosixRelative(baseDir, filePath) {
   return path.relative(baseDir, filePath).split(path.sep).join('/');
 }
 
-function buildReadmeOffline(version, target) {
+function buildReadmeOffline(version, target, isWindows) {
+  const binRel = isWindows ? 'bin\\moonwater.exe' : './bin/moonwater';
+  const verifyCmd = isWindows ? 'pwsh ./verify-offline.ps1' : './verify-offline.sh';
   return `# Moonwater Offline Bundle (v${version} — ${target})
 
 This self-contained archive packages the native \`moonwater\` CLI binary and the
@@ -104,7 +106,7 @@ air-gapped, low-bandwidth, or offline laboratories.
 Run the bundled verification script before use:
 
 \`\`\`bash
-./verify-offline.sh
+${verifyCmd}
 \`\`\`
 
 This checks every digest in \`SHA256SUMS.txt\`, executes CLI smoke tests
@@ -113,12 +115,16 @@ This checks every digest in \`SHA256SUMS.txt\`, executes CLI smoke tests
 
 ## 2. Run the Native CLI Offline
 
-\`./bin/moonwater\` has zero runtime dependencies and makes zero network calls:
+\`${binRel}\` has zero runtime dependencies and makes zero network calls:
 
 \`\`\`bash
-./bin/moonwater list
-./bin/moonwater describe moonwater.seq-stats
-printf '>s1\\nACGTACGT\\n' | ./bin/moonwater run moonwater.seq-stats --config '{"format":"fasta"}'
+${binRel} list
+${binRel} describe moonwater.seq-stats
+${
+  isWindows
+    ? `'>s1\`nACGTACGT\`n' | ${binRel} run moonwater.seq-stats --config '{"format":"fasta"}'`
+    : `printf '>s1\\nACGTACGT\\n' | ${binRel} run moonwater.seq-stats --config '{"format":"fasta"}'`
+}
 \`\`\`
 
 ## 3. Launch the Local Zero-Upload Workbench (Optional)
@@ -138,13 +144,58 @@ network requests or telemetry.
 ## Privacy & Scientific Validation Notice
 
 - **Zero network / zero telemetry (Constitution Article 3):** Neither
-  \`bin/moonwater\` nor \`scripts/serve-offline.py\` transmits data, performs
+  \`${isWindows ? 'bin/moonwater.exe' : 'bin/moonwater'}\` nor \`scripts/serve-offline.py\` transmits data, performs
   update checks, or contacts external hosts.
 - **Experimental status (Constitution Article 2):** All shipped microtools are
   \`experimental\` with \`scientificValidation: "not-provided"\`. Independently
   validate outputs before clinical or production decision-making.
 - **License:** Dual-licensed under \`MIT OR Apache-2.0\`.
 `;
+}
+
+function resolvePythonExecutable() {
+  const candidates = process.env.PYTHON ? [process.env.PYTHON] : ['python3', 'python'];
+  for (const candidate of candidates) {
+    try {
+      execFileSync(candidate, ['--version'], { stdio: 'ignore' });
+      return candidate;
+    } catch {
+      // Try next candidate.
+    }
+  }
+  fail('python3 (or python) is required to build deterministic .zip offline bundles');
+}
+
+function createDeterministicZip(baseDir, bundleName, outPath, executableRelPaths) {
+  const pythonExe = resolvePythonExecutable();
+  const pyScript = [
+    'import os, sys, zipfile',
+    'base_dir, bundle_name, out_path = sys.argv[1], sys.argv[2], sys.argv[3]',
+    'exec_set = set(sys.argv[4:])',
+    'bundle_root = os.path.join(base_dir, bundle_name)',
+    'files = []',
+    'for root, dirs, names in os.walk(bundle_root):',
+    '    dirs.sort()',
+    '    for name in sorted(names):',
+    '        full = os.path.join(root, name)',
+    '        rel = os.path.relpath(full, bundle_root).replace(os.sep, "/")',
+    '        files.append((rel, full))',
+    'files.sort(key=lambda item: item[0])',
+    'with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
+    '    for rel, full in files:',
+    '        arcname = f"{bundle_name}/{rel}"',
+    '        info = zipfile.ZipInfo(filename=arcname, date_time=(2026, 1, 1, 0, 0, 0))',
+    '        info.compress_type = zipfile.ZIP_DEFLATED',
+    '        info.create_system = 3',
+    '        mode = 0o100755 if rel in exec_set else 0o100644',
+    '        info.external_attr = mode << 16',
+    '        with open(full, "rb") as fh:',
+    '            zf.writestr(info, fh.read())',
+  ].join('\n');
+
+  execFileSync(pythonExe, ['-c', pyScript, baseDir, bundleName, outPath, ...executableRelPaths], {
+    stdio: 'inherit',
+  });
 }
 
 function main() {
@@ -175,13 +226,24 @@ function main() {
   }
 
   const serveOfflineSrc = path.join(REPO_ROOT, 'scripts', 'packaging', 'serve-offline.py');
-  const verifyOfflineSrc = path.join(REPO_ROOT, 'scripts', 'packaging', 'verify-offline.sh');
+  const verifyOfflineShSrc = path.join(REPO_ROOT, 'scripts', 'packaging', 'verify-offline.sh');
+  const verifyOfflinePs1Src = path.join(REPO_ROOT, 'scripts', 'packaging', 'verify-offline.ps1');
   if (!fs.existsSync(serveOfflineSrc)) {
     fail(`missing helper script: ${serveOfflineSrc}`);
   }
-  if (!fs.existsSync(verifyOfflineSrc)) {
-    fail(`missing helper script: ${verifyOfflineSrc}`);
+  if (!fs.existsSync(verifyOfflineShSrc)) {
+    fail(`missing helper script: ${verifyOfflineShSrc}`);
   }
+  if (!fs.existsSync(verifyOfflinePs1Src)) {
+    fail(`missing helper script: ${verifyOfflinePs1Src}`);
+  }
+
+  const isWindows =
+    path.basename(binaryPath).toLowerCase().endsWith('.exe') ||
+    target.toLowerCase().includes('windows');
+  const archiveFormat = outPath.toLowerCase().endsWith('.zip') ? 'zip' : 'tar.gz';
+  const binFileName = isWindows ? 'moonwater.exe' : 'moonwater';
+  const binRel = `bin/${binFileName}`;
 
   const bundleName = `moonwater-offline-${version}-${target}`;
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'moonwater-offline-'));
@@ -196,30 +258,50 @@ function main() {
     fs.mkdirSync(scriptsDir, { recursive: true });
 
     // 1. Copy native CLI binary.
-    const binDest = path.join(binDir, 'moonwater');
+    const binDest = path.join(binDir, binFileName);
     fs.copyFileSync(binaryPath, binDest);
-    fs.chmodSync(binDest, 0o755);
+    if (!isWindows) {
+      fs.chmodSync(binDest, 0o755);
+    }
 
     // 2. Copy built static web/dist site (including catalog/ and sealed WASM assets).
     fs.cpSync(webDistDir, webDir, { recursive: true });
 
-    // 3. Copy helper scripts.
+    // 3. Copy helper scripts (POSIX and PowerShell verifiers).
     const serveDest = path.join(scriptsDir, 'serve-offline.py');
     fs.copyFileSync(serveOfflineSrc, serveDest);
     fs.chmodSync(serveDest, 0o755);
 
-    const verifyDest = path.join(stageDir, 'verify-offline.sh');
-    fs.copyFileSync(verifyOfflineSrc, verifyDest);
-    fs.chmodSync(verifyDest, 0o755);
+    const verifyShDest = path.join(stageDir, 'verify-offline.sh');
+    fs.copyFileSync(verifyOfflineShSrc, verifyShDest);
+    fs.chmodSync(verifyShDest, 0o755);
+
+    const verifyPs1Dest = path.join(stageDir, 'verify-offline.ps1');
+    fs.copyFileSync(verifyOfflinePs1Src, verifyPs1Dest);
 
     // 4. Write concise air-gapped README.
     fs.writeFileSync(
       path.join(stageDir, 'README-OFFLINE.md'),
-      buildReadmeOffline(version, target),
+      buildReadmeOffline(version, target, isWindows),
       'utf8'
     );
 
-    // 5. Copy license files if present in repository root.
+    // 5. Write deterministic BUNDLE_MANIFEST.json (no timestamps or host paths).
+    const manifestDest = path.join(stageDir, 'BUNDLE_MANIFEST.json');
+    const manifest = {
+      schemaVersion: 1,
+      version,
+      target,
+      binary: binRel,
+      archiveFormat,
+      serveScript: 'scripts/serve-offline.py',
+      verifyScripts: ['verify-offline.sh', 'verify-offline.ps1'],
+      catalogSnapshot: 'web/catalog/snapshot.json',
+      catalogDocuments: 'web/catalog/documents.json',
+    };
+    fs.writeFileSync(manifestDest, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+    // 6. Copy license files if present in repository root.
     for (const licenseFile of ['LICENSE-MIT', 'LICENSE-APACHE']) {
       const src = path.join(REPO_ROOT, licenseFile);
       if (fs.existsSync(src) && fs.statSync(src).isFile()) {
@@ -227,10 +309,13 @@ function main() {
       }
     }
 
-    // 6. Generate deterministic SHA256SUMS.txt in sorted POSIX path order.
+    // 7. Generate deterministic SHA256SUMS.txt in sorted POSIX path order.
     const checksumTargets = [
+      manifestDest,
       binDest,
       serveDest,
+      verifyShDest,
+      verifyPs1Dest,
       path.join(webDir, 'catalog', 'snapshot.json'),
       path.join(webDir, 'catalog', 'documents.json'),
       ...walkFiles(path.join(webDir, 'catalog', 'assets')),
@@ -248,11 +333,19 @@ function main() {
 
     const totalFiles = walkFiles(stageDir).length;
 
-    // 7. Create tar.gz archive.
+    // 8. Create archive (.zip or .tar.gz).
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    execFileSync('tar', ['-C', tmpBase, '-czf', outPath, bundleName], {
-      stdio: 'inherit',
-    });
+    if (archiveFormat === 'zip') {
+      const execRelPaths = ['scripts/serve-offline.py', 'verify-offline.sh'];
+      if (!isWindows) {
+        execRelPaths.push(binRel);
+      }
+      createDeterministicZip(tmpBase, bundleName, outPath, execRelPaths);
+    } else {
+      execFileSync('tar', ['-C', tmpBase, '-czf', outPath, bundleName], {
+        stdio: 'inherit',
+      });
+    }
 
     const stat = fs.statSync(outPath);
     const mib = (stat.size / (1024 * 1024)).toFixed(2);

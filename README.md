@@ -178,7 +178,7 @@ real-data fixtures; biological or clinical assay validation is not claimed):
   scientific, licensing, concurrency, multi-input ABI, provenance, error
   contract, multi-port DAG, optional format adapter, streaming WASM ABI,
   embeddable SDK/inference, `v1.0.0` contract freeze, placement-aware waves,
-  `v1.2.0` indexing/BAM transforms, oncology track, and clinical/cohort plumbing decisions (`ADR-0001`–`ADR-0019`)
+  `v1.2.0` indexing/BAM transforms, oncology track, and clinical/cohort plumbing decisions (`ADR-0001`–`ADR-0021`)
 
 ## Repository layout
 
@@ -197,7 +197,7 @@ real-data fixtures; biological or clinical assay validation is not claimed):
 | `calibration/` | Development-only `calibration-abi-v1` WASM fixture module (excluded from the workspace so its lockfile and output path stay isolated) |
 | `web/` | Static Vite + React + TypeScript catalog, Offline Visual Recipe Composer, WASM workbench, browser receipt verifier, Lean 4 proof viewer, and live recipe runner (see [`web/README.md`](web/README.md)) |
 | `scripts/` | Catalog sealing (`seal-catalog.mjs`), offline bundle builder (`build-offline-bundle.mjs`), packaging helpers (`scripts/packaging/`), atomic benchmark updater (`apply-benchmarks.py`), Node WASI test runner (`wasi-runner.mjs`), dependency guard (`scripts/ci/check-deps.py`), and CI scripts (`scripts/ci/rust.sh`) |
-| `docs/` | Roadmap, formal verification pilot, distribution guide, ecosystem comparison, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0019`) |
+| `docs/` | Roadmap, formal verification pilot, distribution guide, ecosystem comparison, specifications, development guide, and Architecture Decision Records (`ADR-0001`–`ADR-0021`) |
 
 ## Commands
 
@@ -225,18 +225,40 @@ PYTHONPATH=python MOONWATER_BIN="$PWD/target/debug/moonwater" \
   python3 -m unittest discover -s python/tests -v
 ```
 
-### Vendoring microtools, prebuilt CLI binaries & LMIC offline bundles
+### Quick install, `moonwater doctor`, CLI shortcuts & vendoring
 
-Prebuilt native `moonwater` CLI archives (`x86_64-unknown-linux-gnu` and
-`aarch64-apple-darwin`, with `SHA256SUMS.txt`), Homebrew formula updates, PyPI
-packages, and self-verifying **LMIC air-gapped offline bundles** are published
-by [`.github/workflows/release.yml`](.github/workflows/release.yml) on `v*`
-tags (see [docs/distribution.md](docs/distribution.md)). From any standalone
-`moonwater` binary, you can vendor zero-dependency Rust source offline into
-your own project:
+Install scripts, 4-target prebuilt native `moonwater` CLI archives
+(`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`aarch64-apple-darwin`, and `x86_64-pc-windows-msvc` `.zip`, with
+`SHA256SUMS.txt`), Homebrew tap sync (`Formula/moonwater.rb`), self-contained
+PyPI platform wheels, and self-verifying **LMIC air-gapped offline bundles** are
+managed by [`.github/workflows/release.yml`](.github/workflows/release.yml) and
+[`.github/workflows/publish-python.yml`](.github/workflows/publish-python.yml)
+on `v*` tags (see [docs/distribution.md](docs/distribution.md) and
+[ADR-0021](docs/decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md)).
 
 ```bash
-# List all 38 vendoreable tools and exact emitted files
+# 1-command checksum-verified CLI install (Linux x86_64/arm64, macOS arm64)
+curl -fsSL https://raw.githubusercontent.com/gmAnthony/Moonwater/main/scripts/packaging/install.sh | bash
+
+# Verify installation, SHA-256 vectors, and in-memory receipt round-trip offline
+moonwater --version
+moonwater doctor --json
+
+# Explicit zero-guessing single-file shortcuts (identical outputs & receipts to `moonwater run`)
+moonwater seq-stats --format fastq --echo-config reads.fq --receipt reads.receipt.json
+moonwater bam-stats alignments.bam --receipt bam.receipt.json
+moonwater vcf-stats --include-sv-breakdown calls.vcf --receipt vcf.receipt.json
+moonwater bed-stats targets.bed
+moonwater gff-stats --format gff3 genes.gff3
+moonwater seq-detect unknown.seq
+```
+
+From any standalone `moonwater` binary, you can vendor zero-dependency Rust
+source offline into your own project:
+
+```bash
+# List all 42 vendoreable tools and exact emitted files
 moonwater vendor --list
 
 # Pure-std tools (seq-detect, chrom-rename): emit single Rust source file (verbatim) + README.md

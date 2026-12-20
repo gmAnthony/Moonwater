@@ -42,6 +42,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+moonwater = "moonwater._cli_entry:main"
+
 [project.urls]
 Homepage = "https://moonwater.dev"
 Documentation = "https://moonwater.dev"
@@ -54,4 +57,4 @@ where = ["."]
 include = ["moonwater*"]
 
 [tool.setuptools.package-data]
-moonwater = ["py.typed"]
+moonwater = ["py.typed", "_bin/*"]

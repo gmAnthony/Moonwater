@@ -57,22 +57,103 @@ docker build --target workflow -t moonwater:local-workflow .
 - **Nextflow / nf-core DSL2 ([`nextflow/`](nextflow/)):**
   - `modules/moonwater/bam_stats/main.nf` — `MOONWATER_BAM_STATS` single-tool process emitting `<prefix>.bam-stats.json`, `<prefix>.bam-stats.receipt.json`, and `versions.yml`.
   - `modules/moonwater/run_recipe/main.nf` — `MOONWATER_RUN_RECIPE` multi-port DAG recipe runner forwarding `--threads ${task.cpus}` and verifying the ADR-0008 SHA-256 receipt before task exit.
+  - `subworkflows/moonwater/preflight_qc/main.nf` — `MOONWATER_PREFLIGHT_QC` copy-pasteable `nf-core` DSL2 subworkflow composing all four pre-flight QC gates (`MOONWATER_FASTQ_PAIR_CHECK`, `MOONWATER_FASTQ_QC_BUNDLE`, `MOONWATER_BAM_PANEL_QC`, and `MOONWATER_CLINICAL_PANEL_VCF_QC`) with `take:`, `emit:`, `versions.yml`, and offline `verify-receipt` checks.
   - `main.nf` & `nextflow.config` — ready-to-adapt panel QC pipeline with `docker`, `singularity`, `apptainer`, and `local` profiles.
 - **Snakemake 8+ ([`snakemake/`](snakemake/)):**
   - `Snakefile` & `config.yaml` — container-pinned rules (`container: "docker://ghcr.io/gmanthony/moonwater:1.2.0-workflow"`) running `moonwater.bam-stats`, `moonwater.vcf-filter`, and `moonwater.clinical-panel-vcf-qc` with ADR-0008 receipt verification.
+  - `preflight_qc.smk` — modular `include:`-ready ruleset covering all four pre-flight QC gates, offline `verify-receipt` checks, and `moonwater_preflight_qc_manifest` (writes `results/{sample}.preflight-manifest.json` with SHA-256 digests and `"scientificValidation": "not-provided"`).
 - **WDL 1.1 ([`wdl/`](wdl/)):**
   - `moonwater_panel_qc.wdl` & `inputs.example.json` — valid WDL 1.1 workflow for Cromwell, MiniWDL, and Terra (`runtime { docker: "ghcr.io/gmanthony/moonwater:1.2.0-workflow" }`) emitting verified outputs and receipts.
+  - `moonwater_preflight_qc.wdl` — `MoonwaterPreflightQc` WDL 1.1 subworkflow composing `FastqPairCheck`, `FastqQcBundle`, `BamPanelQc`, and `ClinicalPanelVcfQc` with `runtime { docker: container_image }` and verified ADR-0008 receipt outputs.
 
 ---
 
-## 3. Verifying the Modules Against a Local Container
+## 3. Drop-In Pre-Flight QC Subworkflows
 
-Run the automated module contract & container smoke test (verifies Nextflow,
-Snakemake, and WDL definitions against `moonwater list --json` and executes the
-exact module commands inside both `scratch` and `workflow` Docker images):
+Clinical and production pipelines can drop in the four deterministic pre-flight
+QC gates ahead of alignment or variant interpretation:
+
+| Gate | Tool / Recipe | Key Safeguard |
+| --- | --- | --- |
+| 1. Paired-end FASTQ lockstep check | `moonwater.fastq-pair-check@1.0.0` | Catches swapped R1/R2 mates, ID mismatches, and truncated reads (`mismatchPolicy: "reject"` default) |
+| 2. Single-pass FASTQ QC bundle | `recipes/fastq-qc-bundle.json` | 1-to-3 fan-out (`seq-filter` → `seq-stats` + `seq-qual` + `seq-kmer`) into canonical JSON |
+| 3. BAM alignment & target panel QC | `moonwater.bam-stats@1.0.0` + `moonwater.bam-depth@1.0.0` | Exact `samtools`-compatible flagstat/idxstats + per-base panel depth, `includePanelQc: true`, `dropoutDepth: 10`, and silent `chr1`/`1` mismatch rejection |
+| 4. Clinical panel VCF QC | `recipes/clinical-panel-vcf-qc.json` | Multi-port DAG (`vcf-filter` + `bed-merge` → `vcf-bed-intersect` → `vcf-stats`) |
+
+Every gate runs `moonwater verify-receipt` offline before task exit so corrupt,
+tampered, or mismatched artifacts fail closed.
+
+### Nextflow (`nf-core` DSL2)
+
+Copy `examples/workflows/nextflow/subworkflows/moonwater/preflight_qc/main.nf`
+into your pipeline's `subworkflows/moonwater/preflight_qc/main.nf`:
+
+```groovy
+include { MOONWATER_PREFLIGHT_QC } from './subworkflows/moonwater/preflight_qc/main'
+
+MOONWATER_PREFLIGHT_QC (
+    ch_fastq_pairs,   // [ val(meta), path(r1), path(r2) ]
+    ch_fastq_reads,   // [ val(meta), path(reads) ]
+    ch_bam_panel,     // [ val(meta), path(bam), path(panel) ]
+    ch_vcf_panel,     // [ val(meta), path(variants), path(panel) ]
+    file("${projectDir}/recipes/fastq-qc-bundle.json", checkIfExists: true),
+    file("${projectDir}/recipes/clinical-panel-vcf-qc.json", checkIfExists: true),
+)
+```
+
+Pass recipe JSON inputs as value channels (such as `file(...)` or `.first()`)
+so every sample reuses the sealed recipe definitions. Configure optional tool
+settings via `task.ext.*` (`id_matching`, `mismatch_policy`, `require_bgzf_eof`,
+`min_mapq`, `dropout_depth`, `depth_thresholds`, `count_deletions`,
+`include_panel_qc`, `chrom_mismatch_policy`).
+
+### Snakemake 8+
+
+Place `include:` after your primary `rule all:` in your `Snakefile`:
+
+```python
+rule all:
+    input:
+        expand("results/{sample}.preflight-manifest.json", sample=config["samples"]),
+
+include: "examples/workflows/snakemake/preflight_qc.smk"
+```
+
+Required `config.yaml` entries: `moonwater_container`, `fastq_qc_recipe_json`,
+`vcf_qc_recipe_json`, `panel_bed`, and `samples.<id>.{r1,r2,bam,vcf}` (optional
+`fastq` overrides `r1` for `moonwater_fastq_qc_bundle`). The aggregator rule
+`moonwater_preflight_qc_manifest` executes on host Python (no Python needed
+inside the Alpine workflow image) and writes SHA-256 digests for all five QC
+outputs and receipts with `"scientificValidation": "not-provided"`.
+
+### WDL 1.1 (Cromwell / MiniWDL / Terra)
+
+Import `examples/workflows/wdl/moonwater_preflight_qc.wdl` into your parent
+workflow or run `MoonwaterPreflightQc` directly with `fastq_qc_recipe_json`
+(`recipes/fastq-qc-bundle.json`), `vcf_qc_recipe_json`
+(`recipes/clinical-panel-vcf-qc.json`), and `container_image` pinned to
+`ghcr.io/gmanthony/moonwater:1.2.0-workflow`. Optional `qc_reads_fastq` defaults
+to `r1_fastq`.
+
+---
+
+## 4. Verifying the Modules Against a Local Binary or Container
+
+Run the automated module contract & native CLI Pre-Flight QC test (validates
+all Nextflow, Snakemake, and WDL definitions against `crates/*/moonwater-tool.json`
+and `recipes/*.json`, then executes every Pre-Flight QC gate and offline
+`verify-receipt --json` check against sealed fixtures from
+`web/public/catalog/snapshot.json`):
+
+```bash
+python3 examples/workflows/test_workflows.py --cli-bin target/release/moonwater
+```
+
+To also verify both `scratch` and `workflow` Docker images end-to-end:
 
 ```bash
 python3 examples/workflows/test_workflows.py \
   --scratch-image moonwater:local-scratch \
   --workflow-image moonwater:local-workflow
 ```
+

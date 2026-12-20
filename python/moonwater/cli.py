@@ -7,7 +7,8 @@ and typed response decoding—never alternative scientific algorithms
 Binary resolution order (deterministic; never alters scientific configuration):
     1. Explicit ``binary`` path argument passed to :class:`Moonwater`
     2. ``MOONWATER_BIN`` environment variable
-    3. ``shutil.which("moonwater")`` on ``PATH``
+    3. Bundled platform-wheel binary at ``moonwater/_bin/moonwater`` (or ``moonwater.exe`` on Windows)
+    4. Native ``moonwater`` on ``PATH`` (skipping Python console-script wrappers)
 """
 
 from __future__ import annotations
@@ -123,6 +124,54 @@ def _validate_candidate(candidate: str, source: str) -> str:
     )
 
 
+_BUNDLED_WRAPPER_MARKER = b"moonwater._cli_entry"
+
+
+def _bundled_binary_path() -> Path:
+    exe_name = "moonwater.exe" if os.name == "nt" else "moonwater"
+    return Path(__file__).resolve().parent / "_bin" / exe_name
+
+
+def _is_python_entrypoint_wrapper(path: str) -> bool:
+    """Return True if ``path`` looks like a pip-generated ``moonwater._cli_entry`` wrapper.
+
+    Checks up to the first 8192 bytes (POSIX script launchers) and the last 8192
+    bytes when larger (Windows ``.exe`` launchers appending a zip payload at EOF).
+    """
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8192)
+            if _BUNDLED_WRAPPER_MARKER in head:
+                return True
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            if size > 8192:
+                fh.seek(max(0, size - 8192))
+                tail = fh.read(8192)
+                if _BUNDLED_WRAPPER_MARKER in tail:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _which_native_moonwater() -> str | None:
+    """Search ``PATH`` for a native ``moonwater`` executable, skipping Python wrappers."""
+    raw_path = os.environ.get("PATH", "")
+    if not raw_path:
+        return None
+    for entry in raw_path.split(os.pathsep):
+        if not entry:
+            continue
+        candidate = shutil.which("moonwater", path=entry)
+        if candidate is None:
+            continue
+        if _is_python_entrypoint_wrapper(candidate):
+            continue
+        return candidate
+    return None
+
+
 def resolve_binary(binary: str | Path | None = None) -> str:
     """Resolve the ``moonwater`` executable path deterministically.
 
@@ -130,7 +179,10 @@ def resolve_binary(binary: str | Path | None = None) -> str:
         1. Explicit ``binary`` argument (if not ``None``)
         2. ``MOONWATER_BIN`` environment variable (locates binary only; never
            alters scientific configuration)
-        3. ``shutil.which("moonwater")`` on ``PATH``
+        3. Bundled wheel binary at ``moonwater/_bin/moonwater`` (or
+           ``moonwater.exe`` on Windows) if present and executable
+        4. Native ``moonwater`` on ``PATH`` (skipping Python console-script
+           wrappers to prevent recursion)
 
     Raises:
         MoonwaterBinaryNotFoundError: If no executable binary can be resolved.
@@ -142,13 +194,18 @@ def resolve_binary(binary: str | Path | None = None) -> str:
     if env_bin is not None and env_bin != "":
         return _validate_candidate(env_bin, "MOONWATER_BIN")
 
-    found = shutil.which("moonwater")
+    bundled = _bundled_binary_path()
+    if bundled.is_file() and os.access(bundled, os.X_OK):
+        return os.fspath(bundled)
+
+    found = _which_native_moonwater()
     if found is not None:
         return found
 
     raise MoonwaterBinaryNotFoundError(
-        "could not locate the `moonwater` CLI executable: pass `binary=...`, "
-        "set `MOONWATER_BIN`, or install `moonwater` on PATH "
+        "could not locate the native `moonwater` CLI executable: install a "
+        "self-contained `moonwater` platform wheel, pass `binary=...`, set "
+        "`MOONWATER_BIN`, or install native `moonwater` on PATH "
         "(e.g. `cargo build --locked -p moonwater-cli --bin moonwater`)"
     )
 

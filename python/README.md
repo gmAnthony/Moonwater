@@ -13,13 +13,28 @@ bioinformatics CLI ([Constitution Article 11](https://moonwater.dev/about/consti
 
 ## Prerequisites & Setup
 
-Install the Python interface from PyPI:
+Install a **self-contained, zero-dependency** platform wheel from PyPI:
 
 ```bash
 pip install moonwater
 ```
 
-Install the companion `moonwater` CLI binary from [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases) (prebuilt Linux `x86_64` and macOS `arm64` binaries + Homebrew formula), or build it from source from the repository root:
+Published platform wheels bundle the compiled native Rust `moonwater` CLI binary inside `moonwater/_bin/` for:
+
+- Linux `x86_64` (`manylinux_2_28_x86_64`)
+- Linux `arm64` (`manylinux_2_28_aarch64`)
+- macOS `arm64` (`macosx_11_0_arm64`)
+- Windows `x86_64` (`win_amd64`)
+
+A single `pip install moonwater` provides all three interfaces with zero runtime dependencies and no separate Rust or binary installation required:
+
+- Python API: `import moonwater`
+- Console script: `moonwater list`
+- Module invocation: `python -m moonwater list`
+
+When installing from the pure-Python source distribution (`sdist`) or on an unsupported platform, supply a native `moonwater` binary from [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases) (or build from source with `cargo build --locked -p moonwater-cli --bin moonwater`) on `PATH` or via `MOONWATER_BIN`.
+
+Build from source from the repository root:
 
 ```bash
 cargo build --locked -p moonwater-cli --bin moonwater
@@ -40,13 +55,14 @@ pip install --no-build-isolation --no-deps -e ./python
 
 ## Binary Discovery Order
 
-`Moonwater` resolves the `moonwater` executable deterministically in the following order:
+`Moonwater` (and the `moonwater` / `python -m moonwater` entrypoints) resolve the native `moonwater` executable deterministically in the following order:
 
 1. Explicit `binary=...` argument passed to `Moonwater(binary="/path/to/moonwater")`.
-2. `MOONWATER_BIN` environment variable (locates the executable only—never alters scientific configuration or defaults).
-3. `shutil.which("moonwater")` on `PATH`.
+2. `MOONWATER_BIN` environment variable (locates the executable only—never alters scientific configuration or defaults; useful for overriding a wheel's bundled binary).
+3. Bundled platform-wheel binary at `moonwater/_bin/moonwater` (or `moonwater/_bin/moonwater.exe` on Windows), when present and executable.
+4. Native `moonwater` on `PATH` (skipping any pip-generated Python console-script wrapper for `moonwater._cli_entry` so `sdist` installs never recurse infinitely).
 
-If the configured or discovered binary cannot be found or executed, `MoonwaterBinaryNotFoundError` is raised.
+If the configured or discovered binary cannot be found or executed, `MoonwaterBinaryNotFoundError` is raised (and the `moonwater` / `python -m moonwater` CLI entrypoint writes an ADR-0010 JSON `io_error` object to `stderr` and exits with code `1`).
 
 ## Quickstart
 

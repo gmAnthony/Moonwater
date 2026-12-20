@@ -58,6 +58,7 @@ async function compileCachedModule(cacheKey: string, moduleBytes: Uint8Array): P
 
 let adapter: DemoAdapter | null = null;
 const recipeAborts = new Map<number, AbortController>();
+const pendingChunkAcks = new Map<string, { resolve: () => void; reject: (err: Error) => void }>();
 
 type WorkerRequest = {
   type: string;
@@ -72,6 +73,9 @@ type WorkerRequest = {
   config?: unknown;
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
+  streamToSink?: boolean;
+  seq?: number;
+  message?: string;
   steps?: ResolvedRecipeStep[];
   initialInput?: RecipeInitialInput;
   modulesByArtifactId?: Record<string, ArrayBuffer>;
@@ -87,6 +91,30 @@ scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
 async function handle(message: WorkerRequest) {
   try {
+    if (message.type === 'output-chunk-ack') {
+      if (message.seq !== undefined) {
+        const key = `${message.runId}:${message.seq}`;
+        const pending = pendingChunkAcks.get(key);
+        if (pending) {
+          pendingChunkAcks.delete(key);
+          pending.resolve();
+        }
+      }
+      return;
+    }
+    if (message.type === 'output-chunk-error') {
+      if (message.seq !== undefined) {
+        const key = `${message.runId}:${message.seq}`;
+        const pending = pendingChunkAcks.get(key);
+        if (pending) {
+          pendingChunkAcks.delete(key);
+          pending.reject(
+            new WorkbenchError('preparation', message.message ?? 'Failed to write output chunk to disk sink.'),
+          );
+        }
+      }
+      return;
+    }
     if (message.type === 'cancel-recipe') {
       recipeAborts.get(message.runId)?.abort();
       recipeAborts.delete(message.runId);
@@ -195,33 +223,58 @@ async function handle(message: WorkerRequest) {
       }
       let lastProgressAt = 0;
       let lastPort = '';
-      const result = await adapter.executeStream({
-        inputs: message.streamInputs,
-        config: message.config,
-        meta: message.meta,
-        chunkBytes: message.chunkBytes,
-        gzipDecompressModuleBytes: message.gzipModuleBytes,
-        decompressPorts: message.decompressPorts,
-        onProgress: (event) => {
-          const nowMs = performance.now();
-          const flush =
-            event.port !== lastPort
-            || event.bytesProcessed === 0
-            || event.bytesProcessed >= event.totalBytes
-            || nowMs - lastProgressAt >= PROGRESS_THROTTLE_MS;
-          if (!flush) return;
-          lastPort = event.port;
-          lastProgressAt = nowMs;
-          scope.postMessage({
-            type: 'progress',
-            runId: message.runId,
-            port: event.port,
-            bytesProcessed: event.bytesProcessed,
-            totalBytes: event.totalBytes,
-            chunkBytes: event.chunkBytes,
-          });
-        },
-      });
+      let nextChunkSeq = 0;
+      const runPrefix = `${message.runId}:`;
+      const onOutputChunk = message.streamToSink
+        ? (chunk: Uint8Array) =>
+            new Promise<void>((resolve, reject) => {
+              const seq = nextChunkSeq++;
+              const key = `${runPrefix}${seq}`;
+              pendingChunkAcks.set(key, { resolve, reject });
+              const buf = chunk.slice().buffer;
+              scope.postMessage({ type: 'output-chunk', runId: message.runId, seq, chunk: buf }, [buf]);
+            })
+        : undefined;
+      let result;
+      try {
+        result = await adapter.executeStream({
+          inputs: message.streamInputs,
+          config: message.config,
+          meta: message.meta,
+          chunkBytes: message.chunkBytes,
+          gzipDecompressModuleBytes: message.gzipModuleBytes,
+          decompressPorts: message.decompressPorts,
+          onOutputChunk,
+          onProgress: (event) => {
+            const nowMs = performance.now();
+            const flush =
+              event.port !== lastPort
+              || event.bytesProcessed === 0
+              || event.bytesProcessed >= event.totalBytes
+              || nowMs - lastProgressAt >= PROGRESS_THROTTLE_MS;
+            if (!flush) return;
+            lastPort = event.port;
+            lastProgressAt = nowMs;
+            scope.postMessage({
+              type: 'progress',
+              runId: message.runId,
+              port: event.port,
+              bytesProcessed: event.bytesProcessed,
+              totalBytes: event.totalBytes,
+              chunkBytes: event.chunkBytes,
+            });
+          },
+        });
+      } finally {
+        for (const [key, pending] of pendingChunkAcks) {
+          if (key.startsWith(runPrefix)) {
+            pendingChunkAcks.delete(key);
+            pending.reject(
+              new WorkbenchError('preparation', 'Streaming execution ended before output chunk write completed.'),
+            );
+          }
+        }
+      }
       const previewBuffer = result.previewBytes.slice().buffer;
       const outputBuffer = result.outputBytes ? result.outputBytes.slice().buffer : undefined;
       const transfer: Transferable[] = outputBuffer ? [outputBuffer, previewBuffer] : [previewBuffer];
@@ -237,6 +290,7 @@ async function handle(message: WorkerRequest) {
         outputDigest: result.outputDigest,
         portOrder: result.portOrder,
         chunkBytes: result.chunkBytes,
+        streamedToSink: result.streamedToSink,
         decompression: result.decompression,
       }, transfer);
       return;

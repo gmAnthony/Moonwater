@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -17,12 +18,15 @@ import tomllib
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RENDER_HOMEBREW = REPO_ROOT / "scripts" / "packaging" / "render-homebrew.py"
 SERVE_OFFLINE = REPO_ROOT / "scripts" / "packaging" / "serve-offline.py"
 VERIFY_OFFLINE = REPO_ROOT / "scripts" / "packaging" / "verify-offline.sh"
+VERIFY_OFFLINE_PS1 = REPO_ROOT / "scripts" / "packaging" / "verify-offline.ps1"
+INSTALL_SH = REPO_ROOT / "scripts" / "packaging" / "install.sh"
 BUILD_OFFLINE_BUNDLE = REPO_ROOT / "scripts" / "build-offline-bundle.mjs"
 FORMULA_PATH = REPO_ROOT / "Formula" / "moonwater.rb"
 DEPLOY_HEADERS_PATH = REPO_ROOT / "web" / "deploy-headers.txt"
@@ -259,6 +263,102 @@ class TestRenderHomebrew(unittest.TestCase):
             )
             self.assertEqual(check.returncode, 0, msg=check.stderr)
 
+    def test_render_three_target_linux_arm64_and_require_flag(self) -> None:
+        sample_linux_arm_sha = "d" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sums_two = tmp_path / "SHA256SUMS-2.txt"
+            sums_two.write_text(
+                f"{self.SAMPLE_MACOS_SHA}  moonwater-1.4.0-aarch64-apple-darwin.tar.gz\n"
+                f"{self.SAMPLE_LINUX_SHA}  moonwater-1.4.0-x86_64-unknown-linux-gnu.tar.gz\n",
+                encoding="utf-8",
+            )
+
+            # --require-linux-arm64 must fail closed when aarch64-unknown-linux-gnu is absent.
+            missing_arm = subprocess.run(
+                [
+                    sys.executable,
+                    str(RENDER_HOMEBREW),
+                    "--version",
+                    "1.4.0",
+                    "--checksums",
+                    str(sums_two),
+                    "--require-linux-arm64",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(missing_arm.returncode, 0)
+            self.assertIn("aarch64-unknown-linux-gnu", missing_arm.stderr)
+
+            sums_three = tmp_path / "SHA256SUMS-3.txt"
+            sums_three.write_text(
+                f"{self.SAMPLE_MACOS_SHA}  moonwater-1.4.0-aarch64-apple-darwin.tar.gz\n"
+                f"{sample_linux_arm_sha}  moonwater-1.4.0-aarch64-unknown-linux-gnu.tar.gz\n"
+                f"{self.SAMPLE_LINUX_SHA}  moonwater-1.4.0-x86_64-unknown-linux-gnu.tar.gz\n"
+                f"{self.SAMPLE_OFFLINE_SHA}  moonwater-offline-1.4.0-x86_64-unknown-linux-gnu.tar.gz\n",
+                encoding="utf-8",
+            )
+            formula = tmp_path / "moonwater.rb"
+            render = subprocess.run(
+                [
+                    sys.executable,
+                    str(RENDER_HOMEBREW),
+                    "--version",
+                    "1.4.0",
+                    "--checksums",
+                    str(sums_three),
+                    "--require-linux-arm64",
+                    "--out",
+                    str(formula),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(render.returncode, 0, msg=render.stderr)
+
+            content = formula.read_text(encoding="utf-8")
+            self.assertIn("on_macos do", content)
+            self.assertIn("on_linux do", content)
+            linux_section = content.split("on_linux do", 1)[1].split("def install", 1)[0]
+            self.assertIn("on_arm do", linux_section)
+            self.assertIn("on_intel do", linux_section)
+            self.assertIn("moonwater-1.4.0-aarch64-unknown-linux-gnu.tar.gz", linux_section)
+            self.assertIn(f'sha256 "{sample_linux_arm_sha}"', linux_section)
+            self.assertIn("moonwater-1.4.0-x86_64-unknown-linux-gnu.tar.gz", linux_section)
+            self.assertIn(f'sha256 "{self.SAMPLE_LINUX_SHA}"', linux_section)
+            self.assertEqual(len(re.findall(r'sha256 "([0-9a-f]{64})"', content)), 3)
+
+            # Without --require-linux-arm64, auto-detect produces byte-identical 3-target output.
+            auto_render = subprocess.run(
+                [
+                    sys.executable,
+                    str(RENDER_HOMEBREW),
+                    "--version",
+                    "1.4.0",
+                    "--checksums",
+                    str(sums_three),
+                    "--check",
+                    str(formula),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(auto_render.returncode, 0, msg=auto_render.stderr)
+
+            ruby = shutil.which("ruby")
+            if ruby is not None:
+                check = subprocess.run(
+                    [ruby, "-c", str(formula)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(check.returncode, 0, msg=check.stderr)
+
 
 class TestOfflineBundleBuilder(unittest.TestCase):
     def test_build_extract_verify_and_detect_tampering(self) -> None:
@@ -339,6 +439,86 @@ class TestOfflineBundleBuilder(unittest.TestCase):
                 check=False,
             )
             self.assertNotEqual(verify_tampered.returncode, 0)
+
+    def test_build_windows_zip_offline_bundle(self) -> None:
+        binary = resolve_moonwater_binary()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            win_bin = tmp_path / "moonwater.exe"
+            shutil.copy2(binary, win_bin)
+            web_dist = build_fixture_web_dist(tmp_path / "web-dist")
+            out_zip = tmp_path / "moonwater-offline-1.4.0-x86_64-pc-windows-msvc.zip"
+
+            build = subprocess.run(
+                [
+                    "node",
+                    str(BUILD_OFFLINE_BUNDLE),
+                    "--version",
+                    "1.4.0",
+                    "--target",
+                    "x86_64-pc-windows-msvc",
+                    "--binary",
+                    str(win_bin),
+                    "--web-dist",
+                    str(web_dist),
+                    "--out",
+                    str(out_zip),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(build.returncode, 0, msg=build.stderr)
+            self.assertTrue(out_zip.is_file())
+
+            prefix = "moonwater-offline-1.4.0-x86_64-pc-windows-msvc/"
+            with zipfile.ZipFile(out_zip, "r") as zf:
+                infos = zf.infolist()
+                names = [info.filename for info in infos]
+                self.assertEqual(names, sorted(names))
+                for info in infos:
+                    self.assertTrue(info.filename.startswith(prefix))
+                    self.assertNotIn("\\", info.filename)
+                    self.assertEqual(info.date_time, (2026, 1, 1, 0, 0, 0))
+
+                rel_names = {name[len(prefix):] for name in names}
+                self.assertIn("bin/moonwater.exe", rel_names)
+                self.assertNotIn("bin/moonwater", rel_names)
+                self.assertIn("verify-offline.ps1", rel_names)
+                self.assertIn("verify-offline.sh", rel_names)
+                self.assertIn("scripts/serve-offline.py", rel_names)
+                self.assertIn("BUNDLE_MANIFEST.json", rel_names)
+                self.assertIn("SHA256SUMS.txt", rel_names)
+                self.assertIn("README-OFFLINE.md", rel_names)
+                self.assertIn("web/catalog/snapshot.json", rel_names)
+                self.assertIn("web/catalog/documents.json", rel_names)
+
+                manifest = json.loads(zf.read(f"{prefix}BUNDLE_MANIFEST.json").decode("utf-8"))
+                self.assertEqual(manifest["version"], "1.4.0")
+                self.assertEqual(manifest["target"], "x86_64-pc-windows-msvc")
+                self.assertEqual(manifest["binary"], "bin/moonwater.exe")
+                self.assertEqual(manifest["archiveFormat"], "zip")
+                self.assertIn("verify-offline.ps1", manifest["verifyScripts"])
+
+                sum_lines = zf.read(f"{prefix}SHA256SUMS.txt").decode("utf-8").splitlines()
+                rel_paths = [line.split("  ", 1)[1] for line in sum_lines]
+                self.assertEqual(rel_paths, sorted(rel_paths))
+                for expected_rel in (
+                    "BUNDLE_MANIFEST.json",
+                    "bin/moonwater.exe",
+                    "scripts/serve-offline.py",
+                    "verify-offline.ps1",
+                    "verify-offline.sh",
+                    "web/catalog/snapshot.json",
+                    "web/catalog/documents.json",
+                ):
+                    self.assertIn(expected_rel, rel_paths)
+                self.assertTrue(any(p.endswith(".wasm") for p in rel_paths))
+
+                for line in sum_lines:
+                    expected_sha, rel = line.split("  ", 1)
+                    observed_sha = hashlib.sha256(zf.read(f"{prefix}{rel}")).hexdigest()
+                    self.assertEqual(observed_sha, expected_sha, msg=f"SHA-256 mismatch for {rel}")
 
 
 class TestServeOffline(unittest.TestCase):
@@ -459,6 +639,154 @@ class TestPythonPackagingMetadata(unittest.TestCase):
             [],
             msg=f"python/README.md must use absolute URLs so links do not 404 on PyPI: {relative}",
         )
+
+
+class TestInstallScript(unittest.TestCase):
+    @staticmethod
+    def _host_target() -> str:
+        system = platform.system()
+        machine = platform.machine().lower()
+        if system == "Linux" and machine in ("x86_64", "amd64"):
+            return "x86_64-unknown-linux-gnu"
+        if system == "Linux" and machine in ("aarch64", "arm64"):
+            return "aarch64-unknown-linux-gnu"
+        if system == "Darwin" and machine in ("arm64", "aarch64"):
+            return "aarch64-apple-darwin"
+        raise unittest.SkipTest(f"unsupported host target for install.sh test: {system}/{machine}")
+
+    def test_install_sh_syntax_and_executable(self) -> None:
+        self.assertTrue(INSTALL_SH.is_file())
+        self.assertTrue(os.access(INSTALL_SH, os.X_OK), "install.sh must be executable")
+        check = subprocess.run(
+            ["bash", "-n", str(INSTALL_SH)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(check.returncode, 0, msg=check.stderr)
+
+    def test_install_sh_end_to_end_and_tamper_rejection(self) -> None:
+        binary = resolve_moonwater_binary()
+        target = self._host_target()
+        version = "0.1.0"
+        pkg = f"moonwater-{version}-{target}"
+        archive_name = f"{pkg}.tar.gz"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            stage_dir = tmp_path / "stage" / pkg
+            stage_dir.mkdir(parents=True)
+            staged_bin = stage_dir / "moonwater"
+            shutil.copy2(binary, staged_bin)
+            staged_bin.chmod(0o755)
+
+            release_dir = tmp_path / "release"
+            release_dir.mkdir()
+            archive_path = release_dir / archive_name
+            with tarfile.open(archive_path, "w:gz") as tf:
+                tf.add(stage_dir, arcname=pkg)
+
+            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            (release_dir / "SHA256SUMS.txt").write_text(
+                f"{digest}  {archive_name}\n",
+                encoding="utf-8",
+            )
+
+            # 1. Clean end-to-end offline install via file:// base URL.
+            install_dir = tmp_path / "bin"
+            install_dir.mkdir()
+            ok = subprocess.run(
+                [
+                    str(INSTALL_SH),
+                    "--version",
+                    version,
+                    "--base-url",
+                    f"file://{release_dir}",
+                    "--install-dir",
+                    str(install_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ok.returncode, 0, msg=ok.stdout + ok.stderr)
+            installed_bin = install_dir / "moonwater"
+            self.assertTrue(installed_bin.is_file())
+            self.assertTrue(os.access(installed_bin, os.X_OK))
+            self.assertIn(digest, ok.stdout)
+
+            smoke = subprocess.run(
+                [str(installed_bin), "list", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(smoke.returncode, 0, msg=smoke.stderr)
+            self.assertIn("moonwater.seq-stats", smoke.stdout)
+
+            # 2. Flip a single byte in the archive: install.sh must fail closed
+            #    and leave the destination directory completely empty.
+            data = bytearray(archive_path.read_bytes())
+            data[-1] ^= 0x01
+            archive_path.write_bytes(bytes(data))
+
+            tampered_dir = tmp_path / "bin-tampered"
+            tampered_dir.mkdir()
+            bad = subprocess.run(
+                [
+                    str(INSTALL_SH),
+                    "--version",
+                    version,
+                    "--base-url",
+                    f"file://{release_dir}",
+                    "--install-dir",
+                    str(tampered_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("checksum mismatch", bad.stderr.lower())
+            self.assertEqual(list(tampered_dir.iterdir()), [])
+
+            # 3. --base-url with --version latest must fail closed.
+            latest_err = subprocess.run(
+                [
+                    str(INSTALL_SH),
+                    "--version",
+                    "latest",
+                    "--base-url",
+                    f"file://{release_dir}",
+                    "--install-dir",
+                    str(tampered_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(latest_err.returncode, 0)
+            self.assertIn("--version", latest_err.stderr)
+
+            # 4. Unsupported target (e.g. Intel macOS) must fail closed cleanly.
+            intel_mac = subprocess.run(
+                [
+                    str(INSTALL_SH),
+                    "--version",
+                    version,
+                    "--base-url",
+                    f"file://{release_dir}",
+                    "--target",
+                    "x86_64-apple-darwin",
+                    "--install-dir",
+                    str(tampered_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(intel_mac.returncode, 0)
+            self.assertIn("unsupported target", intel_mac.stderr.lower())
 
 
 if __name__ == "__main__":
