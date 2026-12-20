@@ -92,6 +92,26 @@ export default defineConfig({
     port: 4173,
     strictPort: true,
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /node_modules\/(?:react|react-dom|react-router|scheduler)\//,
+              priority: 20,
+            },
+            {
+              name: 'docs-decisions',
+              test: /\/docs\/decisions\/.+\.md/,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],

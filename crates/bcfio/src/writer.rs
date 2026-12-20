@@ -63,6 +63,11 @@ impl<W: Write> BcfWriter<W> {
         Ok(())
     }
 
+    /// Write pre-serialized, already-validated BCF record frames verbatim to the BGZF stream.
+    pub fn write_raw_records(&mut self, bytes: &[u8]) -> Result<(), BcfError> {
+        self.bgzf.write_all(bytes).map_err(BcfError::Io)
+    }
+
     /// Flush all buffered uncompressed bytes into BGZF blocks, emit the canonical
     /// 28-byte BGZF EOF block, and return the underlying writer.
     pub fn finish(self) -> Result<W, BcfError> {

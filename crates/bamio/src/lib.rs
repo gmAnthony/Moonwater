@@ -57,8 +57,8 @@ pub use record::{
     FLAG_UNMAPPED, SEQ_DECODE_TABLE,
 };
 pub use writer::{
-    reg2bin, BamRecordWriteRef, BamWriter, BgzfWriter, BGZF_MAX_BLOCK_SIZE, BGZF_MAX_ISIZE,
-    DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL,
+    encode_record_into, reg2bin, BamRecordWriteRef, BamWriter, BgzfWriter, BGZF_MAX_BLOCK_SIZE,
+    BGZF_MAX_ISIZE, DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL,
 };
 
 /// Standard 28-byte SAMv1 §4.1.2 empty BGZF EOF block.

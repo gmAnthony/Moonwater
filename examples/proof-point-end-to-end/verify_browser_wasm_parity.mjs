@@ -9,7 +9,7 @@
  * Zero-dependency Node 22+ ESM script that:
  *   1. Runs `run_proof_point.py --out-dir <tmp>` (or reuses `--inputs-dir <dir>`).
  *   2. Executes BOTH Proof Point A (`moonwater.clinical-panel-bam-vcf-qc@1.0.0`)
- *      and Proof Point B (`moonwater.nanopore-methylation-to-mlp-infer@0.1.0`,
+ *      and Proof Point B (`moonwater.nanopore-methylation-to-mlp-infer@1.0.0`,
  *      1,024-probe F32 safetensors MLP) through `@moonwater/wasm`
  *      (`runMoonwaterRecipe`) passing raw `Blob` handles with `Blob.slice()`
  *      (`moonwater-stream-v1`) streaming and sealed `.wasm` modules from

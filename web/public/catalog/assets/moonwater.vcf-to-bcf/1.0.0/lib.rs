@@ -18,9 +18,9 @@ use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
 use moonwater_bcfio::{
-    encode_vcf_fields_to_record, BcfError, BcfHeader, BcfRecordBuf, BcfWriter,
-    DEFAULT_COMPRESSION_LEVEL, DEFAULT_MAX_HEADER_TEXT_BYTES, DEFAULT_MAX_RECORDS, DEFAULT_THREADS,
-    MAX_COMPRESSION_LEVEL,
+    encode_vcf_fields_to_record_with_scratch, BcfCodecScratch, BcfError, BcfHeader, BcfRecordBuf,
+    BcfWriter, DEFAULT_COMPRESSION_LEVEL, DEFAULT_MAX_HEADER_TEXT_BYTES, DEFAULT_MAX_RECORDS,
+    DEFAULT_THREADS, MAX_COMPRESSION_LEVEL,
 };
 
 pub use moonwater_bcfio::BGZF_EOF_BLOCK;
@@ -114,7 +114,7 @@ impl Error {
 
     pub fn is_limit(&self) -> bool {
         match self {
-            Error::LineTooLong { .. } | Error::Io(_) => true,
+            Error::LineTooLong { .. } => true,
             Error::Bcf(err) => err.is_limit(),
             _ => false,
         }
@@ -196,13 +196,37 @@ fn detect_compressed_magic(prefix: &[u8]) -> Option<&'static str> {
     None
 }
 
-fn encode_vcf_data_line(
+fn encode_vcf_data_line_with_scratch(
     header: &BcfHeader,
     line: &str,
     record_index: u64,
     rec_buf: &mut BcfRecordBuf,
+    scratch: &mut BcfCodecScratch,
 ) -> Result<(), Error> {
-    let cols: Vec<&str> = line.split('\t').collect();
+    let mut stack_cols: [&str; 25] = [""; 25];
+    let mut spill_cols: Vec<&str> = Vec::new();
+    let mut n_cols = 0usize;
+    let mut spilled = false;
+    for part in line.split('\t') {
+        if !spilled {
+            if n_cols < stack_cols.len() {
+                stack_cols[n_cols] = part;
+            } else {
+                spill_cols.reserve(n_cols + 8);
+                spill_cols.extend_from_slice(&stack_cols[..n_cols]);
+                spill_cols.push(part);
+                spilled = true;
+            }
+        } else {
+            spill_cols.push(part);
+        }
+        n_cols += 1;
+    }
+    let cols: &[&str] = if spilled {
+        spill_cols.as_slice()
+    } else {
+        &stack_cols[..n_cols]
+    };
     if cols.len() < 8 {
         return Err(Error::Bcf(BcfError::InvalidRecord {
             record_index,
@@ -230,7 +254,7 @@ fn encode_vcf_data_line(
         (Some(cols[8]), &cols[9..])
     };
 
-    encode_vcf_fields_to_record(
+    encode_vcf_fields_to_record_with_scratch(
         header,
         record_index,
         cols[0],
@@ -244,6 +268,7 @@ fn encode_vcf_data_line(
         format_raw,
         samples_raw,
         rec_buf,
+        scratch,
     )?;
     Ok(())
 }
@@ -325,7 +350,19 @@ pub fn convert_reader<R: Read, W: Write>(
 
     let mut bcf_writer =
         BcfWriter::with_threads(writer, &header, config.compression_level, limits.threads)?;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        let records =
+            convert_data_lines_parallel(&mut br, &header, &mut bcf_writer, line_no, limits)?;
+        bcf_writer.finish()?;
+        return Ok(ConvertStats {
+            records_converted: records,
+        });
+    }
+
     let mut rec_buf = BcfRecordBuf::default();
+    let mut scratch = BcfCodecScratch::new();
     let mut records = 0u64;
 
     loop {
@@ -356,13 +393,309 @@ pub fn convert_reader<R: Read, W: Write>(
                 ),
             }));
         }
-        encode_vcf_data_line(&header, clean, records, &mut rec_buf)?;
+        encode_vcf_data_line_with_scratch(&header, clean, records, &mut rec_buf, &mut scratch)?;
         bcf_writer.write_record(&rec_buf)?;
     }
 
     bcf_writer.finish()?;
     Ok(ConvertStats {
         records_converted: records,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn convert_data_lines_parallel<R: BufRead, W: Write>(
+    br: &mut R,
+    header: &BcfHeader,
+    bcf_writer: &mut BcfWriter<W>,
+    mut line_no: u64,
+    limits: Limits,
+) -> Result<u64, Error> {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    const BATCH_TARGET_BYTES: usize = 256 * 1024;
+    const BATCH_MAX_LINES: usize = 1024;
+
+    struct EncodeJob {
+        batch_id: u64,
+        raw: Vec<u8>,
+        spans: Vec<(usize, usize, u64, u64)>, // (start, end, line_no, record_index)
+        out: Vec<u8>,
+    }
+
+    struct EncodeDone {
+        batch_id: u64,
+        raw: Vec<u8>,
+        spans: Vec<(usize, usize, u64, u64)>,
+        result: Result<Vec<u8>, Error>,
+    }
+
+    let max_in_flight = limits.threads.saturating_mul(2).max(2);
+    let earliest_err = AtomicU64::new(u64::MAX);
+
+    std::thread::scope(|scope| {
+        let (work_tx, work_rx) = mpsc::sync_channel::<EncodeJob>(max_in_flight);
+        let work_rx = Arc::new(Mutex::new(work_rx));
+        let (out_tx, out_rx) = mpsc::sync_channel::<EncodeDone>(max_in_flight);
+
+        let mut handles = Vec::with_capacity(limits.threads);
+        for _ in 0..limits.threads {
+            let rx = Arc::clone(&work_rx);
+            let tx = out_tx.clone();
+            let err_fence = &earliest_err;
+            handles.push(scope.spawn(move || {
+                let mut rec_buf = BcfRecordBuf::default();
+                let mut scratch = BcfCodecScratch::new();
+                loop {
+                    let job = {
+                        let guard = rx.lock().expect("vcf-to-bcf work queue poisoned");
+                        guard.recv()
+                    };
+                    let Ok(mut job) = job else {
+                        break;
+                    };
+                    job.out.clear();
+                    let mut res: Result<(), Error> = Ok(());
+                    for &(start, end, lno, rec_idx) in &job.spans {
+                        if lno >= err_fence.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let line_bytes = &job.raw[start..end];
+                        let line_str = match std::str::from_utf8(line_bytes) {
+                            Ok(s) => s,
+                            Err(e) => {
+                                err_fence.fetch_min(lno, Ordering::Relaxed);
+                                res = Err(Error::InvalidUtf8 {
+                                    line: lno,
+                                    detail: e.to_string(),
+                                });
+                                break;
+                            }
+                        };
+                        let clean = line_str
+                            .strip_suffix('\n')
+                            .unwrap_or(line_str)
+                            .strip_suffix('\r')
+                            .unwrap_or_else(|| line_str.strip_suffix('\n').unwrap_or(line_str));
+                        if let Err(e) = encode_vcf_data_line_with_scratch(
+                            header,
+                            clean,
+                            rec_idx,
+                            &mut rec_buf,
+                            &mut scratch,
+                        ) {
+                            err_fence.fetch_min(lno, Ordering::Relaxed);
+                            res = Err(e);
+                            break;
+                        }
+                        let l_shared = match u32::try_from(rec_buf.shared.len()) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                err_fence.fetch_min(lno, Ordering::Relaxed);
+                                res = Err(Error::Bcf(BcfError::LimitExceeded {
+                                    detail: "BCF shared section length exceeds u32::MAX"
+                                        .to_string(),
+                                }));
+                                break;
+                            }
+                        };
+                        let l_indiv = match u32::try_from(rec_buf.indiv.len()) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                err_fence.fetch_min(lno, Ordering::Relaxed);
+                                res = Err(Error::Bcf(BcfError::LimitExceeded {
+                                    detail: "BCF individual section length exceeds u32::MAX"
+                                        .to_string(),
+                                }));
+                                break;
+                            }
+                        };
+                        job.out.extend_from_slice(&l_shared.to_le_bytes());
+                        job.out.extend_from_slice(&l_indiv.to_le_bytes());
+                        job.out.extend_from_slice(&rec_buf.shared);
+                        job.out.extend_from_slice(&rec_buf.indiv);
+                    }
+                    let msg = EncodeDone {
+                        batch_id: job.batch_id,
+                        raw: job.raw,
+                        spans: job.spans,
+                        result: res.map(|()| job.out),
+                    };
+                    if tx.send(msg).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        drop(work_rx);
+        drop(out_tx);
+
+        let mut work_tx = Some(work_tx);
+        let mut next_submit_id: u64 = 0;
+        let mut next_write_id: u64 = 0;
+        let mut in_flight: usize = 0;
+        let mut records: u64 = 0;
+        let mut reader_done = false;
+        let mut reader_err: Option<Error> = None;
+        let mut reorder: BTreeMap<u64, Result<Vec<u8>, Error>> = BTreeMap::new();
+        let mut free_raw: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
+        let mut free_spans: Vec<Vec<(usize, usize, u64, u64)>> = Vec::with_capacity(max_in_flight);
+        let mut free_out: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
+
+        let loop_res: Result<u64, Error> = loop {
+            while let Ok(msg) = out_rx.try_recv() {
+                in_flight -= 1;
+                if free_raw.len() < max_in_flight {
+                    free_raw.push(msg.raw);
+                }
+                if free_spans.len() < max_in_flight {
+                    free_spans.push(msg.spans);
+                }
+                reorder.insert(msg.batch_id, msg.result);
+            }
+
+            let mut flush_err: Option<Error> = None;
+            while let Some(outcome) = reorder.remove(&next_write_id) {
+                next_write_id += 1;
+                match outcome {
+                    Ok(bytes) => {
+                        let wres = bcf_writer.write_raw_records(&bytes);
+                        if free_out.len() < max_in_flight {
+                            free_out.push(bytes);
+                        }
+                        if let Err(e) = wres {
+                            flush_err = Some(Error::Bcf(e));
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        flush_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = flush_err {
+                break Err(err);
+            }
+
+            if reader_done && next_write_id == next_submit_id {
+                if let Some(err) = reader_err.take() {
+                    break Err(err);
+                }
+                break Ok(records);
+            }
+
+            if !reader_done && (line_no + 1) >= earliest_err.load(Ordering::Relaxed) {
+                reader_done = true;
+                work_tx = None;
+                continue;
+            }
+
+            if !reader_done && (in_flight + reorder.len()) < max_in_flight {
+                let mut raw = free_raw
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(BATCH_TARGET_BYTES + 4096));
+                raw.clear();
+                let mut spans = free_spans
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(BATCH_MAX_LINES));
+                spans.clear();
+                let mut hit_eof = false;
+                let mut read_fail: Option<Error> = None;
+
+                while spans.len() < BATCH_MAX_LINES && raw.len() < BATCH_TARGET_BYTES {
+                    let start = raw.len();
+                    match read_bounded_line(br, &mut raw, limits.max_line_bytes, line_no + 1) {
+                        Ok(0) => {
+                            hit_eof = true;
+                            break;
+                        }
+                        Ok(_) => {
+                            line_no += 1;
+                            let end = raw.len();
+                            let slice = &raw[start..end];
+                            // Skip empty/CRLF-only lines identically to single-threaded path.
+                            let trimmed = slice
+                                .strip_suffix(b"\n")
+                                .unwrap_or(slice)
+                                .strip_suffix(b"\r")
+                                .unwrap_or_else(|| slice.strip_suffix(b"\n").unwrap_or(slice));
+                            if trimmed.is_empty() {
+                                raw.truncate(start);
+                                continue;
+                            }
+                            records += 1;
+                            if records > limits.max_records {
+                                read_fail = Some(Error::Bcf(BcfError::LimitExceeded {
+                                    detail: format!(
+                                        "VCF record count exceeded max_records ({})",
+                                        limits.max_records
+                                    ),
+                                }));
+                                break;
+                            }
+                            spans.push((start, end, line_no, records));
+                        }
+                        Err(e) => {
+                            read_fail = Some(e);
+                            break;
+                        }
+                    }
+                }
+
+                if !spans.is_empty() {
+                    let out = free_out
+                        .pop()
+                        .unwrap_or_else(|| Vec::with_capacity(raw.len()));
+                    let job = EncodeJob {
+                        batch_id: next_submit_id,
+                        raw,
+                        spans,
+                        out,
+                    };
+                    if let Some(tx) = work_tx.as_ref() {
+                        if tx.send(job).is_ok() {
+                            next_submit_id += 1;
+                            in_flight += 1;
+                        }
+                    }
+                }
+                if let Some(err) = read_fail {
+                    reader_err = Some(err);
+                    reader_done = true;
+                    work_tx = None;
+                } else if hit_eof {
+                    reader_done = true;
+                    work_tx = None;
+                }
+                continue;
+            }
+
+            if in_flight > 0 {
+                match out_rx.recv() {
+                    Ok(msg) => {
+                        in_flight -= 1;
+                        if free_raw.len() < max_in_flight {
+                            free_raw.push(msg.raw);
+                        }
+                        if free_spans.len() < max_in_flight {
+                            free_spans.push(msg.spans);
+                        }
+                        reorder.insert(msg.batch_id, msg.result);
+                    }
+                    Err(_) => break Err(Error::Io(io::Error::other("worker pool exited"))),
+                }
+            }
+        };
+
+        drop(work_tx);
+        drop(out_rx);
+        for h in handles {
+            let _ = h.join();
+        }
+        loop_res
     })
 }
 
@@ -423,6 +756,7 @@ pub struct VcfToBcfStream {
     header: Option<BcfHeader>,
     writer: Option<BcfWriter<Vec<u8>>>,
     rec_buf: BcfRecordBuf,
+    scratch: BcfCodecScratch,
     records: u64,
 }
 
@@ -445,6 +779,7 @@ impl VcfToBcfStream {
             header: None,
             writer: None,
             rec_buf: BcfRecordBuf::default(),
+            scratch: BcfCodecScratch::new(),
             records: 0,
         })
     }
@@ -576,7 +911,13 @@ impl VcfToBcfStream {
             }));
         }
         let header = self.header.as_ref().unwrap();
-        encode_vcf_data_line(header, clean, self.records, &mut self.rec_buf)?;
+        encode_vcf_data_line_with_scratch(
+            header,
+            clean,
+            self.records,
+            &mut self.rec_buf,
+            &mut self.scratch,
+        )?;
         let writer = self.writer.as_mut().unwrap();
         writer.write_record(&self.rec_buf)?;
         drain_writer(writer, out);
@@ -781,5 +1122,126 @@ impl<'a> JsonParser<'a> {
         }
         raw.parse::<u32>()
             .map_err(|_| Error::InvalidConfig(format!("integer out of range for `{field}`: {raw}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_classification_separates_io_from_limits() {
+        let io_err = Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"));
+        assert!(!io_err.is_limit());
+        assert_eq!(io_err.exit_code(), 1);
+        assert_eq!(io_err.kind_name(), "io_error");
+
+        let bcf_io = Error::Bcf(BcfError::Io(io::Error::other("disk failure")));
+        assert!(!bcf_io.is_limit());
+        assert_eq!(bcf_io.exit_code(), 1);
+        assert_eq!(bcf_io.kind_name(), "io_error");
+
+        let line_lim = Error::LineTooLong { line: 3, limit: 8 };
+        assert!(line_lim.is_limit());
+        assert_eq!(line_lim.exit_code(), 1);
+        assert_eq!(line_lim.kind_name(), "line_too_long");
+
+        let bcf_lim = Error::Bcf(BcfError::LimitExceeded {
+            detail: "too many records".to_string(),
+        });
+        assert!(bcf_lim.is_limit());
+        assert_eq!(bcf_lim.exit_code(), 1);
+        assert_eq!(bcf_lim.kind_name(), "limit_exceeded");
+
+        let bad_cfg = Error::InvalidConfig("bad level".to_string());
+        assert!(!bad_cfg.is_limit());
+        assert_eq!(bad_cfg.exit_code(), 2);
+    }
+
+    fn build_synthetic_vcf(n: usize, bad_indices: &[usize]) -> Vec<u8> {
+        let mut s = String::from(
+            "##fileformat=VCFv4.2\n\
+             ##contig=<ID=chr1,length=1000000>\n\
+             ##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n\
+             ##INFO=<ID=AF,Number=A,Type=Float,Description=\"AF\">\n\
+             ##FILTER=<ID=PASS,Description=\"All filters passed\">\n\
+             ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+             ##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n",
+        );
+        for i in 0..n {
+            if bad_indices.contains(&i) {
+                s.push_str(&format!(
+                    "chr1\t{}\trs{i}\tA\tG\t40\tPASS\tBADTAG=1\tGT:DP\t0/1:12\t1/1:20\n",
+                    i + 1
+                ));
+            } else {
+                s.push_str(&format!(
+                    "chr1\t{}\trs{i}\tA\tG\t40\tPASS\tDP={};AF=0.25\tGT:DP\t0/1:{}\t1/1:{}\n",
+                    i + 1,
+                    10 + (i % 50),
+                    5 + (i % 20),
+                    8 + (i % 30),
+                ));
+            }
+        }
+        s.into_bytes()
+    }
+
+    #[test]
+    fn parallel_threads_match_single_thread_bit_for_bit() {
+        let vcf = build_synthetic_vcf(2500, &[]);
+        let cfg = Config::default();
+        let ref_1t = convert_to_vec(
+            &vcf,
+            &cfg,
+            Limits {
+                threads: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        for t in [2usize, 4] {
+            let out = convert_to_vec(
+                &vcf,
+                &cfg,
+                Limits {
+                    threads: t,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(out, ref_1t, "threads={t} diverged from 1T BCF output");
+        }
+    }
+
+    #[test]
+    fn parallel_threads_report_earliest_record_error() {
+        let vcf = build_synthetic_vcf(2500, &[12, 1100, 2200]);
+        let cfg = Config::default();
+        let err_1t = convert_to_vec(
+            &vcf,
+            &cfg,
+            Limits {
+                threads: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err_1t.contains("record #13"), "unexpected error: {err_1t}");
+        for t in [2usize, 4] {
+            let err = convert_to_vec(
+                &vcf,
+                &cfg,
+                Limits {
+                    threads: t,
+                    ..Limits::default()
+                },
+            )
+            .unwrap_err()
+            .to_string();
+            assert_eq!(err, err_1t, "threads={t} did not report earliest error");
+        }
     }
 }

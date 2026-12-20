@@ -213,6 +213,8 @@ def main() -> int:
                 "-p",
                 "moonwater-bed-sample-wasm",
                 "--release",
+                "--config",
+                'profile.release.opt-level="z"',
                 "--target",
                 "wasm32-unknown-unknown",
             ],

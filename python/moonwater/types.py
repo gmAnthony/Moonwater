@@ -119,15 +119,19 @@ def _optional_str(data: Mapping[str, Any], key: str) -> str | None:
     return val
 
 
+ThreadsSpec = int | Literal["auto"]
+
+
 @dataclass(frozen=True)
 class ExecLimits:
     """Explicit execution settings and resource limits (never alter valid scientific outputs).
 
     Fields left as ``None`` defer to the ``moonwater`` CLI's built-in defaults
-    (for example ``threads=None`` defers to the CLI default of ``1``).
-    Per Constitution Article 5 and ADR-0006, ``threads`` is strictly an
-    execution setting and guarantees bit-for-bit identical output across all
-    valid thread counts (``>= 1``).
+    (for example ``threads=None`` defers to the native CLI's adaptive ``auto``
+    default with 128 KiB small-file bypass, and ``1`` on ``wasm32``).
+    Per Constitution Article 5 and ADR-0006 (2026-12-20 amendment), ``threads``
+    is strictly an execution setting and guarantees bit-for-bit identical output
+    across all valid thread counts (``>= 1`` or ``"auto"``).
     """
 
     max_record_bytes: int | None = None
@@ -138,7 +142,7 @@ class ExecLimits:
     max_input_bytes: int | None = None
     max_output_bytes: int | None = None
     max_decompressed_bytes: int | None = None
-    threads: int | None = None
+    threads: ThreadsSpec | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -150,12 +154,17 @@ class ExecLimits:
             "max_input_bytes",
             "max_output_bytes",
             "max_decompressed_bytes",
-            "threads",
         ):
             val = getattr(self, field_name)
             if val is not None and (not isinstance(val, int) or isinstance(val, bool)):
                 raise TypeError(
                     f"ExecLimits.{field_name} must be an int or None, got {type(val).__name__}"
+                )
+        t = self.threads
+        if t is not None and t != "auto":
+            if not isinstance(t, int) or isinstance(t, bool):
+                raise TypeError(
+                    f"ExecLimits.threads must be an int, 'auto', or None, got {t!r}"
                 )
 
     def to_cli_args(self) -> list[str]:
@@ -2072,7 +2081,7 @@ class MlpPrediction:
 
 @dataclass(frozen=True)
 class MlpInferResult:
-    """Canonical JSON report emitted by ``moonwater.mlp-infer`` v0.1.0."""
+    """Canonical JSON report emitted by ``moonwater.mlp-infer`` v1.0.0."""
 
     model_sha256: str
     input_dim: int

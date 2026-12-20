@@ -14,6 +14,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Square,
+  Trash2,
   Workflow,
 } from 'lucide-react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
@@ -49,6 +50,7 @@ import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from '../components/u
 import { NativeSelect } from '../components/ui/native-select.tsx';
 import { configuredBuildService } from '../future/boundaries.ts';
 import type { StreamInputSource } from '../workbench/adapter.ts';
+import { hasSaveFilePickerSupport, pickSaveFileSink } from '../workbench/diskSink.ts';
 import { formatStreamingBadge } from '../workbench/environment.ts';
 import {
   GZIP_DECOMPRESS_TOOL_ID,
@@ -58,6 +60,10 @@ import {
   hasGzipMagic,
   isBinaryUpload,
 } from '../workbench/gzipBoundary.ts';
+import {
+  clearBrowserOpfsCheckpoints,
+  hasBrowserOpfsSupport,
+} from '../workbench/opfsStageStore.ts';
 import { sitePolicy } from '../workbench/policy.ts';
 import { buildRecipeReceipt } from '../workbench/receipt.ts';
 import {
@@ -76,6 +82,7 @@ import {
 import { graphFromRecipe } from '../composer/model.ts';
 import { planComposerDataFlow } from '../composer/dataFlowPlan.ts';
 import { useRecipeRunner } from '../workbench/useRecipeRunner.ts';
+import type { OutputWritableSink } from '../workbench/useWorkbench.ts';
 
 export function RecipeCatalogPage() {
   const state = useCatalog();
@@ -319,6 +326,11 @@ function RecipeDetailPage({
 
   const [prettyOutput, setPrettyOutput] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [enableOpfsCheckpoints, setEnableOpfsCheckpoints] = useState(false);
+  const [opfsClearNotice, setOpfsClearNotice] = useState<string | null>(null);
+  const [streamedFilename, setStreamedFilename] = useState<string | null>(null);
+  const opfsSupported = hasBrowserOpfsSupport();
+  const diskSinkSupported = hasSaveFilePickerSupport();
 
   const selectedPreset = useMemo<RecipeInputPreset | undefined>(
     () => presets.find((item) => item.exampleId === selectedPresetId),
@@ -452,7 +464,9 @@ function RecipeDetailPage({
 
   const displayedFinalOutput = prettyOutput && formattedFinalJson !== null ? formattedFinalJson : finalText;
   const finalIsJson = formattedFinalJson !== null;
-  const hasFinalOutput = Boolean(runner.state.finalOutputBytes || runner.state.finalOutputBlob);
+  const hasFinalOutput = Boolean(
+    runner.state.finalOutputBytes || runner.state.finalOutputBlob || runner.state.streamedToSink,
+  );
   const finalOutputByteLength =
     runner.state.finalOutputByteLength
     ?? runner.state.finalOutputBytes?.byteLength
@@ -678,23 +692,61 @@ function RecipeDetailPage({
     }
   }
 
-  function handleRun() {
+  function suggestedOutputFilename(): string {
+    const sinkCount = plan.ok ? plan.sinkStepIds.length : 0;
+    const outType = sinkCount === 1
+      ? (resolvedSteps.find((s) => s.stepId === (plan.ok ? plan.sinkStepIds[0] : ''))?.tool.outputs[0]?.type.id ?? '')
+      : '';
+    const ext = sinkCount >= 2 || outType.includes('json') ? 'json' : 'out';
+    return `${recipe.ref.id}-${recipe.ref.version}-output.${ext}`;
+  }
+
+  function startRecipeRun(outputSink?: OutputWritableSink) {
     if (!plan.ok || busy || presetLoading || effectiveInputError) return;
     setCopyState('idle');
     setPrettyOutput(false);
+    setOpfsClearNotice(null);
+    setStreamedFilename(outputSink?.filename ?? null);
     if (isMultiPort) {
       const portMap: Record<string, StreamInputSource> = {};
       for (const binding of recipeInputs) {
         const ps = portStates[binding.name];
         portMap[binding.name] = ps?.file ?? ps?.bytes ?? new Uint8Array(0);
       }
-      void runner.run(portMap);
+      void runner.run(portMap, {
+        outputSink,
+        enableOpfsCheckpoints,
+        resumeFromCheckpoints: enableOpfsCheckpoints,
+      });
     } else {
       const source: StreamInputSource = inputFile ?? inputBytes;
       void runner.run(source, {
         gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
+        outputSink,
+        enableOpfsCheckpoints,
+        resumeFromCheckpoints: enableOpfsCheckpoints,
       });
     }
+  }
+
+  function handleRun() {
+    startRecipeRun();
+  }
+
+  async function handleStreamToDisk() {
+    if (!plan.ok || busy || presetLoading || effectiveInputError) return;
+    const sink = await pickSaveFileSink(suggestedOutputFilename());
+    if (!sink) return;
+    startRecipeRun(sink);
+  }
+
+  async function handleClearOpfsCheckpoints() {
+    const removed = await clearBrowserOpfsCheckpoints();
+    setOpfsClearNotice(
+      removed > 0
+        ? `Cleared ${removed} OPFS checkpoint ${removed === 1 ? 'file' : 'files'}.`
+        : 'OPFS checkpoints cleared (0 files present).',
+    );
   }
 
   async function handleCopyFinalOutput() {
@@ -763,6 +815,9 @@ function RecipeDetailPage({
       summary: runner.state.summary,
       totalElapsedMs: runner.state.totalElapsedMs ?? null,
       streamingStepIds: runner.state.streamingStepIds,
+      resumedStepIds: runner.state.resumedStepIds ?? [],
+      checkpointCount: runner.state.checkpointCount ?? 0,
+      streamedToSink: runner.state.streamedToSink ?? false,
       inputBytes: runner.state.inputBytes ?? inputSize,
       inputSha256: runner.state.inputSha256 ?? null,
       inputDigests: runner.state.inputDigests ?? null,
@@ -777,6 +832,7 @@ function RecipeDetailPage({
         configCanonical: canonicalJson(step.config),
         status: step.status,
         streamed: step.streamed ?? false,
+        resumedFromCheckpoint: step.resumedFromCheckpoint ?? false,
         elapsedMs: step.elapsedMs ?? null,
         inputBytes: step.inputBytes ?? null,
         outputBytes: step.outputBytes ?? null,
@@ -1165,6 +1221,45 @@ function RecipeDetailPage({
                 </Alert>
               ) : null}
 
+              {opfsSupported ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+                  <label htmlFor="recipe-opfs-checkpoints-toggle" className="flex cursor-pointer items-center gap-2">
+                    <Checkbox
+                      id="recipe-opfs-checkpoints-toggle"
+                      data-testid="recipe-opfs-checkpoints-toggle"
+                      checked={enableOpfsCheckpoints}
+                      disabled={busy}
+                      onCheckedChange={(checked) => {
+                        setEnableOpfsCheckpoints(checked === true);
+                        setOpfsClearNotice(null);
+                      }}
+                    />
+                    <span>
+                      <span className="font-medium text-foreground">OPFS StageCut Checkpoints (Crash-Resumable)</span>
+                      <span className="ml-1 text-muted-foreground">
+                        — persist verified <Mono>StageCut</Mono> wave boundaries locally in browser storage
+                      </span>
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {opfsClearNotice ? (
+                      <span className="text-muted-foreground">{opfsClearNotice}</span>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      data-testid="recipe-clear-opfs-checkpoints"
+                      disabled={busy}
+                      onClick={() => void handleClearOpfsCheckpoints()}
+                    >
+                      <Trash2 className="size-3.5" /> Clear OPFS checkpoints
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button
                   type="button"
@@ -1173,6 +1268,17 @@ function RecipeDetailPage({
                 >
                   <Play /> Run recipe
                 </Button>
+                {diskSinkSupported ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid="recipe-stream-to-disk"
+                    disabled={busy || presetLoading || Boolean(effectiveInputError)}
+                    onClick={() => void handleStreamToDisk()}
+                  >
+                    <Download /> Stream output to disk
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   variant="outline"
@@ -1341,6 +1447,7 @@ function RecipeDetailPage({
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={Boolean(runner.state.streamedToSink)}
                 onClick={handleDownloadFinalOutput}
               >
                 <Download /> Download output
@@ -1365,6 +1472,19 @@ function RecipeDetailPage({
               </Button>
             </div>
           </div>
+
+          {runner.state.streamedToSink ? (
+            <div
+              data-testid="recipe-streamed-to-disk-notice"
+              className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+            >
+              <StatusBadge kind="pass">Disk sink</StatusBadge>
+              <span>
+                Streamed directly to{' '}
+                <Mono className="text-foreground">{streamedFilename ?? 'selected file'}</Mono> without buffering the full terminal output in JS heap RAM.
+              </span>
+            </div>
+          ) : null}
 
           {copyState === 'failed' ? (
             <p className="text-xs text-muted-foreground">Clipboard access was unavailable. Use Download output instead.</p>
@@ -1550,6 +1670,9 @@ function RunnableStepItem({
             <Badge variant="outline">{step.tool.ref.version}</Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {trace?.resumedFromCheckpoint ? (
+              <Badge variant="secondary" className="font-mono text-[0.65rem]">Resumed (OPFS)</Badge>
+            ) : null}
             {trace?.streamed ? (
               <Badge variant="secondary" className="font-mono text-[0.65rem]">streamed</Badge>
             ) : null}

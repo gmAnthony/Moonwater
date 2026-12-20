@@ -24,7 +24,8 @@ mod reader;
 mod writer;
 
 pub use codec::{
-    decode_record_to_vcf_line, encode_vcf_fields_to_record, BcfRecordBuf, FLOAT_EOV_BITS,
+    decode_record_to_vcf_line, decode_record_to_vcf_line_with_scratch, encode_vcf_fields_to_record,
+    encode_vcf_fields_to_record_with_scratch, BcfCodecScratch, BcfRecordBuf, FLOAT_EOV_BITS,
     FLOAT_MISSING_BITS, INT16_EOV, INT16_MISSING, INT32_EOV, INT32_MISSING, INT8_EOV, INT8_MISSING,
 };
 pub use error::BcfError;

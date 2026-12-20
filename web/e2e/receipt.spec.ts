@@ -37,7 +37,7 @@ test('downloads ADR-0008 receipt on moonwater.seq-stats, verifies locally, and d
   };
   expect(parsed.schemaVersion).toBe('1');
   expect(parsed.kind).toBe('tool');
-  expect(parsed.moonwaterVersion).toBe('1.6.0');
+  expect(parsed.moonwaterVersion).toBe('1.7.0');
   expect(parsed.decompress).toBeNull();
   expect(parsed.tool).toEqual({ id: 'moonwater.seq-stats', version: '1.0.0' });
   expect(parsed.inputs.sequences?.bytes).toBeGreaterThan(0);
@@ -77,7 +77,7 @@ test('downloads CLI-identical multi-input ADR-0008 receipt on moonwater.bed-inte
   const rawReceipt = readFileSync(receiptPath!, 'utf8');
 
   // Byte-for-byte identical to `moonwater run moonwater.bed-intersect --config '{"mode":"intersect"}' --input-port a=a.bed --input-port b=b.bed --receipt ...`.
-  const expectedCliReceipt = '{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"1.6.0","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"1.0.0"}}\n';
+  const expectedCliReceipt = '{"config":{"mode":"intersect"},"decompress":null,"inputs":{"a":{"bytes":270,"sha256":"dd244da86bf8459f203260b46df7568db517281aa8a1addb12e8ee3bde97e1ef"},"b":{"bytes":273,"sha256":"73d2226f5cc71dd48c9454d701a95c0a65c121b734adef2e7ff3998573036a11"}},"kind":"tool","moonwaterVersion":"1.7.0","output":{"bytes":59,"sha256":"524cc9d242df83ab69ee197a25d3a3f6c1665cd757b9eae2617d0f7d54b226b6"},"schemaVersion":"1","tool":{"id":"moonwater.bed-intersect","version":"1.0.0"}}\n';
   expect(rawReceipt).toBe(expectedCliReceipt);
 
   // Load the downloaded receipt file into the Verify receipt panel.

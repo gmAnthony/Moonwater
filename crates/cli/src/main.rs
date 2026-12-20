@@ -89,7 +89,7 @@ Commands:
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
         --decompress-port <NAME>=gzip  Explicit opt-in per-port gzip/BGZF decompression (repeatable; supported on multi-input and single-input tools)
         --reference-fai <FILE>         SAMtools .fai index for O(window)-RAM GRCh38-safe reference loading (vcf-normalize, bed-nuc; never alters output)
-        --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1; supported by seq-*, vcf-filter, vcf-stats, bgzf-compress, and bam-*)
+        --threads <N|auto>             Intra-tool worker threads >= 1 or `auto` (default: auto on native, 128 KiB small-file bypass; 1 on wasm32)
         --max-record-bytes <BYTES>     Execution limit per sequence record
         --max-line-bytes <BYTES>       Execution limit per BED/VCF/GFF line (default: 1048576)
         --max-records <COUNT>          Execution limit on record/interval count
@@ -101,15 +101,15 @@ Commands:
 
   seq-stats --format <fasta|fastq> [OPTIONS] [FILE]
       Shortcut for `moonwater.seq-stats@1.0.0` (`--format`/`-f` required; never guessed from filename).
-      Options: -f/--format <fasta|fastq>, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --threads <N>, --receipt <FILE>, --echo-config, --max-record-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
+      Options: -f/--format <fasta|fastq>, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --threads <N|auto>, --receipt <FILE>, --echo-config, --max-record-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
 
   bam-stats [OPTIONS] [FILE]
       Shortcut for `moonwater.bam-stats@1.0.0` (natively BGZF/gzip SAMv1 BAM).
-      Options: --require-bgzf-eof, -i/--input <FILE>, -o/--output <FILE>, --threads <N>, --receipt <FILE>, --echo-config, --max-decompressed-bytes <N>
+      Options: --require-bgzf-eof, -i/--input <FILE>, -o/--output <FILE>, --threads <N|auto>, --receipt <FILE>, --echo-config, --max-decompressed-bytes <N>
 
   vcf-stats [OPTIONS] [FILE]
       Shortcut for `moonwater.vcf-stats@1.0.0`.
-      Options: --include-sv-breakdown, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --threads <N>, --receipt <FILE>, --echo-config, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
+      Options: --include-sv-breakdown, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --threads <N|auto>, --receipt <FILE>, --echo-config, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
 
   bed-stats [OPTIONS] [FILE]
       Shortcut for `moonwater.bed-stats@1.0.0`.
@@ -125,7 +125,7 @@ Commands:
 
   slice --input <FILE> --index <BAI|TBI|CSI> --region <CHR[:START-END]> [OPTIONS]
       Pure-Rust BGZF random-access region slicer for indexed BAM (.bai/.csi) and Tabix (.tbi/.csi) files (ADR-0017 Pillar 5).
-      Options: --input/-i <FILE>, --index/-x <FILE>, --region/-r <REGION>, --no-header, --threads <N>, --output/-o <FILE>, --max-decompressed-bytes <N>
+      Options: --input/-i <FILE>, --index/-x <FILE>, --region/-r <REGION>, --no-header, --threads <N|auto>, --output/-o <FILE>, --max-decompressed-bytes <N>
 
   faidx --fasta <FASTA> (--fai <FAI> --region <CHR[:START-END]> | --build-fai) [OPTIONS]
       Pure-Rust SAMtools .fai FASTA index builder and O(window)-RAM subsequence extractor (ADR-0017 Pillar 5).
@@ -182,7 +182,7 @@ Commands:
 
   run-recipe <recipe.json> [OPTIONS]
       Validate and execute a linear, single-root fan-out, or multi-port acyclic DAG recipe in-process (ADR-0005, ADR-0009, ADR-0011).
-      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --decompress-port <NAME>=gzip (repeatable), --threads <N>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
+      Options: --input <FILE>, --input-port <NAME>=<FILE> (repeatable; required for multi-input recipes), --output <FILE>, --receipt <FILE>, --decompress <CODEC>, --decompress-port <NAME>=gzip (repeatable), --threads <N|auto>, --max-record-bytes <BYTES>, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-distinct-kmers <COUNT>, --max-input-bytes <BYTES>, --max-output-bytes <BYTES>, --max-decompressed-bytes <BYTES>
 
   verify-receipt <receipt.json> [OPTIONS]
       Offline-verify a SHA-256 provenance receipt by hashing inputs and re-executing the pinned tool or recipe (ADR-0008).
@@ -191,7 +191,7 @@ Commands:
         --input-port <NAME>=<FILE>     Named input port binding (repeatable; required for multi-input tools and recipes)
         --recipe <FILE>                Recipe JSON file (required when receipt kind is `recipe`)
         --output <FILE>                Optional existing output artifact to verify against receipt.output
-        --threads <N>                  Explicit worker threads >= 1 (receipts verify cleanly under any thread count)
+        --threads <N|auto>             Worker threads >= 1 or `auto` (default: auto; receipts verify cleanly under any thread count)
         --json                         Emit canonical JSON verification report
         (also accepts --max-record-bytes, --max-line-bytes, --max-records, --max-distinct-kmers, --max-leading-empty-lines, --max-input-bytes, --max-output-bytes, --max-decompressed-bytes)
 
@@ -568,6 +568,7 @@ fn cmd_run(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliEr
     let mut decompress_ports: BTreeMap<String, DecompressCodec> = BTreeMap::new();
     let mut reference_fai: Option<String> = None;
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -740,14 +741,9 @@ fn cmd_run(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliEr
             "--threads" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| {
-                    CliError::config("--threads requires a positive integer >= 1")
+                    CliError::config("--threads requires a positive integer >= 1 or `auto`")
                 })?;
-                limits.threads = raw
-                    .parse::<usize>()
-                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
-                if limits.threads == 0 {
-                    return Err(CliError::config("--threads must be >= 1"));
-                }
+                threads_spec = parse_threads_spec(raw).map_err(CliError::config)?;
             }
             "-" => {
                 if tool_spec.is_none() {
@@ -884,6 +880,9 @@ fn cmd_run(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliEr
                     .with_tool(tool.id),
             );
         }
+
+        let port_paths: Vec<&str> = input_ports.values().map(String::as_str).collect();
+        limits.threads = resolve_threads(threads_spec, &port_paths);
 
         validate_tool_config(tool, &config_bytes)?;
         if echo_config {
@@ -1222,6 +1221,8 @@ fn cmd_run(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliEr
         }
     }
 
+    let single_paths: Vec<&str> = input_path.as_deref().into_iter().collect();
+    limits.threads = resolve_threads(threads_spec, &single_paths);
     let port_name = declared_ports
         .first()
         .map(|(name, _)| name.as_str())
@@ -1346,6 +1347,58 @@ fn execute_single_input_tool(
     Ok(ExitCode::from(EXIT_OK))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const SMALL_FILE_THREAD_BYPASS_BYTES: u64 = 128 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ThreadsSpec {
+    #[default]
+    Auto,
+    Fixed(usize),
+}
+
+fn parse_threads_spec(raw: &str) -> Result<ThreadsSpec, String> {
+    if raw == "auto" {
+        return Ok(ThreadsSpec::Auto);
+    }
+    let n = raw.parse::<usize>().map_err(|_| {
+        format!("invalid --threads `{raw}` (expected positive integer >= 1 or `auto`)")
+    })?;
+    if n == 0 {
+        return Err("--threads must be >= 1 or `auto`".to_string());
+    }
+    Ok(ThreadsSpec::Fixed(n))
+}
+
+fn resolve_threads(spec: ThreadsSpec, input_paths: &[&str]) -> usize {
+    match spec {
+        ThreadsSpec::Fixed(n) => n,
+        ThreadsSpec::Auto => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = input_paths;
+                1
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if !input_paths.is_empty()
+                    && input_paths.iter().all(|p| {
+                        *p != "-"
+                            && std::fs::metadata(p)
+                                .map(|m| m.is_file() && m.len() < SMALL_FILE_THREAD_BYPASS_BYTES)
+                                .unwrap_or(false)
+                    })
+                {
+                    return 1;
+                }
+                std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(1)
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct SingleShortcutOpts {
     input_path: Option<String>,
@@ -1354,6 +1407,7 @@ struct SingleShortcutOpts {
     decompress: Option<DecompressCodec>,
     echo_config: bool,
     limits: ExecLimits,
+    threads_spec: ThreadsSpec,
 }
 
 #[derive(Clone, Copy)]
@@ -1432,14 +1486,11 @@ fn parse_common_single_arg(
         "--threads" if caps.threads => {
             *idx += 1;
             let raw = args.get(*idx).ok_or_else(|| {
-                CliError::config("--threads requires a positive integer >= 1").with_tool(tool_id)
+                CliError::config("--threads requires a positive integer >= 1 or `auto`")
+                    .with_tool(tool_id)
             })?;
-            opts.limits.threads = raw.parse::<usize>().map_err(|_| {
-                CliError::config(format!("invalid --threads `{raw}`")).with_tool(tool_id)
-            })?;
-            if opts.limits.threads == 0 {
-                return Err(CliError::config("--threads must be >= 1").with_tool(tool_id));
-            }
+            opts.threads_spec =
+                parse_threads_spec(raw).map_err(|msg| CliError::config(msg).with_tool(tool_id))?;
             Ok(true)
         }
         "--max-record-bytes" if caps.record_bytes => {
@@ -1540,7 +1591,7 @@ Execution and I/O options:
   -i, --input <FILE>             Input FASTA/FASTQ file (default: stdin, or `-`; may also pass positional FILE)
   -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
   --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
-  --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1)
+  --threads <N|auto>             Intra-tool worker threads >= 1 or `auto` (default: auto on native, 128 KiB small-file bypass; 1 on wasm32)
   --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
   --echo-config                  Print resolved canonical JSON config notice to stderr after validation
   --max-record-bytes <BYTES>     Execution limit per sequence record
@@ -1612,6 +1663,8 @@ fn cmd_seq_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode,
         .with_tool(tool.id)
     })?;
     let config_bytes = format!(r#"{{"format":"{format}"}}"#).into_bytes();
+    let single_paths: Vec<&str> = opts.input_path.as_deref().into_iter().collect();
+    opts.limits.threads = resolve_threads(opts.threads_spec, &single_paths);
     execute_single_input_tool(
         tool,
         &config_bytes,
@@ -1639,7 +1692,7 @@ Optional scientific configuration:
 Execution and I/O options:
   -i, --input <FILE>             Input BGZF/gzip BAM file (default: stdin, or `-`; may also pass positional FILE)
   -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
-  --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1)
+  --threads <N|auto>             Intra-tool worker threads >= 1 or `auto` (default: auto on native, 128 KiB small-file bypass; 1 on wasm32)
   --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
   --echo-config                  Print resolved canonical JSON config notice to stderr after validation
   --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (default: 4294967296)
@@ -1685,6 +1738,8 @@ fn cmd_bam_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode,
     }
 
     let config_bytes = format!(r#"{{"requireBgzfEof":{require_bgzf_eof}}}"#).into_bytes();
+    let single_paths: Vec<&str> = opts.input_path.as_deref().into_iter().collect();
+    opts.limits.threads = resolve_threads(opts.threads_spec, &single_paths);
     execute_single_input_tool(
         tool,
         &config_bytes,
@@ -1712,7 +1767,7 @@ Execution and I/O options:
   -i, --input <FILE>             Input VCF file (default: stdin, or `-`; may also pass positional FILE)
   -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
   --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
-  --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1)
+  --threads <N|auto>             Intra-tool worker threads >= 1 or `auto` (default: auto on native, 128 KiB small-file bypass; 1 on wasm32)
   --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
   --echo-config                  Print resolved canonical JSON config notice to stderr after validation
   --max-line-bytes <BYTES>       Execution limit per VCF line (default: 1048576)
@@ -1760,6 +1815,8 @@ fn cmd_vcf_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode,
     }
 
     let config_bytes = format!(r#"{{"includeSvBreakdown":{include_sv_breakdown}}}"#).into_bytes();
+    let single_paths: Vec<&str> = opts.input_path.as_deref().into_iter().collect();
+    opts.limits.threads = resolve_threads(opts.threads_spec, &single_paths);
     execute_single_input_tool(
         tool,
         &config_bytes,
@@ -3256,7 +3313,7 @@ const MLP_INFER_USAGE: &str = "\
 Usage: moonwater mlp-infer --model <SAFETENSORS> --config <JSON|@FILE> [OPTIONS]
 
 Deterministic, zero-dependency frozen-model MLP/dense neural network inference
-runner (`moonwater.mlp-infer` v0.1.0; scientificValidation: not-provided).
+runner (`moonwater.mlp-infer` v1.0.0; scientificValidation: not-provided).
 
 Required options:
   -m, --model <FILE>             Frozen HuggingFace safetensors model (F32/F64, or `-` for stdin)
@@ -3797,6 +3854,7 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut decompress: Option<DecompressCodec> = None;
     let mut decompress_ports: BTreeMap<String, DecompressCodec> = BTreeMap::new();
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -3932,14 +3990,9 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             "--threads" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| {
-                    CliError::config("--threads requires a positive integer >= 1")
+                    CliError::config("--threads requires a positive integer >= 1 or `auto`")
                 })?;
-                limits.threads = raw
-                    .parse::<usize>()
-                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
-                if limits.threads == 0 {
-                    return Err(CliError::config("--threads must be >= 1"));
-                }
+                threads_spec = parse_threads_spec(raw).map_err(CliError::config)?;
             }
             other if other.starts_with('-') => {
                 return Err(CliError::usage(format!(
@@ -4015,6 +4068,9 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 "at most one `--input-port` may read from stdin (`-`)",
             ));
         }
+
+        let port_paths: Vec<&str> = input_ports.values().map(String::as_str).collect();
+        limits.threads = resolve_threads(threads_spec, &port_paths);
 
         if let Some(rpath) = receipt_path.as_deref() {
             let recipe_sha256 = canonical_recipe_sha256(&text)?;
@@ -4140,6 +4196,9 @@ fn cmd_run_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         ));
     }
 
+    let single_paths: Vec<&str> = input_path.as_deref().into_iter().collect();
+    limits.threads = resolve_threads(threads_spec, &single_paths);
+
     if let Some(rpath) = receipt_path.as_deref() {
         let recipe_sha256 = canonical_recipe_sha256(&text)?;
         let (input_digest, output_digest) = with_io_hashing(
@@ -4178,6 +4237,7 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
     let mut recipe_path: Option<String> = None;
     let mut as_json = false;
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -4311,14 +4371,9 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
             "--threads" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| {
-                    CliError::config("--threads requires a positive integer >= 1")
+                    CliError::config("--threads requires a positive integer >= 1 or `auto`")
                 })?;
-                limits.threads = raw
-                    .parse::<usize>()
-                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
-                if limits.threads == 0 {
-                    return Err(CliError::config("--threads must be >= 1"));
-                }
+                threads_spec = parse_threads_spec(raw).map_err(CliError::config)?;
             }
             other if other.starts_with('-') => {
                 return Err(CliError::usage(format!(
@@ -4357,6 +4412,12 @@ fn cmd_verify_receipt(args: &[String]) -> Result<ExitCode, CliError> {
             (None, parsed)
         }
     };
+
+    let mut verify_paths: Vec<&str> = input_ports.values().map(String::as_str).collect();
+    if let Some(p) = input_path.as_deref() {
+        verify_paths.push(p);
+    }
+    limits.threads = resolve_threads(threads_spec, &verify_paths);
 
     let recomputed_output = match &receipt.kind {
         ReceiptKind::Tool {
@@ -5388,7 +5449,7 @@ Required options:
 
 Optional flags:
   --no-header                    Omit leading header lines on Tabix slices (matches `tabix <file> <region>`)
-  --threads <N>                  Parallel BGZF output threads for BAM slices >= 1 (default: 1)
+  --threads <N|auto>             Parallel BGZF output threads for BAM slices >= 1 or `auto` (default: auto on native, 128 KiB bypass; 1 on wasm32)
   -o, --output <FILE>            Output file path (default: stdout, or `-`)
   --max-decompressed-bytes <N>   Execution limit on decompressed bytes (default: 4294967296)
   -h, --help                     Show this help text
@@ -5442,6 +5503,7 @@ fn cmd_slice(args: &[String]) -> Result<ExitCode, CliError> {
     let mut include_header = true;
     let mut output_path: Option<String> = None;
     let mut limits = ExecLimits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     let mut i = 0;
     while i < args.len() {
@@ -5488,14 +5550,9 @@ fn cmd_slice(args: &[String]) -> Result<ExitCode, CliError> {
             "--threads" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| {
-                    CliError::config("--threads requires a positive integer >= 1")
+                    CliError::config("--threads requires a positive integer >= 1 or `auto`")
                 })?;
-                limits.threads = raw
-                    .parse::<usize>()
-                    .map_err(|_| CliError::config(format!("invalid --threads `{raw}`")))?;
-                if limits.threads == 0 {
-                    return Err(CliError::config("--threads must be >= 1"));
-                }
+                threads_spec = parse_threads_spec(raw).map_err(CliError::config)?;
             }
             "--max-decompressed-bytes" => {
                 i += 1;
@@ -5559,6 +5616,7 @@ fn cmd_slice(args: &[String]) -> Result<ExitCode, CliError> {
         )
         .map_err(map_index_err)?;
     } else {
+        limits.threads = resolve_threads(threads_spec, &[input_path.as_str()]);
         let bam_limits = moonwater_bamio::Limits::new(limits.max_decompressed_bytes)
             .with_threads(limits.threads);
         moonwater_bamio::slice_bam_region(

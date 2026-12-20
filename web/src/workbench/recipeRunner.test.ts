@@ -1157,6 +1157,366 @@ describe('ADR-0016 wave planning and lockstep multi-instance streaming', () => {
   });
 });
 
+describe('OPFS StageCut checkpoints and streaming disk sinks', () => {
+  const publicCatalog = loadCatalog(publicCatalogDir);
+
+  it('writes StageCut checkpoints, resumes Wave 0 skipping WASM execution with identical output/receipt, misses on changed input/config, rejects corrupted checkpoints fail-closed, and clears cleanly', async () => {
+    const {
+      computeBrowserStageCutKey,
+      createMemoryBrowserStageStore,
+      createOpfsStageStore,
+    } = await import('./opfsStageStore.ts');
+
+    const loadModule = loadDiskModule(publicCatalogDir);
+    const baseExecutor = createAdapterStepExecutor();
+    const clinicalPlan = resolveRecipePipeline(publicCatalog, loadClinicalPanelQcRecipe(publicCatalog));
+    expect(clinicalPlan.ok).toBe(true);
+    if (!clinicalPlan.ok) return;
+
+    const vcfBytes = new TextEncoder().encode([
+      '##fileformat=VCFv4.2',
+      '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+      'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+      'chr1\t110\t.\tC\tT\t15\tPASS\t.',
+      'chr1\t500\t.\tT\tC\t80\tPASS\t.',
+      'chr2\t205\t.\tC\tG\t35\tPASS\t.',
+      '',
+    ].join('\n'));
+    const panelBytes = new TextEncoder().encode('chr2\t200\t220\nchr1\t100\t120\n');
+    const panelBytesChanged = new TextEncoder().encode('chr2\t200\t230\nchr1\t100\t120\n');
+
+    const executedStepIds: string[] = [];
+    const countingExecutor: RecipeStepExecutor = async (input) => {
+      executedStepIds.push(input.step.stepId);
+      return baseExecutor(input);
+    };
+    Object.defineProperty(countingExecutor, 'supportsStreaming', { value: true, enumerable: true });
+    Object.defineProperty(countingExecutor, 'createStreamSession', {
+      value: baseExecutor.createStreamSession,
+      enumerable: true,
+    });
+
+    const stageCutStore = createMemoryBrowserStageStore({ keepCheckpoints: true, verifyDigestOnResume: true });
+
+    // Run 1: cold cache writes Wave 0 (`merge_panel`) checkpoint.
+    const run1 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(run1.phase).toBe('completed');
+    expect(run1.checkpointCount).toBe(1);
+    expect(run1.resumedStepIds).toBeUndefined();
+    expect(executedStepIds).toContain('merge_panel');
+    expect(run1.steps.find((s) => s.stepId === 'merge_panel')?.resumedFromCheckpoint).toBeUndefined();
+
+    // Run 2: simulated reload skips Wave 0 WASM execution completely, bit-identical output & receipt digests!
+    executedStepIds.length = 0;
+    const run2 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(run2.phase).toBe('completed');
+    expect(executedStepIds).not.toContain('merge_panel');
+    expect(run2.resumedStepIds).toEqual(['merge_panel']);
+    expect(run2.checkpointCount).toBe(1);
+    expect(run2.steps.find((s) => s.stepId === 'merge_panel')?.resumedFromCheckpoint).toBe(true);
+    expect(run2.finalOutputBytes).toEqual(run1.finalOutputBytes);
+    expect(run2.finalOutputSha256).toBe(run1.finalOutputSha256);
+    expect(run2.inputDigests).toEqual(run1.inputDigests);
+
+    // Run 3: changed panel input MUST miss cache and recompute Wave 0.
+    executedStepIds.length = 0;
+    const run3 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytesChanged]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(run3.phase).toBe('completed');
+    expect(executedStepIds).toContain('merge_panel');
+    expect(run3.resumedStepIds).toBeUndefined();
+
+    // Run 4: changed Wave 0 config MUST miss cache and recompute Wave 0.
+    const modifiedSteps = clinicalPlan.steps.map((s) =>
+      s.stepId === 'merge_panel' ? { ...s, config: { ...s.config, distance: 10 } } : s,
+    );
+    executedStepIds.length = 0;
+    const run4 = await runRecipePipeline(
+      modifiedSteps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(run4.phase).toBe('completed');
+    expect(executedStepIds).toContain('merge_panel');
+    expect(run4.resumedStepIds).toBeUndefined();
+
+    // Run 5: clear() wipes all checkpoints so original inputs recompute Wave 0.
+    await stageCutStore.clear();
+    executedStepIds.length = 0;
+    const run5 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(run5.phase).toBe('completed');
+    expect(executedStepIds).toContain('merge_panel');
+    expect(run5.resumedStepIds).toBeUndefined();
+
+    // Run 6: OPFS mock directory store rejects corrupted .bin bytes and truncated length fail-closed!
+    const files = new Map<string, Uint8Array>();
+    const mockDir = {
+      async getFileHandle(name: string, opts?: { create?: boolean }) {
+        if (!files.has(name)) {
+          if (!opts?.create) throw new Error(`NotFoundError: ${name}`);
+          files.set(name, new Uint8Array(0));
+        }
+        return {
+          name,
+          async getFile() {
+            return new Blob([files.get(name)!.slice().buffer]);
+          },
+          async createWritable() {
+            const chunks: Uint8Array[] = [];
+            return {
+              async write(data: Uint8Array) {
+                chunks.push(data.slice());
+              },
+              async close() {
+                const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+                const merged = new Uint8Array(total);
+                let off = 0;
+                for (const c of chunks) {
+                  merged.set(c, off);
+                  off += c.byteLength;
+                }
+                files.set(name, merged);
+              },
+              async abort() {},
+            };
+          },
+        };
+      },
+      async removeEntry(name: string) {
+        files.delete(name);
+      },
+      async *keys() {
+        for (const k of files.keys()) yield k;
+      },
+    };
+    const opfsStore = createOpfsStageStore(mockDir, {
+      keepCheckpoints: true,
+      verifyDigestOnResume: true,
+      preferSyncAccessHandle: false,
+    });
+    const opfsRun1 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore: opfsStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(opfsRun1.phase).toBe('completed');
+    const binName = [...files.keys()].find((k) => k.endsWith('.bin'));
+    expect(binName).toBeDefined();
+
+    // Flip 1 byte in .bin -> fail-closed null -> recomputes Wave 0 cleanly.
+    const tampered = files.get(binName!)!.slice();
+    tampered[0] ^= 0xff;
+    files.set(binName!, tampered);
+    executedStepIds.length = 0;
+    const opfsRun2 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore: opfsStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(opfsRun2.phase).toBe('completed');
+    expect(executedStepIds).toContain('merge_panel');
+    expect(opfsRun2.resumedStepIds).toBeUndefined();
+    expect(opfsRun2.finalOutputSha256).toBe(opfsRun1.finalOutputSha256);
+
+    // Truncate .bin -> fail-closed null -> recomputes Wave 0 cleanly.
+    files.set(binName!, files.get(binName!)!.subarray(0, 2));
+    executedStepIds.length = 0;
+    const opfsRun3 = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: countingExecutor,
+        recipeRef: clinicalPlan.recipeRef,
+        stageCutStore: opfsStore,
+        resumeFromCheckpoints: true,
+      },
+    );
+    expect(opfsRun3.phase).toBe('completed');
+    expect(executedStepIds).toContain('merge_panel');
+    expect(opfsRun3.finalOutputSha256).toBe(opfsRun1.finalOutputSha256);
+
+    // Confirm key formula is deterministic and sensitive to recipeVersion.
+    const k1 = computeBrowserStageCutKey({
+      recipeId: 'r',
+      recipeVersion: '1.0.0',
+      stepId: 's',
+      toolId: 't',
+      toolVersion: '1.0.0',
+      config: { b: 1, a: 2 },
+      upstreamDigests: { input: { bytes: 3, sha256: 'a'.repeat(64) } },
+    });
+    const k2 = computeBrowserStageCutKey({
+      recipeId: 'r',
+      recipeVersion: '1.0.0',
+      stepId: 's',
+      toolId: 't',
+      toolVersion: '1.0.0',
+      config: { a: 2, b: 1 },
+      upstreamDigests: { input: { bytes: 3, sha256: 'a'.repeat(64) } },
+    });
+    const k3 = computeBrowserStageCutKey({
+      recipeId: 'r',
+      recipeVersion: '2.0.0',
+      stepId: 's',
+      toolId: 't',
+      toolVersion: '1.0.0',
+      config: { a: 2, b: 1 },
+      upstreamDigests: { input: { bytes: 3, sha256: 'a'.repeat(64) } },
+    });
+    expect(k1).toBe(k2);
+    expect(k1).not.toBe(k3);
+  });
+
+  it('streams single-sink lockstep and multi-sink JSON bundle outputs directly through onOutputChunk without retaining finalOutputBytes/Blob', async () => {
+    const loadModule = loadDiskModule(publicCatalogDir);
+    const executor = createAdapterStepExecutor();
+
+    // 1. Single-sink multi-wave lockstep recipe (clinical-panel-vcf-qc)
+    const clinicalPlan = resolveRecipePipeline(publicCatalog, loadClinicalPanelQcRecipe(publicCatalog));
+    expect(clinicalPlan.ok).toBe(true);
+    if (!clinicalPlan.ok) return;
+    const vcfBytes = new TextEncoder().encode([
+      '##fileformat=VCFv4.2',
+      '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+      'chr1\t105\t.\tA\tG\t50\tPASS\t.',
+      'chr2\t205\t.\tC\tG\t35\tPASS\t.',
+      '',
+    ].join('\n'));
+    const panelBytes = new TextEncoder().encode('chr2\t200\t220\nchr1\t100\t120\n');
+
+    const baseline = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      { loadModule, executeStep: executor, recipeRef: clinicalPlan.recipeRef },
+    );
+    const chunks: Uint8Array[] = [];
+    const streamed = await runRecipePipeline(
+      clinicalPlan.steps,
+      { variants: new Blob([vcfBytes]), panel: new Blob([panelBytes]) },
+      {
+        loadModule,
+        executeStep: executor,
+        recipeRef: clinicalPlan.recipeRef,
+        streamToSink: true,
+        onOutputChunk: async (chunk) => {
+          chunks.push(chunk.slice());
+        },
+      },
+    );
+    const reassembled = new Uint8Array(chunks.reduce((s, c) => s + c.byteLength, 0));
+    let off = 0;
+    for (const c of chunks) {
+      reassembled.set(c, off);
+      off += c.byteLength;
+    }
+    expect(streamed.phase).toBe('completed');
+    expect(streamed.streamedToSink).toBe(true);
+    expect(streamed.finalOutputBytes).toBeUndefined();
+    expect(streamed.finalOutputBlob).toBeUndefined();
+    expect(reassembled).toEqual(baseline.finalOutputBytes);
+    expect(streamed.finalOutputSha256).toBe(baseline.finalOutputSha256);
+    expect(streamed.inputDigests).toEqual(baseline.inputDigests);
+
+    // 2. Multi-sink JSON bundle recipe (fastq-qc-bundle)
+    const bundlePlan = resolveRecipePipeline(publicCatalog, loadFastqQcBundleRecipe(publicCatalog));
+    expect(bundlePlan.ok).toBe(true);
+    if (!bundlePlan.ok) return;
+    const readsBytes = new Uint8Array(readFileSync(join(publicCatalogDir, 'assets/moonwater.seq-filter/1.0.0/reads.fq')));
+    const bundleBaseline = await runRecipePipeline(
+      bundlePlan.steps,
+      new Blob([readsBytes]),
+      { loadModule, executeStep: executor, recipeRef: bundlePlan.recipeRef },
+    );
+    const bundleChunks: Uint8Array[] = [];
+    const bundleStreamed = await runRecipePipeline(
+      bundlePlan.steps,
+      new Blob([readsBytes]),
+      {
+        loadModule,
+        executeStep: executor,
+        recipeRef: bundlePlan.recipeRef,
+        streamToSink: true,
+        chunkBytes: 64,
+        onOutputChunk: async (chunk) => {
+          bundleChunks.push(chunk.slice());
+        },
+      },
+    );
+    const reassembledBundle = new Uint8Array(bundleChunks.reduce((s, c) => s + c.byteLength, 0));
+    let bOff = 0;
+    for (const c of bundleChunks) {
+      reassembledBundle.set(c, bOff);
+      bOff += c.byteLength;
+    }
+    expect(bundleStreamed.phase).toBe('completed');
+    expect(bundleStreamed.streamedToSink).toBe(true);
+    expect(bundleStreamed.finalOutputBytes).toBeUndefined();
+    expect(bundleStreamed.finalOutputBlob).toBeUndefined();
+    expect(bundleChunks.length).toBeGreaterThan(1);
+    expect(reassembledBundle).toEqual(bundleBaseline.finalOutputBytes);
+    expect(bundleStreamed.finalOutputSha256).toBe(bundleBaseline.finalOutputSha256);
+    expect(bundleStreamed.inputDigests).toEqual(bundleBaseline.inputDigests);
+  });
+});
+
 describe('display helpers', () => {
   it('formats byte counts, durations, and JSON cleanly', () => {
     expect(formatByteCount(42)).toBe('42 B');

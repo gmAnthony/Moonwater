@@ -21,11 +21,62 @@ Options:
   --config <PATH>              JSON config file path
   --config-json <JSON>         Inline JSON config object
   --compression-level <0..9>   DEFLATE compression level (default: 6)
-  --threads <N>                Worker threads for parallel BGZF compression (default: 1)
+  --threads <N|auto>             Worker threads >= 1 or `auto` (default: auto on native, 128 KiB bypass; 1 on wasm32)
   --max-line-bytes <N>         Maximum single VCF line byte length (default: 1048576)
   --max-records <N>            Maximum variant record count (default: 50000000)
   -h, --help                   Show this help message
 ";
+
+#[cfg(not(target_arch = "wasm32"))]
+const SMALL_FILE_THREAD_BYPASS_BYTES: u64 = 128 * 1024;
+
+#[derive(Clone, Copy)]
+enum ThreadsSpec {
+    Auto,
+    Fixed(usize),
+}
+
+fn parse_threads_spec(raw: &str) -> Result<ThreadsSpec, String> {
+    if raw == "auto" {
+        return Ok(ThreadsSpec::Auto);
+    }
+    let n = raw.parse::<usize>().map_err(|_| {
+        format!("invalid --threads `{raw}` (expected positive integer >= 1 or `auto`)")
+    })?;
+    if n == 0 {
+        return Err("--threads must be >= 1 or `auto`".to_string());
+    }
+    Ok(ThreadsSpec::Fixed(n))
+}
+
+fn resolve_threads(spec: ThreadsSpec, input_paths: &[&std::path::Path]) -> usize {
+    match spec {
+        ThreadsSpec::Fixed(n) => n,
+        ThreadsSpec::Auto => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = input_paths;
+                1
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if !input_paths.is_empty()
+                    && input_paths.iter().all(|p| {
+                        *p != std::path::Path::new("-")
+                            && std::fs::metadata(p)
+                                .map(|m| m.is_file() && m.len() < SMALL_FILE_THREAD_BYPASS_BYTES)
+                                .unwrap_or(false)
+                    })
+                {
+                    return 1;
+                }
+                std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(1)
+            }
+        }
+    }
+}
 
 fn main() -> ExitCode {
     match run() {
@@ -45,6 +96,7 @@ fn run() -> Result<(), (u8, String)> {
     let mut config_json: Option<String> = None;
     let mut level_override: Option<u32> = None;
     let mut limits = Limits::default();
+    let mut threads_spec = ThreadsSpec::Auto;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -89,16 +141,13 @@ fn run() -> Result<(), (u8, String)> {
                 level_override = Some(lvl);
             }
             "--threads" => {
-                let raw = args
-                    .next()
-                    .ok_or_else(|| (2, "--threads requires an integer >= 1".to_string()))?;
-                let n: usize = raw
-                    .parse()
-                    .map_err(|_| (2, format!("invalid --threads `{raw}`")))?;
-                if n == 0 {
-                    return Err((2, "--threads must be >= 1".to_string()));
-                }
-                limits = limits.with_threads(n);
+                let raw = args.next().ok_or_else(|| {
+                    (
+                        2,
+                        "--threads requires a positive integer >= 1 or `auto`".to_string(),
+                    )
+                })?;
+                threads_spec = parse_threads_spec(&raw).map_err(|msg| (2, msg))?;
             }
             "--max-line-bytes" => {
                 let raw = args
@@ -119,6 +168,9 @@ fn run() -> Result<(), (u8, String)> {
             other => return Err((2, format!("unknown argument `{other}`"))),
         }
     }
+
+    let input_paths: Vec<&std::path::Path> = in_path.as_deref().into_iter().collect();
+    limits = limits.with_threads(resolve_threads(threads_spec, &input_paths));
 
     if config_path.is_some() && config_json.is_some() {
         return Err((

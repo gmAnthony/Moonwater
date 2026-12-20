@@ -490,6 +490,8 @@ pub fn redact<R: Read, W: Write>(
         (raw_header.to_vec(), BTreeMap::new())
     };
 
+    let n_ref =
+        u32::try_from(bam_reader.header().references.len()).map_err(|_| BamError::Overflow)?;
     let mut bam_writer = BamWriter::with_threads(
         writer,
         &header_text,
@@ -497,6 +499,22 @@ pub fn redact<R: Read, W: Write>(
         config.compression_level,
         limits.threads,
     )?;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        redact_records_parallel(
+            &mut bam_reader,
+            &mut bam_writer,
+            config,
+            &rg_map,
+            n_ref,
+            limits.threads,
+        )?;
+        bam_reader.finish(config.require_bgzf_eof)?;
+        bam_writer.finish()?;
+        return Ok(());
+    }
+    let _ = n_ref;
 
     let mut rec = BamRecordBuf::new();
     let mut qname_buf = [0u8; 19];
@@ -518,6 +536,281 @@ pub fn redact<R: Read, W: Write>(
     bam_reader.finish(config.require_bgzf_eof)?;
     bam_writer.finish()?;
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn redact_records_parallel<R: Read, W: Write>(
+    bam_reader: &mut BamReader<R>,
+    bam_writer: &mut BamWriter<W>,
+    config: &Config,
+    rg_map: &BTreeMap<Vec<u8>, String>,
+    n_ref: u32,
+    threads: usize,
+) -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    const BATCH_MAX_RECORDS: usize = 512;
+    const BATCH_TARGET_BYTES: usize = 256 * 1024;
+
+    struct RedactJob {
+        batch_id: u64,
+        records: Vec<BamRecordBuf>,
+        out: Vec<u8>,
+    }
+
+    struct RedactDone {
+        batch_id: u64,
+        records: Vec<BamRecordBuf>,
+        count: u64,
+        result: Result<Vec<u8>, BamError>,
+    }
+
+    let max_in_flight = threads.saturating_mul(2).max(2);
+    let earliest_err = AtomicU64::new(u64::MAX);
+
+    std::thread::scope(|scope| {
+        let (work_tx, work_rx) = mpsc::sync_channel::<RedactJob>(max_in_flight);
+        let work_rx = Arc::new(Mutex::new(work_rx));
+        let (out_tx, out_rx) = mpsc::sync_channel::<RedactDone>(max_in_flight);
+
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let tx = out_tx.clone();
+            let err_fence = &earliest_err;
+            handles.push(scope.spawn(move || {
+                let mut qname_buf = [0u8; 19];
+                let mut seq_buf = Vec::new();
+                let mut aux_buf = Vec::new();
+                let mut rec_bytes = Vec::with_capacity(512);
+                loop {
+                    let job = {
+                        let guard = rx.lock().expect("bam-redact work queue poisoned");
+                        guard.recv()
+                    };
+                    let Ok(mut job) = job else {
+                        break;
+                    };
+                    job.out.clear();
+                    let mut count = 0u64;
+                    let mut res: Result<(), BamError> = Ok(());
+                    for rec in &job.records {
+                        let rec_idx = rec.record_index();
+                        if rec_idx >= err_fence.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let read_name: &[u8] = if config.scrub_read_names {
+                            redact_qname_into(config.seed, rec.read_name_bytes(), &mut qname_buf);
+                            qname_buf.as_slice()
+                        } else {
+                            rec.read_name_bytes()
+                        };
+                        let seq_packed: &[u8] = if config.scrub_sequences && rec.l_seq() > 0 {
+                            redact_seq_packed(
+                                rec.seq_packed(),
+                                rec.l_seq(),
+                                config.seed,
+                                rec_idx,
+                                &mut seq_buf,
+                            );
+                            seq_buf.as_slice()
+                        } else {
+                            rec.seq_packed()
+                        };
+                        if let Err(e) = rewrite_aux_into(rec, config, rg_map, &mut aux_buf) {
+                            err_fence.fetch_min(rec_idx, Ordering::Relaxed);
+                            res = Err(e);
+                            break;
+                        }
+                        let parts = BamRecordWriteRef {
+                            ref_id: rec.ref_id(),
+                            pos: rec.pos(),
+                            mapq: rec.mapq(),
+                            bin: rec.bin(),
+                            flag: rec.flag(),
+                            next_ref_id: rec.next_ref_id(),
+                            next_pos: rec.next_pos(),
+                            tlen: rec.tlen(),
+                            read_name,
+                            cigar: rec.cigar_words(),
+                            l_seq: rec.l_seq(),
+                            seq_packed,
+                            qual: rec.qual_bytes(),
+                            aux: aux_buf.as_slice(),
+                        };
+                        if let Err(e) = moonwater_bamio::encode_record_into(
+                            &parts,
+                            rec_idx,
+                            n_ref,
+                            &mut rec_bytes,
+                        ) {
+                            err_fence.fetch_min(rec_idx, Ordering::Relaxed);
+                            res = Err(e);
+                            break;
+                        }
+                        job.out.extend_from_slice(&rec_bytes);
+                        count += 1;
+                    }
+                    let msg = RedactDone {
+                        batch_id: job.batch_id,
+                        records: job.records,
+                        count,
+                        result: res.map(|()| job.out),
+                    };
+                    if tx.send(msg).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        drop(work_rx);
+        drop(out_tx);
+
+        let mut work_tx = Some(work_tx);
+        let mut next_submit_id: u64 = 0;
+        let mut next_write_id: u64 = 0;
+        let mut in_flight: usize = 0;
+        let mut records_seen: u64 = 0;
+        let mut reader_done = false;
+        let mut reader_err: Option<Error> = None;
+        let mut reorder: BTreeMap<u64, (u64, Result<Vec<u8>, BamError>)> = BTreeMap::new();
+        let mut free_batches: Vec<Vec<BamRecordBuf>> = Vec::with_capacity(max_in_flight);
+        let mut free_out: Vec<Vec<u8>> = Vec::with_capacity(max_in_flight);
+
+        let loop_res: Result<(), Error> = loop {
+            while let Ok(msg) = out_rx.try_recv() {
+                in_flight -= 1;
+                if free_batches.len() < max_in_flight {
+                    free_batches.push(msg.records);
+                }
+                reorder.insert(msg.batch_id, (msg.count, msg.result));
+            }
+
+            let mut flush_err: Option<Error> = None;
+            while let Some((count, outcome)) = reorder.remove(&next_write_id) {
+                next_write_id += 1;
+                match outcome {
+                    Ok(bytes) => {
+                        let wres = bam_writer.write_raw_records(&bytes, count);
+                        if free_out.len() < max_in_flight {
+                            free_out.push(bytes);
+                        }
+                        if let Err(e) = wres {
+                            flush_err = Some(Error::Bam(e));
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        flush_err = Some(Error::Bam(e));
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = flush_err {
+                break Err(err);
+            }
+
+            if reader_done && next_write_id == next_submit_id {
+                if let Some(err) = reader_err.take() {
+                    break Err(err);
+                }
+                break Ok(());
+            }
+
+            if !reader_done && records_seen >= earliest_err.load(Ordering::Relaxed) {
+                reader_done = true;
+                work_tx = None;
+                continue;
+            }
+
+            if !reader_done && (in_flight + reorder.len()) < max_in_flight {
+                let mut batch = free_batches
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(BATCH_MAX_RECORDS));
+                let mut batch_bytes = 0usize;
+                let mut used = 0usize;
+                let mut hit_eof = false;
+                let mut read_fail: Option<Error> = None;
+
+                while used < BATCH_MAX_RECORDS && batch_bytes < BATCH_TARGET_BYTES {
+                    if used == batch.len() {
+                        batch.push(BamRecordBuf::new());
+                    }
+                    match bam_reader.next_record(&mut batch[used]) {
+                        Ok(true) => {
+                            records_seen += 1;
+                            batch_bytes += batch[used].seq_packed().len()
+                                + batch[used].qual_bytes().len()
+                                + batch[used].aux_bytes().len()
+                                + batch[used].cigar_words().len() * 4
+                                + 64;
+                            used += 1;
+                        }
+                        Ok(false) => {
+                            hit_eof = true;
+                            break;
+                        }
+                        Err(e) => {
+                            read_fail = Some(Error::Bam(e));
+                            break;
+                        }
+                    }
+                }
+
+                batch.truncate(used);
+                if used > 0 {
+                    let out = free_out
+                        .pop()
+                        .unwrap_or_else(|| Vec::with_capacity(batch_bytes));
+                    let job = RedactJob {
+                        batch_id: next_submit_id,
+                        records: batch,
+                        out,
+                    };
+                    if let Some(tx) = work_tx.as_ref() {
+                        if tx.send(job).is_ok() {
+                            next_submit_id += 1;
+                            in_flight += 1;
+                        }
+                    }
+                }
+                if let Some(err) = read_fail {
+                    reader_err = Some(err);
+                    reader_done = true;
+                    work_tx = None;
+                } else if hit_eof {
+                    reader_done = true;
+                    work_tx = None;
+                }
+                continue;
+            }
+
+            if in_flight > 0 {
+                match out_rx.recv() {
+                    Ok(msg) => {
+                        in_flight -= 1;
+                        if free_batches.len() < max_in_flight {
+                            free_batches.push(msg.records);
+                        }
+                        reorder.insert(msg.batch_id, (msg.count, msg.result));
+                    }
+                    Err(_) => {
+                        break Err(Error::Bam(BamError::Io(std::io::Error::other(
+                            "worker pool exited",
+                        ))))
+                    }
+                }
+            }
+        };
+
+        drop(work_tx);
+        drop(out_rx);
+        for h in handles {
+            let _ = h.join();
+        }
+        loop_res
+    })
 }
 
 /// Convenience helper redacting a BAM reader into an in-memory BGZF BAM byte vector.
@@ -1153,5 +1446,100 @@ mod tests {
                 .exit_code(),
             3
         );
+    }
+
+    fn build_multi_batch_bam(n: usize, bad_indices: &[usize]) -> Vec<u8> {
+        let header = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100000\n";
+        let refs = vec![ReferenceSeq {
+            name: "chr1".to_string(),
+            length: 100_000,
+        }];
+        let mut w = BamWriter::new(Vec::new(), header.as_bytes(), &refs, 6).unwrap();
+        let cigar = [4u32 << 4];
+        let seq = [0x12u8, 0x48u8];
+        let qual = [30u8, 35, 40, 28];
+        for i in 0..n {
+            let name = format!("READ_{i:06}");
+            let aux: &[u8] = if bad_indices.contains(&i) {
+                // Truncated Z-string aux tag (missing NUL terminator)
+                b"COZunterminated"
+            } else {
+                b"NMc\x01"
+            };
+            w.write_record_parts(&BamRecordWriteRef {
+                ref_id: 0,
+                pos: (i as i32) % 90_000,
+                mapq: 60,
+                bin: reg2bin((i as i32) % 90_000, (i as i32) % 90_000 + 4),
+                flag: 0,
+                next_ref_id: -1,
+                next_pos: -1,
+                tlen: 0,
+                read_name: name.as_bytes(),
+                cigar: &cigar,
+                l_seq: 4,
+                seq_packed: &seq,
+                qual: &qual,
+                aux,
+            })
+            .unwrap();
+        }
+        w.finish().unwrap()
+    }
+
+    #[test]
+    fn parallel_threads_match_single_thread_bit_for_bit() {
+        let bam = build_multi_batch_bam(1600, &[]);
+        let cfg = parse_config(br#"{"seed":20261215}"#).unwrap();
+        let ref_1t = redact_to_vec(
+            bam.as_slice(),
+            &cfg,
+            Limits {
+                threads: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        for t in [2usize, 4] {
+            let out = redact_to_vec(
+                bam.as_slice(),
+                &cfg,
+                Limits {
+                    threads: t,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(out, ref_1t, "threads={t} diverged from 1T redacted BAM");
+        }
+    }
+
+    #[test]
+    fn parallel_threads_report_earliest_record_error() {
+        let bam = build_multi_batch_bam(1600, &[10, 600, 1200]);
+        let cfg = parse_config(br#"{"seed":20261215}"#).unwrap();
+        let err_1t = redact_to_vec(
+            bam.as_slice(),
+            &cfg,
+            Limits {
+                threads: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        for t in [2usize, 4] {
+            let err = redact_to_vec(
+                bam.as_slice(),
+                &cfg,
+                Limits {
+                    threads: t,
+                    ..Limits::default()
+                },
+            )
+            .unwrap_err()
+            .to_string();
+            assert_eq!(err, err_1t, "threads={t} did not report earliest error");
+        }
     }
 }

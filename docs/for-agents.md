@@ -15,7 +15,7 @@ Never guess flags, port names, or schema fields. Always discover them programmat
   - `GET https://moonwater.dev/catalog/snapshot.json` — full sealed tool versions, WASM asset paths & SHA-256 digests, examples, and evidence.
   - `GET https://moonwater.dev/catalog/documents.json` — full `configSchema`, `semanticContracts`, `recipes`, and `benchmarks`.
 - **CLI / shell agents:**
-  - `moonwater --version` — print CLI distribution version (`1.6.0`).
+  - `moonwater --version` — print CLI distribution version (`1.7.0`).
   - `moonwater doctor [--json]` — offline, privacy-safe self-check (catalog registry, NIST FIPS 180-4 SHA-256 vectors, and in-memory `seq-stats` receipt round-trip).
   - `moonwater list --json` — all 42 built-in tools, ports, defaults, and analytical time/space complexity.
   - `moonwater describe <tool-id> --json` — exact `configSchema`, `resolvedDefaults`, port semantic contracts, and examples.
@@ -23,10 +23,11 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 - **Public source & published packages:**
   - Public repository & full Cargo workspace: [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
   - Prebuilt CLI binaries (4 targets), installers (`install.sh`/`install.ps1`), LMIC offline bundles & `SHA256SUMS.txt`: [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)
+  - Composite GitHub Action (`uses: gmAnthony/Moonwater@v1.7.0`, zero third-party actions): [`action.yml`](../action.yml)
   - Signed OCI containers (`FROM scratch` & `-workflow` for Nextflow/Snakemake/WDL): [GHCR (`ghcr.io/gmanthony/moonwater`)](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater) & [`examples/workflows/`](../examples/workflows/)
   - JS/TS WASM SDK: [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
   - Typed Python SDK: [`moonwater`](https://pypi.org/project/moonwater/) (`pip install moonwater`, self-contained 4-target wheels incl. static musl Linux)
-- **Agent skill:** Load [`skills/moonwater/SKILL.md`](../skills/moonwater/SKILL.md) for copy-pasteable CLI invocations, error codes, and recipe templates.
+- **Agent skill & MCP templates:** Load [`skills/moonwater/SKILL.md`](../skills/moonwater/SKILL.md) for copy-pasteable CLI invocations, error codes, and recipe templates, or [`examples/mcp/`](../examples/mcp/README.md) for ready-to-paste Claude Desktop, Cursor, VS Code, and Gemini CLI offline MCP configs.
 
 ---
 
@@ -34,12 +35,12 @@ Never guess flags, port names, or schema fields. Always discover them programmat
 
 | User Goal | Recommended Interface | Why |
 | --- | --- | --- |
-| Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`, `doctor`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), bounded in-process streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
-| Desktop / IDE AI agents (Claude Desktop, Cursor, VS Code, Antigravity) | Offline MCP stdio server (`moonwater mcp`, [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)) | Zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 server with `--root` sandboxing, `--read-only`, `--max-inline-bytes`, 10 tools, and 4 resources. |
-| Standalone compiled DAG artifact (native, WASI, or zero-import WASM) | `moonwater compile-recipe` ([ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), Art. 13 Phase D) | Emits an inspectable standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json` with explicit `StreamEdge` vs `StageCut` reporting and offline verification. |
+| Local / HPC / CI bioinformatics workflow | Unified `moonwater` CLI (`run`, `check-recipe`, `run-recipe`, `verify-receipt`, `doctor`) or [`action.yml`](../action.yml) (`uses: gmAnthony/Moonwater@v1.7.0`) | Single static binary ([GitHub Releases](https://github.com/gmAnthony/Moonwater/releases)), zero-third-party composite GitHub Action wrapping `install.{sh,ps1}` with SHA-256 verification, bounded streaming pipes (`ADR-0005`/`0009`/`0011`), deterministic `--threads <N>` (`ADR-0006`). |
+| Desktop / IDE AI agents (Claude Desktop, Cursor, VS Code, Gemini CLI) | Offline MCP stdio server (`moonwater mcp`, [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md)) + [`examples/mcp/`](../examples/mcp/README.md) | Zero-dependency, `#![forbid(unsafe_code)]`, strictly offline JSON-RPC 2.0 server with `--root` sandboxing, `--read-only`, `--max-inline-bytes`, 10 tools, and 2 catalog + 16 recipe resources. |
+| Standalone compiled DAG artifact (native, WASI, or zero-import browser WASM) | `moonwater compile-recipe` ([ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md), Art. 13 Phase D) | Emits an inspectable standalone Cargo workspace + `COMPILED_RECIPE_MANIFEST.json` (including compiled browser WASM `moonwater-stream-v1` + `abi-v2`) with explicit `StreamEdge` vs `StageCut` reporting. |
 | Nextflow, Snakemake, WDL, or HPC Apptainer pipelines | Signed OCI images ([`ghcr.io/gmanthony/moonwater`](https://github.com/gmAnthony/Moonwater/pkgs/container/moonwater)) + [`examples/workflows/`](../examples/workflows/) | Multi-arch (`amd64`/`arm64`) `FROM scratch` (zero-shell) and `-workflow` (`alpine` + `bash`) images attested via SLSA build provenance (`gh attestation verify`). |
 | Python data science or pipeline glue | Zero-dep [`moonwater`](https://pypi.org/project/moonwater/) SDK (`pip install moonwater`) | Self-contained PEP 561 typed subprocess wrapper bundling the native CLI binary (`Moonwater.doctor()`); zero scientific code duplicated in Python. |
-| Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), OPFS sinks/checkpoints, `.fai` slicing, and CLI-identical ADR-0008 receipts. |
+| Browser-runnable web app / static lab portal | Zero-dep [`@moonwater/wasm`](https://www.npmjs.com/package/@moonwater/wasm) JS/TS SDK (`npm install @moonwater/wasm`) | Runs in Chrome/Firefox/Safari and Node 22+ with zero uploads, `File.slice()` streaming (`moonwater-stream-v1`), crash-resumable opt-in OPFS `StageCut` checkpoints & disk sinks, `.fai` slicing, and CLI-identical ADR-0008 receipts. |
 | Embedding audited Rust primitives in another codebase | `moonwater vendor <tool-id> --out ./vendor` | Emits clean, `#![forbid(unsafe_code)]`, `MIT OR Apache-2.0`, zero-external-dependency Rust crates (`shadcn/ui` style). |
 
 ---
@@ -120,9 +121,9 @@ Moonwater keeps its scientific core **100% chart-library agnostic**:
 - `--read-only` — blocks mutating/write operations (`moonwater_vendor_tool`, `moonwater_compile_recipe`, and output file writes).
 - `--max-inline-bytes <BYTES>` — caps inline JSON/text output bytes returned over MCP.
 
-### Client configuration (`mcpServers`)
+### Client configuration (`mcpServers` / `servers`)
 
-Copy-pasteable snippet for Claude Desktop, Cursor, VS Code, or Antigravity (omit `--read-only` only when you intentionally allow vendoring, recipe compilation, or writing outputs inside `--root`):
+Copy-pasteable, live-tested read-only templates live under [`examples/mcp/`](../examples/mcp/README.md) for Claude Desktop (`claude_desktop_config.json`), Cursor (`cursor_mcp.json`), VS Code (`vscode_mcp.json`), and Gemini CLI (`gemini_settings.json`). Omit `--read-only` only when you intentionally allow vendoring, recipe compilation, or writing outputs inside `--root`:
 
 ```json
 {
@@ -142,10 +143,10 @@ Copy-pasteable snippet for Claude Desktop, Cursor, VS Code, or Antigravity (omit
 }
 ```
 
-### Exposed resources (4)
+### Exposed resources (2 catalog + 16 recipes via 4 URI patterns)
 
-- `moonwater://catalog/tools` — compact directory of all 42 built-in microtools (`41` `released` `1.0.0`, `1` `experimental` `0.1.0`).
-- `moonwater://catalog/recipes` — catalog listing of all 16 curated recipes (`14` `released` `1.0.0`, `2` `experimental` `0.1.0`).
+- `moonwater://catalog/tools` — compact directory of all **42/42** built-in microtools (`1.0.0`, `released`, `0` `experimental`).
+- `moonwater://catalog/recipes` — catalog listing of all **16/16** curated recipes (`1.0.0`, `released`, `0` `experimental`).
 - `moonwater://catalog/tool/<id>` — full tool contract (`configSchema`, `resolvedDefaults`, ports, complexity).
 - `moonwater://recipes/<id-or-slug>` — pinned recipe manifest JSON.
 
@@ -168,7 +169,7 @@ Copy-pasteable snippet for Claude Desktop, Cursor, VS Code, or Antigravity (omit
 
 ## 8. Local Compiled Recipes (`moonwater compile-recipe`)
 
-Under Constitution Article 13 Phase D and [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), `moonwater compile-recipe` turns a validated, version-pinned `recipe.json` into an inspectable standalone Cargo workspace plus `COMPILED_RECIPE_MANIFEST.json`:
+Under Constitution Article 13 Phase D, [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md), and [ADR-0024](decisions/0024-v1-7-0-full-catalog-1-0-0-freeze-streaming-compiled-wasm-opfs-runner-and-github-action.md), `moonwater compile-recipe` turns a validated, version-pinned `recipe.json` into an inspectable standalone Cargo workspace plus `COMPILED_RECIPE_MANIFEST.json`:
 
 ```bash
 moonwater compile-recipe recipes/filter-and-stats.json \
@@ -181,7 +182,7 @@ moonwater compile-recipe recipes/filter-and-stats.json \
 
 Key options and guarantees:
 
-- **Targets & profiles:** `--target native|wasm32-unknown-unknown|wasm32-wasip1`, `--profile release|dev`, `--emit-only` (workspace + manifest without compiling), `--offline` (default), `--target-dir <DIR>`, `--force`, `--json`.
+- **Targets & profiles:** `--target native|wasm32-unknown-unknown|wasm32-wasip1` (including streaming zero-host-import browser WASM targeting `moonwater-stream-v1` + `moonwater-abi-v2`), `--profile release|dev`, `--emit-only` (workspace + manifest without compiling), `--offline` (default), `--target-dir <DIR>`, `--force`, `--json`.
 - **Verification & diagnostics:** `--verify-input <FILE>` and repeatable `--verify-input-port <NAME>=<FILE>` verify compiled output against unfused reference recipe execution. The emitted compiled binary accepts `--inspect-intermediates <DIR>` for diagnostic intermediate inspection without forcing materialization in production runs.
 - **Explicit `StreamEdge`, `ExtFanoutGroup` & `StageCut` reporting:** Generated workspaces and `COMPILED_RECIPE_MANIFEST.json` distinguish intra-wave `StreamEdge` bounded-pipe streaming (including concurrent `ExtFanoutGroup` external-input fan-out across multiple consumer steps) from `StageCut` buffers required by sorting, global reductions, incompatible layouts, or branching (no claim of universal zero-overhead fusion).
 - **Offline crate boundary:** Pure-`std` recipes compile 100% air-gapped with zero external crates. ADR-0004 `flate2`-backed recipes (`gzip-decompress`, `bgzf-compress`, `bam-*`, `bcf-to-vcf`, `vcf-to-bcf`) require only the 6 pre-approved pure-Rust crates (`adler2`, `cfg-if`, `crc32fast`, `flate2`, `miniz_oxide`, `simd-adler32`) in local Cargo cache.

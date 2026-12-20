@@ -434,9 +434,10 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Next · v1.4.0');
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Next · v1.5.0');
   await expect(page.getByTestId('roadmap-horizons')).toContainText('Later · v1.6+');
-  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText('mlp-infer');
-  await expect(page.getByTestId('roadmap-graduation-tracker')).not.toContainText('bed-liftover');
-  await expect(page.getByTestId('roadmap-graduation-tracker')).not.toContainText('bam-umi-stats');
+  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText(
+    'All 42 microtools are graduated and frozen at 1.0.0 (0 experimental 0.x tools remaining).',
+  );
+  await expect(page.getByTestId('roadmap-graduation-tracker')).not.toContainText('mlp-infer');
   await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Scope, Verification Philosophy/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Release Horizons/ })).toBeVisible();

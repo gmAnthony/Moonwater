@@ -3431,8 +3431,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_1_6_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "1.6.0")
+    def test_sdk_version_is_1_7_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "1.7.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -4717,7 +4717,7 @@ class MlpInferTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.mlp-infer")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
             self.assertEqual(set(verified.inputs.keys()), {"model", "features"})
 
 
@@ -5241,6 +5241,43 @@ class BamUmiStatsAndSeqTrimUmiTests(unittest.TestCase):
         mi = moonwater.bam_umi_stats(sample, umi_tag="MI", threads=2)
         self.assertEqual(mi, rx)
 
+    def test_threads_auto_and_validation(self) -> None:
+        sample = CRATES_DIR / "bam-stats" / "fixtures" / "sample.bam"
+        self.assertEqual(ExecLimits(threads="auto").to_cli_args(), ["--threads", "auto"])
+        self.assertEqual(ExecLimits(threads=1).to_cli_args(), ["--threads", "1"])
+        self.assertEqual(ExecLimits(threads=None).to_cli_args(), [])
+
+        with self.assertRaises(TypeError):
+            ExecLimits(threads="bogus")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            ExecLimits(threads="AUTO")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            ExecLimits(threads=True)  # type: ignore[arg-type]
+
+        ref = moonwater.bam_stats(sample, limits=ExecLimits(threads=1))
+        self.assertEqual(moonwater.bam_stats(sample, limits=ExecLimits(threads="auto")), ref)
+        self.assertEqual(moonwater.bam_stats(sample, limits=ExecLimits(threads=None)), ref)
+
+        umi_ref = moonwater.bam_umi_stats(sample, umi_tag="RX", threads=1)
+        self.assertEqual(moonwater.bam_umi_stats(sample, umi_tag="RX", threads="auto"), umi_ref)
+        self.assertEqual(moonwater.bam_umi_stats(sample, umi_tag="RX", threads=None), umi_ref)
+
+        with self.assertRaises(TypeError):
+            moonwater.seq_trim(b"@r\nACGT\n+\nIIII\n", phred_offset=33, threads="bogus")  # type: ignore[arg-type]
+
+        # slice_region validates threads and forwards explicit 1 / "auto"
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_idx = Path(tmp) / "bad.bai"
+            bad_idx.write_bytes(b"NOT_AN_INDEX")
+            for spec in (1, "auto", None):
+                with self.assertRaises(MoonwaterInputError):
+                    moonwater.slice_region(sample, bad_idx, "chr1:1-100", threads=spec)
+            with self.assertRaises(TypeError):
+                moonwater.slice_region(sample, bad_idx, "chr1:1-100", threads="bogus")  # type: ignore[arg-type]
+            with self.assertRaises(TypeError):
+                moonwater.slice_region(sample, bad_idx, "chr1:1-100", threads=True)  # type: ignore[arg-type]
+
+
 
 class DoctorTests(unittest.TestCase):
     def test_doctor_client_and_top_level(self) -> None:
@@ -5252,7 +5289,7 @@ class DoctorTests(unittest.TestCase):
         ):
             self.assertIsInstance(res, DoctorResult)
             self.assertEqual(res.status, "ok")
-            self.assertEqual(res.version, "1.6.0")
+            self.assertEqual(res.version, "1.7.0")
             self.assertEqual(res.tool_count, 42)
             self.assertEqual(res.scientific_validation, "not-provided")
             self.assertEqual(len(res.checks), 3)

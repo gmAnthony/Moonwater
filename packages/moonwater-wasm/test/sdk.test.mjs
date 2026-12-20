@@ -595,10 +595,10 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
   });
 
   it('runs moonwater.mlp-infer directly and executes recipes/nanopore-methylation-to-mlp-infer.json end-to-end', async () => {
-    const mlpWasm = readAsset('moonwater.mlp-infer/0.1.0/moonwater_mlp_infer_wasm.wasm');
-    const model = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
-    const features = readAsset('moonwater.mlp-infer/0.1.0/samples.tsv');
-    const expected = JSON.parse(new TextDecoder().decode(readAsset('moonwater.mlp-infer/0.1.0/expected-tsv.json')));
+    const mlpWasm = readAsset('moonwater.mlp-infer/1.0.0/moonwater_mlp_infer_wasm.wasm');
+    const model = readAsset('moonwater.mlp-infer/1.0.0/demo-mlp.safetensors');
+    const features = readAsset('moonwater.mlp-infer/1.0.0/samples.tsv');
+    const expected = JSON.parse(new TextDecoder().decode(readAsset('moonwater.mlp-infer/1.0.0/expected-tsv.json')));
 
     const info = await inspectMoonwaterModule(mlpWasm);
     assert.equal(info.importCount, 0);
@@ -608,7 +608,7 @@ describe('runMoonwaterRecipe on real Moonwater DAG recipes', () => {
 
     const mlpRun = await runMoonwaterTool({
       module: mlpWasm,
-      tool: { id: 'moonwater.mlp-infer', version: '0.1.0' },
+      tool: { id: 'moonwater.mlp-infer', version: '1.0.0' },
       inputs: { model: new Blob([model]), features: new Blob([features]) },
       config: {
         format: 'tsv',

@@ -1,7 +1,7 @@
 /**
  * Project Moonwater — Zero-Upload Browser Pipeline Starter Core
  *
- * Recipe: moonwater.nanopore-methylation-to-mlp-infer@0.1.0
+ * Recipe: moonwater.nanopore-methylation-to-mlp-infer@1.0.0
  * License: MIT OR Apache-2.0
  *
  * Notice (Constitution Articles 2, 3, & 7):
@@ -100,12 +100,12 @@ import {
 export const PIPELINE_RECIPE = {
   ref: {
     id: 'moonwater.nanopore-methylation-to-mlp-infer',
-    version: '0.1.0',
+    version: '1.0.0',
   },
   name: 'Nanopore methylation to frozen-model MLP inference (5mC+5hmC pileup + ±25 bp slop → map → sample → MLP)',
   summary:
     'Five-step multi-port DAG recipe composing Nanopore BAM 5mC+5hmC methylation extraction (moonwater.bam-mod-pileup), +/-25 bp CpG probe windowing clamped to reference .chrom.sizes (moonwater.bed-slop), exact rational threshold calling >= 0.5 onto probe windows (moonwater.bed-map), deterministic genomic-order probe subsampling (moonwater.bed-sample), and zero-dependency frozen-model MLP inference via Decision 4A format=bed_values port typing (moonwater.mlp-infer) in a single self-certifying SHA-256 provenance receipt. Zero clinical weights shipped; scientificValidation is not-provided.',
-  maturity: 'experimental',
+  maturity: 'released',
   inputs: [
     { name: 'alignments', toStep: 'pileup', toPort: 'alignments' },
     { name: 'probes', toStep: 'expand_probes', toPort: 'intervals' },
@@ -161,7 +161,7 @@ export const PIPELINE_RECIPE = {
     },
     {
       id: 'infer_mlp',
-      tool: { id: 'moonwater.mlp-infer', version: '0.1.0' },
+      tool: { id: 'moonwater.mlp-infer', version: '1.0.0' },
       config: {
         classLabels: ['class_alpha', 'class_beta', 'class_gamma'],
         duplicateFeaturePolicy: 'reject',
@@ -201,7 +201,7 @@ export const DEMO_ASSET_PATHS = {
   alignments: '/catalog/assets/moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam',
   probes: '/catalog/assets/moonwater.bed-slop/1.0.0/intervals-unstranded.bed',
   genome: '/catalog/assets/moonwater.bed-slop/1.0.0/genome-unstranded.chrom.sizes',
-  model: '/catalog/assets/moonwater.mlp-infer/0.1.0/demo-mlp.safetensors',
+  model: '/catalog/assets/moonwater.mlp-infer/1.0.0/demo-mlp.safetensors',
 };
 
 /**

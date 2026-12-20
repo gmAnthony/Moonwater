@@ -17,8 +17,8 @@ use std::fmt;
 use std::io::{self, Read, Write};
 
 use moonwater_bcfio::{
-    decode_record_to_vcf_line, BcfError, BcfEvent, BcfReader, BcfRecordBuf, PushBcfDecoder,
-    PushBcfError,
+    decode_record_to_vcf_line_with_scratch, BcfCodecScratch, BcfError, BcfEvent, BcfReader,
+    BcfRecordBuf, PushBcfDecoder, PushBcfError,
 };
 
 pub use moonwater_bcfio::{
@@ -71,9 +71,8 @@ impl Error {
 
     pub fn is_limit(&self) -> bool {
         match self {
-            Error::InvalidConfig(_) => false,
+            Error::InvalidConfig(_) | Error::Io(_) => false,
             Error::Bcf(err) => err.is_limit(),
-            Error::Io(_) => true,
         }
     }
 
@@ -136,14 +135,26 @@ pub fn convert_reader<R: Read, W: Write>(
     let header_text = bcf.header().to_vcf_header_text(config.strip_idx_attributes);
     writer.write_all(header_text.as_bytes())?;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    if limits.threads > 1 {
+        let count = convert_records_parallel(&mut bcf, &mut writer, limits.threads)?;
+        let has_bgzf_eof = bcf.finish(config.require_bgzf_eof)?;
+        writer.flush()?;
+        return Ok(ConvertStats {
+            records_converted: count,
+            has_bgzf_eof,
+        });
+    }
+
     let mut rec = BcfRecordBuf::default();
-    let mut line = String::with_capacity(1024);
+    let mut scratch = BcfCodecScratch::new();
+    let mut line = String::with_capacity(4096);
     let mut count = 0u64;
 
     while bcf.next_record(&mut rec)? {
         count += 1;
         line.clear();
-        decode_record_to_vcf_line(bcf.header(), &rec, count, &mut line)?;
+        decode_record_to_vcf_line_with_scratch(bcf.header(), &rec, count, &mut line, &mut scratch)?;
         writer.write_all(line.as_bytes())?;
     }
 
@@ -152,6 +163,230 @@ pub fn convert_reader<R: Read, W: Write>(
     Ok(ConvertStats {
         records_converted: count,
         has_bgzf_eof,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn convert_records_parallel<R: Read, W: Write>(
+    bcf: &mut BcfReader<R>,
+    writer: &mut W,
+    threads: usize,
+) -> Result<u64, Error> {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    const BATCH_MAX_RECORDS: usize = 512;
+    const BATCH_TARGET_BYTES: usize = 256 * 1024;
+
+    struct DecodeJob {
+        batch_id: u64,
+        first_record_index: u64,
+        records: Vec<BcfRecordBuf>,
+        out: String,
+    }
+
+    struct DecodeDone {
+        batch_id: u64,
+        records: Vec<BcfRecordBuf>,
+        result: Result<String, BcfError>,
+    }
+
+    let header = bcf.header().clone();
+    let header_ref = &header;
+    let max_in_flight = threads.saturating_mul(2).max(2);
+    let earliest_err = AtomicU64::new(u64::MAX);
+
+    std::thread::scope(|scope| {
+        let (work_tx, work_rx) = mpsc::sync_channel::<DecodeJob>(max_in_flight);
+        let work_rx = Arc::new(Mutex::new(work_rx));
+        let (out_tx, out_rx) = mpsc::sync_channel::<DecodeDone>(max_in_flight);
+
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let rx = Arc::clone(&work_rx);
+            let tx = out_tx.clone();
+            let err_fence = &earliest_err;
+            handles.push(scope.spawn(move || {
+                let mut scratch = BcfCodecScratch::new();
+                loop {
+                    let job = {
+                        let guard = rx.lock().expect("bcf-to-vcf work queue poisoned");
+                        guard.recv()
+                    };
+                    let Ok(mut job) = job else {
+                        break;
+                    };
+                    job.out.clear();
+                    let mut res: Result<(), BcfError> = Ok(());
+                    for (offset, rec) in job.records.iter().enumerate() {
+                        let rec_idx = job.first_record_index + offset as u64;
+                        if rec_idx >= err_fence.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if let Err(e) = decode_record_to_vcf_line_with_scratch(
+                            header_ref,
+                            rec,
+                            rec_idx,
+                            &mut job.out,
+                            &mut scratch,
+                        ) {
+                            err_fence.fetch_min(rec_idx, Ordering::Relaxed);
+                            res = Err(e);
+                            break;
+                        }
+                    }
+                    let msg = DecodeDone {
+                        batch_id: job.batch_id,
+                        records: job.records,
+                        result: res.map(|()| job.out),
+                    };
+                    if tx.send(msg).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        drop(work_rx);
+        drop(out_tx);
+
+        let mut work_tx = Some(work_tx);
+        let mut next_submit_id: u64 = 0;
+        let mut next_write_id: u64 = 0;
+        let mut in_flight: usize = 0;
+        let mut records_read: u64 = 0;
+        let mut reader_done = false;
+        let mut reader_err: Option<Error> = None;
+        let mut reorder: BTreeMap<u64, Result<String, BcfError>> = BTreeMap::new();
+        let mut free_batches: Vec<Vec<BcfRecordBuf>> = Vec::with_capacity(max_in_flight);
+        let mut free_outs: Vec<String> = Vec::with_capacity(max_in_flight);
+
+        let loop_res: Result<u64, Error> = loop {
+            while let Ok(msg) = out_rx.try_recv() {
+                in_flight -= 1;
+                if free_batches.len() < max_in_flight {
+                    free_batches.push(msg.records);
+                }
+                reorder.insert(msg.batch_id, msg.result);
+            }
+
+            let mut flush_err: Option<Error> = None;
+            while let Some(outcome) = reorder.remove(&next_write_id) {
+                next_write_id += 1;
+                match outcome {
+                    Ok(text) => {
+                        let wres = writer.write_all(text.as_bytes());
+                        if free_outs.len() < max_in_flight {
+                            free_outs.push(text);
+                        }
+                        if let Err(io_err) = wres {
+                            flush_err = Some(Error::Io(io_err));
+                            break;
+                        }
+                    }
+                    Err(bcf_err) => {
+                        flush_err = Some(Error::Bcf(bcf_err));
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = flush_err {
+                break Err(err);
+            }
+
+            if reader_done && next_write_id == next_submit_id {
+                if let Some(err) = reader_err.take() {
+                    break Err(err);
+                }
+                break Ok(records_read);
+            }
+
+            if !reader_done && records_read >= earliest_err.load(Ordering::Relaxed) {
+                reader_done = true;
+                work_tx = None;
+                continue;
+            }
+
+            if !reader_done && (in_flight + reorder.len()) < max_in_flight {
+                let mut batch = free_batches
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(BATCH_MAX_RECORDS));
+                let first_record_index = records_read + 1;
+                let mut batch_bytes = 0usize;
+                let mut used = 0usize;
+                let mut hit_eof = false;
+                let mut read_fail: Option<Error> = None;
+
+                while used < BATCH_MAX_RECORDS && batch_bytes < BATCH_TARGET_BYTES {
+                    if used == batch.len() {
+                        batch.push(BcfRecordBuf::default());
+                    }
+                    match bcf.next_record(&mut batch[used]) {
+                        Ok(true) => {
+                            records_read += 1;
+                            batch_bytes += batch[used].shared.len() + batch[used].indiv.len();
+                            used += 1;
+                        }
+                        Ok(false) => {
+                            hit_eof = true;
+                            break;
+                        }
+                        Err(e) => {
+                            read_fail = Some(Error::Bcf(e));
+                            break;
+                        }
+                    }
+                }
+
+                batch.truncate(used);
+                if used > 0 {
+                    let out = free_outs
+                        .pop()
+                        .unwrap_or_else(|| String::with_capacity(batch_bytes * 3));
+                    let job = DecodeJob {
+                        batch_id: next_submit_id,
+                        first_record_index,
+                        records: batch,
+                        out,
+                    };
+                    if let Some(tx) = work_tx.as_ref() {
+                        if tx.send(job).is_ok() {
+                            next_submit_id += 1;
+                            in_flight += 1;
+                        }
+                    }
+                }
+                if let Some(err) = read_fail {
+                    reader_err = Some(err);
+                    reader_done = true;
+                    work_tx = None;
+                } else if hit_eof {
+                    reader_done = true;
+                    work_tx = None;
+                }
+                continue;
+            }
+
+            if in_flight > 0 {
+                match out_rx.recv() {
+                    Ok(msg) => {
+                        in_flight -= 1;
+                        if free_batches.len() < max_in_flight {
+                            free_batches.push(msg.records);
+                        }
+                        reorder.insert(msg.batch_id, msg.result);
+                    }
+                    Err(_) => break Err(Error::Io(io::Error::other("worker pool exited"))),
+                }
+            }
+        };
+
+        drop(work_tx);
+        drop(out_rx);
+        for h in handles {
+            let _ = h.join();
+        }
+        loop_res
     })
 }
 
@@ -167,6 +402,7 @@ pub struct BcfToVcfStream {
     config: Config,
     decoder: PushBcfDecoder,
     line_buf: String,
+    scratch: BcfCodecScratch,
 }
 
 impl BcfToVcfStream {
@@ -175,6 +411,7 @@ impl BcfToVcfStream {
             config,
             decoder: PushBcfDecoder::new(limits),
             line_buf: String::with_capacity(1024),
+            scratch: BcfCodecScratch::new(),
         }
     }
 
@@ -182,6 +419,7 @@ impl BcfToVcfStream {
     pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         let strip_idx = self.config.strip_idx_attributes;
         let line_buf = &mut self.line_buf;
+        let scratch = &mut self.scratch;
         self.decoder
             .push(chunk, |event| match event {
                 BcfEvent::Header(header) => {
@@ -195,7 +433,13 @@ impl BcfToVcfStream {
                     record_index,
                 } => {
                     line_buf.clear();
-                    decode_record_to_vcf_line(header, record, record_index, line_buf)?;
+                    decode_record_to_vcf_line_with_scratch(
+                        header,
+                        record,
+                        record_index,
+                        line_buf,
+                        scratch,
+                    )?;
                     out.extend_from_slice(line_buf.as_bytes());
                     Ok(())
                 }
@@ -208,6 +452,7 @@ impl BcfToVcfStream {
         let strip_idx = self.config.strip_idx_attributes;
         let require_eof = self.config.require_bgzf_eof;
         let line_buf = &mut self.line_buf;
+        let scratch = &mut self.scratch;
         self.decoder
             .finish(require_eof, |event| match event {
                 BcfEvent::Header(header) => {
@@ -221,7 +466,13 @@ impl BcfToVcfStream {
                     record_index,
                 } => {
                     line_buf.clear();
-                    decode_record_to_vcf_line(header, record, record_index, line_buf)?;
+                    decode_record_to_vcf_line_with_scratch(
+                        header,
+                        record,
+                        record_index,
+                        line_buf,
+                        scratch,
+                    )?;
                     out.extend_from_slice(line_buf.as_bytes());
                     Ok(())
                 }
@@ -417,6 +668,140 @@ impl<'a> JsonParser<'a> {
             Err(Error::InvalidConfig(format!(
                 "field `{field}` must be a JSON boolean"
             )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_classification_separates_io_from_limits() {
+        let io_err = Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"));
+        assert!(!io_err.is_limit());
+        assert_eq!(io_err.exit_code(), 1);
+        assert_eq!(io_err.kind_name(), "io_error");
+
+        let bcf_io = Error::Bcf(BcfError::Io(io::Error::other("disk failure")));
+        assert!(!bcf_io.is_limit());
+        assert_eq!(bcf_io.exit_code(), 1);
+        assert_eq!(bcf_io.kind_name(), "io_error");
+
+        let decomp = Error::Bcf(BcfError::DecompressedTooLarge { limit: 16 });
+        assert!(decomp.is_limit());
+        assert_eq!(decomp.exit_code(), 1);
+        assert_eq!(decomp.kind_name(), "decompressed_too_large");
+
+        let lim = Error::Bcf(BcfError::LimitExceeded {
+            detail: "too many records".to_string(),
+        });
+        assert!(lim.is_limit());
+        assert_eq!(lim.exit_code(), 1);
+        assert_eq!(lim.kind_name(), "limit_exceeded");
+
+        let cfg = Error::InvalidConfig("bad key".to_string());
+        assert!(!cfg.is_limit());
+        assert_eq!(cfg.exit_code(), 2);
+    }
+
+    fn build_synthetic_bcf(n: usize, bad_indices: &[usize]) -> Vec<u8> {
+        use moonwater_bcfio::{BcfHeader, BcfRecordBuf, BcfWriter};
+        let hdr_text = concat!(
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chr1,length=1000000>\n",
+            "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n",
+            "##FILTER=<ID=PASS,Description=\"All filters passed\">\n",
+            "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+        );
+        let hdr = BcfHeader::parse(hdr_text).unwrap();
+        let mut w = BcfWriter::new(Vec::new(), &hdr, 6).unwrap();
+        let mut rec = BcfRecordBuf::default();
+        let gt_idx = hdr.format_def("GT").unwrap().idx as u8;
+        for i in 0..n {
+            let rid: i32 = if bad_indices.contains(&i) { 99 } else { 0 };
+            let pos: i32 = i as i32;
+            let rlen: i32 = 1;
+            let qual_bits: u32 = 40.0f32.to_bits();
+            let n_info_allele: u32 = 2u32 << 16; // n_info = 0, n_allele = 2
+            let n_fmt_sample: u32 = (1u32 << 24) | 1u32; // n_fmt = 1, n_sample = 1
+            rec.clear();
+            rec.shared.extend_from_slice(&rid.to_le_bytes());
+            rec.shared.extend_from_slice(&pos.to_le_bytes());
+            rec.shared.extend_from_slice(&rlen.to_le_bytes());
+            rec.shared.extend_from_slice(&qual_bits.to_le_bytes());
+            rec.shared.extend_from_slice(&n_info_allele.to_le_bytes());
+            rec.shared.extend_from_slice(&n_fmt_sample.to_le_bytes());
+            // ID = "." (empty string, type 7 len 0 -> 0x07)
+            rec.shared.push(0x07);
+            // REF = "A" (type 7 len 1 -> 0x17, 'A')
+            rec.shared.extend_from_slice(&[0x17, b'A']);
+            // ALT = "G"
+            rec.shared.extend_from_slice(&[0x17, b'G']);
+            // FILTER = PASS (idx 0, int8 len 1 -> 0x11, 0)
+            rec.shared.extend_from_slice(&[0x11, 0]);
+            // FORMAT GT (idx for GT, int8 len 1 -> 0x11, idx), values int8 len 2 -> 0x21, 2, 4 (0/1)
+            rec.indiv.extend_from_slice(&[0x11, gt_idx, 0x21, 2, 4]);
+            w.write_record(&rec).unwrap();
+        }
+        w.finish().unwrap()
+    }
+
+    #[test]
+    fn parallel_threads_match_single_thread_bit_for_bit() {
+        let bcf = build_synthetic_bcf(1600, &[]);
+        let cfg = Config::default();
+        let ref_1t = convert_to_vec(
+            &bcf,
+            &cfg,
+            Limits {
+                threads: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        for t in [2usize, 4] {
+            let out = convert_to_vec(
+                &bcf,
+                &cfg,
+                Limits {
+                    threads: t,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(out, ref_1t, "threads={t} diverged from 1T VCF output");
+        }
+    }
+
+    #[test]
+    fn parallel_threads_report_earliest_record_error() {
+        let bcf = build_synthetic_bcf(1600, &[10, 600, 1200]);
+        let cfg = Config::default();
+        let err_1t = convert_to_vec(
+            &bcf,
+            &cfg,
+            Limits {
+                threads: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err_1t.contains("11"), "unexpected error: {err_1t}");
+        for t in [2usize, 4] {
+            let err = convert_to_vec(
+                &bcf,
+                &cfg,
+                Limits {
+                    threads: t,
+                    ..Limits::default()
+                },
+            )
+            .unwrap_err()
+            .to_string();
+            assert_eq!(err, err_1t, "threads={t} did not report earliest error");
         }
     }
 }

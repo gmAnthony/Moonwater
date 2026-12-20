@@ -104,7 +104,6 @@ mod parallel {
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::JoinHandle;
 
-    use flate2::read::DeflateDecoder;
     use flate2::Crc;
 
     use crate::BGZF_EOF_BLOCK;
@@ -263,20 +262,72 @@ mod parallel {
             for _ in 0..workers_n {
                 let wrx = Arc::clone(&work_rx);
                 let rtx = res_tx.clone();
-                workers.push(std::thread::spawn(move || loop {
-                    let block = {
-                        let Ok(guard) = wrx.lock() else {
-                            break;
+                workers.push(std::thread::spawn(move || {
+                    let mut decompressor = flate2::Decompress::new(false);
+                    loop {
+                        let block = {
+                            let Ok(guard) = wrx.lock() else {
+                                break;
+                            };
+                            match guard.recv() {
+                                Ok(b) => b,
+                                Err(_) => break,
+                            }
                         };
-                        match guard.recv() {
-                            Ok(b) => b,
-                            Err(_) => break,
+                        let cap = (block.expected_isize as usize).min(65_536);
+                        let mut out = Vec::with_capacity(cap);
+                        decompressor.reset(false);
+                        let mut consumed = 0usize;
+                        let mut inflate_err: Option<String> = None;
+                        let cdata = block.compressed.as_slice();
+                        loop {
+                            if out.len() > 65_536 {
+                                inflate_err = Some(
+                                    "BGZF deflate error: block exceeded 65,536 bytes".to_string(),
+                                );
+                                break;
+                            }
+                            if out.len() == out.capacity() {
+                                let grow = 65_536usize.saturating_sub(out.len()).clamp(1, 8192);
+                                out.reserve(grow);
+                            }
+                            let before_in = decompressor.total_in();
+                            let before_out = decompressor.total_out();
+                            match decompressor.decompress_vec(
+                                &cdata[consumed..],
+                                &mut out,
+                                flate2::FlushDecompress::Finish,
+                            ) {
+                                Ok(flate2::Status::StreamEnd) => {
+                                    if out.len() > 65_536 {
+                                        inflate_err = Some(
+                                            "BGZF deflate error: block exceeded 65,536 bytes"
+                                                .to_string(),
+                                        );
+                                    }
+                                    break;
+                                }
+                                Ok(flate2::Status::Ok | flate2::Status::BufError) => {
+                                    let d_in = (decompressor.total_in() - before_in) as usize;
+                                    let d_out = (decompressor.total_out() - before_out) as usize;
+                                    consumed += d_in;
+                                    if d_in == 0 && d_out == 0 {
+                                        inflate_err = Some(
+                                            "BGZF deflate error: truncated or oversized block"
+                                                .to_string(),
+                                        );
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    inflate_err = Some(format!("BGZF deflate error: {e}"));
+                                    break;
+                                }
+                            }
                         }
-                    };
-                    let mut out = Vec::with_capacity(block.expected_isize as usize);
-                    let mut dec = DeflateDecoder::new(block.compressed.as_slice());
-                    let res = match dec.read_to_end(&mut out) {
-                        Ok(_) => {
+                        let res = if let Some(err) = inflate_err {
+                            Err(err)
+                        } else {
                             let mut crc = Crc::new();
                             crc.update(&out);
                             if crc.sum() != block.expected_crc {
@@ -294,17 +345,16 @@ mod parallel {
                             } else {
                                 Ok(out)
                             }
+                        };
+                        if rtx
+                            .send(InflatedBlock {
+                                seq: block.seq,
+                                result: res,
+                            })
+                            .is_err()
+                        {
+                            break;
                         }
-                        Err(e) => Err(format!("BGZF deflate error: {e}")),
-                    };
-                    if rtx
-                        .send(InflatedBlock {
-                            seq: block.seq,
-                            result: res,
-                        })
-                        .is_err()
-                    {
-                        break;
                     }
                 }));
             }
@@ -441,6 +491,9 @@ pub struct BcfReader<R: Read> {
     decompressed_bytes: u64,
     records_read: u64,
     finished_stream: bool,
+    single_buf: Vec<u8>,
+    single_pos: usize,
+    single_len: usize,
 }
 
 impl<R: Read> BcfReader<R> {
@@ -496,6 +549,12 @@ impl<R: Read> BcfReader<R> {
             )))
         };
 
+        let single_buf = match decoder {
+            DecoderBackend::Single(_) => vec![0u8; IO_CHUNK_BYTES],
+            #[cfg(not(target_arch = "wasm32"))]
+            DecoderBackend::Parallel(_) => Vec::new(),
+        };
+
         let mut reader = Self {
             decoder,
             header: BcfHeader::parse(
@@ -506,6 +565,9 @@ impl<R: Read> BcfReader<R> {
             decompressed_bytes: 0,
             records_read: 0,
             finished_stream: false,
+            single_buf,
+            single_pos: 0,
+            single_len: 0,
         };
 
         // 1. Read 5-byte magic (`BCF\x02\x02` or `BCF\x02\x01`)
@@ -623,6 +685,46 @@ impl<R: Read> BcfReader<R> {
     }
 
     fn read_raw(&mut self, buf: &mut [u8]) -> Result<usize, BcfError> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if matches!(self.decoder, DecoderBackend::Single(_)) {
+            if self.single_pos >= self.single_len {
+                let allowed = self
+                    .limits
+                    .max_decompressed_bytes
+                    .saturating_sub(self.decompressed_bytes)
+                    .saturating_add(1)
+                    .min(self.single_buf.len() as u64) as usize;
+                let filled = match self.decoder.read_bytes(&mut self.single_buf[..allowed]) {
+                    Ok(n) => n,
+                    Err(err) => {
+                        if let Some(io_err) = self.decoder.take_io_error() {
+                            return Err(BcfError::Io(io_err));
+                        }
+                        return Err(BcfError::CorruptGzip {
+                            detail: err.to_string(),
+                        });
+                    }
+                };
+                if filled == 0 {
+                    return Ok(0);
+                }
+                self.single_pos = 0;
+                self.single_len = filled;
+            }
+            let avail = self.single_len - self.single_pos;
+            let take = avail.min(buf.len());
+            buf[..take].copy_from_slice(&self.single_buf[self.single_pos..self.single_pos + take]);
+            self.single_pos += take;
+            self.decompressed_bytes = self.decompressed_bytes.saturating_add(take as u64);
+            if self.decompressed_bytes > self.limits.max_decompressed_bytes {
+                return Err(BcfError::DecompressedTooLarge {
+                    limit: self.limits.max_decompressed_bytes,
+                });
+            }
+            return Ok(take);
+        }
         match self.decoder.read_bytes(buf) {
             Ok(n) => {
                 self.decompressed_bytes = self.decompressed_bytes.saturating_add(n as u64);

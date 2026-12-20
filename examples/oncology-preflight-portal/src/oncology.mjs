@@ -1,13 +1,13 @@
 /**
  * Project Moonwater — Zero-Upload LMIC Oncology Pre-Flight Portal Core
  *
- * Composes three v1.6.0 browser-edge clinical oncology workflows via `@moonwater/wasm`:
+ * Composes three v1.7.0 browser-edge clinical oncology workflows via `@moonwater/wasm`:
  *   1. Targeted somatic panel pre-flight & Tumor-Normal identity gate
  *      (`moonwater.somatic-panel-tumor-normal-qc@1.0.0` + optional `.bai`/`.csi`
  *      `File.slice()` region pre-slicing)
  *   2. Local BAM PHI redaction (`moonwater.bam-redact@1.0.0`)
  *   3. Real-time intraoperative Nanopore methylation accumulation loop
- *      (`moonwater.nanopore-intraoperative-methylation-step@0.1.0`)
+ *      (`moonwater.nanopore-intraoperative-methylation-step@1.0.0`)
  *
  * License: MIT OR Apache-2.0
  *
@@ -140,12 +140,12 @@ export const SOMATIC_PANEL_RECIPE = {
 export const INTRAOP_METHYLATION_RECIPE = {
   ref: {
     id: 'moonwater.nanopore-intraoperative-methylation-step',
-    version: '0.1.0',
+    version: '1.0.0',
   },
   name: 'Intraoperative Nanopore methylation streaming tick (batch 5mC+5hmC pileup → monoid merge → probe map → bipolar abstaining MLP)',
   summary:
     'Five-step multi-port DAG recipe for one incremental intraoperative Nanopore sequencing tick (STURGEON / TUCAN / LAMPREY-style, ADR-0018 Phase 1): extracts 5mC+5hmC counts from the latest 1–5 minute BAM batch (moonwater.bam-mod-pileup), accumulates them identically into the prior cumulative pileup via the exact commutative monoid (moonwater.mod-pileup-merge), windows CpG probes by ±25 bp clamped to reference .chrom.sizes (moonwater.bed-slop), maps exact rational methylation fractions onto probe windows (moonwater.bed-map), and runs zero-dependency frozen-model MLP classification with sparse {-1, 0, +1} bipolar encoding, temperature scaling, and an explicit abstention gate (moonwater.mlp-infer). Zero clinical weights shipped; scientificValidation is not-provided.',
-  maturity: 'experimental',
+  maturity: 'released',
   inputs: [
     { name: 'batch_alignments', toStep: 'pileup_batch', toPort: 'alignments' },
     { name: 'prior_pileup', toStep: 'merge_pileup', toPort: 'left' },
@@ -201,7 +201,7 @@ export const INTRAOP_METHYLATION_RECIPE = {
     },
     {
       id: 'infer_mlp',
-      tool: { id: 'moonwater.mlp-infer', version: '0.1.0' },
+      tool: { id: 'moonwater.mlp-infer', version: '1.0.0' },
       config: {
         abstention: {
           minConfidence: '0.80',
@@ -252,7 +252,7 @@ export const DEMO_ASSET_PATHS = {
   phiSampleBam: '/catalog/assets/moonwater.bam-redact/1.0.0/sample-phi-full.bam',
   modBatchBam: '/catalog/assets/moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam',
   priorPileupBed: '/catalog/assets/moonwater.mod-pileup-merge/1.0.0/batch-1.bed',
-  demoMlpModel: '/catalog/assets/moonwater.mlp-infer/0.1.0/demo-mlp.safetensors',
+  demoMlpModel: '/catalog/assets/moonwater.mlp-infer/1.0.0/demo-mlp.safetensors',
 };
 
 export const DEMO_INTRAOP_PROBES_BED = [
@@ -602,7 +602,7 @@ export async function runBamPhiRedaction(options) {
 
 /**
  * Run Workflow 3: Real-Time Intraoperative Nanopore Methylation Loop
- * (`moonwater.nanopore-intraoperative-methylation-step@0.1.0`), feeding each
+ * (`moonwater.nanopore-intraoperative-methylation-step@1.0.0`), feeding each
  * tick's exact monoid-merged pileup into the next tick.
  *
  * @param {{

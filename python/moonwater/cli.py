@@ -88,6 +88,7 @@ from .types import (
     SeqKmerResult,
     SeqQualResult,
     SeqStatsResult,
+    ThreadsSpec,
     UnknownBytePolicy,
     VcfBedIntersectMode,
     VcfConcordanceResult,
@@ -1180,16 +1181,16 @@ class Moonwater:
         trim_5prime_quality: bool = False,
         min_length: int = 1,
         decompress: DecompressCodec | None = None,
-        threads: int | None = None,
+        threads: ThreadsSpec | None = None,
         limits: ExecLimits | None = None,
         receipt_path: str | Path | None = None,
     ) -> bytes:
         """Deterministically trim plain-text FASTQ reads (optional UMI extraction, fixed crop, optional poly-G, exact/Myers 3' adapter, quality/Mott, min length)."""
         effective_limits = limits
         if threads is not None:
-            if not isinstance(threads, int) or isinstance(threads, bool):
+            if threads != "auto" and (not isinstance(threads, int) or isinstance(threads, bool)):
                 raise TypeError(
-                    f"threads must be an int or None, got {type(threads).__name__}"
+                    f"threads must be an int, 'auto', or None, got {threads!r}"
                 )
             if effective_limits is None:
                 effective_limits = ExecLimits(threads=threads)
@@ -1480,7 +1481,7 @@ class Moonwater:
         exclude_unmapped: bool = False,
         min_mapq: int = 0,
         require_bgzf_eof: bool = False,
-        threads: int | None = None,
+        threads: ThreadsSpec | None = None,
         max_decompressed_bytes: int | None = None,
         receipt: str | Path | None = None,
         receipt_path: str | Path | None = None,
@@ -2215,11 +2216,16 @@ class Moonwater:
         region: str,
         *,
         include_header: bool = True,
-        threads: int = 1,
+        threads: ThreadsSpec | None = None,
         output_path: str | Path | None = None,
         max_decompressed_bytes: int | None = None,
     ) -> bytes:
         """Random-access slice an indexed BAM (`.bai`/`.csi`) or Tabix (`.tbi`/`.csi`) file via ``moonwater slice``."""
+        if threads is not None and threads != "auto":
+            if not isinstance(threads, int) or isinstance(threads, bool):
+                raise TypeError(
+                    f"threads must be an int, 'auto', or None, got {threads!r}"
+                )
         args: list[str] = [
             "slice",
             "--input",
@@ -2231,7 +2237,7 @@ class Moonwater:
         ]
         if not include_header:
             args.append("--no-header")
-        if threads != 1:
+        if threads is not None:
             args.extend(("--threads", str(threads)))
         if output_path is not None:
             args.extend(("--output", os.fspath(output_path)))

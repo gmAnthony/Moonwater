@@ -3,7 +3,7 @@ version 1.1
 # Project Moonwater — Pre-Flight QC Subworkflow (WDL 1.1)
 #
 # Composes four deterministic pre-flight QC gates inside the signed GHCR
-# workflow OCI image (`ghcr.io/gmanthony/moonwater:1.6.0-workflow`) with
+# workflow OCI image (`ghcr.io/gmanthony/moonwater:1.7.0-workflow`) with
 # offline ADR-0008 SHA-256 provenance receipt verification for every artifact:
 #   1. FastqPairCheck      (moonwater.fastq-pair-check@1.0.0)
 #   2. FastqQcBundle       (recipes/fastq-qc-bundle.json)
@@ -37,7 +37,7 @@ workflow MoonwaterPreflightQc {
     Int dropout_depth = 10
     String depth_thresholds_json = "[1,10,20,30]"
     Int threads = 2
-    String container_image = "ghcr.io/gmanthony/moonwater:1.6.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
   }
 
   File reads_for_bundle = select_first([qc_reads_fastq, r1_fastq])
@@ -108,7 +108,7 @@ task FastqPairCheck {
     File r2_fastq
     String id_matching = "illumina"
     String mismatch_policy = "reject"
-    String container_image = "ghcr.io/gmanthony/moonwater:1.6.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
   }
 
   command <<<
@@ -143,7 +143,7 @@ task FastqQcBundle {
     File reads_fastq
     File recipe_json
     Int threads = 2
-    String container_image = "ghcr.io/gmanthony/moonwater:1.6.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
   }
 
   command <<<
@@ -186,7 +186,7 @@ task BamPanelQc {
     Int min_mapq = 0
     Int dropout_depth = 10
     String depth_thresholds_json = "[1,10,20,30]"
-    String container_image = "ghcr.io/gmanthony/moonwater:1.6.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
   }
 
   String require_eof_json = if require_bgzf_eof then "true" else "false"
@@ -238,7 +238,7 @@ task ClinicalPanelVcfQc {
     File panel_bed
     File recipe_json
     Int threads = 2
-    String container_image = "ghcr.io/gmanthony/moonwater:1.6.0-workflow"
+    String container_image = "ghcr.io/gmanthony/moonwater:1.7.0-workflow"
   }
 
   command <<<

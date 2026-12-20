@@ -48,7 +48,7 @@ jobs:
 
           rust=false
           web=false
-          if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -Eq '^(crates/|calibration/|recipes/|validation/|python/|scripts/|examples/mcp/|action\.yml$|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
             rust=true
           fi
           if echo "$changed" | grep -Eq '^(web/|packages/|examples/|recipes/|docs/|formal/lean/|CONSTITUTION\.md$|crates/[^/]+/moonwater-tool\.json$|crates/gzip-decompress/fixtures/|\.github/workflows/ci\.yml$)'; then
@@ -119,6 +119,15 @@ jobs:
           node --check scripts/build-offline-bundle.mjs
           python3 --version
           python3 -m unittest discover -s python/tests -v
+
+      - name: Validate composite GitHub Action and offline MCP config templates
+        if: steps.changes.outputs.rust == 'true'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/test-action.py --cli-bin "$PWD/target/debug/moonwater"
+          python3 examples/mcp/test_mcp_configs.py --cli-bin "$PWD/target/debug/moonwater"
 
       - name: Build (wasm32-unknown-unknown)
         if: steps.changes.outputs.rust == 'true'

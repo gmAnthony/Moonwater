@@ -22,7 +22,7 @@ Options:
   --format <bgzf|gzip>          Output format (default: bgzf)
   --compression-level <0..=9>   DEFLATE compression level (default: 6)
   -l <0..=9>                    Shorthand for --compression-level
-  --threads <N>                 Explicit worker threads >= 1 for parallel BGZF (default: 1)
+  --threads <N|auto>                 Worker threads >= 1 or `auto` (default: auto on native, 128 KiB bypass; 1 on wasm32)
   --report-stderr               Emit canonical JSON byte/block stats report to stderr on success
   -h, --help                    Show this help message
 
@@ -36,11 +36,62 @@ struct CliArgs {
     report_stderr: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const SMALL_FILE_THREAD_BYPASS_BYTES: u64 = 128 * 1024;
+
+#[derive(Clone, Copy)]
+enum ThreadsSpec {
+    Auto,
+    Fixed(usize),
+}
+
+fn parse_threads_spec(raw: &str) -> Result<ThreadsSpec, String> {
+    if raw == "auto" {
+        return Ok(ThreadsSpec::Auto);
+    }
+    let n = raw.parse::<usize>().map_err(|_| {
+        format!("invalid --threads `{raw}` (expected positive integer >= 1 or `auto`)")
+    })?;
+    if n == 0 {
+        return Err("--threads must be >= 1 or `auto`".to_string());
+    }
+    Ok(ThreadsSpec::Fixed(n))
+}
+
+fn resolve_threads(spec: ThreadsSpec, input_paths: &[&std::path::Path]) -> usize {
+    match spec {
+        ThreadsSpec::Fixed(n) => n,
+        ThreadsSpec::Auto => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = input_paths;
+                1
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if !input_paths.is_empty()
+                    && input_paths.iter().all(|p| {
+                        *p != std::path::Path::new("-")
+                            && std::fs::metadata(p)
+                                .map(|m| m.is_file() && m.len() < SMALL_FILE_THREAD_BYPASS_BYTES)
+                                .unwrap_or(false)
+                    })
+                {
+                    return 1;
+                }
+                std::thread::available_parallelism()
+                    .map(std::num::NonZeroUsize::get)
+                    .unwrap_or(1)
+            }
+        }
+    }
+}
+
 fn parse_args() -> Result<Option<CliArgs>, String> {
     let mut input: Option<PathBuf> = None;
     let mut format = Format::Bgzf;
     let mut compression_level = DEFAULT_COMPRESSION_LEVEL;
-    let mut threads = Limits::DEFAULT_THREADS;
+    let mut threads_spec = ThreadsSpec::Auto;
     let mut report_stderr = false;
 
     let mut args = std::env::args().skip(1);
@@ -71,16 +122,10 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                 compression_level = parsed;
             }
             "--threads" => {
-                let val = args
-                    .next()
-                    .ok_or_else(|| "--threads requires a positive integer >= 1".to_string())?;
-                let parsed = val
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --threads `{val}`"))?;
-                if parsed == 0 {
-                    return Err("--threads must be >= 1".to_string());
-                }
-                threads = parsed;
+                let val = args.next().ok_or_else(|| {
+                    "--threads requires a positive integer >= 1 or `auto`".to_string()
+                })?;
+                threads_spec = parse_threads_spec(&val)?;
             }
             "-" => {
                 if input.is_some() {
@@ -100,6 +145,8 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         }
     }
 
+    let input_paths: Vec<&std::path::Path> = input.as_deref().into_iter().collect();
+    let threads = resolve_threads(threads_spec, &input_paths);
     Ok(Some(CliArgs {
         input,
         config: Config {

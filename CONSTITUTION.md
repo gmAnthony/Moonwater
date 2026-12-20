@@ -1,21 +1,23 @@
 # Project Moonwater Constitution
 
-Version 0.7 | 20 December 2026 | Founding maintainer: [Anthony Miller](https://github.com/gmAnthony)
+Version 0.8 | 20 December 2026 | Founding maintainer: [Anthony Miller](https://github.com/gmAnthony)
 
-This edition amends Moonwater Constitution 0.6 (15 December 2026). It is a
+This edition amends Moonwater Constitution 0.7 (20 December 2026). It is a
 governing design policy, not a claim of biological or clinical validation.
 Project Moonwater ships zero-dependency shared format crates (`seqio`, `bedio`,
 `vcfio`, `gffio`), optional pure-Rust BAM (`bamio`) and BCF2 (`bcfio`) crates
-(reusing the ADR-0004 `flate2` boundary), 42 microtools across nine domains (41
-Tier A microtools and 14 curated recipes frozen at `1.0.0` `released` under
-ADR-0015 and ADR-0023, plus Tier B `moonwater.mlp-infer` and its 2 Nanopore MLP
-recipes kept at `0.1.0` `experimental`), placement-aware wave streaming and
-deterministic multi-threading, 32 streaming zero-host-import WebAssembly modules
-(`moonwater-stream-v1`), self-certifying NIST FIPS 180-4 SHA-256 provenance
-receipts, 40 Lean 4 specification proofs, Article 13 Phase D local recipe
-compilation (`moonwater compile-recipe`, ADR-0022), a zero-network offline MCP
-stdio server (`moonwater mcp`, ADR-0022), a typed Python SDK (`moonwater` on
-PyPI, `Development Status :: 5 - Production/Stable`), an embeddable JS/TS SDK
+(reusing the ADR-0004 `flate2` boundary), 42 microtools across nine domains and
+16 curated recipes — all **42/42 microtools and 16/16 recipes frozen at `1.0.0`
+`released`** (`0` `experimental`) under ADR-0015, ADR-0023, and ADR-0024 —
+placement-aware wave streaming and deterministic multi-threading, 32 streaming
+zero-host-import WebAssembly modules (`moonwater-stream-v1`) plus compiled
+browser WASM (`moonwater-stream-v1` + `moonwater-abi-v2`), self-certifying NIST
+FIPS 180-4 SHA-256 provenance receipts, 40 Lean 4 specification proofs, Article
+13 Phase D local recipe compilation (`moonwater compile-recipe`, ADR-0022), a
+zero-network offline MCP stdio server (`moonwater mcp`, ADR-0022) with client
+templates (`examples/mcp/`), a zero-third-party composite GitHub Action
+(`action.yml`, ADR-0024), a typed Python SDK (`moonwater` on PyPI,
+`Development Status :: 5 - Production/Stable`), an embeddable JS/TS SDK
 (`@moonwater/wasm` on npm), 4-target prebuilt native CLI archives, signed OCI
 images, and LMIC air-gapped offline bundles on GitHub Releases, and the local
 WebAssembly catalog ([moonwater.dev](https://www.moonwater.dev)). Every shipped
@@ -547,27 +549,29 @@ Current sequence:
    Cargo workspace ([github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater))
    with zero-dependency format crates (`seqio`, `bedio`, `vcfio`, `gffio`),
    optional pure-Rust `bamio` and `bcfio` (reusing ADR-0004 `flate2`), 42
-   microtools across nine domains (41 Tier A microtools and 14 curated recipes
-   frozen at `1.0.0` `released` under ADR-0015 and ADR-0023; Tier B
-   `moonwater.mlp-infer` and its 2 Nanopore MLP recipes kept at `0.1.0`
-   `experimental`), placement-aware wave streaming and deterministic
-   `--threads`, 32 streaming zero-host-import WebAssembly modules
-   (`moonwater-stream-v1`), NIST FIPS 180-4 SHA-256 provenance receipts, 40
-   Lean 4 specification proofs, Article 13 Phase D local recipe compilation
+   microtools across nine domains and 16 curated recipes — all **42/42 microtools
+   and 16/16 recipes frozen at `1.0.0` `released`** (`0` `experimental`) under
+   ADR-0015, ADR-0023, and ADR-0024 — placement-aware wave streaming and
+   deterministic `--threads`, 32 streaming zero-host-import WebAssembly modules
+   (`moonwater-stream-v1`) plus compiled browser WASM (`moonwater-stream-v1` +
+   `moonwater-abi-v2`), NIST FIPS 180-4 SHA-256 provenance receipts, 40 Lean 4
+   specification proofs, Article 13 Phase D local recipe compilation
    (`moonwater compile-recipe`, ADR-0022), zero-network offline MCP stdio server
-   (`moonwater mcp`, ADR-0022), typed Python (`moonwater` on PyPI,
-   `Development Status :: 5 - Production/Stable`) and JS/TS (`@moonwater/wasm`
-   on npm) SDKs, 4-target prebuilt CLI + signed OCI containers + LMIC offline
-   bundles on GitHub Releases, and the companion WASM catalog
-   ([moonwater.dev](https://www.moonwater.dev)).
+   (`moonwater mcp`, ADR-0022) with client templates (`examples/mcp/`),
+   zero-third-party composite GitHub Action (`action.yml`, ADR-0024), typed
+   Python (`moonwater` on PyPI, `Development Status :: 5 - Production/Stable`) and
+   JS/TS (`@moonwater/wasm` on npm) SDKs, 4-target prebuilt CLI + signed OCI
+   containers + LMIC offline bundles on GitHub Releases, and the companion WASM
+   catalog ([moonwater.dev](https://www.moonwater.dev)).
 2. **Verification depth & workflow ecosystem integration (active)**:
    differential characterization and randomized fuzzing against established
    community tools (`seqkit`, `bedtools`, `bcftools`, `samtools`, `tabix`,
    `bgzip`), reproducible Lab IQ/OQ reports
    (`validation/tier2b/run_conformance.py --report-md`), signed multi-arch OCI
    containers and Nextflow/Snakemake/WDL Pre-Flight QC subworkflows
-   (`examples/workflows/`), and ongoing Tier B soak and public-corpus burn-in
-   for `moonwater.mlp-infer@0.1.0`.
+   (`examples/workflows/`), composite GitHub Action (`action.yml`), and
+   `v1.7.0` cohort/compiled-recipe benchmarks
+   (`benchmarks/results/v1.7.0-cohort-and-compiled-quick.md`).
 3. **Composable substrate for larger tools**: supply auditable microtools,
    explicit contracts, and verification primitives that domain experts,
    clinical labs, LMIC researchers, and AI agents can compose into larger tools
@@ -581,6 +585,23 @@ this policy into task and review procedures, and the
 catalog website.
 
 ## Amendment summary
+
+### Version 0.8 (20 December 2026)
+
+- Updates project status and adoption sequence to reflect the **`v1.7.0`**
+  full-catalog **`1.0.0` freeze** (**42 / 42 microtools and 16 / 16 curated
+  recipes frozen at `1.0.0` `released`, `0` `experimental`** under ADR-0015,
+  ADR-0023, and ADR-0024, graduating `moonwater.mlp-infer` and both Nanopore
+  recipes conditional on soak Gates 1–5), compiled browser WASM
+  (`moonwater-stream-v1` + `moonwater-abi-v2`), crash-resumable opt-in OPFS
+  `StageCut` + disk-sink Recipe Runner with route code-splitting, the `bcfio`
+  `is_limit()` I/O exit-code fix, the zero-third-party composite GitHub Action
+  (`action.yml` + `scripts/ci/test-action.py`), and offline read-only MCP
+  client templates (`examples/mcp/` + `examples/mcp/test_mcp_configs.py`)—while
+  preserving **0 new external dependencies**, `#![forbid(unsafe_code)]`, **0
+  WASM host imports**, **0 network capability**, **40 Lean 4 proofs**, and
+  `scientificValidation: "not-provided"` across every shipped tool and recipe.
+- Leaves all 13 constitutional articles unchanged.
 
 ### Version 0.7 (20 December 2026)
 

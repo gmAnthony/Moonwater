@@ -607,20 +607,30 @@ def main() -> int:
         cwd=REPO_ROOT,
         check=True,
     )
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--locked",
-            "--release",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "moonwater-chrom-rename-wasm",
-        ],
-        cwd=REPO_ROOT,
-        check=True,
+    wasm_path = (
+        REPO_ROOT
+        / "target"
+        / "wasm32-unknown-unknown"
+        / "release"
+        / "moonwater_chrom_rename_wasm.wasm"
     )
+    if not wasm_path.is_file():
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--locked",
+                "--release",
+                "--config",
+                'profile.release.opt-level="z"',
+                "--target",
+                "wasm32-unknown-unknown",
+                "-p",
+                "moonwater-chrom-rename-wasm",
+            ],
+            cwd=REPO_ROOT,
+            check=True,
+        )
 
     standalone_bin = REPO_ROOT / "target" / "debug" / "moonwater-chrom-rename"
     moonwater_bin = REPO_ROOT / "target" / "debug" / "moonwater"

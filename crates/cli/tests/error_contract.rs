@@ -882,3 +882,112 @@ fn phi_sentinels_never_appear_in_stderr_json_or_text() {
         );
     }
 }
+
+#[test]
+fn bcf_to_vcf_and_vcf_to_bcf_separate_limits_from_io_errors() {
+    let tmp = TempDir::new("bcf-io-vs-limit");
+    let vcf_path = tmp.path().join("sample.vcf");
+    let bcf_path = tmp.path().join("sample.bcf");
+    let vcf_bytes = concat!(
+        "##fileformat=VCFv4.2\n",
+        "##contig=<ID=chr1,length=1000>\n",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\n",
+    );
+    std::fs::write(&vcf_path, vcf_bytes).unwrap();
+
+    // Generate a valid BGZF-compressed BCF fixture using moonwater.vcf-to-bcf.
+    let gen = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-to-bcf",
+            "--config",
+            "{}",
+            "--input",
+            vcf_path.to_str().unwrap(),
+            "--output",
+            bcf_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gen.status.success(),
+        "failed to create BCF fixture: {}",
+        String::from_utf8_lossy(&gen.stderr)
+    );
+
+    // 1. vcf-to-bcf resource limit -> exit 4 (`line_too_long`)
+    let vcf_lim = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.vcf-to-bcf",
+            "--config",
+            "{}",
+            "--input",
+            vcf_path.to_str().unwrap(),
+            "--max-line-bytes",
+            "4",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(vcf_lim.status.code(), Some(4));
+    let vcf_lim_err = parse_stderr_json(&vcf_lim.stderr);
+    assert_eq!(vcf_lim_err.get("exitCode"), Some(&JsonValue::Int(4)));
+    assert_eq!(
+        vcf_lim_err.get("kind").and_then(JsonValue::as_str),
+        Some("line_too_long")
+    );
+
+    // 2. bcf-to-vcf resource limit -> exit 4 (`decompressed_too_large`)
+    let bcf_lim = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bcf-to-vcf",
+            "--config",
+            "{}",
+            "--input",
+            bcf_path.to_str().unwrap(),
+            "--max-decompressed-bytes",
+            "4",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bcf_lim.status.code(), Some(4));
+    let bcf_lim_err = parse_stderr_json(&bcf_lim.stderr);
+    assert_eq!(bcf_lim_err.get("exitCode"), Some(&JsonValue::Int(4)));
+    assert_eq!(
+        bcf_lim_err.get("kind").and_then(JsonValue::as_str),
+        Some("decompressed_too_large")
+    );
+
+    // 3. Passing a directory as --input triggers an EISDIR read failure inside
+    // both converters, confirming Io errors map to exit 1 (`io_error`) rather than exit 4.
+    let dir_input = tmp.path().join("is_a_dir");
+    std::fs::create_dir(&dir_input).unwrap();
+    for tool_id in ["moonwater.vcf-to-bcf", "moonwater.bcf-to-vcf"] {
+        let io_out = moonwater_bin()
+            .args([
+                "run",
+                tool_id,
+                "--config",
+                "{}",
+                "--input",
+                dir_input.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            io_out.status.code(),
+            Some(1),
+            "expected exit 1 (io_error) for {tool_id}, got {:?}: {}",
+            io_out.status.code(),
+            String::from_utf8_lossy(&io_out.stderr)
+        );
+        let io_err = parse_stderr_json(&io_out.stderr);
+        assert_eq!(io_err.get("exitCode"), Some(&JsonValue::Int(1)));
+        assert_eq!(
+            io_err.get("kind").and_then(JsonValue::as_str),
+            Some("io_error")
+        );
+    }
+}

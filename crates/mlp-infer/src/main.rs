@@ -1,4 +1,4 @@
-//! Standalone CLI for `moonwater.mlp-infer` v0.1.0.
+//! Standalone CLI for `moonwater.mlp-infer` v1.0.0.
 
 #![forbid(unsafe_code)]
 
@@ -12,7 +12,7 @@ const USAGE: &str = "\
 Usage: moonwater-mlp-infer --model <SAFETENSORS> --config <JSON|@FILE> [OPTIONS]
 
 Deterministic, zero-dependency frozen-model MLP/dense neural network inference
-runner (`moonwater.mlp-infer` v0.1.0; scientificValidation: not-provided).
+runner (`moonwater.mlp-infer` v1.0.0; scientificValidation: not-provided).
 
 Required options:
   -m, --model <FILE>             Frozen HuggingFace safetensors model (F32/F64, or `-` for stdin)

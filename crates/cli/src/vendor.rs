@@ -576,7 +576,7 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
     },
     VendorTool {
         id: "moonwater.mlp-infer",
-        version: "0.1.0",
+        version: "1.0.0",
         crate_name: "moonwater-mlp-infer",
         lib_name: "moonwater_mlp_infer",
         layout: VendorLayout::SingleFile,
@@ -1447,7 +1447,7 @@ mod tests {
         assert!(human.contains("moonwater.gff-to-bed@1.0.0 [path-crates]"));
         assert!(human.contains("moonwater-gff-to-bed/Cargo.toml"));
         assert!(human.contains("moonwater-gffio/Cargo.toml"));
-        assert!(human.contains("moonwater.mlp-infer@0.1.0 [single-file]"));
+        assert!(human.contains("moonwater.mlp-infer@1.0.0 [single-file]"));
         assert!(human.contains("mlp_infer.rs"));
         assert!(human.contains("moonwater.seq-detect@1.0.0 [single-file]"));
         assert!(human.contains("seq_detect.rs"));

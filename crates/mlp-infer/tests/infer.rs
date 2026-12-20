@@ -1,4 +1,4 @@
-//! Conformance tests for `moonwater.mlp-infer` v0.1.0 (`specs/tools/mlp-infer-v1.md`).
+//! Conformance tests for `moonwater.mlp-infer` v1.0.0 (`specs/tools/mlp-infer-v1.md`).
 
 #![forbid(unsafe_code)]
 

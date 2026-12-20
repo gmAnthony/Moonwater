@@ -53,26 +53,21 @@ describe('shipped catalog', () => {
     expect([...files.keys()].filter((path) => isFixture(path.split('/')[1] ?? ''))).toEqual([]);
   });
 
-  it('publishes official v1.6.0 release snapshot with 41 released Tier A tools, 1 experimental tool, 14 released recipes, and 2 experimental recipes', async () => {
+  it('publishes official v1.7.0 release snapshot with 42 released 1.0.0 tools, 0 experimental tools, 16 released 1.0.0 recipes, and 0 experimental recipes', async () => {
     const { snapshot, documents } = await loadCatalog(shippedCatalogDir);
-    expect(snapshot.snapshotId).toBe('v1.6.0');
+    expect(snapshot.snapshotId).toBe('v1.7.0');
 
     const releasedTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'released');
     const experimentalTools = snapshot.tools.filter((tool: { maturity: string }) => tool.maturity === 'experimental');
-    expect(releasedTools).toHaveLength(41);
+    expect(releasedTools).toHaveLength(42);
     expect(releasedTools.every((tool: { ref: { version: string } }) => tool.ref.version === '1.0.0')).toBe(true);
-    expect(experimentalTools.map((tool: { ref: { id: string; version: string } }) => `${tool.ref.id}@${tool.ref.version}`)).toEqual([
-      'moonwater.mlp-infer@0.1.0',
-    ]);
+    expect(experimentalTools).toEqual([]);
 
     const releasedRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'released');
     const experimentalRecipes = documents.recipes.filter((recipe: { maturity: string }) => recipe.maturity === 'experimental');
-    expect(releasedRecipes).toHaveLength(14);
+    expect(releasedRecipes).toHaveLength(16);
     expect(releasedRecipes.every((recipe: { ref: { version: string } }) => recipe.ref.version === '1.0.0')).toBe(true);
-    expect(experimentalRecipes.map((recipe: { ref: { id: string; version: string } }) => `${recipe.ref.id}@${recipe.ref.version}`)).toEqual([
-      'moonwater.nanopore-intraoperative-methylation-step@0.1.0',
-      'moonwater.nanopore-methylation-to-mlp-infer@0.1.0',
-    ]);
+    expect(experimentalRecipes).toEqual([]);
   });
 });
 

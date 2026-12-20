@@ -116,7 +116,6 @@ mod parallel {
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::JoinHandle;
 
-    use flate2::read::DeflateDecoder;
     use flate2::Crc;
 
     use super::{BamError, PrefixedBgzfReader};
@@ -296,6 +295,7 @@ mod parallel {
     fn inflate_bgzf_block(
         raw: &[u8],
         cdata_offset: usize,
+        decompressor: &mut flate2::Decompress,
         out_buf: &mut Vec<u8>,
     ) -> Result<(), BamError> {
         let block_len = raw.len();
@@ -313,22 +313,73 @@ mod parallel {
             raw[block_len - 1],
         ]);
 
+        decompressor.reset(false);
         out_buf.clear();
-        let mut decoder = DeflateDecoder::new(cdata);
-        let mut chunk = [0u8; 8192];
+        let target_cap = (expected_isize as usize).min(BGZF_MAX_BLOCK_SIZE);
+        if out_buf.capacity() < target_cap {
+            out_buf.reserve(target_cap - out_buf.capacity());
+        }
+        let mut consumed = 0usize;
         loop {
-            match decoder.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if out_buf.len() + n > BGZF_MAX_BLOCK_SIZE {
-                        return Err(BamError::InvalidGzip(
-                            "BGZF block inflated beyond SAMv1 65,536-byte limit".to_string(),
-                        ));
+            if out_buf.len() >= BGZF_MAX_BLOCK_SIZE {
+                return Err(BamError::InvalidGzip(
+                    "BGZF block inflated beyond SAMv1 65,536-byte limit".to_string(),
+                ));
+            }
+            if out_buf.len() == out_buf.capacity() {
+                let grow = (BGZF_MAX_BLOCK_SIZE - out_buf.len()).min(8192);
+                out_buf.reserve(grow);
+            }
+            let max_write = BGZF_MAX_BLOCK_SIZE - out_buf.len();
+            let avail_cap = out_buf.capacity() - out_buf.len();
+            if avail_cap > max_write {
+                // Ensure decompress_vec can never inflate past BGZF_MAX_BLOCK_SIZE in one call.
+                let mut tmp = [0u8; 8192];
+                let tmp_len = max_write.min(tmp.len());
+                let before_in = decompressor.total_in();
+                let before_out = decompressor.total_out();
+                let status = decompressor
+                    .decompress(
+                        &cdata[consumed..],
+                        &mut tmp[..tmp_len],
+                        flate2::FlushDecompress::Finish,
+                    )
+                    .map_err(|err| BamError::InvalidGzip(err.to_string()))?;
+                let d_in = (decompressor.total_in() - before_in) as usize;
+                let d_out = (decompressor.total_out() - before_out) as usize;
+                consumed += d_in;
+                out_buf.extend_from_slice(&tmp[..d_out]);
+                match status {
+                    flate2::Status::StreamEnd => break,
+                    flate2::Status::Ok | flate2::Status::BufError => {
+                        if d_in == 0 && d_out == 0 {
+                            return Err(BamError::InvalidGzip(
+                                "BGZF block inflated beyond SAMv1 65,536-byte limit or truncated"
+                                    .to_string(),
+                            ));
+                        }
                     }
-                    out_buf.extend_from_slice(&chunk[..n]);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) => return Err(BamError::InvalidGzip(err.to_string())),
+            } else {
+                let before_in = decompressor.total_in();
+                let before_out = decompressor.total_out();
+                let status = decompressor
+                    .decompress_vec(&cdata[consumed..], out_buf, flate2::FlushDecompress::Finish)
+                    .map_err(|err| BamError::InvalidGzip(err.to_string()))?;
+                let d_in = (decompressor.total_in() - before_in) as usize;
+                let d_out = (decompressor.total_out() - before_out) as usize;
+                consumed += d_in;
+                match status {
+                    flate2::Status::StreamEnd => break,
+                    flate2::Status::Ok | flate2::Status::BufError => {
+                        if d_in == 0 && d_out == 0 {
+                            return Err(BamError::InvalidGzip(
+                                "BGZF block inflated beyond SAMv1 65,536-byte limit or truncated"
+                                    .to_string(),
+                            ));
+                        }
+                    }
+                }
             }
         }
 
@@ -381,22 +432,30 @@ mod parallel {
             for _ in 0..threads {
                 let rx = Arc::clone(&work_rx);
                 let tx = out_tx.clone();
-                handles.push(std::thread::spawn(move || loop {
-                    let job = {
-                        let guard = rx.lock().expect("bamio bgzf inflate queue poisoned");
-                        guard.recv()
-                    };
-                    let Ok(mut job) = job else {
-                        break;
-                    };
-                    let res = inflate_bgzf_block(&job.raw, job.cdata_offset, &mut job.out_buf);
-                    let inflated = InflatedBlock {
-                        block_id: job.block_id,
-                        raw: job.raw,
-                        result: res.map(|()| job.out_buf),
-                    };
-                    if tx.send(inflated).is_err() {
-                        break;
+                handles.push(std::thread::spawn(move || {
+                    let mut decompressor = flate2::Decompress::new(false);
+                    loop {
+                        let job = {
+                            let guard = rx.lock().expect("bamio bgzf inflate queue poisoned");
+                            guard.recv()
+                        };
+                        let Ok(mut job) = job else {
+                            break;
+                        };
+                        let res = inflate_bgzf_block(
+                            &job.raw,
+                            job.cdata_offset,
+                            &mut decompressor,
+                            &mut job.out_buf,
+                        );
+                        let inflated = InflatedBlock {
+                            block_id: job.block_id,
+                            raw: job.raw,
+                            result: res.map(|()| job.out_buf),
+                        };
+                        if tx.send(inflated).is_err() {
+                            break;
+                        }
                     }
                 }));
             }
@@ -594,23 +653,65 @@ struct BamStream<R: Read> {
     decoder: BamDecoder<R>,
     decompressed_bytes: u64,
     max_decompressed_bytes: u64,
+    single_buf: Vec<u8>,
+    single_pos: usize,
+    single_len: usize,
 }
 
 impl<R: Read> BamStream<R> {
+    fn new(decoder: BamDecoder<R>, max_decompressed_bytes: u64) -> Self {
+        let single_buf = match decoder {
+            BamDecoder::Single(_) => vec![0u8; IO_CHUNK_BYTES],
+            #[cfg(not(target_arch = "wasm32"))]
+            BamDecoder::Parallel(_) => Vec::new(),
+        };
+        Self {
+            decoder,
+            decompressed_bytes: 0,
+            max_decompressed_bytes,
+            single_buf,
+            single_pos: 0,
+            single_len: 0,
+        }
+    }
+
     fn read_chunk(&mut self, buf: &mut [u8]) -> Result<usize, BamError> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
         let n = match &mut self.decoder {
-            BamDecoder::Single(decoder) => loop {
-                match decoder.read(buf) {
-                    Ok(n) => break n,
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(err) => {
-                        if let Some(io_err) = decoder.get_mut().get_mut().io_error.take() {
-                            return Err(BamError::Io(io_err));
+            BamDecoder::Single(decoder) => {
+                if self.single_pos >= self.single_len {
+                    let allowed =
+                        self.max_decompressed_bytes
+                            .saturating_sub(self.decompressed_bytes)
+                            .saturating_add(1)
+                            .min(self.single_buf.len() as u64) as usize;
+                    let filled = loop {
+                        match decoder.read(&mut self.single_buf[..allowed]) {
+                            Ok(n) => break n,
+                            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(err) => {
+                                if let Some(io_err) = decoder.get_mut().get_mut().io_error.take() {
+                                    return Err(BamError::Io(io_err));
+                                }
+                                return Err(BamError::InvalidGzip(err.to_string()));
+                            }
                         }
-                        return Err(BamError::InvalidGzip(err.to_string()));
+                    };
+                    if filled == 0 {
+                        return Ok(0);
                     }
+                    self.single_pos = 0;
+                    self.single_len = filled;
                 }
-            },
+                let avail = self.single_len - self.single_pos;
+                let take = avail.min(buf.len());
+                buf[..take]
+                    .copy_from_slice(&self.single_buf[self.single_pos..self.single_pos + take]);
+                self.single_pos += take;
+                take
+            }
             #[cfg(not(target_arch = "wasm32"))]
             BamDecoder::Parallel(inflater) => inflater.read_bytes(buf)?,
         };
@@ -873,11 +974,7 @@ impl<R: Read> BamReader<R> {
             }
         };
 
-        let mut stream = BamStream {
-            decoder,
-            decompressed_bytes: 0,
-            max_decompressed_bytes: limits.max_decompressed_bytes,
-        };
+        let mut stream = BamStream::new(decoder, limits.max_decompressed_bytes);
 
         // 1. Exact 4-byte BAM magic: b"BAM\x01".
         let mut magic = [0u8; 4];

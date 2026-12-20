@@ -368,7 +368,7 @@ class WheelBundlingTests(unittest.TestCase):
                         (
                             "import moonwater; "
                             "r = moonwater.doctor(); "
-                            "assert r.status == 'ok' and r.version == '1.6.0', r"
+                            "assert r.status == 'ok' and r.version == '1.7.0', r"
                         ),
                     ],
                     env={"PYTHONPATH": str(extract_dir), "PATH": ""},

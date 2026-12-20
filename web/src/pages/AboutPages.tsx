@@ -108,23 +108,22 @@ export function RoadmapAboutPage() {
         <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
           <Compass className="size-4 text-muted-foreground" />
           <span>Strategic Focus: Last-Mile Usefulness Over Tool Sprawl</span>
-          <StatusBadge kind="pass">Post-v1.3 Domain Freeze</StatusBadge>
+          <StatusBadge kind="pass">42/42 Frozen at 1.0.0</StatusBadge>
         </p>
         <p className="mt-1.5 text-muted-foreground">
           With{' '}
           <strong className="font-medium text-foreground">
             {moonwaterTools.length || VERIFICATION_COUNTS.totalTools} microtools
           </strong>{' '}
-          on <InlineCode>main</InlineCode> ({frozenToolsCount || VERIFICATION_COUNTS.releasedTools} frozen at{' '}
-          <InlineCode>1.0.0</InlineCode> + {burnInTools.length || VERIFICATION_COUNTS.experimentalTools} burning in at{' '}
-          <InlineCode>0.1.0</InlineCode>) across sequence, intervals, liftover, variants, annotations, BAM alignments,
-          privacy redaction, and frozen-model MLP inference, Moonwater&apos;s deterministic plumbing surface is nearly
-          complete. Once the two in-flight <InlineCode>v1.3.0</InlineCode> PRs land (pure-Rust BCF2 &amp; LMIC
-          browser/OPFS memory hardening), new tool-domain expansion pauses so <InlineCode>v1.4.0</InlineCode> and{' '}
-          <InlineCode>v1.5.0</InlineCode> focus squarely on{' '}
-          <strong className="font-medium text-foreground">1-command installation</strong>,{' '}
-          <strong className="font-medium text-foreground">task-first browser UX</strong>, and{' '}
-          <strong className="font-medium text-foreground">real-data 0.1.0 → 1.0.0 graduation</strong>.
+          and <strong className="font-medium text-foreground">16/16 curated recipes</strong> frozen at{' '}
+          <InlineCode>1.0.0</InlineCode> ({frozenToolsCount || VERIFICATION_COUNTS.releasedTools} released,{' '}
+          {burnInTools.length} experimental) under <InlineCode>ADR-0015</InlineCode>,{' '}
+          <InlineCode>ADR-0023</InlineCode>, and <InlineCode>ADR-0024</InlineCode>, Moonwater&apos;s deterministic
+          plumbing surface across sequence, intervals, liftover, variants, annotations, BAM alignments, privacy
+          redaction, and frozen-model MLP inference is complete. New tool-domain expansion remains paused while
+          shipping <strong className="font-medium text-foreground">1-command installation</strong>,{' '}
+          <strong className="font-medium text-foreground">browser OPFS checkpoints &amp; disk sinks</strong>, and{' '}
+          <strong className="font-medium text-foreground">offline compiled recipes &amp; MCP tooling</strong>.
         </p>
       </div>
 
@@ -313,7 +312,29 @@ export function RoadmapAboutPage() {
             </p>
           ) : null}
         </section>
-      ) : null}
+      ) : (
+        <section aria-labelledby="roadmap-graduation-heading" className="max-w-4xl space-y-4">
+          <div className="space-y-1">
+            <SectionHeading id="roadmap-graduation-heading">
+              Live 0.1.0 → 1.0.0 Contract Graduation Status
+            </SectionHeading>
+            <p className="text-sm text-muted-foreground">
+              Derived live from the active catalog snapshot. Every tool retains{' '}
+              <InlineCode>scientificValidation: &quot;not-provided&quot;</InlineCode>.
+            </p>
+          </div>
+          <div
+            data-testid="roadmap-graduation-tracker"
+            className="flex flex-wrap items-center gap-2.5 rounded-lg border bg-muted/30 p-4 text-sm text-foreground/90"
+          >
+            <StatusBadge kind="pass">All frozen</StatusBadge>
+            <span>
+              All {moonwaterTools.length || VERIFICATION_COUNTS.totalTools} microtools are graduated and frozen at{' '}
+              <InlineCode>1.0.0</InlineCode> (0 experimental 0.x tools remaining).
+            </span>
+          </div>
+        </section>
+      )}
 
       <DocumentToc source={roadmapSource} />
       <Markdown source={roadmapSource} variant="article" docDir="docs" skipFirstH1 />
@@ -503,8 +524,8 @@ export function ValidationAboutPage() {
                 Format &amp; Algorithm Contracts
               </CardTitle>
               <CardDescription>
-                {VERIFICATION_COUNTS.releasedTools} frozen v1.0.0 microtools + {VERIFICATION_COUNTS.experimentalTools}{' '}
-                experimental {VERIFICATION_COUNTS.experimentalTools === 1 ? 'microtool' : 'microtools'}, each pinned to an explicit specification.
+                {VERIFICATION_COUNTS.releasedTools}/{VERIFICATION_COUNTS.totalTools} frozen v1.0.0 microtools (
+                {VERIFICATION_COUNTS.experimentalTools} experimental), each pinned to an explicit specification.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
