@@ -8,12 +8,13 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::json::JsonValue;
 use crate::registry::{CliError, EXIT_OK};
+use crate::sha256::sha256_hex;
 
 const VENDOR_USAGE: &str = "\
 Usage:
@@ -60,7 +61,7 @@ impl VendorLayout {
 }
 
 /// Internal shared parser crate required by a `PathCrates` tool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[allow(clippy::enum_variant_names)]
 enum SharedDep {
     SeqIo,
@@ -1003,6 +1004,81 @@ pub fn vendor_files(tool: &VendorTool) -> Vec<VendorFile> {
 /// Return the exact relative file paths emitted for `tool`.
 pub fn vendor_file_paths(tool: &VendorTool) -> Vec<String> {
     vendor_files(tool).into_iter().map(|f| f.rel_path).collect()
+}
+
+/// Emit standalone Cargo path crates for a collection of microtools under `prefix`,
+/// deduplicating shared parser crates in deterministic order.
+///
+/// Both `PathCrates` and `SingleFile` microtools are emitted uniformly as
+/// `<prefix>/<crate_name>/Cargo.toml` + `<prefix>/<crate_name>/src/lib.rs` so
+/// `moonwater compile-recipe` can depend on every component as a path crate.
+pub fn emit_path_crates_for_tools(tools: &[&VendorTool], prefix: &str) -> Vec<VendorFile> {
+    let base = prefix.trim_matches('/');
+    let join_rel = |rel: &str| {
+        if base.is_empty() {
+            rel.to_string()
+        } else {
+            format!("{base}/{rel}")
+        }
+    };
+
+    let mut shared_deps = BTreeSet::new();
+    let mut unique_tools: BTreeMap<(&str, &str), &VendorTool> = BTreeMap::new();
+    for &tool in tools {
+        unique_tools.insert((tool.id, tool.version), tool);
+        for &dep in tool.shared_deps {
+            if dep == SharedDep::BcfIo {
+                shared_deps.insert(SharedDep::BamIo);
+            }
+            shared_deps.insert(dep);
+        }
+    }
+
+    let mut files = Vec::new();
+    for dep in shared_deps {
+        let (dep_dir, dep_toml, dep_sources) = match dep {
+            SharedDep::SeqIo => ("moonwater-seqio", SEQIO_CARGO_TOML, SEQIO_SOURCES),
+            SharedDep::BedIo => ("moonwater-bedio", BEDIO_CARGO_TOML, BEDIO_SOURCES),
+            SharedDep::VcfIo => ("moonwater-vcfio", VCFIO_CARGO_TOML, VCFIO_SOURCES),
+            SharedDep::GffIo => ("moonwater-gffio", GFFIO_CARGO_TOML, GFFIO_SOURCES),
+            SharedDep::BamIo => ("moonwater-bamio", BAMIO_CARGO_TOML, BAMIO_SOURCES),
+            SharedDep::BcfIo => ("moonwater-bcfio", BCFIO_CARGO_TOML, BCFIO_SOURCES),
+        };
+        files.push(VendorFile {
+            rel_path: join_rel(&format!("{dep_dir}/Cargo.toml")),
+            contents: standalone_cargo_toml(dep_toml),
+        });
+        for src in dep_sources {
+            files.push(VendorFile {
+                rel_path: join_rel(&format!("{dep_dir}/{}", src.rel_path)),
+                contents: src.contents.to_string(),
+            });
+        }
+    }
+
+    for tool in unique_tools.values() {
+        files.push(VendorFile {
+            rel_path: join_rel(&format!("{}/Cargo.toml", tool.crate_name)),
+            contents: standalone_cargo_toml(tool.cargo_toml),
+        });
+        files.push(VendorFile {
+            rel_path: join_rel(&format!("{}/src/lib.rs", tool.crate_name)),
+            contents: tool.lib_rs.to_string(),
+        });
+    }
+
+    files
+}
+
+/// Deterministic SHA-256 digest over a vendored tool's standalone `Cargo.toml` and `src/lib.rs`.
+#[must_use]
+pub fn vendor_tool_source_sha256(tool: &VendorTool) -> String {
+    let manifest = standalone_cargo_toml(tool.cargo_toml);
+    let mut payload = Vec::with_capacity(manifest.len() + 1 + tool.lib_rs.len());
+    payload.extend_from_slice(manifest.as_bytes());
+    payload.push(0);
+    payload.extend_from_slice(tool.lib_rs.as_bytes());
+    sha256_hex(&payload)
 }
 
 /// Human-readable listing for `moonwater vendor --list`.

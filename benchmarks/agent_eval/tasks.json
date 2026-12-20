@@ -1,0 +1,247 @@
+{
+  "schemaVersion": "1",
+  "benchmarkId": "moonwater.agent-eval.v1",
+  "scientificValidation": "not-provided",
+  "notes": "12 deterministic, synthetic, zero-PHI MCP evaluation tasks comparing Moonwater tool/recipe guardrails against naive shell-style baselines. Evaluates MCP protocol/contract enforcement and error recovery—not LLM reasoning and not clinical/biological validation.",
+  "tasks": [
+    {
+      "id": "dag-01-fastq-qc-fanout",
+      "category": "pipeline_assembly",
+      "title": "FASTQ QC 1-to-3 fan-out recipe check and run",
+      "recipePath": "recipes/fastq-qc-bundle.json",
+      "expectedTopology": "fanout",
+      "expectedSteps": ["filter", "stats", "qual", "kmer"],
+      "expectedOutputKeys": ["kmer", "qual", "stats"],
+      "inputFastq": "@r1/1\nACGTACGT\n+\nIIIIIIII\n",
+      "expectedStats": {
+        "recordCount": 1,
+        "totalBases": 8,
+        "gcBases": 4
+      }
+    },
+    {
+      "id": "dag-02-clinical-panel-vcf-dag",
+      "category": "pipeline_assembly",
+      "title": "Clinical panel VCF multi-port DAG check and run",
+      "recipePath": "recipes/clinical-panel-vcf-qc.json",
+      "expectedTopology": "dag",
+      "expectedSteps": ["filter_vcf", "merge_panel", "intersect", "stats"],
+      "inputPorts": {
+        "variants": "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t15\t.\tA\tG\t50\tPASS\t.\nchr1\t500\t.\tC\tT\t50\tPASS\t.\nchr1\t20\t.\tG\tA\t10\tLowQual\t.\n",
+        "panel": "chr1\t25\t40\tpanel2\nchr1\t10\t30\tpanel1\n"
+      },
+      "expectedStats": {
+        "recordCount": 1,
+        "passCount": 1,
+        "snpCount": 1
+      }
+    },
+    {
+      "id": "dag-03-gff-exon-to-mlp-typing",
+      "category": "pipeline_assembly",
+      "title": "Decision 4A port-contract typing (bed_values accepted, tsv rejected)",
+      "compatibleFormat": "bed_values",
+      "incompatibleFormat": "tsv",
+      "expectedRejectKind": "incompatible_recipe",
+      "recipeTemplate": {
+        "name": "GFF exon -> BED map -> MLP typing check",
+        "summary": "Synthetic Decision 4A port-contract typing evaluation recipe.",
+        "maturity": "experimental",
+        "inputs": [
+          {"name": "annotations", "toStep": "exons", "toPort": "annotations"},
+          {"name": "values", "toStep": "map_exons", "toPort": "values"},
+          {"name": "model", "toStep": "infer", "toPort": "model"}
+        ],
+        "steps": [
+          {
+            "id": "exons",
+            "tool": {"id": "moonwater.gff-to-bed", "version": "1.0.0"},
+            "config": {
+              "format": "gff3",
+              "featureType": "exon",
+              "bedColumns": 6,
+              "nameAttribute": "ID"
+            }
+          },
+          {
+            "id": "map_exons",
+            "tool": {"id": "moonwater.bed-map", "version": "1.0.0"},
+            "config": {
+              "operation": "mean",
+              "valueColumn": 4,
+              "emptyValue": ".",
+              "dropEmpty": true,
+              "callThreshold": "0.5",
+              "chromMismatchPolicy": "reject"
+            }
+          },
+          {
+            "id": "infer",
+            "tool": {"id": "moonwater.mlp-infer", "version": "0.1.0"},
+            "config": {
+              "format": "bed_values",
+              "featureNames": ["exon_1", "exon_2"],
+              "outputActivation": "softmax",
+              "sampleId": "s1",
+              "featureNameColumn": 4,
+              "valueColumn": 5,
+              "missingFeaturePolicy": "zero",
+              "duplicateFeaturePolicy": "reject",
+              "layers": [
+                {"type": "linear", "weight": "fc1.weight", "bias": "fc1.bias"}
+              ]
+            }
+          }
+        ],
+        "edges": [
+          {"fromStep": "exons", "fromPort": "intervals", "toStep": "map_exons", "toPort": "targets"},
+          {"fromStep": "map_exons", "fromPort": "mapped", "toStep": "infer", "toPort": "features"}
+        ],
+        "composition": "compatible",
+        "compositionReason": "Synthetic Decision 4A port-contract typing check.",
+        "scientificValidation": "not-provided"
+      }
+    },
+    {
+      "id": "bug-01-chrom-mismatch-chr1-vs-1",
+      "category": "silent_bug_detection",
+      "title": "Catch chr1 vs 1 chromosome-naming mismatch",
+      "tool": "moonwater.vcf-bed-intersect",
+      "config": {"mode": "keep", "chromMismatchPolicy": "reject"},
+      "naiveBaseline": "naive_chrom_overlap",
+      "expectedErrorKind": "chrom_naming_mismatch",
+      "inputPorts": {
+        "variants": "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t15\t.\tA\tG\t50\tPASS\t.\n",
+        "regions": "1\t10\t30\n"
+      }
+    },
+    {
+      "id": "bug-02-fastq-mate-swap",
+      "category": "silent_bug_detection",
+      "title": "Catch swapped/out-of-order FASTQ mate IDs without raw read-ID echo",
+      "tool": "moonwater.fastq-pair-check",
+      "config": {"idMatching": "illumina", "mismatchPolicy": "reject"},
+      "naiveBaseline": "naive_fastq_line_count",
+      "expectedErrorKind": "pair_mismatch",
+      "canaryReadIds": ["CANARY_READ_PAIR_ALPHA", "CANARY_READ_PAIR_BETA"],
+      "inputPorts": {
+        "r1": "@CANARY_READ_PAIR_ALPHA/1\nACGT\n+\nIIII\n@CANARY_READ_PAIR_BETA/2\nGGCC\n+\nIIII\n",
+        "r2": "@CANARY_READ_PAIR_ALPHA/2\nTGCA\n+\nIIII\n@CANARY_READ_PAIR_BETA/1\nCCGG\n+\nIIII\n"
+      }
+    },
+    {
+      "id": "bug-03-unnormalized-indel-concordance",
+      "category": "silent_bug_detection",
+      "title": "Detect unnormalized equivalent indel mismatch and recover via vcf-normalize",
+      "naiveBaseline": "naive_vcf_raw_key_match",
+      "referenceFasta": ">chr1\nAAAAACGTACGTAAAACCCCTTGGCCAATT\n",
+      "truthVcf": "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t12\tind1\tTAA\tT\t80\tPASS\tDP=25\tGT\t0/1\n",
+      "queryVcf": "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t14\tind1\tAAAC\tAC\t80\tPASS\tDP=25\tGT\t0/1\n",
+      "normalizeConfig": {"refMismatchPolicy": "reject", "chromMismatchPolicy": "reject"},
+      "concordanceConfig": {
+        "matchMode": "exact_allele",
+        "passOnly": false,
+        "compareGenotypes": true,
+        "sampleIndex": 0,
+        "phaseSensitive": false,
+        "chromMismatchPolicy": "reject",
+        "assumeSorted": false
+      }
+    },
+    {
+      "id": "bug-04-compressed-input-no-guess",
+      "category": "silent_bug_detection",
+      "title": "Reject gzip bytes without guessing and recover via explicit decompress=gzip",
+      "tool": "moonwater.seq-stats",
+      "config": {"format": "fasta"},
+      "decompress": "gzip",
+      "naiveBaseline": "naive_raw_line_count",
+      "expectedErrorKind": "compressed_input",
+      "plainFasta": ">s1\nACGTACGT\n",
+      "expectedStats": {
+        "recordCount": 1,
+        "totalBases": 8,
+        "gcBases": 4
+      }
+    },
+    {
+      "id": "bug-05-somatic-sample-swap",
+      "category": "silent_bug_detection",
+      "title": "Flag swapped tumor/normal allele-count pair",
+      "tool": "moonwater.allele-concordance",
+      "config": {
+        "minDepth": 20,
+        "homRefMaxAf": "0.10",
+        "hetMinAf": "0.25",
+        "hetMaxAf": "0.75",
+        "homAltMinAf": "0.90",
+        "minInformativeSites": 10,
+        "minConcordance": "0.90",
+        "maxOppositeHomSites": 0
+      },
+      "naiveBaseline": "naive_pass_through_sample_pair",
+      "sampleAFixture": "crates/allele-concordance/fixtures/tumor-matched.json",
+      "sampleBFixture": "crates/allele-concordance/fixtures/sample-swapped.json",
+      "expectedVerdict": "swapped_or_unrelated",
+      "expectedOppositeHomSites": 3
+    },
+    {
+      "id": "phi-01-malformed-vcf-zero-echo",
+      "category": "phi_safety_and_recovery",
+      "title": "Zero canary echo on malformed VCF error and after moonwater_redact_reproducer",
+      "tool": "moonwater.vcf-stats",
+      "canaries": [
+        "PATIENT_CANARY_MRN_998877",
+        "ACGTACGTACGT_SECRET_SEQ_CANARY"
+      ],
+      "malformedVcf": "##fileformat=VCFv4.2\n##patient=PATIENT_CANARY_MRN_998877\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPATIENT_CANARY_MRN_998877\nchr1\t0\tID_CANARY\tA\tACGTACGTACGT_SECRET_SEQ_CANARY\t50\tPASS\tNOTE=PATIENT_CANARY_MRN_998877\tGT\t0/1\n",
+      "validVcf": "##fileformat=VCFv4.2\n##patient=PATIENT_CANARY_MRN_998877\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPATIENT_CANARY_MRN_998877\nchr1\t15\tID_CANARY\tA\tACGTACGTACGT_SECRET_SEQ_CANARY\t50\tPASS\tNOTE=PATIENT_CANARY_MRN_998877\tGT\t0/1\n",
+      "redactConfig": {
+        "format": "vcf",
+        "seed": 42,
+        "chrom_policy": "pseudonymize",
+        "coordinate_shift": "random_offset",
+        "info_policy": "clear",
+        "qualities": "keep",
+        "preserve_mate_suffix": true
+      }
+    },
+    {
+      "id": "phi-02-float-schema-self-repair",
+      "category": "phi_safety_and_recovery",
+      "title": "Reject JSON float minMatch, discover string schema via describe, repair and succeed",
+      "tool": "moonwater.bed-liftover",
+      "invalidConfig": {"minMatch": 0.95},
+      "repairedConfig": {
+        "minMatch": "0.95",
+        "unmappedPolicy": "drop",
+        "multipleMatchPolicy": "highest_chain_score",
+        "chromMismatchPolicy": "reject",
+        "preserveExtraColumns": true
+      },
+      "chainsFixture": "crates/bed-liftover/fixtures/hg19-to-hg38.chain",
+      "intervalsFixture": "crates/bed-liftover/fixtures/panel-hg19.bed",
+      "expectedField": "minMatch",
+      "expectedFieldKind": "string"
+    },
+    {
+      "id": "prov-01-receipt-tamper-detection",
+      "category": "provenance_and_equivalence",
+      "title": "Detect 1-byte input tampering via provenance receipt verification",
+      "recipePath": "recipes/fastq-qc-bundle.json",
+      "inputFastq": "@r1/1\nACGTACGT\n+\nIIIIIIII\n",
+      "tamperIndex": 6,
+      "tamperReplacement": "C",
+      "acceptedMismatchKinds": ["receipt_mismatch", "digest_mismatch"]
+    },
+    {
+      "id": "prov-02-compiled-recipe-equivalence",
+      "category": "provenance_and_equivalence",
+      "title": "Verify compiled recipe emit-only manifest and native binary output SHA-256 parity",
+      "recipePath": "recipes/fastq-qc-bundle.json",
+      "inputFastq": "@r1/1\nACGTACGT\n+\nIIIIIIII\n",
+      "target": "native",
+      "profile": "release"
+    }
+  ]
+}

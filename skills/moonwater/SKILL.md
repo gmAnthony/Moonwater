@@ -7,7 +7,7 @@ description: Discover, validate, run, compose, and copy zero-dependency Project 
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0021,
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0022,
 32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0`
 (`maturity: "released"`), while 10 `0.1.0` tools (`allele-concordance`,
 `bam-chimeric`, `bam-filter`, `bam-redact`, `bam-umi-stats`, `bcf-to-vcf`,
@@ -17,9 +17,10 @@ recipes declare `scientificValidation: "not-provided"`.
 
 Always invoke Moonwater through the unified `moonwater` CLI (including `doctor`,
 `--version`, `faidx`, `slice` for pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random
-access, `--decompress-port <port>=gzip`, and `--reference-fai` for GRCh38-safe
-reference streaming) or copy a tool's source directly into the target project
-rather than guessing flags or re-implementing parsers ad hoc.
+access, `--decompress-port <port>=gzip`, `--reference-fai` for GRCh38-safe
+reference streaming, `compile-recipe`, and the offline `mcp` stdio server) or
+copy a tool's source directly into the target project rather than guessing flags
+or re-implementing parsers ad hoc.
 
 ## 1. Discover available tools, health-check & schemas
 
@@ -635,3 +636,60 @@ quality strings, patient/sample/genotype payloads, or unbounded input lines.
 - Never claim scientific validation or measured benchmarks unless explicitly
   recorded in the tool's evidence (see `CONSTITUTION.md` v0.6 and
   `docs/roadmap.md`).
+
+## 7. Compile a recipe locally (`moonwater compile-recipe`, ADR-0022)
+
+Emit an inspectable standalone Cargo workspace plus `COMPILED_RECIPE_MANIFEST.json`
+from a version-pinned `recipe.json` (Constitution Article 13 Phase D):
+
+```bash
+moonwater compile-recipe recipes/filter-and-stats.json \
+  --out ./build/filter-and-stats \
+  --target native \
+  --profile release \
+  --verify-input sample.fa \
+  --json
+```
+
+- Flags: `--target native|wasm32-unknown-unknown|wasm32-wasip1`,
+  `--profile release|dev`, `--emit-only`, `--offline` (default),
+  `--verify-input <FILE>` / `--verify-input-port <NAME>=<FILE>`,
+  `./artifact/compiled-recipe --inspect-intermediates <DIR>` (diagnostic mode without forcing
+  production intermediate materialization), `--target-dir <DIR>`, `--force`,
+  `--json`.
+- Dataflow honesty: `COMPILED_RECIPE_MANIFEST.json` distinguishes intra-wave
+  `StreamEdge` bounded-pipe streaming from `StageCut` buffers—never claim
+  universal zero-overhead fusion.
+- Offline dependency tiers: pure-`std` recipes compile 100% air-gapped with 0
+  external crates; ADR-0004 `flate2`-backed recipes (`gzip-decompress`,
+  `bgzf-compress`, `bam-*`, `bcf-to-vcf`, `vcf-to-bcf`) require only the 6
+  pre-approved pure-Rust crates (`adler2`, `cfg-if`, `crc32fast`, `flate2`,
+  `miniz_oxide`, `simd-adler32`) in local cache.
+- Keep `scientificValidation: "not-provided"` honest; compiling a recipe does
+  not graduate `0.1.0` tools or certify biological/clinical validity.
+
+## 8. Run the offline MCP stdio server (`moonwater mcp`, ADR-0022)
+
+`moonwater mcp` is a zero-dependency, `#![forbid(unsafe_code)]`, strictly
+offline JSON-RPC 2.0 stdio server supporting newline-delimited and
+`Content-Length:` framing:
+
+```bash
+moonwater mcp --root /path/to/workspace --read-only --max-inline-bytes 262144
+```
+
+- **Flags:** `--root <DIR>` (strict filesystem sandbox), `--read-only` (blocks
+  mutating/write actions), `--max-inline-bytes <BYTES>` (response size cap).
+- **4 resources:** `moonwater://catalog/tools`, `moonwater://catalog/recipes`,
+  `moonwater://catalog/tool/<id>`, `moonwater://recipes/<id-or-slug>`.
+- **10 tools:** `moonwater_doctor`, `moonwater_list_tools`,
+  `moonwater_describe_tool`, `moonwater_check_recipe`, `moonwater_run_tool`,
+  `moonwater_run_recipe`, `moonwater_verify_receipt`,
+  `moonwater_redact_reproducer`, `moonwater_vendor_tool`,
+  `moonwater_compile_recipe`.
+- **Protocol benchmark:** `benchmarks/agent_eval/run_agent_benchmark.py` is a
+  12-task deterministic stdlib Python MCP protocol & policy benchmark (pipeline
+  assembly & port typing, 5 silent-bug detections vs naive shell baseline,
+  PHI-safe error recovery & scrubbing, receipt tamper detection &
+  compiled-recipe equivalence)—not an LLM reasoning benchmark or clinical
+  validation.
