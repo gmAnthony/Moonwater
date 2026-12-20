@@ -420,9 +420,22 @@ test('publishes the Roadmap, Decisions, Constitution, and Differential Report wi
     'https://pypi.org/project/moonwater/',
   );
 
+  await expect(page.getByTestId('catalog-workflow-quickstarts')).toBeVisible();
+  await expect(
+    page.getByTestId('catalog-workflow-quickstarts').getByRole('link', { name: /View Roadmap/ }),
+  ).toHaveAttribute('href', '/about/roadmap');
+
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Roadmap' }).click();
   await expect(page).toHaveURL(/\/about\/roadmap$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
+  await expect(page.getByTestId('roadmap-posture-callout')).toContainText('Last-Mile Usefulness Over Tool Sprawl');
+  await expect(page.getByTestId('roadmap-usable-today')).toBeVisible();
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Now · v1.3.0');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Next · v1.4.0');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Next · v1.5.0');
+  await expect(page.getByTestId('roadmap-horizons')).toContainText('Later · v1.6+');
+  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText('bed-liftover');
+  await expect(page.getByTestId('roadmap-graduation-tracker')).toContainText('bam-umi-stats');
   await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Scope, Verification Philosophy/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Release Horizons/ })).toBeVisible();
