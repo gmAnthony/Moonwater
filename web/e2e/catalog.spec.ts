@@ -201,8 +201,8 @@ test('moves tool sections with the keyboard', async ({ page }) => {
 test('runs moonwater.seq-stats in the browser and exposes copyable Rust source', async ({ page }) => {
   await page.goto('/tools/moonwater.seq-stats/versions/1.0.0?tab=contract');
   await expect(page.getByRole('heading', { name: 'Complexity' })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'O(B + R log R)' })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'O(L_max + R)' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(B + R_long log D_long + min(L_max_seq, 65_536))' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'O(L_max + min(L_max_seq, 65_536) + D_long)' })).toBeVisible();
 
   await page.getByRole('tab', { name: 'source' }).click();
   await expect(page.getByRole('heading', { name: 'Sequence stats' })).toBeVisible();
