@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.rna-chimeric-fusion-candidates",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "RNA / NASVar chimeric fusion & ITD candidate extraction (GFF3/GTF gene projection → SA:Z split-read clustering)",
   "summary": "Two-step multi-port DAG recipe for deterministic post-alignment RNA fusion and NASVar ITD candidate extraction (ADR-0018 Phase 2): projects plain-text GFF3 gene intervals with symbol names into 0-based BED6 (moonwater.gff-to-bed) and streams BGZF/gzip SAMv1 BAM alignments carrying minimap2/STAR SA:Z chimeric tags against those gene coordinates (moonwater.bam-chimeric) to emit exact clustered interchromosomal fusions, intrachromosomal inversions, and same-gene internal tandem duplications. Structural contract composition only; scientificValidation is not-provided.",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "annotations",
@@ -36,7 +36,7 @@
       "id": "extract_fusions",
       "tool": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "allowSameGeneItd": true,

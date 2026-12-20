@@ -1,7 +1,7 @@
-# Contract: `moonwater.allele-concordance` v1 (`0.1.0`)
+# Contract: `moonwater.allele-concordance` v1 (`1.0.0`)
 
 - **Tool ID:** `moonwater.allele-concordance`
-- **Version:** `0.1.0` (`experimental`, ADR-0018 Phase 3)
+- **Version:** `1.0.0` (`released`, ADR-0018 Phase 3; graduated via ADR-0023)
 - **Domain:** `alignments` (`kind: "reducer"`)
 - **Numerical profile:** Exact (`u128` rational comparisons & 6-decimal round-half-to-even ratios; zero floating-point arithmetic)
 - **Dependencies:** `0` external dependencies (pure Rust `std` only), `#![forbid(unsafe_code)]`, portable (`native` + `wasm32-unknown-unknown` + `wasm32-wasip1`)
@@ -73,5 +73,22 @@ All fields are optional in JSON config (omitted fields resolve to defaults); unk
 Strictly ascending ASCII keys, compact JSON followed by `\n`:
 
 ```json
-{"ambiguousAfSites":0,"depthPassingSites":12,"exactConcordance":"0.916667","exactMatchSites":11,"informativeSites":12,"lohAwareConcordance":"1.000000","lohCompatibleSites":12,"lowDepthSites":0,"meanAbsAfDiff":"0.041667","oppositeHomRate":"0.000000","oppositeHomSites":0,"sampleASiteCount":12,"sampleBSiteCount":12,"sharedSites":12,"verdict":"matched"}
+{"ambiguousAfSites":0,"depthPassingSites":12,"exactConcordance":"0.916667","exactMatchSites":11,"informativeSites":12,"lohAwareConcordance":"1.000000","lohCompatibleSites":12,"lowDepthSites":0,"meanAbsAfDiff":"0.050833","oppositeHomRate":"0.000000","oppositeHomSites":0,"sampleASiteCount":12,"sampleBSiteCount":12,"sharedSites":12,"verdict":"matched"}
 ```
+
+## 6. Analytical Complexity
+
+- **Time:** Single-pass JSON parse of `sampleA` and `sampleB` into coordinate-keyed `BTreeMap<(chrom, pos, ref, alt), SiteCounts>` maps followed by ordered comparison: `O((N_A + N_B) log(N_A + N_B))` worst-case comparison bound (linear `O(N_A + N_B)` JSON scan and merge traversal, where `N_A, N_B <= max_sites`).
+- **Space:** `O(N_A + N_B)` memory bounded by `max_sites` per sample (mapped from CLI `max_records`, default `1_000_000` in library / CLI limit) and bounded raw JSON input buffers `<= max_input_bytes` per port (mapped from CLI `max_decompressed_bytes`, default `64 MiB` in library).
+
+## Error Contract & Exit Codes
+
+Under the unified `moonwater` CLI (`crates/cli/src/registry.rs`, ADR-0010 Error Contract v2), errors emit canonical PHI-safe JSON on `stderr` with 0 bytes on `stdout`. Diagnostics never echo raw `chrom`, `ref`, `alt`, or JSON values (site-level diagnostics report the 0-based `sites` array index):
+
+| Exit Code | Error Kind(s) | Meaning |
+| --- | --- | --- |
+| `0` | — | Success; canonical concordance JSON summary emitted on `stdout`. |
+| `1` | `io_error` | File or stream I/O failure. |
+| `2` | `invalid_json`, `invalid_site`, `duplicate_site`, `inconsistent_counts`, `chrom_mismatch` | Malformed JSON/UTF-8, schema violation, duplicate `(chrom, pos, ref, alt)` key, `refCount + altCount > depth`, or `chr`-prefix contig naming mismatch. |
+| `3` | `invalid_config`, `invalid_usage` | Invalid JSON config (unknown/duplicate key, out-of-range threshold, or violated ordering invariant). |
+| `4` | `input_too_large`, `too_many_sites` | Execution limit exceeded (`max_input_bytes` mapped from CLI `max_decompressed_bytes`, or `max_sites` mapped from CLI `max_records`). |

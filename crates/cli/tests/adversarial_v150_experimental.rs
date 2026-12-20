@@ -1,12 +1,12 @@
 //! Deterministic adversarial parser fuzzing and PHI-safety audit suite for all
-//! 9 Tier A `0.1.0` experimental microtools in Project Moonwater.
+//! 9 Tier A `1.0.0` graduated microtools in Project Moonwater.
 //!
 //! Covers:
-//! - GA4GH BCFv2.2: `moonwater.bcf-to-vcf@0.1.0`, `moonwater.vcf-to-bcf@0.1.0`
-//! - BGZF SAMv1 BAM: `moonwater.bam-filter@0.1.0`, `moonwater.bam-redact@0.1.0`,
-//!   `moonwater.bam-umi-stats@0.1.0`, `moonwater.bam-chimeric@0.1.0`
-//! - Tabular / JSON multi-input tools: `moonwater.bed-liftover@0.1.0`,
-//!   `moonwater.mod-pileup-merge@0.1.0`, `moonwater.allele-concordance@0.1.0`
+//! - GA4GH BCFv2.2: `moonwater.bcf-to-vcf@1.0.0`, `moonwater.vcf-to-bcf@1.0.0`
+//! - BGZF SAMv1 BAM: `moonwater.bam-filter@1.0.0`, `moonwater.bam-redact@1.0.0`,
+//!   `moonwater.bam-umi-stats@1.0.0`, `moonwater.bam-chimeric@1.0.0`
+//! - Tabular / JSON multi-input tools: `moonwater.bed-liftover@1.0.0`,
+//!   `moonwater.mod-pileup-merge@1.0.0`, `moonwater.allele-concordance@1.0.0`
 //! - PHI-safety audit asserting malformed inputs across all 9 tools fail closed
 //!   with `EXIT_INPUT` (`2`) and never echo injected PHI sentinels in
 //!   `CliError::message` or `CliError::to_json()`.
@@ -418,9 +418,9 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
     )
     .as_bytes();
 
-    let valid_bcf_gz = run_single("moonwater.vcf-to-bcf@0.1.0", b"{}", valid_vcf)
+    let valid_bcf_gz = run_single("moonwater.vcf-to-bcf@1.0.0", b"{}", valid_vcf)
         .expect("vcf-to-bcf must encode minimal valid VCF");
-    let roundtrip_vcf = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &valid_bcf_gz)
+    let roundtrip_vcf = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &valid_bcf_gz)
         .expect("bcf-to-vcf must decode round-tripped BCFv2.2");
     let roundtrip_text = std::str::from_utf8(&roundtrip_vcf).expect("valid UTF-8 VCF");
     assert!(roundtrip_text.contains("chr1\t100\trs1\tA\tG"));
@@ -429,7 +429,7 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
     // Verify our in-memory BCFv2.2 builder also round-trips cleanly.
     let crafted_raw = valid_minimal_bcf_raw();
     let crafted_gz = bgzf_compress(&crafted_raw);
-    let crafted_vcf = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &crafted_gz)
+    let crafted_vcf = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &crafted_gz)
         .expect("bcf-to-vcf must decode crafted valid minimal BCFv2.2");
     assert!(
         std::str::from_utf8(&crafted_vcf)
@@ -440,7 +440,7 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
     );
 
     // Raw uncompressed BCF passed directly to bcf-to-vcf must fail cleanly.
-    let _ = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &crafted_raw);
+    let _ = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &crafted_raw);
 
     // Targeted crafted invalid BCFv2.2 payloads compressed via moonwater.bgzf-compress@1.0.0.
     let mut bad_payloads: Vec<Vec<u8>> = vec![
@@ -699,9 +699,9 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
 
     for payload in &bad_payloads {
         let gz = bgzf_compress(payload);
-        let _ = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &gz);
+        let _ = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &gz);
         let _ = run_single(
-            "moonwater.bcf-to-vcf@0.1.0",
+            "moonwater.bcf-to-vcf@1.0.0",
             br#"{"requireBgzfEof":true,"stripIdxAttributes":false}"#,
             &gz,
         );
@@ -716,9 +716,9 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
         valid_bcf_gz.len() / 2,
         valid_bcf_gz.len() - 1,
     ] {
-        let _ = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &valid_bcf_gz[..cut]);
+        let _ = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &valid_bcf_gz[..cut]);
         let _ = run_single(
-            "moonwater.bcf-to-vcf@0.1.0",
+            "moonwater.bcf-to-vcf@1.0.0",
             br#"{"requireBgzfEof":true}"#,
             &valid_bcf_gz[..cut],
         );
@@ -727,7 +727,7 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
     // 260 deterministic SplitMix64 mutations across:
     // - raw BGZF bytes of valid BCFv2.2
     // - uncompressed BCFv2.2 bytes re-compressed via moonwater.bgzf-compress@1.0.0
-    // - VCF text inputs passed to moonwater.vcf-to-bcf@0.1.0
+    // - VCF text inputs passed to moonwater.vcf-to-bcf@1.0.0
     let mut rng = SplitMix64::new(0xBCF2_2000_BEEF_1501);
     for i in 0..260 {
         // (a) Compressed BGZF mutation -> bcf-to-vcf
@@ -744,12 +744,12 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
             }
             buf
         };
-        let _ = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &mut_gz);
+        let _ = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &mut_gz);
 
         // (b) Uncompressed BCFv2.2 payload mutation re-compressed with bgzf-compress -> bcf-to-vcf
         let mut_raw = rng.mutate_and_maybe_truncate(&crafted_raw, 1 + (i % 8), i + 1);
         let recompressed = bgzf_compress(&mut_raw);
-        let _ = run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &recompressed);
+        let _ = run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &recompressed);
 
         // (c) VCF input mutation -> vcf-to-bcf
         let mut_vcf = if i < 180 {
@@ -759,7 +759,7 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
             rng.fill_bytes(&mut buf);
             buf
         };
-        let _ = run_single("moonwater.vcf-to-bcf@0.1.0", b"{}", &mut_vcf);
+        let _ = run_single("moonwater.vcf-to-bcf@1.0.0", b"{}", &mut_vcf);
     }
 
     // Targeted malformed VCF inputs for vcf-to-bcf.
@@ -773,12 +773,12 @@ fn adversarial_bcfv22_roundtrip_and_fuzzing() {
         b"##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t10\t.\tA\tG\t10\tPASS\t.\tGT\t0/99999999999\n",
     ];
     for &vcf in bad_vcfs {
-        let _ = run_single("moonwater.vcf-to-bcf@0.1.0", b"{}", vcf);
+        let _ = run_single("moonwater.vcf-to-bcf@1.0.0", b"{}", vcf);
     }
 }
 
 // ============================================================================
-// 2. BGZF SAMv1 BAM adversarial fuzzing (4 BAM 0.1.0 tools)
+// 2. BGZF SAMv1 BAM adversarial fuzzing (4 BAM 1.0.0 tools)
 // ============================================================================
 
 #[test]
@@ -792,21 +792,21 @@ fn adversarial_samv1_bam_all_four_tools() {
     let umi_cfg = br#"{"umiTag":"auto","groupBy":"coord_and_tag"}"#;
     let chimeric_cfg = b"{}";
 
-    // Verify clean execution on all 4 BAM 0.1.0 tools.
-    let filtered = run_single("moonwater.bam-filter@0.1.0", filter_cfg, &valid_bam_gz)
+    // Verify clean execution on all 4 BAM 1.0.0 tools.
+    let filtered = run_single("moonwater.bam-filter@1.0.0", filter_cfg, &valid_bam_gz)
         .expect("bam-filter baseline must succeed");
     assert!(!filtered.is_empty());
 
-    let redacted = run_single("moonwater.bam-redact@0.1.0", redact_cfg, &valid_bam_gz)
+    let redacted = run_single("moonwater.bam-redact@1.0.0", redact_cfg, &valid_bam_gz)
         .expect("bam-redact baseline must succeed");
     assert!(!redacted.is_empty());
 
-    let umi_out = run_single("moonwater.bam-umi-stats@0.1.0", umi_cfg, &valid_bam_gz)
+    let umi_out = run_single("moonwater.bam-umi-stats@1.0.0", umi_cfg, &valid_bam_gz)
         .expect("bam-umi-stats baseline must succeed");
     assert!(!umi_out.is_empty());
 
     let chimeric_out = run_multi(
-        "moonwater.bam-chimeric@0.1.0",
+        "moonwater.bam-chimeric@1.0.0",
         chimeric_cfg,
         &[("alignments", &valid_bam_gz), ("genes", genes_bed)],
     )
@@ -814,11 +814,11 @@ fn adversarial_samv1_bam_all_four_tools() {
     assert!(!chimeric_out.is_empty());
 
     let run_all_four = |bam_bytes: &[u8]| {
-        let _ = run_single("moonwater.bam-filter@0.1.0", filter_cfg, bam_bytes);
-        let _ = run_single("moonwater.bam-redact@0.1.0", redact_cfg, bam_bytes);
-        let _ = run_single("moonwater.bam-umi-stats@0.1.0", umi_cfg, bam_bytes);
+        let _ = run_single("moonwater.bam-filter@1.0.0", filter_cfg, bam_bytes);
+        let _ = run_single("moonwater.bam-redact@1.0.0", redact_cfg, bam_bytes);
+        let _ = run_single("moonwater.bam-umi-stats@1.0.0", umi_cfg, bam_bytes);
         let _ = run_multi(
-            "moonwater.bam-chimeric@0.1.0",
+            "moonwater.bam-chimeric@1.0.0",
             chimeric_cfg,
             &[("alignments", bam_bytes), ("genes", genes_bed)],
         );
@@ -997,7 +997,7 @@ fn adversarial_samv1_bam_all_four_tools() {
     }
 
     // 260 deterministic SplitMix64 mutations on uncompressed BAM framing (re-compressed)
-    // AND raw BGZF bytes across all 4 BAM 0.1.0 tools.
+    // AND raw BGZF bytes across all 4 BAM 1.0.0 tools.
     let mut rng = SplitMix64::new(0xBA11_0001_CAFE_1502);
     for i in 0..260 {
         let mut_raw = rng.mutate_and_maybe_truncate(&valid_bam_raw, 1 + (i % 8), i);
@@ -1062,19 +1062,19 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
 
     // Verify clean baselines first.
     let _ = run_multi(
-        "moonwater.bed-liftover@0.1.0",
+        "moonwater.bed-liftover@1.0.0",
         b"{}",
         &[("chains", valid_chain), ("intervals", valid_bed)],
     )
     .expect("bed-liftover baseline must succeed");
     let _ = run_multi(
-        "moonwater.mod-pileup-merge@0.1.0",
+        "moonwater.mod-pileup-merge@1.0.0",
         b"{}",
         &[("left", valid_pileup_l), ("right", valid_pileup_r)],
     )
     .expect("mod-pileup-merge baseline must succeed");
     let _ = run_multi(
-        "moonwater.allele-concordance@0.1.0",
+        "moonwater.allele-concordance@1.0.0",
         b"{}",
         &[("sampleA", valid_conc_a), ("sampleB", valid_conc_a)],
     )
@@ -1098,7 +1098,7 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
     ];
     for &ch in bad_chains {
         let _ = run_multi(
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             b"{}",
             &[("chains", ch), ("intervals", valid_bed)],
         );
@@ -1120,12 +1120,12 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
     ];
     for &p in bad_pileups {
         let _ = run_multi(
-            "moonwater.mod-pileup-merge@0.1.0",
+            "moonwater.mod-pileup-merge@1.0.0",
             b"{}",
             &[("left", p), ("right", valid_pileup_r)],
         );
         let _ = run_multi(
-            "moonwater.mod-pileup-merge@0.1.0",
+            "moonwater.mod-pileup-merge@1.0.0",
             b"{}",
             &[("left", valid_pileup_l), ("right", p)],
         );
@@ -1147,12 +1147,12 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
     ];
     for &c in bad_conc {
         let _ = run_multi(
-            "moonwater.allele-concordance@0.1.0",
+            "moonwater.allele-concordance@1.0.0",
             b"{}",
             &[("sampleA", c), ("sampleB", valid_conc_a)],
         );
         let _ = run_multi(
-            "moonwater.allele-concordance@0.1.0",
+            "moonwater.allele-concordance@1.0.0",
             b"{}",
             &[("sampleA", valid_conc_a), ("sampleB", c)],
         );
@@ -1170,7 +1170,7 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
         };
         let mut_bed = rng.mutate_and_maybe_truncate(valid_bed, 1 + (i % 4), i + 1);
         let _ = run_multi(
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             b"{}",
             &[("chains", &mut_chain), ("intervals", &mut_bed)],
         );
@@ -1183,7 +1183,7 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
             buf
         };
         let _ = run_multi(
-            "moonwater.mod-pileup-merge@0.1.0",
+            "moonwater.mod-pileup-merge@1.0.0",
             b"{}",
             &[("left", &mut_pileup), ("right", valid_pileup_r)],
         );
@@ -1196,7 +1196,7 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
             buf
         };
         let _ = run_multi(
-            "moonwater.allele-concordance@0.1.0",
+            "moonwater.allele-concordance@1.0.0",
             b"{}",
             &[("sampleA", &mut_conc), ("sampleB", valid_conc_a)],
         );
@@ -1204,7 +1204,7 @@ fn adversarial_chain_mod_pileup_and_allele_concordance() {
 }
 
 // ============================================================================
-// 4. PHI-safety audit across all 9 Tier A 0.1.0 experimental microtools
+// 4. PHI-safety audit across all 9 Tier A 1.0.0 graduated microtools
 // ============================================================================
 
 #[test]
@@ -1253,12 +1253,12 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     )
     .as_bytes();
 
-    // 1. moonwater.bed-liftover@0.1.0 (malformed chain AND malformed BED intervals)
+    // 1. moonwater.bed-liftover@1.0.0 (malformed chain AND malformed BED intervals)
     let bad_chain = format!("chain {PHI_ID} {PHI_SEQ} 1000 - 0 100 {PHI_ID} 1000 + 0 100 1\n99\n");
     assert_input_err_no_phi(
         "bed-liftover(chain)",
         run_multi(
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             b"{}",
             &[("chains", bad_chain.as_bytes()), ("intervals", valid_bed)],
         ),
@@ -1267,7 +1267,7 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     assert_input_err_no_phi(
         "bed-liftover(intervals)",
         run_multi(
-            "moonwater.bed-liftover@0.1.0",
+            "moonwater.bed-liftover@1.0.0",
             b"{}",
             &[
                 ("chains", valid_chain),
@@ -1276,7 +1276,7 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
         ),
     );
 
-    // 2. moonwater.bcf-to-vcf@0.1.0 (malformed BCFv2.2 header & record containing PHI)
+    // 2. moonwater.bcf-to-vcf@1.0.0 (malformed BCFv2.2 header & record containing PHI)
     // Note: bcfio::header trims trailing NUL padding rather than rejecting missing NUL,
     // so trigger a genuine header parse error with malformed meta line and missing #CHROM.
     let bad_bcf_hdr = format!(
@@ -1290,7 +1290,7 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     ));
     assert_input_err_no_phi(
         "bcf-to-vcf(header)",
-        run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &bad_bcf_hdr_gz),
+        run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &bad_bcf_hdr_gz),
     );
     let mut bad_bcf_rec_raw = Vec::new();
     let bad_hdr_nul = format!(
@@ -1321,16 +1321,16 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     let bad_bcf_rec_gz = bgzf_compress(&bad_bcf_rec_raw);
     assert_input_err_no_phi(
         "bcf-to-vcf(record)",
-        run_single("moonwater.bcf-to-vcf@0.1.0", b"{}", &bad_bcf_rec_gz),
+        run_single("moonwater.bcf-to-vcf@1.0.0", b"{}", &bad_bcf_rec_gz),
     );
 
-    // 3. moonwater.vcf-to-bcf@0.1.0 (malformed VCF with PHI in CHROM/POS/ID/REF/ALT/INFO)
+    // 3. moonwater.vcf-to-bcf@1.0.0 (malformed VCF with PHI in CHROM/POS/ID/REF/ALT/INFO)
     let bad_vcf = format!(
         "##fileformat=VCFv4.2\n##INFO=<ID=NOTE,Number=1,Type=String,Description=\"n\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n{PHI_ID}\t{PHI_SEQ}\t{PHI_ID}\t{PHI_SEQ}\tG\t.\tPASS\tNOTE={PHI_ID}\n"
     );
     assert_input_err_no_phi(
         "vcf-to-bcf",
-        run_single("moonwater.vcf-to-bcf@0.1.0", b"{}", bad_vcf.as_bytes()),
+        run_single("moonwater.vcf-to-bcf@1.0.0", b"{}", bad_vcf.as_bytes()),
     );
 
     // Build a malformed BGZF SAMv1 BAM containing PHI in header, read name, seq, and aux tag.
@@ -1368,39 +1368,39 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     );
     let phi_bam_gz = bgzf_compress(&phi_bam_raw);
 
-    // 4. moonwater.bam-umi-stats@0.1.0
+    // 4. moonwater.bam-umi-stats@1.0.0
     assert_input_err_no_phi(
         "bam-umi-stats",
         run_single(
-            "moonwater.bam-umi-stats@0.1.0",
+            "moonwater.bam-umi-stats@1.0.0",
             br#"{"umiTag":"auto"}"#,
             &phi_bam_gz,
         ),
     );
 
-    // 5. moonwater.bam-filter@0.1.0
+    // 5. moonwater.bam-filter@1.0.0
     // Note: with default `{}` config, bam-filter copies raw aux bytes without parsing;
     // passing `stripTags` forces aux tag parsing on the malformed non-NUL `RX:Z:` tag.
     assert_input_err_no_phi(
         "bam-filter",
         run_single(
-            "moonwater.bam-filter@0.1.0",
+            "moonwater.bam-filter@1.0.0",
             br#"{"stripTags":["OQ"]}"#,
             &phi_bam_gz,
         ),
     );
 
-    // 6. moonwater.bam-redact@0.1.0
+    // 6. moonwater.bam-redact@1.0.0
     assert_input_err_no_phi(
         "bam-redact",
-        run_single("moonwater.bam-redact@0.1.0", br#"{"seed":42}"#, &phi_bam_gz),
+        run_single("moonwater.bam-redact@1.0.0", br#"{"seed":42}"#, &phi_bam_gz),
     );
 
-    // 7. moonwater.bam-chimeric@0.1.0 (malformed BAM AND malformed genes BED)
+    // 7. moonwater.bam-chimeric@1.0.0 (malformed BAM AND malformed genes BED)
     assert_input_err_no_phi(
         "bam-chimeric(bam)",
         run_multi(
-            "moonwater.bam-chimeric@0.1.0",
+            "moonwater.bam-chimeric@1.0.0",
             b"{}",
             &[("alignments", &phi_bam_gz), ("genes", valid_genes)],
         ),
@@ -1410,7 +1410,7 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     assert_input_err_no_phi(
         "bam-chimeric(genes)",
         run_multi(
-            "moonwater.bam-chimeric@0.1.0",
+            "moonwater.bam-chimeric@1.0.0",
             b"{}",
             &[
                 ("alignments", &valid_bam_gz),
@@ -1419,14 +1419,14 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
         ),
     );
 
-    // 8. moonwater.allele-concordance@0.1.0 (malformed site JSON + missing required sites)
+    // 8. moonwater.allele-concordance@1.0.0 (malformed site JSON + missing required sites)
     let bad_conc_site = format!(
         r#"{{"alignedReads":10,"eligibleReads":10,"sites":[{{"chrom":"{PHI_ID}","pos":100,"ref":"{PHI_SEQ}","alt":"G","depth":10,"refCount":8,"altCount":5,"altFraction":"{PHI_SEQ}"}}]}}"#
     );
     assert_input_err_no_phi(
         "allele-concordance(site)",
         run_multi(
-            "moonwater.allele-concordance@0.1.0",
+            "moonwater.allele-concordance@1.0.0",
             b"{}",
             &[
                 ("sampleA", bad_conc_site.as_bytes()),
@@ -1438,7 +1438,7 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     assert_input_err_no_phi(
         "allele-concordance(key)",
         run_multi(
-            "moonwater.allele-concordance@0.1.0",
+            "moonwater.allele-concordance@1.0.0",
             b"{}",
             &[
                 ("sampleA", bad_conc_key.as_bytes()),
@@ -1447,12 +1447,12 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
         ),
     );
 
-    // 9. moonwater.mod-pileup-merge@0.1.0 (malformed left & right tables with PHI)
+    // 9. moonwater.mod-pileup-merge@1.0.0 (malformed left & right tables with PHI)
     let bad_pileup = format!("{PHI_ID}\t{PHI_SEQ}\t101\t{PHI_SEQ}\t5\t2\t0\t+\n");
     assert_input_err_no_phi(
         "mod-pileup-merge(left)",
         run_multi(
-            "moonwater.mod-pileup-merge@0.1.0",
+            "moonwater.mod-pileup-merge@1.0.0",
             b"{}",
             &[("left", bad_pileup.as_bytes()), ("right", valid_pileup)],
         ),
@@ -1460,7 +1460,7 @@ fn phi_safety_audit_all_nine_v150_experimental_tools() {
     assert_input_err_no_phi(
         "mod-pileup-merge(right)",
         run_multi(
-            "moonwater.mod-pileup-merge@0.1.0",
+            "moonwater.mod-pileup-merge@1.0.0",
             b"{}",
             &[("left", valid_pileup), ("right", bad_pileup.as_bytes())],
         ),

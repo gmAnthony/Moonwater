@@ -19,24 +19,26 @@ AUDIT_SCRIPT = REPO_ROOT / "validation" / "differential" / "run_v150_graduation_
 DOC_REPORT = REPO_ROOT / "docs" / "v150-graduation-readiness.md"
 
 EXPECTED_TOOLS = (
-    "moonwater.allele-concordance@0.1.0",
-    "moonwater.bam-chimeric@0.1.0",
-    "moonwater.bam-filter@0.1.0",
-    "moonwater.bam-redact@0.1.0",
-    "moonwater.bam-umi-stats@0.1.0",
-    "moonwater.bcf-to-vcf@0.1.0",
-    "moonwater.bed-liftover@0.1.0",
+    "moonwater.allele-concordance@1.0.0",
+    "moonwater.bam-chimeric@1.0.0",
+    "moonwater.bam-filter@1.0.0",
+    "moonwater.bam-redact@1.0.0",
+    "moonwater.bam-umi-stats@1.0.0",
+    "moonwater.bcf-to-vcf@1.0.0",
+    "moonwater.bed-liftover@1.0.0",
     "moonwater.mlp-infer@0.1.0",
-    "moonwater.mod-pileup-merge@0.1.0",
-    "moonwater.vcf-to-bcf@0.1.0",
+    "moonwater.mod-pileup-merge@1.0.0",
+    "moonwater.vcf-to-bcf@1.0.0",
 )
 
 EXPECTED_RECIPES = (
     "moonwater.nanopore-intraoperative-methylation-step@0.1.0",
     "moonwater.nanopore-methylation-to-mlp-infer@0.1.0",
-    "moonwater.rna-chimeric-fusion-candidates@0.1.0",
-    "moonwater.somatic-panel-tumor-normal-qc@0.1.0",
+    "moonwater.rna-chimeric-fusion-candidates@1.0.0",
+    "moonwater.somatic-panel-tumor-normal-qc@1.0.0",
 )
+
+EXPECTED_RECOMMENDATION = "TIER_A_GRADUATED_1_0_0_MLP_EXPERIMENTAL"
 
 
 def _cli_args() -> list[str]:
@@ -86,26 +88,33 @@ class TestV150GraduationAudit(unittest.TestCase):
             self.assertNotIn("/home/", js1_text)
             self.assertNotIn("/tmp/", js1_text)
 
-            # All 10 experimental tools and all 4 experimental recipes present
+            # All 10 audited tools (9 @1.0.0 + mlp-infer @0.1.0) and all 4 recipes present
             for tool in EXPECTED_TOOLS:
                 self.assertIn(tool, md1_text)
             for recipe in EXPECTED_RECIPES:
                 self.assertIn(recipe, md1_text)
 
-            # Scientific honesty & Constitution Article 12 Gate 6 status
+            # Scientific honesty & ADR-0023 Gate 6 graduation state
             self.assertIn('scientificValidation: "not-provided"', md1_text)
-            self.assertIn("AWAITING_MAINTAINER_APPROVAL", md1_text)
+            self.assertIn(EXPECTED_RECOMMENDATION, md1_text)
+            self.assertIn("APPROVED_TIER_A_GRADUATED", md1_text)
+            self.assertIn("ADR-0023", md1_text)
 
             data = json.loads(js1_text)
             self.assertEqual(data["scientificValidation"], "not-provided")
-            self.assertEqual(data["overallStatus"], "AWAITING_MAINTAINER_APPROVAL")
+            self.assertEqual(data["overallStatus"], EXPECTED_RECOMMENDATION)
+            self.assertEqual(data["overall_recommendation"], EXPECTED_RECOMMENDATION)
+            for idx in range(5):
+                self.assertEqual(data["gates"][idx]["status"], "PASS", f"Gate {idx + 1} not PASS")
+            self.assertEqual(data["gates"][0]["toolsPassed"], 10)
             self.assertEqual(data["gates"][5]["gate"], 6)
-            self.assertEqual(data["gates"][5]["status"], "AWAITING_MAINTAINER_APPROVAL")
-            self.assertEqual(data["gates"][1]["status"], "PASS")
-            self.assertEqual(data["gates"][2]["status"], "PASS")
-            self.assertEqual(data["gates"][4]["status"], "PASS_SYNTHETIC_ONLY")
-            self.assertEqual(len(data["experimentalTools"]), 10)
-            self.assertEqual(len(data["experimentalRecipes"]), 4)
+            self.assertEqual(data["gates"][5]["status"], "APPROVED_TIER_A_GRADUATED")
+            self.assertEqual(len(data["auditedTools"]), 10)
+            self.assertEqual(len(data["graduatedTools"]), 9)
+            self.assertEqual(data["experimentalTools"], ["moonwater.mlp-infer@0.1.0"])
+            self.assertEqual(len(data["auditedRecipes"]), 4)
+            self.assertEqual(len(data["graduatedRecipes"]), 2)
+            self.assertEqual(len(data["experimentalRecipes"]), 2)
 
     def test_checked_in_report_matches_full_audit(self) -> None:
         self.assertTrue(DOC_REPORT.is_file(), f"Missing generated report: {DOC_REPORT}")

@@ -119,7 +119,7 @@ class TestIqOqReport(unittest.TestCase):
             report=report,
             snapshot=snapshot,
             cli_bin=pathlib.Path("/usr/local/bin/moonwater"),
-            cli_version="1.4.0",
+            cli_version="1.6.0",
             cli_sha256="a" * 64,
             snapshot_sha256="b" * 64,
             documents_sha256="c" * 64,

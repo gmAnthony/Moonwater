@@ -1,18 +1,18 @@
 {
   "schemaVersion": "1",
-  "snapshotId": "v1.4.0",
+  "snapshotId": "v1.6.0",
   "publishedAt": "2026-12-20T07:00:00.000Z",
   "tools": [
     {
       "ref": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "Tumor-Normal allele concordance",
       "summary": "Zero-dependency LOH-aware sample identity concordance reducer comparing two moonwater.bam-allele-counts JSON summaries across a biallelic fingerprinting SNP panel to detect Tumor-Normal swaps at the browser edge.",
       "domain": "alignments",
       "kind": "reducer",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "alignments",
         "oncology",
@@ -57,7 +57,7 @@
           "semanticContractRef": "semantic.alignments.sample-concordance-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.allele-concordance.0.1.0",
+      "documentationRef": "doc.moonwater.allele-concordance.1.0.0",
       "configSchemaRef": "schema.moonwater.allele-concordance.v1",
       "resolvedDefaults": {
         "hetMaxAf": "0.75",
@@ -71,8 +71,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.allele-concordance/0.1.0/lib.rs",
-          "sha256": "d238f57ff5f7b9971ccc8d9bc8b1aae0503efb658fbf1be5321bbc900c7b7776",
+          "path": "assets/moonwater.allele-concordance/1.0.0/lib.rs",
+          "sha256": "e750b5dc1357d3d143dd8c9e11bf41262a8e62fedf0f7db6735d60605e21888a",
           "bytes": 57972,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -194,13 +194,13 @@
     {
       "ref": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BAM chimeric & gene-fusion breakpoint extractor",
       "summary": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (SA:Z query projection, orientation canonicalization, connected-component clustering, BED gene annotation, and same-gene ITD support) reusing ADR-0004 flate2 with zero new external crates.",
       "domain": "alignments",
       "kind": "reducer",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "alignments",
         "bam",
@@ -247,7 +247,7 @@
           "semanticContractRef": "semantic.alignments.chimeric-fusions-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.bam-chimeric.0.1.0",
+      "documentationRef": "doc.moonwater.bam-chimeric.1.0.0",
       "configSchemaRef": "schema.moonwater.bam-chimeric.v1",
       "resolvedDefaults": {
         "allowSameGeneItd": true,
@@ -264,8 +264,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/lib.rs",
-          "sha256": "178bc1abcf1abe57bdaa4e27bcd47ca6020308081f55bf458d68f52eb74b0f51",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/lib.rs",
+          "sha256": "1ea1947b38a7dd8c972c890766a53ad5cbac6e2969ca194d59bf5189f46a1c3c",
           "bytes": 88956,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -391,13 +391,13 @@
     {
       "ref": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BAM alignment & tag filter",
       "summary": "Deterministic streaming SAMv1 §4.2 BAM record filter by SAM bitwise flags, MAPQ, read length, 0-based half-open genomic regions, and auxiliary tag strip/keep policies into valid deterministic BGZF BAM.",
       "domain": "alignments",
       "kind": "transform",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "alignments",
         "bam",
@@ -433,7 +433,7 @@
           "semanticContractRef": "semantic.alignments.bam-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.bam-filter.0.1.0",
+      "documentationRef": "doc.moonwater.bam-filter.1.0.0",
       "configSchemaRef": "schema.moonwater.bam-filter.v1",
       "resolvedDefaults": {
         "chromMismatchPolicy": "reject",
@@ -449,8 +449,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-filter/0.1.0/lib.rs",
-          "sha256": "5aaa24ed07cab173bc38fcf4a59cc725e0709e59c727df8a3dc4487004d37570",
+          "path": "assets/moonwater.bam-filter/1.0.0/lib.rs",
+          "sha256": "8bb32ab5fc413daeec33fef45f69757d28366e7aef22170d1bff9714d693a810",
           "bytes": 41743,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -564,13 +564,13 @@
     {
       "ref": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BAM PHI redactor",
       "summary": "Deterministic streaming SAMv1 §4.2 BAM PHI anonymizer scrubbing @RG/@PG/@CO headers, QNAMEs (preserving mate identity in O(1) RAM), SEQ bases, and non-structural aux tags into valid deterministic BGZF BAM.",
       "domain": "privacy",
       "kind": "transform",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "privacy",
         "phi",
@@ -604,7 +604,7 @@
           "semanticContractRef": "semantic.alignments.bam-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.bam-redact.0.1.0",
+      "documentationRef": "doc.moonwater.bam-redact.1.0.0",
       "configSchemaRef": "schema.moonwater.bam-redact.v1",
       "resolvedDefaults": {
         "auxTagPolicy": "strip_identifying",
@@ -617,8 +617,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-redact/0.1.0/lib.rs",
-          "sha256": "17ad5ee832aa61365772a66bcd2bd52e75601df31808987a848e45a4bc749121",
+          "path": "assets/moonwater.bam-redact/1.0.0/lib.rs",
+          "sha256": "f7cbbf484e37858283061992f8a71583b4cb67ce990350d656279f7d79319bc0",
           "bytes": 41513,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -718,13 +718,13 @@
     {
       "ref": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BAM UMI family-size & duplex QC",
       "summary": "Exact streaming SAMv1 BAM UMI (RX/MI) family-size histogram, duplication fraction, and duplex molecule QC summary adapter reusing moonwater-bamio with zero new external crates.",
       "domain": "alignments",
       "kind": "reducer",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "alignments",
         "bam",
@@ -760,7 +760,7 @@
           "semanticContractRef": "semantic.alignments.umi-family-stats-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.bam-umi-stats.0.1.0",
+      "documentationRef": "doc.moonwater.bam-umi-stats.1.0.0",
       "configSchemaRef": "schema.moonwater.bam-umi-stats.v1",
       "resolvedDefaults": {
         "excludeUnmapped": false,
@@ -772,8 +772,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bam-umi-stats/0.1.0/lib.rs",
-          "sha256": "0789b429cc0c2c1942f7463c22fae75ad3dd2f8fbbd39b1424a76e167a549a54",
+          "path": "assets/moonwater.bam-umi-stats/1.0.0/lib.rs",
+          "sha256": "74d0b737869fdaa9f021cbfdbfba41ca80d1f3c75da00a7a94bfbf25fede2281",
           "bytes": 37894,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -796,13 +796,13 @@
     {
       "ref": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BCF v2.2 to VCF 4.x converter",
       "summary": "Deterministic streaming pure-Rust GA4GH BCFv2.2 binary decoder to plain-text VCF 4.x with full typed INFO/FORMAT/GT support and optional parallel BGZF inflation.",
       "domain": "variants",
       "kind": "transform",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "variants",
         "bcf",
@@ -835,7 +835,7 @@
           "semanticContractRef": "semantic.variants.plain-text-vcf4"
         }
       ],
-      "documentationRef": "doc.moonwater.bcf-to-vcf.0.1.0",
+      "documentationRef": "doc.moonwater.bcf-to-vcf.1.0.0",
       "configSchemaRef": "schema.moonwater.bcf-to-vcf.v1",
       "resolvedDefaults": {
         "requireBgzfEof": false,
@@ -843,9 +843,9 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bcf-to-vcf/0.1.0/lib.rs",
-          "sha256": "6103f17b78fdd48accd227f0d6a0d9fb487d093d03e12c475a1cb21f744de771",
-          "bytes": 13115,
+          "path": "assets/moonwater.bcf-to-vcf/1.0.0/lib.rs",
+          "sha256": "b8144ba261c4abe37aae3d4e49cfdeb6d0b3d524ce5ab243edf05591b7b85da3",
+          "bytes": 13111,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -1044,13 +1044,13 @@
     {
       "ref": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "BED UCSC .chain liftover",
       "summary": "Zero-dependency deterministic UCSC .chain coordinate liftover for plain-text BED3+ intervals (exact u128 minMatch, BED6 strand flipping, explicit unmapped/ambiguity/contig guardrails).",
       "domain": "intervals",
       "kind": "transform",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "intervals",
         "bed",
@@ -1095,7 +1095,7 @@
           "semanticContractRef": "semantic.intervals.plain-text-bed3"
         }
       ],
-      "documentationRef": "doc.moonwater.bed-liftover.0.1.0",
+      "documentationRef": "doc.moonwater.bed-liftover.1.0.0",
       "configSchemaRef": "schema.moonwater.bed-liftover.v1",
       "resolvedDefaults": {
         "chromMismatchPolicy": "reject",
@@ -1106,8 +1106,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.bed-liftover/0.1.0/lib.rs",
-          "sha256": "cd562f0bde2b44a6720fee8b6b1af70d89eeae97ebd86645cb3de8900912302b",
+          "path": "assets/moonwater.bed-liftover/1.0.0/lib.rs",
+          "sha256": "2edac93c0faeef4c0a89aaa48a43fddf05ab3080f4837cf98aba51cfa87ad78d",
           "bytes": 61486,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -2335,13 +2335,13 @@
     {
       "ref": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "Modification pileup monoid merge",
       "summary": "Zero-dependency deterministic commutative monoid accumulator merging two 8-column moonwater.bam-mod-pileup BED3+ base-modification pileups by exact (modCount, unmodCount) summation for incremental intraoperative Nanopore streaming.",
       "domain": "alignments",
       "kind": "transform",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "methylation",
         "nanopore",
@@ -2385,7 +2385,7 @@
           "semanticContractRef": "semantic.intervals.plain-text-bed3"
         }
       ],
-      "documentationRef": "doc.moonwater.mod-pileup-merge.0.1.0",
+      "documentationRef": "doc.moonwater.mod-pileup-merge.1.0.0",
       "configSchemaRef": "schema.moonwater.mod-pileup-merge.v1",
       "resolvedDefaults": {
         "chromMismatchPolicy": "reject",
@@ -2395,8 +2395,8 @@
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/lib.rs",
-          "sha256": "888b7ea30b69faec267ea60ebe7d1991854b0365a940e1234a27c3df2dfbc764",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/lib.rs",
+          "sha256": "ffcc7f096423274bdbfdcec4d01edc7e06b53a4ef7c0ffd54a08be69d2df3a01",
           "bytes": 55978,
           "mediaType": "text/plain",
           "redistribution": "allowed",
@@ -3512,13 +3512,13 @@
     {
       "ref": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "name": "VCF 4.x to BCF v2.2 converter",
       "summary": "Deterministic streaming pure-Rust plain-text VCF 4.x encoder into BGZF-compressed GA4GH BCFv2.2 with bcftools-compatible IDX dictionaries and optional parallel BGZF compression.",
       "domain": "variants",
       "kind": "transform",
-      "maturity": "experimental",
+      "maturity": "released",
       "tags": [
         "variants",
         "vcf",
@@ -3551,16 +3551,16 @@
           "semanticContractRef": "semantic.variants.bcf-v1"
         }
       ],
-      "documentationRef": "doc.moonwater.vcf-to-bcf.0.1.0",
+      "documentationRef": "doc.moonwater.vcf-to-bcf.1.0.0",
       "configSchemaRef": "schema.moonwater.vcf-to-bcf.v1",
       "resolvedDefaults": {
         "compressionLevel": 6
       },
       "sourceFiles": [
         {
-          "path": "assets/moonwater.vcf-to-bcf/0.1.0/lib.rs",
-          "sha256": "cbb63805894023706642e06446bdc90f3df594df07a70ec7e37764c62b4a5ff3",
-          "bytes": 25465,
+          "path": "assets/moonwater.vcf-to-bcf/1.0.0/lib.rs",
+          "sha256": "9c2a0408298548762a137a77d14c3530220232032a91e4e334c13f1708e59e5f",
+          "bytes": 25461,
           "mediaType": "text/plain",
           "redistribution": "allowed",
           "licenseRef": "license.moonwater-core"
@@ -3585,19 +3585,19 @@
       "id": "art-allele-concordance-wasm",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v2",
       "asset": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/moonwater_allele_concordance_wasm.wasm",
-        "sha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
-        "bytes": 153538,
+        "path": "assets/moonwater.allele-concordance/1.0.0/moonwater_allele_concordance_wasm.wasm",
+        "sha256": "b06d57abacffe55343ed841658971bc7ff8bfcfd6075de91d6765aefe3c266ae",
+        "bytes": 153707,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.allele-concordance-wasm.0.1.0",
+      "buildManifestRef": "manifest.allele-concordance-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
@@ -3623,19 +3623,19 @@
       "id": "art-bam-chimeric-wasm",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v2",
       "asset": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/moonwater_bam_chimeric_wasm.wasm",
-        "sha256": "f69218c969ff492fd56d846b9560983b6b406035ae3e294f92367d1742ccd7ac",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/moonwater_bam_chimeric_wasm.wasm",
+        "sha256": "42bae9afadb30ebafecac6a457f1506653c48788e2f6e974ab34ae09b4e60e8e",
         "bytes": 384006,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-chimeric-wasm.0.1.0",
+      "buildManifestRef": "manifest.bam-chimeric-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
@@ -3661,19 +3661,19 @@
       "id": "art-bam-filter-wasm",
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.bam-filter/0.1.0/moonwater_bam_filter_wasm.wasm",
-        "sha256": "fc0ef3e1497a8041d489b40548fcc0fb0db586ef24955780b280a2a88e6929e7",
+        "path": "assets/moonwater.bam-filter/1.0.0/moonwater_bam_filter_wasm.wasm",
+        "sha256": "9c2ec956c204ac01ddec3d0b548e7c86c66683f96c440c3a0f136c60334bfc00",
         "bytes": 340772,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-filter-wasm.0.1.0",
+      "buildManifestRef": "manifest.bam-filter-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -3699,19 +3699,19 @@
       "id": "art-bam-redact-wasm",
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.bam-redact/0.1.0/moonwater_bam_redact_wasm.wasm",
-        "sha256": "ff7c339cee4e643639fea3b9274520d10a619238e0265e3f6b715a47a93b9102",
+        "path": "assets/moonwater.bam-redact/1.0.0/moonwater_bam_redact_wasm.wasm",
+        "sha256": "93fc3d473a240f0753d207c3e634e4a0cd19fc543ce70f11ca321d9df96695a5",
         "bytes": 290786,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-redact-wasm.0.1.0",
+      "buildManifestRef": "manifest.bam-redact-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -3737,38 +3737,38 @@
       "id": "art-bam-umi-stats-wasm",
       "subject": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/moonwater_bam_umi_stats_wasm.wasm",
-        "sha256": "b098acd2ff5b3cdc8882127447cf944fdfb6e9e3956da630a3511cefc74a8b48",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/moonwater_bam_umi_stats_wasm.wasm",
+        "sha256": "f4ec16a41ec643815d1c50c8afab77bb8e84056e2f4402040fa11def9f6eadae",
         "bytes": 260471,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bam-umi-stats-wasm.0.1.0",
+      "buildManifestRef": "manifest.bam-umi-stats-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
       "id": "art-bcf-to-vcf-wasm",
       "subject": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/moonwater_bcf_to_vcf_wasm.wasm",
-        "sha256": "1f3f4468405ccc95dc0a6ca3ace0f4953297647709a7899577829d6141c0652c",
-        "bytes": 323120,
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/moonwater_bcf_to_vcf_wasm.wasm",
+        "sha256": "603866dd72fb6166691f0418a097825eb2cb948f7c7d6875bfad68fc1a006db9",
+        "bytes": 323249,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bcf-to-vcf-wasm.0.1.0",
+      "buildManifestRef": "manifest.bcf-to-vcf-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v1"
     },
     {
@@ -3813,19 +3813,19 @@
       "id": "art-bed-liftover-wasm",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v2",
       "asset": {
-        "path": "assets/moonwater.bed-liftover/0.1.0/moonwater_bed_liftover_wasm.wasm",
-        "sha256": "2b0bed7e03d1c663ddc7aff802fd75781b45b7c39c9b13e172ac377eda1b9d54",
+        "path": "assets/moonwater.bed-liftover/1.0.0/moonwater_bed_liftover_wasm.wasm",
+        "sha256": "a3e92545678af1aae7650b6a0d88c9af3ee926857d37949f506f166cd4487564",
         "bytes": 167904,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.bed-liftover-wasm.0.1.0",
+      "buildManifestRef": "manifest.bed-liftover-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
@@ -4098,19 +4098,19 @@
       "id": "art-mod-pileup-merge-wasm",
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v2",
       "asset": {
-        "path": "assets/moonwater.mod-pileup-merge/0.1.0/moonwater_mod_pileup_merge_wasm.wasm",
-        "sha256": "56fdad95a8f8214b9ec0ac111f035d2fb633069ca2865710b562518456e1595e",
+        "path": "assets/moonwater.mod-pileup-merge/1.0.0/moonwater_mod_pileup_merge_wasm.wasm",
+        "sha256": "78c0b6ff365d4b34d60633c9ce1ef1386703d268170e53228042d6e1945e094b",
         "bytes": 181212,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.mod-pileup-merge-wasm.0.1.0",
+      "buildManifestRef": "manifest.mod-pileup-merge-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v2"
     },
     {
@@ -4364,19 +4364,19 @@
       "id": "art-vcf-to-bcf-wasm",
       "subject": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "target": "wasm32-browser",
       "interface": "moonwater-abi-v1",
       "asset": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/moonwater_vcf_to_bcf_wasm.wasm",
-        "sha256": "1ccc41048ffe432d70d2c6a8d92c108e28071640dd62483c030eaae3564670a0",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/moonwater_vcf_to_bcf_wasm.wasm",
+        "sha256": "94721d57f33d57657511316e5538bc4f9b0f123f45b69fbac8630da06d0cf475",
         "bytes": 306886,
         "mediaType": "application/wasm",
         "redistribution": "allowed",
         "licenseRef": "license.moonwater-core"
       },
-      "buildManifestRef": "manifest.vcf-to-bcf-wasm.0.1.0",
+      "buildManifestRef": "manifest.vcf-to-bcf-wasm.1.0.0",
       "demoAdapterId": "moonwater-abi-v1"
     }
   ],
@@ -4385,12 +4385,12 @@
       "id": "ex-allele-concordance-matched-loh",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Matched Tumor-Normal pair with somatic LOH site and strand counts (verdict: matched)",
       "inputs": {
         "sampleA": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/tumor-matched.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/tumor-matched.json",
           "sha256": "aa5138e8a59c99fcb9475ce23a3f82754369318098866ccf2dcae1865d653c97",
           "bytes": 2516,
           "mediaType": "text/plain",
@@ -4398,7 +4398,7 @@
           "licenseRef": "license.fixture-text"
         },
         "sampleB": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/normal-matched.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/normal-matched.json",
           "sha256": "fcf191d8f723bd7e61ef7f4fb7a0feaaa26ff51c0d2e6f1bad1e544a502630fb",
           "bytes": 1400,
           "mediaType": "text/plain",
@@ -4418,7 +4418,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/expected-matched.json",
+        "path": "assets/moonwater.allele-concordance/1.0.0/expected-matched.json",
         "sha256": "9cd856239e527b83f864ffc86703967bb46325035c998b12e5b49c398d8ec540",
         "bytes": 352,
         "mediaType": "application/json",
@@ -4432,12 +4432,12 @@
       "id": "ex-allele-concordance-swapped",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Swapped/unrelated sample pair with 3 opposite homozygotes (verdict: swapped_or_unrelated)",
       "inputs": {
         "sampleA": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/tumor-matched-swapped.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/tumor-matched-swapped.json",
           "sha256": "aa5138e8a59c99fcb9475ce23a3f82754369318098866ccf2dcae1865d653c97",
           "bytes": 2516,
           "mediaType": "text/plain",
@@ -4445,7 +4445,7 @@
           "licenseRef": "license.fixture-text"
         },
         "sampleB": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/sample-swapped.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/sample-swapped.json",
           "sha256": "88cd090e82a1f4e08650354be05d1ce1462a30b6c102545a047d2058b360ffad",
           "bytes": 1400,
           "mediaType": "text/plain",
@@ -4465,7 +4465,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/expected-swapped.json",
+        "path": "assets/moonwater.allele-concordance/1.0.0/expected-swapped.json",
         "sha256": "efec1fb560343203d05c6cd739e6eb74cab06073c7dbcdc64cfe8fe1e3477ba6",
         "bytes": 363,
         "mediaType": "application/json",
@@ -4479,12 +4479,12 @@
       "id": "ex-allele-concordance-insufficient",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Low-coverage sample failing minInformativeSites gate (verdict: insufficient_sites)",
       "inputs": {
         "sampleA": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/tumor-matched-lowdepth.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/tumor-matched-lowdepth.json",
           "sha256": "aa5138e8a59c99fcb9475ce23a3f82754369318098866ccf2dcae1865d653c97",
           "bytes": 2516,
           "mediaType": "text/plain",
@@ -4492,7 +4492,7 @@
           "licenseRef": "license.fixture-text"
         },
         "sampleB": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/low-depth.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/low-depth.json",
           "sha256": "24fb245a967fd219b69c13ec6bd1fd152705b023344fa47fd6b3a59d84d79cdc",
           "bytes": 379,
           "mediaType": "text/plain",
@@ -4512,7 +4512,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/expected-insufficient.json",
+        "path": "assets/moonwater.allele-concordance/1.0.0/expected-insufficient.json",
         "sha256": "274adfb4b6ea819690e0050734e97e23fc6f3fd85801e1e4add8be5c403d9f05",
         "bytes": 357,
         "mediaType": "application/json",
@@ -4526,12 +4526,12 @@
       "id": "ex-allele-concordance-invalid-inconsistent",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Inconsistent refCount + altCount > depth rejected fail-closed (rejected)",
       "inputs": {
         "sampleA": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/invalid-inconsistent.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/invalid-inconsistent.json",
           "sha256": "87a9b0cf7fa39763f44d3b713ed54cee162334b0561ffba45f7fe56d65b21348",
           "bytes": 96,
           "mediaType": "text/plain",
@@ -4539,7 +4539,7 @@
           "licenseRef": "license.fixture-text"
         },
         "sampleB": {
-          "path": "assets/moonwater.allele-concordance/0.1.0/normal-matched-invalid.json",
+          "path": "assets/moonwater.allele-concordance/1.0.0/normal-matched-invalid.json",
           "sha256": "fcf191d8f723bd7e61ef7f4fb7a0feaaa26ff51c0d2e6f1bad1e544a502630fb",
           "bytes": 1400,
           "mediaType": "text/plain",
@@ -4780,12 +4780,12 @@
       "id": "ex-bam-chimeric-default",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Synthetic oncology panel (BCR::ABL1, EML4::ALK inversion, FLT3-ITD; default canonicalizeOrientation=true)",
       "inputs": {
         "alignments": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/sample-default.bam",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/sample-default.bam",
           "sha256": "d7378ad36245be82ddb9b67e3acf0417a73ab64c6b6c693296e81b3864704b62",
           "bytes": 539,
           "mediaType": "application/octet-stream",
@@ -4793,7 +4793,7 @@
           "licenseRef": "license.fixture-text"
         },
         "genes": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/genes-default.bed",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/genes-default.bed",
           "sha256": "b7fd4f3cdb81fdaa379c44c357383959c3eb0764a6069ff0ea381cbadff5e3c7",
           "bytes": 146,
           "mediaType": "text/plain",
@@ -4816,7 +4816,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/expected-default.json",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/expected-default.json",
         "sha256": "63d3d06ae199d195f33ca1da6f9c87fc417dc6868773aa916640d051f486f501",
         "bytes": 1392,
         "mediaType": "application/json",
@@ -4830,12 +4830,12 @@
       "id": "ex-bam-chimeric-stranded-no-itd",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Stranded direct-RNA orientation without same-gene ITD (canonicalizeOrientation=false, allowSameGeneItd=false, minSupportingReads=1)",
       "inputs": {
         "alignments": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/sample-stranded.bam",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/sample-stranded.bam",
           "sha256": "d7378ad36245be82ddb9b67e3acf0417a73ab64c6b6c693296e81b3864704b62",
           "bytes": 539,
           "mediaType": "application/octet-stream",
@@ -4843,7 +4843,7 @@
           "licenseRef": "license.fixture-text"
         },
         "genes": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/genes-stranded.bed",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/genes-stranded.bed",
           "sha256": "b7fd4f3cdb81fdaa379c44c357383959c3eb0764a6069ff0ea381cbadff5e3c7",
           "bytes": 146,
           "mediaType": "text/plain",
@@ -4866,7 +4866,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/expected-stranded-no-itd.json",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/expected-stranded-no-itd.json",
         "sha256": "e165f97b344e4b8239391377faa200d2f98aaff1c5d6419c04ce8dff28dc8ea5",
         "bytes": 2228,
         "mediaType": "application/json",
@@ -4880,12 +4880,12 @@
       "id": "ex-bam-chimeric-empty-genes",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Header-only empty gene BED emits unannotated breakpoints (gene5p/gene3p/fusionName=null)",
       "inputs": {
         "alignments": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/sample-empty-genes.bam",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/sample-empty-genes.bam",
           "sha256": "d7378ad36245be82ddb9b67e3acf0417a73ab64c6b6c693296e81b3864704b62",
           "bytes": 539,
           "mediaType": "application/octet-stream",
@@ -4893,7 +4893,7 @@
           "licenseRef": "license.fixture-text"
         },
         "genes": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/empty.bed",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/empty.bed",
           "sha256": "dbf650ed2ba3fce100146b7b90dd23391e967c2ee11026e14daddbeb9bf557dc",
           "bytes": 25,
           "mediaType": "text/plain",
@@ -4916,7 +4916,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/expected-empty-genes.json",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/expected-empty-genes.json",
         "sha256": "1e3ae30a85155490ac35ed497becac005a49d96241350d20a5a17949576b13c5",
         "bytes": 966,
         "mediaType": "application/json",
@@ -4930,12 +4930,12 @@
       "id": "ex-bam-chimeric-chrom-mismatch-rejected",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "UCSC chr22/chr9 BAM vs Ensembl 22/9 BED genes (rejected fail-closed)",
       "inputs": {
         "alignments": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/sample-mismatch.bam",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/sample-mismatch.bam",
           "sha256": "d7378ad36245be82ddb9b67e3acf0417a73ab64c6b6c693296e81b3864704b62",
           "bytes": 539,
           "mediaType": "application/octet-stream",
@@ -4943,7 +4943,7 @@
           "licenseRef": "license.fixture-text"
         },
         "genes": {
-          "path": "assets/moonwater.bam-chimeric/0.1.0/genes-no-chr.bed",
+          "path": "assets/moonwater.bam-chimeric/1.0.0/genes-no-chr.bed",
           "sha256": "f902b37fb5eb586f3ffd32cb746b5849091dc35ae35defd79f8211d2f350afd6",
           "bytes": 128,
           "mediaType": "text/plain",
@@ -5162,11 +5162,11 @@
       "id": "ex-bam-filter-primary-mq20",
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Keep mapped primary non-duplicate alignments with MAPQ >= 20 (excludeFlags=3844, minMapq=20)",
       "input": {
-        "path": "assets/moonwater.bam-filter/0.1.0/sample-primary-mq20.bam",
+        "path": "assets/moonwater.bam-filter/1.0.0/sample-primary-mq20.bam",
         "sha256": "29193a86664dead120a69c347d77a5c1a2776ba815ded033f2c7e0c0fd4b1ab7",
         "bytes": 453,
         "mediaType": "application/octet-stream",
@@ -5187,7 +5187,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-filter/0.1.0/expected-primary-mq20.bam",
+        "path": "assets/moonwater.bam-filter/1.0.0/expected-primary-mq20.bam",
         "sha256": "8fd4919f06c545815aa508463fcc449e7692b7bee04dacc0ce30d319ba6562d4",
         "bytes": 293,
         "mediaType": "application/octet-stream",
@@ -5201,11 +5201,11 @@
       "id": "ex-bam-filter-region-strip-oq",
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Slice chr1:95-115 and strip OQ auxiliary tag",
       "input": {
-        "path": "assets/moonwater.bam-filter/0.1.0/sample-region-strip-oq.bam",
+        "path": "assets/moonwater.bam-filter/1.0.0/sample-region-strip-oq.bam",
         "sha256": "29193a86664dead120a69c347d77a5c1a2776ba815ded033f2c7e0c0fd4b1ab7",
         "bytes": 453,
         "mediaType": "application/octet-stream",
@@ -5234,7 +5234,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-filter/0.1.0/expected-region-strip-oq.bam",
+        "path": "assets/moonwater.bam-filter/1.0.0/expected-region-strip-oq.bam",
         "sha256": "a5de7372d1d84fe04c1505f0177d29cca7b7b4f6ddd23177b27c7f6bd2aae02e",
         "bytes": 305,
         "mediaType": "application/octet-stream",
@@ -5248,11 +5248,11 @@
       "id": "ex-bam-filter-plain-sam-rejected",
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Plain-text SAM input (rejected fail-closed)",
       "input": {
-        "path": "assets/moonwater.bam-filter/0.1.0/not-a-bam.sam",
+        "path": "assets/moonwater.bam-filter/1.0.0/not-a-bam.sam",
         "sha256": "33caaaf6de2cdb966ed38c15df34a0641bd720453f238562c9717557ef4ed75f",
         "bytes": 30,
         "mediaType": "text/plain",
@@ -5456,11 +5456,11 @@
       "id": "ex-bam-redact-full",
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Full BAM PHI redaction (headers, QNAMEs, SEQ bases, and fail-closed aux tags)",
       "input": {
-        "path": "assets/moonwater.bam-redact/0.1.0/sample-phi-full.bam",
+        "path": "assets/moonwater.bam-redact/1.0.0/sample-phi-full.bam",
         "sha256": "d5fd4ccc554056d827e29e20de23845b75d72c3395c6dfe5d76a98f1409f3227",
         "bytes": 585,
         "mediaType": "application/octet-stream",
@@ -5478,7 +5478,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-redact/0.1.0/expected-redacted-full.bam",
+        "path": "assets/moonwater.bam-redact/1.0.0/expected-redacted-full.bam",
         "sha256": "58f3c2ca8c8539193be51aa19db673c456a59fddbcc298d6521a7de73f30c5e4",
         "bytes": 357,
         "mediaType": "application/octet-stream",
@@ -5492,11 +5492,11 @@
       "id": "ex-bam-redact-headers-only",
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Header, QNAME, and aux-tag redaction preserving SEQ bases (scrubSequences=false)",
       "input": {
-        "path": "assets/moonwater.bam-redact/0.1.0/sample-phi-headers-only.bam",
+        "path": "assets/moonwater.bam-redact/1.0.0/sample-phi-headers-only.bam",
         "sha256": "d5fd4ccc554056d827e29e20de23845b75d72c3395c6dfe5d76a98f1409f3227",
         "bytes": 585,
         "mediaType": "application/octet-stream",
@@ -5514,7 +5514,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-redact/0.1.0/expected-redacted-headers-only.bam",
+        "path": "assets/moonwater.bam-redact/1.0.0/expected-redacted-headers-only.bam",
         "sha256": "e7dfe5e6290638fef10393ead5c2e2309ea0c99b7daaf0007b1ddd4d465d3102",
         "bytes": 359,
         "mediaType": "application/octet-stream",
@@ -5528,11 +5528,11 @@
       "id": "ex-bam-redact-plain-sam-rejected",
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Plain-text SAM input (rejected fail-closed)",
       "input": {
-        "path": "assets/moonwater.bam-redact/0.1.0/not-a-bam.sam",
+        "path": "assets/moonwater.bam-redact/1.0.0/not-a-bam.sam",
         "sha256": "33caaaf6de2cdb966ed38c15df34a0641bd720453f238562c9717557ef4ed75f",
         "bytes": 30,
         "mediaType": "text/plain",
@@ -5678,11 +5678,11 @@
       "id": "ex-bam-umi-stats-sample",
       "subject": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Duplex-tagged BGZF BAM with RX/MI tags, PCR duplicates (0x400), untagged read, and secondary read",
       "input": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/sample.bam",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/sample.bam",
         "sha256": "03667a9e84218c42fe98786ab48ae32e7df0c85b63f3c7f87ae145efcd9bb5bb",
         "bytes": 382,
         "mediaType": "application/octet-stream",
@@ -5699,7 +5699,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/expected-sample.json",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/expected-sample.json",
         "sha256": "83b7916b0f8cdd9ff920e2b8c89c90092ccbf9ea15f6b0cf0b4c59f65d2034b0",
         "bytes": 540,
         "mediaType": "application/json",
@@ -5713,11 +5713,11 @@
       "id": "ex-bam-umi-stats-empty",
       "subject": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Header-only BGZF BAM with zero alignment records",
       "input": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/empty.bam",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/empty.bam",
         "sha256": "c6ea7365ba2265d8138d7e245b53a10deeb8577f816a7dd890a87f592b67a50b",
         "bytes": 179,
         "mediaType": "application/octet-stream",
@@ -5734,7 +5734,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/expected-empty.json",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/expected-empty.json",
         "sha256": "4283c94c88e8253d6d104eca9576de469158cd839668024ecdff4c114bfa622b",
         "bytes": 376,
         "mediaType": "application/json",
@@ -5748,11 +5748,11 @@
       "id": "ex-bcf-to-vcf-sample",
       "subject": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Decode bcftools 1.19 somatic/oncology multi-sample BCFv2.2 to VCF 4.2",
       "input": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/sample.bcf",
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/sample.bcf",
         "sha256": "8d016e2728fee0f541613703cc3bcec273ecb58e5a70a56df32a53598cab6372",
         "bytes": 659,
         "mediaType": "application/octet-stream",
@@ -5765,7 +5765,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/expected-sample.vcf",
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/expected-sample.vcf",
         "sha256": "ae6d385ee4dcdb728c125bc8438cce4cb87366891c61c55a03224b4b03b887be",
         "bytes": 1058,
         "mediaType": "text/plain",
@@ -5779,11 +5779,11 @@
       "id": "ex-bcf-to-vcf-header-only",
       "subject": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Decode header-only 0-record BCFv2.2 file",
       "input": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/header-only.bcf",
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/header-only.bcf",
         "sha256": "eed2821781c8e3e4038f6faa0dbf8fe4a248792d75a1cf4d0be983edbd4ab2ff",
         "bytes": 203,
         "mediaType": "application/octet-stream",
@@ -5796,7 +5796,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/expected-header-only.vcf",
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/expected-header-only.vcf",
         "sha256": "c495bd223ce77f0dbd06ad7a5f061cb045e975487c8c9cb5532d72c4814b231e",
         "bytes": 145,
         "mediaType": "text/plain",
@@ -6188,12 +6188,12 @@
       "id": "ex-bed-liftover-default",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Lift BED6 oncology targets with default minMatch=0.95 (plus/minus chains, strand flip, highest-score tie-break)",
       "inputs": {
         "chains": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38.chain",
+          "path": "assets/moonwater.bed-liftover/1.0.0/hg19-to-hg38.chain",
           "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
           "bytes": 306,
           "mediaType": "text/plain",
@@ -6201,7 +6201,7 @@
           "licenseRef": "license.fixture-text"
         },
         "intervals": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/panel-hg19.bed",
+          "path": "assets/moonwater.bed-liftover/1.0.0/panel-hg19.bed",
           "sha256": "a6d70f7ec8f9dde1b6f410efbb6a1a884fa903ce76d83befe7a6f51f5179fa35",
           "bytes": 177,
           "mediaType": "text/plain",
@@ -6218,7 +6218,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bed-liftover/0.1.0/expected-default.bed",
+        "path": "assets/moonwater.bed-liftover/1.0.0/expected-default.bed",
         "sha256": "057913d1183413103e8cda45f463b80b993185796aff699f4471e0716b26d6ae",
         "bytes": 119,
         "mediaType": "text/plain",
@@ -6232,12 +6232,12 @@
       "id": "ex-bed-liftover-minmatch60",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Lift gap-spanning BED6 interval with minMatch=0.60",
       "inputs": {
         "chains": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38-m60.chain",
+          "path": "assets/moonwater.bed-liftover/1.0.0/hg19-to-hg38-m60.chain",
           "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
           "bytes": 306,
           "mediaType": "text/plain",
@@ -6245,7 +6245,7 @@
           "licenseRef": "license.fixture-text"
         },
         "intervals": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/panel-hg19-m60.bed",
+          "path": "assets/moonwater.bed-liftover/1.0.0/panel-hg19-m60.bed",
           "sha256": "a6d70f7ec8f9dde1b6f410efbb6a1a884fa903ce76d83befe7a6f51f5179fa35",
           "bytes": 177,
           "mediaType": "text/plain",
@@ -6262,7 +6262,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.bed-liftover/0.1.0/expected-minmatch60.bed",
+        "path": "assets/moonwater.bed-liftover/1.0.0/expected-minmatch60.bed",
         "sha256": "945ba55eb910733f39f294df222a7607658232af6a559f88a0792d638c598c0d",
         "bytes": 148,
         "mediaType": "text/plain",
@@ -6276,12 +6276,12 @@
       "id": "ex-bed-liftover-ambiguous-reject",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Ambiguous multi-chain hit rejected under multipleMatchPolicy=reject_ambiguous",
       "inputs": {
         "chains": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38-ambig.chain",
+          "path": "assets/moonwater.bed-liftover/1.0.0/hg19-to-hg38-ambig.chain",
           "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
           "bytes": 306,
           "mediaType": "text/plain",
@@ -6289,7 +6289,7 @@
           "licenseRef": "license.fixture-text"
         },
         "intervals": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/panel-hg19-ambig.bed",
+          "path": "assets/moonwater.bed-liftover/1.0.0/panel-hg19-ambig.bed",
           "sha256": "a6d70f7ec8f9dde1b6f410efbb6a1a884fa903ce76d83befe7a6f51f5179fa35",
           "bytes": 177,
           "mediaType": "text/plain",
@@ -6311,12 +6311,12 @@
       "id": "ex-bed-liftover-chrom-mismatch",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Ensembl vs UCSC contig naming mismatch rejected (chr1 vs 1)",
       "inputs": {
         "chains": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/hg19-to-hg38-mismatch.chain",
+          "path": "assets/moonwater.bed-liftover/1.0.0/hg19-to-hg38-mismatch.chain",
           "sha256": "3980ae7e9d0c4206aa0acf12211876c44ca7f74b045f3b634d0edf9e99a90f99",
           "bytes": 306,
           "mediaType": "text/plain",
@@ -6324,7 +6324,7 @@
           "licenseRef": "license.fixture-text"
         },
         "intervals": {
-          "path": "assets/moonwater.bed-liftover/0.1.0/mismatch-ensembl.bed",
+          "path": "assets/moonwater.bed-liftover/1.0.0/mismatch-ensembl.bed",
           "sha256": "a91eba65b5174455925c94f386cc0833de3806a50e758fd959db66b615b14e78",
           "bytes": 26,
           "mediaType": "text/plain",
@@ -8643,12 +8643,12 @@
       "id": "ex-mod-pileup-merge-default",
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Merge two sequential Nanopore modification pileup batches (default commutative monoid)",
       "inputs": {
         "left": {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-1.bed",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/batch-1.bed",
           "sha256": "01a368ee99fd42bf64c989ea35e1d7f2019018f66bab6287b2339fee10f099a7",
           "bytes": 88,
           "mediaType": "text/plain",
@@ -8656,7 +8656,7 @@
           "licenseRef": "license.fixture-text"
         },
         "right": {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-2.bed",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/batch-2.bed",
           "sha256": "c52a458da10f88a2171c76979e56d8ea9a2806135bea9928ea28a0ed241f5817",
           "bytes": 90,
           "mediaType": "text/plain",
@@ -8672,7 +8672,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.mod-pileup-merge/0.1.0/expected-merged.bed",
+        "path": "assets/moonwater.mod-pileup-merge/1.0.0/expected-merged.bed",
         "sha256": "5fbf7782e5b65a3da81552e18229a47bf5b380b254a4c3b27911af8d38468313",
         "bytes": 148,
         "mediaType": "text/tab-separated-values",
@@ -8686,12 +8686,12 @@
       "id": "ex-mod-pileup-merge-mincov3",
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Merge two batches and gate surviving sites at minValidCov=3",
       "inputs": {
         "left": {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-1-mincov3.bed",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/batch-1-mincov3.bed",
           "sha256": "01a368ee99fd42bf64c989ea35e1d7f2019018f66bab6287b2339fee10f099a7",
           "bytes": 88,
           "mediaType": "text/plain",
@@ -8699,7 +8699,7 @@
           "licenseRef": "license.fixture-text"
         },
         "right": {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-2-mincov3.bed",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/batch-2-mincov3.bed",
           "sha256": "c52a458da10f88a2171c76979e56d8ea9a2806135bea9928ea28a0ed241f5817",
           "bytes": 90,
           "mediaType": "text/plain",
@@ -8715,7 +8715,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.mod-pileup-merge/0.1.0/expected-mincov3.bed",
+        "path": "assets/moonwater.mod-pileup-merge/1.0.0/expected-mincov3.bed",
         "sha256": "247e84d5a58d4af96f49a87aee39aa31dbe682f89568ac67ffb9662d29b81e9a",
         "bytes": 60,
         "mediaType": "text/tab-separated-values",
@@ -8729,12 +8729,12 @@
       "id": "ex-mod-pileup-merge-chrom-mismatch",
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "UCSC vs Ensembl contig naming mismatch (rejected fail-closed)",
       "inputs": {
         "left": {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/batch-1-mismatch.bed",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/batch-1-mismatch.bed",
           "sha256": "01a368ee99fd42bf64c989ea35e1d7f2019018f66bab6287b2339fee10f099a7",
           "bytes": 88,
           "mediaType": "text/plain",
@@ -8742,7 +8742,7 @@
           "licenseRef": "license.fixture-text"
         },
         "right": {
-          "path": "assets/moonwater.mod-pileup-merge/0.1.0/mismatch-ensembl.bed",
+          "path": "assets/moonwater.mod-pileup-merge/1.0.0/mismatch-ensembl.bed",
           "sha256": "40c08b5fadc93cc7d80a9bde30704cacf356ea5973f32b7801cf043dac3d78a3",
           "bytes": 27,
           "mediaType": "text/plain",
@@ -10670,11 +10670,11 @@
       "id": "ex-vcf-to-bcf-sample",
       "subject": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Encode somatic/oncology multi-sample VCF 4.2 to deterministic BGZF BCFv2.2",
       "input": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/sample.vcf",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/sample.vcf",
         "sha256": "f9b8357e163e83c2bb0c6b56937d80c3d2ca98162c1933fd60511c9d20b3e67b",
         "bytes": 1006,
         "mediaType": "text/plain",
@@ -10686,7 +10686,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/expected-sample.bcf",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/expected-sample.bcf",
         "sha256": "8d016e2728fee0f541613703cc3bcec273ecb58e5a70a56df32a53598cab6372",
         "bytes": 659,
         "mediaType": "application/octet-stream",
@@ -10700,11 +10700,11 @@
       "id": "ex-vcf-to-bcf-header-only",
       "subject": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "label": "Encode header-only 0-record VCF 4.2 to deterministic BGZF BCFv2.2",
       "input": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/header-only.vcf",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/header-only.vcf",
         "sha256": "075de403e58a32e17211149303c06fcf9ec24d8ff08c16793301e2e3d00e57de",
         "bytes": 93,
         "mediaType": "text/plain",
@@ -10716,7 +10716,7 @@
       },
       "fixtureProvenanceRef": "prov.development-fixtures",
       "expected": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/expected-header-only.bcf",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/expected-header-only.bcf",
         "sha256": "eed2821781c8e3e4038f6faa0dbf8fe4a248792d75a1cf4d0be983edbd4ab2ff",
         "bytes": 203,
         "mediaType": "application/octet-stream",
@@ -10732,9 +10732,9 @@
       "id": "ev-allele-concordance-matched-loh",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+      "artifactSha256": "b06d57abacffe55343ed841658971bc7ff8bfcfd6075de91d6765aefe3c266ae",
       "configSha256": "a816aafee56f52c41cf4fd3026fe98e959c1ed5c5fa9e5d3bb8d37adf6a689d2",
       "fixtureSha256": "e6d7ea6b74a60da6b5b6d40a9e0f2d9f66384668ebdb3b6214b596bca8d68fc9",
       "expectedSha256": "9cd856239e527b83f864ffc86703967bb46325035c998b12e5b49c398d8ec540",
@@ -10753,7 +10753,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/evidence-matched-loh.json",
+        "path": "assets/moonwater.allele-concordance/1.0.0/evidence-matched-loh.json",
         "sha256": "b611ccd430e7e7be7e288a74bde64b253d06086ce4ae6049d29e155b32683e0f",
         "bytes": 228,
         "mediaType": "application/json",
@@ -10765,9 +10765,9 @@
       "id": "ev-allele-concordance-swapped",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+      "artifactSha256": "b06d57abacffe55343ed841658971bc7ff8bfcfd6075de91d6765aefe3c266ae",
       "configSha256": "a816aafee56f52c41cf4fd3026fe98e959c1ed5c5fa9e5d3bb8d37adf6a689d2",
       "fixtureSha256": "c7cf91eb19388d6abfe3be6353b1784322ca383bc542da36f7613a19b04d2744",
       "expectedSha256": "efec1fb560343203d05c6cd739e6eb74cab06073c7dbcdc64cfe8fe1e3477ba6",
@@ -10786,7 +10786,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/evidence-swapped.json",
+        "path": "assets/moonwater.allele-concordance/1.0.0/evidence-swapped.json",
         "sha256": "5f7d68136c095532786238ebbe5f3c6e033efb5fff45f3de8d62273324237812",
         "bytes": 243,
         "mediaType": "application/json",
@@ -10798,9 +10798,9 @@
       "id": "ev-allele-concordance-insufficient",
       "subject": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "802b4c706e16940ac68d23dcdd1eec888481395b5c25f15fd4f2a1cc5369e0d9",
+      "artifactSha256": "b06d57abacffe55343ed841658971bc7ff8bfcfd6075de91d6765aefe3c266ae",
       "configSha256": "a816aafee56f52c41cf4fd3026fe98e959c1ed5c5fa9e5d3bb8d37adf6a689d2",
       "fixtureSha256": "d903267016ad1b2fabb9f42a905cedc78ca31fffd79df9fbb25ad4a7e31443b3",
       "expectedSha256": "274adfb4b6ea819690e0050734e97e23fc6f3fd85801e1e4add8be5c403d9f05",
@@ -10819,7 +10819,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.allele-concordance/0.1.0/evidence-insufficient.json",
+        "path": "assets/moonwater.allele-concordance/1.0.0/evidence-insufficient.json",
         "sha256": "100467f58e6889169ec97284501befae68cafe2cff0ae7cb1ad69dc131d2b472",
         "bytes": 198,
         "mediaType": "application/json",
@@ -10963,9 +10963,9 @@
       "id": "ev-bam-chimeric-default",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "f69218c969ff492fd56d846b9560983b6b406035ae3e294f92367d1742ccd7ac",
+      "artifactSha256": "42bae9afadb30ebafecac6a457f1506653c48788e2f6e974ab34ae09b4e60e8e",
       "configSha256": "aa19b09f7c71e872e92aa4aeba3cdccb9a71f1f131255495d3a38a27953ab975",
       "fixtureSha256": "7ce783a2fcdb965022e0a7cd6890113daaeea71c3b78e0b4569a28d2902c703b",
       "expectedSha256": "63d3d06ae199d195f33ca1da6f9c87fc417dc6868773aa916640d051f486f501",
@@ -10984,7 +10984,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/evidence-default.json",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/evidence-default.json",
         "sha256": "c8f6d350564403e2c0a2fc3a34783801c27c2e17666dfddf9f5c554687ffe1ec",
         "bytes": 249,
         "mediaType": "application/json",
@@ -10996,9 +10996,9 @@
       "id": "ev-bam-chimeric-stranded-no-itd",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "f69218c969ff492fd56d846b9560983b6b406035ae3e294f92367d1742ccd7ac",
+      "artifactSha256": "42bae9afadb30ebafecac6a457f1506653c48788e2f6e974ab34ae09b4e60e8e",
       "configSha256": "994a6cf63c4eb429f7ad5c05335c61953eba0e007f45ba238179b59654083904",
       "fixtureSha256": "7ce783a2fcdb965022e0a7cd6890113daaeea71c3b78e0b4569a28d2902c703b",
       "expectedSha256": "e165f97b344e4b8239391377faa200d2f98aaff1c5d6419c04ce8dff28dc8ea5",
@@ -11017,7 +11017,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/evidence-stranded-no-itd.json",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/evidence-stranded-no-itd.json",
         "sha256": "347cce2f2bdc6c718a6dd5329e6ef94528a59eccb254280566639a1f45e3ff55",
         "bytes": 253,
         "mediaType": "application/json",
@@ -11029,9 +11029,9 @@
       "id": "ev-bam-chimeric-empty-genes",
       "subject": {
         "id": "moonwater.bam-chimeric",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "f69218c969ff492fd56d846b9560983b6b406035ae3e294f92367d1742ccd7ac",
+      "artifactSha256": "42bae9afadb30ebafecac6a457f1506653c48788e2f6e974ab34ae09b4e60e8e",
       "configSha256": "aa19b09f7c71e872e92aa4aeba3cdccb9a71f1f131255495d3a38a27953ab975",
       "fixtureSha256": "306f38c6b5241e6e6557ca6d98eb4945392d73175c995440fbba5137dc188482",
       "expectedSha256": "1e3ae30a85155490ac35ed497becac005a49d96241350d20a5a17949576b13c5",
@@ -11050,7 +11050,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-chimeric/0.1.0/evidence-empty-genes.json",
+        "path": "assets/moonwater.bam-chimeric/1.0.0/evidence-empty-genes.json",
         "sha256": "a099d4f4f522393d690670838c8b78bb3c444feb83f1ed1379167a6cfbab1f79",
         "bytes": 230,
         "mediaType": "application/json",
@@ -11161,9 +11161,9 @@
       "id": "ev-bam-filter-primary-mq20",
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "fc0ef3e1497a8041d489b40548fcc0fb0db586ef24955780b280a2a88e6929e7",
+      "artifactSha256": "9c2ec956c204ac01ddec3d0b548e7c86c66683f96c440c3a0f136c60334bfc00",
       "configSha256": "64dac5551106046cad535b6e31fc3ef7adc991b77d4aaf39ea1406cf52cbbf41",
       "fixtureSha256": "29193a86664dead120a69c347d77a5c1a2776ba815ded033f2c7e0c0fd4b1ab7",
       "expectedSha256": "8fd4919f06c545815aa508463fcc449e7692b7bee04dacc0ce30d319ba6562d4",
@@ -11182,7 +11182,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-filter/0.1.0/evidence-primary-mq20.json",
+        "path": "assets/moonwater.bam-filter/1.0.0/evidence-primary-mq20.json",
         "sha256": "821d131223d69bfd0139172fb6c273ffeed8a60782d1e51c492c1b92ec338c4f",
         "bytes": 207,
         "mediaType": "application/json",
@@ -11194,9 +11194,9 @@
       "id": "ev-bam-filter-region-strip-oq",
       "subject": {
         "id": "moonwater.bam-filter",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "fc0ef3e1497a8041d489b40548fcc0fb0db586ef24955780b280a2a88e6929e7",
+      "artifactSha256": "9c2ec956c204ac01ddec3d0b548e7c86c66683f96c440c3a0f136c60334bfc00",
       "configSha256": "8757b28da04603be4d70dad2910efb2d7866445ce62d74a90fa97715e36a5277",
       "fixtureSha256": "29193a86664dead120a69c347d77a5c1a2776ba815ded033f2c7e0c0fd4b1ab7",
       "expectedSha256": "a5de7372d1d84fe04c1505f0177d29cca7b7b4f6ddd23177b27c7f6bd2aae02e",
@@ -11215,7 +11215,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-filter/0.1.0/evidence-region-strip-oq.json",
+        "path": "assets/moonwater.bam-filter/1.0.0/evidence-region-strip-oq.json",
         "sha256": "697e88a0e455dd6910b885ece1cd60b1b02f38ca1e9922a7235711022cf48ad9",
         "bytes": 150,
         "mediaType": "application/json",
@@ -11326,9 +11326,9 @@
       "id": "ev-bam-redact-full",
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "ff7c339cee4e643639fea3b9274520d10a619238e0265e3f6b715a47a93b9102",
+      "artifactSha256": "93fc3d473a240f0753d207c3e634e4a0cd19fc543ce70f11ca321d9df96695a5",
       "configSha256": "d9aef61373d5ae2bb1c59f1be1a8981c53def3fc21a5e820833e823bdbf0bc63",
       "fixtureSha256": "d5fd4ccc554056d827e29e20de23845b75d72c3395c6dfe5d76a98f1409f3227",
       "expectedSha256": "58f3c2ca8c8539193be51aa19db673c456a59fddbcc298d6521a7de73f30c5e4",
@@ -11347,7 +11347,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-redact/0.1.0/evidence-full.json",
+        "path": "assets/moonwater.bam-redact/1.0.0/evidence-full.json",
         "sha256": "1fa4c9518b9a799736f7f69fe50c916900a77cccc5f269eab79456db45e6d802",
         "bytes": 189,
         "mediaType": "application/json",
@@ -11359,9 +11359,9 @@
       "id": "ev-bam-redact-headers-only",
       "subject": {
         "id": "moonwater.bam-redact",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "ff7c339cee4e643639fea3b9274520d10a619238e0265e3f6b715a47a93b9102",
+      "artifactSha256": "93fc3d473a240f0753d207c3e634e4a0cd19fc543ce70f11ca321d9df96695a5",
       "configSha256": "aaec4523bc355a1d787937d34d8d2c89112e83bdee740a1c654d866a4399cb49",
       "fixtureSha256": "d5fd4ccc554056d827e29e20de23845b75d72c3395c6dfe5d76a98f1409f3227",
       "expectedSha256": "e7dfe5e6290638fef10393ead5c2e2309ea0c99b7daaf0007b1ddd4d465d3102",
@@ -11380,7 +11380,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-redact/0.1.0/evidence-headers-only.json",
+        "path": "assets/moonwater.bam-redact/1.0.0/evidence-headers-only.json",
         "sha256": "9c587ecae9cf0acf781aaaf80e378dd687a542f1b17dcb0fee80a3f56585ab0f",
         "bytes": 189,
         "mediaType": "application/json",
@@ -11458,9 +11458,9 @@
       "id": "ev-bam-umi-stats-sample",
       "subject": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "b098acd2ff5b3cdc8882127447cf944fdfb6e9e3956da630a3511cefc74a8b48",
+      "artifactSha256": "f4ec16a41ec643815d1c50c8afab77bb8e84056e2f4402040fa11def9f6eadae",
       "configSha256": "5f61ce6e96fa348bbb9d51352c543f91ea452503489056f574eb63d2a28569bb",
       "fixtureSha256": "03667a9e84218c42fe98786ab48ae32e7df0c85b63f3c7f87ae145efcd9bb5bb",
       "expectedSha256": "83b7916b0f8cdd9ff920e2b8c89c90092ccbf9ea15f6b0cf0b4c59f65d2034b0",
@@ -11479,7 +11479,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/evidence-sample.json",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/evidence-sample.json",
         "sha256": "16212a6951e6e51b40ae8c0bce28fcf29702caef133125dfef408e270f48b1e9",
         "bytes": 182,
         "mediaType": "application/json",
@@ -11491,9 +11491,9 @@
       "id": "ev-bam-umi-stats-empty",
       "subject": {
         "id": "moonwater.bam-umi-stats",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "b098acd2ff5b3cdc8882127447cf944fdfb6e9e3956da630a3511cefc74a8b48",
+      "artifactSha256": "f4ec16a41ec643815d1c50c8afab77bb8e84056e2f4402040fa11def9f6eadae",
       "configSha256": "5f61ce6e96fa348bbb9d51352c543f91ea452503489056f574eb63d2a28569bb",
       "fixtureSha256": "c6ea7365ba2265d8138d7e245b53a10deeb8577f816a7dd890a87f592b67a50b",
       "expectedSha256": "4283c94c88e8253d6d104eca9576de469158cd839668024ecdff4c114bfa622b",
@@ -11512,7 +11512,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bam-umi-stats/0.1.0/evidence-empty.json",
+        "path": "assets/moonwater.bam-umi-stats/1.0.0/evidence-empty.json",
         "sha256": "6d2919be32b0fd7782d2a046ffe57634dc4bd670d2db45dc0c79c1b8b33f136e",
         "bytes": 119,
         "mediaType": "application/json",
@@ -11524,9 +11524,9 @@
       "id": "ev-bcf-to-vcf-sample",
       "subject": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "1f3f4468405ccc95dc0a6ca3ace0f4953297647709a7899577829d6141c0652c",
+      "artifactSha256": "603866dd72fb6166691f0418a097825eb2cb948f7c7d6875bfad68fc1a006db9",
       "configSha256": "6f7d2ba68260171979cc704313067692362e2e8fd1850fa484904d1c63b596d1",
       "fixtureSha256": "8d016e2728fee0f541613703cc3bcec273ecb58e5a70a56df32a53598cab6372",
       "expectedSha256": "ae6d385ee4dcdb728c125bc8438cce4cb87366891c61c55a03224b4b03b887be",
@@ -11545,7 +11545,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/evidence-sample.json",
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/evidence-sample.json",
         "sha256": "64587855761d39f5122b61badbcf0ffbc2d44492676766af971a1c2f476f0b35",
         "bytes": 163,
         "mediaType": "application/json",
@@ -11557,9 +11557,9 @@
       "id": "ev-bcf-to-vcf-header-only",
       "subject": {
         "id": "moonwater.bcf-to-vcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "1f3f4468405ccc95dc0a6ca3ace0f4953297647709a7899577829d6141c0652c",
+      "artifactSha256": "603866dd72fb6166691f0418a097825eb2cb948f7c7d6875bfad68fc1a006db9",
       "configSha256": "50b1b61663ed35c5289b14dba4c5636c1be0753f4362d457e49f42f121ea5e4d",
       "fixtureSha256": "eed2821781c8e3e4038f6faa0dbf8fe4a248792d75a1cf4d0be983edbd4ab2ff",
       "expectedSha256": "c495bd223ce77f0dbd06ad7a5f061cb045e975487c8c9cb5532d72c4814b231e",
@@ -11578,7 +11578,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bcf-to-vcf/0.1.0/evidence-header-only.json",
+        "path": "assets/moonwater.bcf-to-vcf/1.0.0/evidence-header-only.json",
         "sha256": "22a521b5126c9c0c957e15fa7a30fb12184342cf322ecc3365a60cab21168602",
         "bytes": 134,
         "mediaType": "application/json",
@@ -11821,9 +11821,9 @@
       "id": "ev-bed-liftover-default",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "2b0bed7e03d1c663ddc7aff802fd75781b45b7c39c9b13e172ac377eda1b9d54",
+      "artifactSha256": "a3e92545678af1aae7650b6a0d88c9af3ee926857d37949f506f166cd4487564",
       "configSha256": "e16216f5440f6755eda27ce391f7a435528d5e75aa0d24b34870d37b8c97d6be",
       "fixtureSha256": "e124c3865599c861e0d3ab05e68b0faa7f72301258e3ee7b287a36a0f353cb15",
       "expectedSha256": "057913d1183413103e8cda45f463b80b993185796aff699f4471e0716b26d6ae",
@@ -11842,7 +11842,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bed-liftover/0.1.0/evidence-default.json",
+        "path": "assets/moonwater.bed-liftover/1.0.0/evidence-default.json",
         "sha256": "666f4d980449cf0b8f77af589c526a2662fcd035c4a8302b234275d137f39ba4",
         "bytes": 292,
         "mediaType": "application/json",
@@ -11854,9 +11854,9 @@
       "id": "ev-bed-liftover-minmatch60",
       "subject": {
         "id": "moonwater.bed-liftover",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "2b0bed7e03d1c663ddc7aff802fd75781b45b7c39c9b13e172ac377eda1b9d54",
+      "artifactSha256": "a3e92545678af1aae7650b6a0d88c9af3ee926857d37949f506f166cd4487564",
       "configSha256": "cdf7f8fac6dc28ecbf6f456f43c28652a04908e9703cea02b6a4b38045bea112",
       "fixtureSha256": "e124c3865599c861e0d3ab05e68b0faa7f72301258e3ee7b287a36a0f353cb15",
       "expectedSha256": "945ba55eb910733f39f294df222a7607658232af6a559f88a0792d638c598c0d",
@@ -11875,7 +11875,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.bed-liftover/0.1.0/evidence-minmatch60.json",
+        "path": "assets/moonwater.bed-liftover/1.0.0/evidence-minmatch60.json",
         "sha256": "aa0d0c9432a2eb40c656f53131acf290b773cae8d70b5d6da0d42c20ff6e657c",
         "bytes": 200,
         "mediaType": "application/json",
@@ -13273,9 +13273,9 @@
       "id": "ev-mod-pileup-merge-default",
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "56fdad95a8f8214b9ec0ac111f035d2fb633069ca2865710b562518456e1595e",
+      "artifactSha256": "78c0b6ff365d4b34d60633c9ce1ef1386703d268170e53228042d6e1945e094b",
       "configSha256": "e1ff02f8fb4015cd4b896b90f909c8dd66c58ba9ea92806a732b9f7e729e4667",
       "fixtureSha256": "ebd41d7c155b4276c771bb3ccaeb42633dfc87d3c0296f011e93d9d818a3bc46",
       "expectedSha256": "5fbf7782e5b65a3da81552e18229a47bf5b380b254a4c3b27911af8d38468313",
@@ -13294,7 +13294,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.mod-pileup-merge/0.1.0/evidence-default.json",
+        "path": "assets/moonwater.mod-pileup-merge/1.0.0/evidence-default.json",
         "sha256": "3f86ba0da3310eb4dfde9dd9b0294fc8af02cd137fb39fccc9e3fa8c3f1027f2",
         "bytes": 251,
         "mediaType": "application/json",
@@ -13306,9 +13306,9 @@
       "id": "ev-mod-pileup-merge-mincov3",
       "subject": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "56fdad95a8f8214b9ec0ac111f035d2fb633069ca2865710b562518456e1595e",
+      "artifactSha256": "78c0b6ff365d4b34d60633c9ce1ef1386703d268170e53228042d6e1945e094b",
       "configSha256": "bd7cbce55c294af489fbc067325f98821ce0e8c68bfb47ba8bc6d49b28f81717",
       "fixtureSha256": "ebd41d7c155b4276c771bb3ccaeb42633dfc87d3c0296f011e93d9d818a3bc46",
       "expectedSha256": "247e84d5a58d4af96f49a87aee39aa31dbe682f89568ac67ffb9662d29b81e9a",
@@ -13327,7 +13327,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.mod-pileup-merge/0.1.0/evidence-mincov3.json",
+        "path": "assets/moonwater.mod-pileup-merge/1.0.0/evidence-mincov3.json",
         "sha256": "e756417ae2d831364cdac82063c7210bd6083295ac48fea0cbe22def988eba12",
         "bytes": 178,
         "mediaType": "application/json",
@@ -14659,9 +14659,9 @@
       "id": "ev-vcf-to-bcf-sample",
       "subject": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "1ccc41048ffe432d70d2c6a8d92c108e28071640dd62483c030eaae3564670a0",
+      "artifactSha256": "94721d57f33d57657511316e5538bc4f9b0f123f45b69fbac8630da06d0cf475",
       "configSha256": "c681faeebd6d947671741180017fa83efe93baad4f0a18c03340a3261e682f6c",
       "fixtureSha256": "f9b8357e163e83c2bb0c6b56937d80c3d2ca98162c1933fd60511c9d20b3e67b",
       "expectedSha256": "8d016e2728fee0f541613703cc3bcec273ecb58e5a70a56df32a53598cab6372",
@@ -14680,7 +14680,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/evidence-sample.json",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/evidence-sample.json",
         "sha256": "174228f75d8d7da6d4128535068e4be16b0ee94908c19b28bef1b02e7970696b",
         "bytes": 151,
         "mediaType": "application/json",
@@ -14692,9 +14692,9 @@
       "id": "ev-vcf-to-bcf-header-only",
       "subject": {
         "id": "moonwater.vcf-to-bcf",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
-      "artifactSha256": "1ccc41048ffe432d70d2c6a8d92c108e28071640dd62483c030eaae3564670a0",
+      "artifactSha256": "94721d57f33d57657511316e5538bc4f9b0f123f45b69fbac8630da06d0cf475",
       "configSha256": "c681faeebd6d947671741180017fa83efe93baad4f0a18c03340a3261e682f6c",
       "fixtureSha256": "075de403e58a32e17211149303c06fcf9ec24d8ff08c16793301e2e3d00e57de",
       "expectedSha256": "eed2821781c8e3e4038f6faa0dbf8fe4a248792d75a1cf4d0be983edbd4ab2ff",
@@ -14713,7 +14713,7 @@
       "outcome": "passed",
       "provenance": "publisher-recorded",
       "details": {
-        "path": "assets/moonwater.vcf-to-bcf/0.1.0/evidence-header-only.json",
+        "path": "assets/moonwater.vcf-to-bcf/1.0.0/evidence-header-only.json",
         "sha256": "c5f3017d8a5666dc0350aca15baf99ff6d2e47436b6eaf4e6170d93bdd35105a",
         "bytes": 157,
         "mediaType": "application/json",

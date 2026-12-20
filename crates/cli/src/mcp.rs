@@ -1455,7 +1455,7 @@ fn handle_tools_list() -> String {
         ),
         (
             "moonwater_redact_reproducer",
-            "Deterministically scrub identifying headers, IDs, sample names, and biological bases from plain-text FASTA/FASTQ/BED/VCF (moonwater.redact@1.0.0) or BGZF BAM (moonwater.bam-redact@0.1.0). Non-cryptographic structural scrambler only; inline redaction works in --read-only mode.",
+            "Deterministically scrub identifying headers, IDs, sample names, and biological bases from plain-text FASTA/FASTQ/BED/VCF (moonwater.redact@1.0.0) or BGZF BAM (moonwater.bam-redact@1.0.0). Non-cryptographic structural scrambler only; inline redaction works in --read-only mode.",
             r#"{"additionalProperties":false,"properties":{"aux_tag_policy":{"enum":["strip_identifying","strip_all","keep_all"],"type":"string"},"chrom_policy":{"enum":["keep","pseudonymize"],"type":"string"},"compression_level":{"maximum":9,"minimum":0,"type":"integer"},"coordinate_shift":{"enum":["random_offset","none"],"type":"string"},"format":{"enum":["fasta","fastq","bed","vcf","bam"],"type":"string"},"info_policy":{"enum":["clear","preserve_shape"],"type":"string"},"input_base64":{"description":"Inline base64 input bytes (required for binary BAM unless input_path is used).","type":"string"},"input_path":{"description":"Input file path (sandboxed inside --root when set).","type":"string"},"input_utf8":{"description":"Inline UTF-8 input content for plain-text formats.","type":"string"},"limits":{"additionalProperties":false,"description":"Optional execution resource limits.","properties":{"maxDecompressedBytes":{"type":"integer"},"maxDistinctKmers":{"type":"integer"},"maxInputBytes":{"type":"integer"},"maxLeadingEmptyLines":{"type":"integer"},"maxLineBytes":{"type":"integer"},"maxOutputBytes":{"type":"integer"},"maxRecordBytes":{"type":"integer"},"maxRecords":{"type":"integer"},"threads":{"minimum":1,"type":"integer"}},"type":"object"},"output_path":{"description":"Optional output file path (disabled in --read-only mode).","type":"string"},"preserve_mate_suffix":{"type":"boolean"},"qualities":{"enum":["keep","scramble"],"type":"string"},"require_bgzf_eof":{"type":"boolean"},"scrub_headers":{"type":"boolean"},"scrub_read_names":{"type":"boolean"},"scrub_sequences":{"type":"boolean"},"seed":{"description":"Deterministic SplitMix64 seed (default 42).","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["format"],"type":"object"}"#,
         ),
         (
@@ -2697,7 +2697,7 @@ fn tool_redact_reproducer(
             JsonValue::Bool(optional_bool(args, "scrub_sequences")?.unwrap_or(true)),
         );
         cfg.insert("seed".to_string(), JsonValue::Int(seed));
-        ("moonwater.bam-redact@0.1.0", JsonValue::Object(cfg))
+        ("moonwater.bam-redact@1.0.0", JsonValue::Object(cfg))
     } else {
         let mut cfg = BTreeMap::new();
         cfg.insert(

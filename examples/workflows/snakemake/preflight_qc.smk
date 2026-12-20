@@ -14,7 +14,7 @@ Usage inside an existing Snakefile (place `include:` after your `rule all:`):
   include: "examples/workflows/snakemake/preflight_qc.smk"
 
 Required `config.yaml` keys:
-  moonwater_container: "docker://ghcr.io/gmanthony/moonwater:1.4.0-workflow"
+  moonwater_container: "docker://ghcr.io/gmanthony/moonwater:1.6.0-workflow"
   fastq_qc_recipe_json: "recipes/fastq-qc-bundle.json"
   vcf_qc_recipe_json: "recipes/clinical-panel-vcf-qc.json"
   panel_bed: "panel.bed"
@@ -39,7 +39,7 @@ import pathlib
 
 MOONWATER_PREFLIGHT_CONTAINER = config.get(
     "moonwater_container",
-    "docker://ghcr.io/gmanthony/moonwater:1.4.0-workflow",
+    "docker://ghcr.io/gmanthony/moonwater:1.6.0-workflow",
 )
 PREFLIGHT_SAMPLES = config.get("samples", {})
 PREFLIGHT_PANEL_BED = config.get("panel_bed", "panel.bed")

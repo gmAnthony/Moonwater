@@ -1,15 +1,15 @@
 //! Moonwater Microtool: `moonwater.bcf-to-vcf`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bcf-to-vcf-v1.md` (GA4GH BCFv2.2 -> VCF 4.x, ADR-0019 Phase 2C)
 //! License: `MIT OR Apache-2.0`
-//! Classification: Optional format adapter (`experimental`; `scientificValidation: "not-provided"`).
+//! Classification: Optional format adapter (`released`; `scientificValidation: "not-provided"`).
 //! Reuses `moonwater-bcfio` (ADR-0004 pure-Rust `flate2`/`miniz_oxide`/`crc32fast`,
 //! 0 new external crates, 0 C dependencies, `#![forbid(unsafe_code)]`).
 //!
 //! Provenance notice: This file is designed to be inspected and copied directly
 //! into your own codebase. If you modify this file, update its provenance
 //! identifiers—upstream Moonwater conformance evidence applies only to the
-//! unmodified `0.1.0` implementation.
+//! unmodified `1.0.0` implementation.
 
 #![forbid(unsafe_code)]
 

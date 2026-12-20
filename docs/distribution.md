@@ -4,18 +4,20 @@ This guide covers how Project Moonwater artifacts are packaged, verified, and
 deployed across workstations, CI pipelines, and air-gapped or bandwidth-limited
 laboratories.
 
-> **Status & Validation Notice (Constitution Article 2):** As of `v1.4.0`
+> **Status & Validation Notice (Constitution Article 2):** As of `v1.6.0`
 > ([ADR-0015](decisions/0015-v1-0-0-contract-freeze-and-ecosystem-publication.md),
 > [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md),
 > [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md),
 > [ADR-0019](decisions/0019-clinical-and-cohort-plumbing-primitives.md),
 > [ADR-0020](decisions/0020-streaming-memory-hardening-and-opfs-sinks.md),
-> [ADR-0021](decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md)),
-> 32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0` (`released`),
-> while 10 `0.1.0` tools (`allele-concordance`, `bam-chimeric`, `bam-filter`,
-> `bam-redact`, `bam-umi-stats`, `bcf-to-vcf`, `bed-liftover`, `mlp-infer`,
-> `mod-pileup-merge`, `vcf-to-bcf`) and 4 curated recipes remain
-> `experimental`. Every shipped tool and recipe retains
+> [ADR-0021](decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md),
+> [ADR-0022](decisions/0022-v1-6-local-compiled-recipes-and-offline-mcp-server.md),
+> [ADR-0023](decisions/0023-v1-5-0-tier-a-contract-graduation-and-v1-6-0-release.md)),
+> **41 Tier A microtools** and **14 curated recipes** are frozen at `1.0.0`
+> (`released`), while **1 Tier B tool** (`moonwater.mlp-infer@0.1.0`) and **2
+> Nanopore MLP recipes** (`nanopore-intraoperative-methylation-step`, whose
+> `mod-pileup-merge` step is now `1.0.0`, and `nanopore-methylation-to-mlp-infer`)
+> remain `0.1.0` (`experimental`). Every shipped tool and recipe retains
 > `scientificValidation: "not-provided"`. Checksums verify content integrity
 > against corruption or unexpected changes; they do not establish clinical
 > validation or substitute for independent publisher authentication
@@ -43,10 +45,10 @@ curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/insta
 
 # Pin a specific version or install directory
 curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/install.sh | \
-  bash -s -- --version 1.4.0 --install-dir "$HOME/.local/bin"
+  bash -s -- --version 1.6.0 --install-dir "$HOME/.local/bin"
 
 # Air-gapped mirror or local file:// directory (requires explicit --version)
-./install.sh --version 1.4.0 --base-url "file:///path/to/release-assets" --install-dir "$HOME/.local/bin"
+./install.sh --version 1.6.0 --base-url "file:///path/to/release-assets" --install-dir "$HOME/.local/bin"
 ```
 
 ```powershell
@@ -54,8 +56,8 @@ curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/insta
 irm https://github.com/gmAnthony/Moonwater/releases/latest/download/install.ps1 | iex
 
 # Pin a specific version, install directory, or air-gapped mirror
-.\install.ps1 -Version 1.4.0 -InstallDir "$HOME\.moonwater\bin"
-.\install.ps1 -Version 1.4.0 -BaseUrl "file:///C:/path/to/release-assets" -InstallDir "$HOME\.moonwater\bin"
+.\install.ps1 -Version 1.6.0 -InstallDir "$HOME\.moonwater\bin"
+.\install.ps1 -Version 1.6.0 -BaseUrl "file:///C:/path/to/release-assets" -InstallDir "$HOME\.moonwater\bin"
 ```
 
 ### 4-Target Release Archive & LMIC Offline Bundle Matrix
@@ -102,14 +104,14 @@ x86_64 (`x86_64-unknown-linux-gnu`):
 
 ```bash
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.4.0 \
+  --version 1.6.0 \
   --checksums SHA256SUMS.txt \
   --require-linux-arm64 \
   --out Formula/moonwater.rb
 
 # Verify no drift against release checksums
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.4.0 \
+  --version 1.6.0 \
   --checksums SHA256SUMS.txt \
   --require-linux-arm64 \
   --check Formula/moonwater.rb
@@ -151,7 +153,7 @@ alongside the pure-Python fallback `sdist`.
 
 ### Published Packages (OIDC Trusted Publishing)
 
-- **PyPI:** `pip install moonwater` ([pypi.org/project/moonwater](https://pypi.org/project/moonwater/), published via `.github/workflows/publish-python.yml` using PyPI OIDC Trusted Publishing with zero static tokens).
+- **PyPI:** `pip install moonwater` ([pypi.org/project/moonwater](https://pypi.org/project/moonwater/), `Development Status :: 5 - Production/Stable`, published via `.github/workflows/publish-python.yml` using PyPI OIDC Trusted Publishing with zero static tokens).
 - **npm:** `npm install @moonwater/wasm` ([npmjs.com/package/@moonwater/wasm](https://www.npmjs.com/package/@moonwater/wasm), published via `.github/workflows/publish-npm.yml` using npm OIDC Trusted Publishing with `--provenance`).
 
 ### Offline / Local Use (No Registry Required)
@@ -256,19 +258,19 @@ cargo build --release --locked -p moonwater-cli --bin moonwater
 npm ci --ignore-scripts --no-audit --no-fund --prefix web
 npm run build
 node scripts/build-offline-bundle.mjs \
-  --version 1.4.0 \
+  --version 1.6.0 \
   --target x86_64-unknown-linux-gnu \
   --binary target/release/moonwater \
   --web-dist web/dist \
-  --out dist/moonwater-offline-1.4.0-x86_64-unknown-linux-gnu.tar.gz
+  --out dist/moonwater-offline-1.6.0-x86_64-unknown-linux-gnu.tar.gz
 
 # Windows deterministic .zip bundle (stages bin/moonwater.exe + verify-offline.ps1)
 node scripts/build-offline-bundle.mjs \
-  --version 1.4.0 \
+  --version 1.6.0 \
   --target x86_64-pc-windows-msvc \
   --binary target/release/moonwater.exe \
   --web-dist web/dist \
-  --out dist/moonwater-offline-1.4.0-x86_64-pc-windows-msvc.zip
+  --out dist/moonwater-offline-1.6.0-x86_64-pc-windows-msvc.zip
 ```
 
 ## 5. Signed OCI Containers (GHCR) & Workflow Engine Modules
@@ -290,8 +292,8 @@ with zero static registry keys:
 Verify SLSA build-provenance attestations before running:
 
 ```bash
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.4.0 --owner gmAnthony
-gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.4.0-workflow --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.6.0 --owner gmAnthony
+gh attestation verify oci://ghcr.io/gmanthony/moonwater:1.6.0-workflow --owner gmAnthony
 ```
 
 Drop-in starter modules emitting verified ADR-0008 provenance receipts live in

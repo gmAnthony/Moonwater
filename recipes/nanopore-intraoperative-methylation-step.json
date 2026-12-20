@@ -58,7 +58,7 @@
       "id": "merge_pileup",
       "tool": {
         "id": "moonwater.mod-pileup-merge",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "chromMismatchPolicy": "reject",

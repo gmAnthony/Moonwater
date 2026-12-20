@@ -116,9 +116,19 @@ jobs:
           set -euo pipefail
           docker image inspect "moonwater-smoke:${VARIANT}" --format 'Image={{.RepoTags}} Size={{.Size}} bytes'
 
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
+
           if [[ "$VARIANT" == "scratch" ]]; then
             docker run --rm "moonwater-smoke:${VARIANT}" list > /dev/null
+            docker run --rm "moonwater-smoke:${VARIANT}" doctor --json > /dev/null
             docker run --rm "moonwater-smoke:${VARIANT}" vendor --list > /dev/null
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -v "${PWD}/recipes:/recipes:ro" \
+              -v "${smoke_dir}:/smoke" \
+              "moonwater-smoke:${VARIANT}" \
+              compile-recipe /recipes/fastq-qc-bundle.json --out /smoke/compiled-smoke --emit-only > /dev/null
+            test -f "${smoke_dir}/compiled-smoke/COMPILED_RECIPE_MANIFEST.json"
             out="$(printf '>s1\nACGTACGT\n' | docker run --rm -i "moonwater-smoke:${VARIANT}" run moonwater.seq-stats --config '{"format":"fasta"}')"
             echo "$out" | grep -q '"totalBases":8'
             # Confirm zero shell exists inside FROM scratch image.
@@ -127,11 +137,17 @@ jobs:
               exit 1
             fi
           else
-            docker run --rm "moonwater-smoke:${VARIANT}" /bin/bash -euo pipefail -c '
-              moonwater list > /dev/null
-              out="$(printf ">s1\nACGTACGT\n" | moonwater run moonwater.seq-stats --threads 2 --config "{\"format\":\"fasta\"}")"
-              echo "$out" | grep -q "\"totalBases\":8"
-            '
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -v "${PWD}/recipes:/recipes:ro" \
+              -v "${smoke_dir}:/smoke" \
+              "moonwater-smoke:${VARIANT}" /bin/bash -euo pipefail -c '
+                moonwater list > /dev/null
+                moonwater doctor --json > /dev/null
+                moonwater compile-recipe /recipes/fastq-qc-bundle.json --out /smoke/compiled-smoke --emit-only > /dev/null
+                test -f /smoke/compiled-smoke/COMPILED_RECIPE_MANIFEST.json
+                out="$(printf ">s1\nACGTACGT\n" | moonwater run moonwater.seq-stats --threads 2 --config "{\"format\":\"fasta\"}")"
+                echo "$out" | grep -q "\"totalBases\":8"
+              '
           fi
 
       - name: Push per-arch image by digest

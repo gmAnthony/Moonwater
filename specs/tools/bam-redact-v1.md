@@ -1,7 +1,7 @@
-# Contract: `moonwater.bam-redact` (`0.1.0`, `experimental`)
+# Contract: `moonwater.bam-redact` (`1.0.0`, `released`)
 
 - **Tool ID:** `moonwater.bam-redact`
-- **Version:** `0.1.0` (`maturity: "experimental"`, ADR-0017 Pillar 2)
+- **Version:** `1.0.0` (`maturity: "released"`, ADR-0017 Pillar 2; graduated via ADR-0023)
 - **Domain:** `privacy`
 - **Kind:** `transform`
 - **Classification:** Optional format adapter reusing ADR-0004/ADR-0012 pure-Rust `flate2` (`miniz_oxide` + `crc32fast`) via `moonwater-bamio` (0 new external crates, `#![forbid(unsafe_code)]`, portable across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`).

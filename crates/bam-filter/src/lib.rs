@@ -1,7 +1,7 @@
 //! Deterministic streaming SAMv1 §4.2 BAM record & tag filter microtool (`moonwater.bam-filter`).
 //!
 //! Tool ID: `moonwater.bam-filter`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bam-filter-v1.md`
 //! License: `MIT OR Apache-2.0`
 //! Classification: Optional format adapter (Constitution Article 10, ADR-0017 Pillar 2
@@ -9,7 +9,7 @@
 //! Data-flow: `O(1)-streaming`; inputs `alignments` (stream-probe); emission `incremental-records` (pipelineBreaker: `false`,
 //! volume: `filtering`, compute: `heavy`). Pass 256 KiB `BufReader`/`BufWriter` on external I/O boundaries.
 //! Provenance notice: upstream Moonwater conformance evidence applies only to the
-//! unmodified `0.1.0` source. If you copy and edit this file, update this header
+//! unmodified `1.0.0` source. If you copy and edit this file, update this header
 //! and re-validate against your own tests.
 //!
 //! Scientific validation: `not-provided`.
@@ -75,7 +75,7 @@ impl ChromMismatchPolicy {
     }
 }
 
-/// Explicit scientific configuration for `moonwater.bam-filter` v0.1.0.
+/// Explicit scientific configuration for `moonwater.bam-filter` v1.0.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Retain only records where `(flag & include_flags) == include_flags` (default `0`).

@@ -504,9 +504,9 @@ describe('runMoonwaterTool with streaming outputSink on real sealed WASM modules
     assert.deepEqual(redactStreamed.outputDigest, redactBuffered.outputDigest);
     assert.equal(redactStreamed.receiptJson, redactBuffered.receiptJson);
 
-    // 2. moonwater.bam-redact (0.1.0, binary BGZF BAM) -> OPFS WritableFileStream
-    const bamRedactWasm = readToolWasm('moonwater.bam-redact', '0.1.0');
-    const sampleBam = readAsset('moonwater.bam-redact/0.1.0/sample-phi-full.bam');
+    // 2. moonwater.bam-redact (1.0.0, binary BGZF BAM) -> OPFS WritableFileStream
+    const bamRedactWasm = readToolWasm('moonwater.bam-redact', '1.0.0');
+    const sampleBam = readAsset('moonwater.bam-redact/1.0.0/sample-phi-full.bam');
     const bamConfig = {
       auxTagPolicy: 'strip_identifying',
       compressionLevel: 6,
@@ -518,7 +518,7 @@ describe('runMoonwaterTool with streaming outputSink on real sealed WASM modules
     };
     const bamBuffered = await runMoonwaterTool({
       module: bamRedactWasm,
-      tool: { id: 'moonwater.bam-redact', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-redact', version: '1.0.0' },
       input: sampleBam,
       config: bamConfig,
       chunkBytes: 128,
@@ -529,7 +529,7 @@ describe('runMoonwaterTool with streaming outputSink on real sealed WASM modules
     const writableHandle = await writableFh.createWritable({ keepExistingData: false });
     const bamStreamed = await runMoonwaterTool({
       module: bamRedactWasm,
-      tool: { id: 'moonwater.bam-redact', version: '0.1.0' },
+      tool: { id: 'moonwater.bam-redact', version: '1.0.0' },
       input: new Blob([sampleBam]),
       config: bamConfig,
       chunkBytes: 128,

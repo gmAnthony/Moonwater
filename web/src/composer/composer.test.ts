@@ -45,6 +45,7 @@ import {
   toCanonicalRecipe,
   toCanonicalRecipeJson,
   toCliCommand,
+  toCompileRecipeCliCommand,
   updateInputNode,
   updateStepConfig,
   validateComposerGraph,
@@ -1263,5 +1264,51 @@ describe('visual recipe composer model', () => {
       }
     }
     expect(sawMultiBranchSplit).toBe(true);
+  });
+
+  it('generates offline moonwater compile-recipe CLI commands for all 3 targets and custom filenames', () => {
+    const clinical = catalog.documents.recipes.find(
+      (r) => r.ref.id === 'moonwater.clinical-panel-vcf-qc',
+    )!;
+    expect(toCompileRecipeCliCommand(clinical)).toBe(
+      [
+        'moonwater compile-recipe recipe.json \\',
+        '  --target native \\',
+        '  --out ./compiled-moonwater.clinical-panel-vcf-qc',
+      ].join('\n'),
+    );
+    expect(
+      toCompileRecipeCliCommand(clinical, 'wasm32-unknown-unknown', 'clinical-panel.json'),
+    ).toBe(
+      [
+        'moonwater compile-recipe clinical-panel.json \\',
+        '  --target wasm32-unknown-unknown \\',
+        '  --out ./compiled-moonwater.clinical-panel-vcf-qc',
+      ].join('\n'),
+    );
+
+    const prefixed = {
+      ...clinical,
+      ref: { id: 'moonwater.recipe.my custom/qc', version: '1.0.0' },
+    };
+    expect(toCompileRecipeCliCommand(prefixed, 'wasm32-wasip1', 'custom.json')).toBe(
+      [
+        'moonwater compile-recipe custom.json \\',
+        '  --target wasm32-wasip1 \\',
+        '  --out ./compiled-my-custom-qc',
+      ].join('\n'),
+    );
+
+    const emptySlug = {
+      ...clinical,
+      ref: { id: 'moonwater.recipe.', version: '1.0.0' },
+    };
+    expect(toCompileRecipeCliCommand(emptySlug, 'native')).toBe(
+      [
+        'moonwater compile-recipe recipe.json \\',
+        '  --target native \\',
+        '  --out ./compiled-recipe',
+      ].join('\n'),
+    );
   });
 });

@@ -8,13 +8,21 @@ import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import {
+  type CompileRecipeTarget,
   hasCustomWasmSteps,
   parseRecipeJson,
   recipeFilename,
   toCanonicalRecipeJson,
   toCliCommand,
+  toCompileRecipeCliCommand,
 } from './model.ts';
 import type { ComposerGraph, ComposerValidationResult } from './types.ts';
+
+const COMPILE_TARGETS: readonly CompileRecipeTarget[] = [
+  'native',
+  'wasm32-unknown-unknown',
+  'wasm32-wasip1',
+];
 
 export function ComposerExportPanel({
   catalog,
@@ -29,11 +37,14 @@ export function ComposerExportPanel({
 }) {
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+  const [copiedCompileCli, setCopiedCompileCli] = useState(false);
+  const [compileTarget, setCompileTarget] = useState<CompileRecipeTarget>('native');
 
   const hasCustomWasm = hasCustomWasmSteps(graph);
   const jsonText = toCanonicalRecipeJson(catalog, graph, validation);
   const filename = recipeFilename(recipe.ref.id);
   const cliCommand = toCliCommand(recipe, graph, filename);
+  const compileCliCommand = toCompileRecipeCliCommand(recipe, compileTarget, filename);
 
   async function copyText(text: string, setCopied: (v: boolean) => void) {
     try {
@@ -178,6 +189,49 @@ export function ComposerExportPanel({
                     ? 'Multi-port recipes pass one --input-port <name>=<file> flag per external input port (ADR-0011).'
                     : 'Single-input recipes accept --input <file> (or stdin) and optional --decompress gzip.'}
                 </p>
+              </div>
+              <div className="space-y-2 border-t pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-foreground">
+                    Compile Standalone Artifact (<Mono>moonwater compile-recipe</Mono>)
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="composer-copy-compile-cli"
+                    onClick={() => void copyText(compileCliCommand, setCopiedCompileCli)}
+                  >
+                    {copiedCompileCli ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copiedCompileCli ? 'Copied compile CLI' : 'Copy compile CLI'}
+                  </Button>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Compile target"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {COMPILE_TARGETS.map((targetOption) => (
+                    <Button
+                      key={targetOption}
+                      type="button"
+                      variant={compileTarget === targetOption ? 'default' : 'outline'}
+                      size="sm"
+                      aria-pressed={compileTarget === targetOption}
+                      className="h-7 px-2.5 font-mono text-[11px]"
+                      onClick={() => setCompileTarget(targetOption)}
+                    >
+                      {targetOption}
+                    </Button>
+                  ))}
+                </div>
+                <CodeBlock
+                  data-testid="composer-compile-cli-preview"
+                  aria-label="Exported compile-recipe CLI command"
+                  className="whitespace-pre-wrap break-all p-3 text-xs"
+                >
+                  <code>{compileCliCommand}</code>
+                </CodeBlock>
               </div>
             </>
           )}

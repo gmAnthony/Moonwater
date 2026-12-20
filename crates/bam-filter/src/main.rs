@@ -1,4 +1,4 @@
-//! Standalone CLI binary for `moonwater-bam-filter` (`moonwater.bam-filter` v0.1.0).
+//! Standalone CLI binary for `moonwater-bam-filter` (`moonwater.bam-filter` v1.0.0).
 //!
 //! Reads a BGZF- or gzip-compressed SAMv1 §4.2 BAM stream, applies deterministic
 //! flag, MAPQ, read-length, region, and auxiliary-tag filters, and emits a

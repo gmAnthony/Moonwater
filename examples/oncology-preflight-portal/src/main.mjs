@@ -211,7 +211,7 @@ async function executeBamRedact(useDemo) {
   const statusEl = byId('redact-status');
   const outEl = byId('redact-output');
   outEl.hidden = true;
-  statusEl.textContent = 'Streaming BAM through moonwater.bam-redact@0.1.0 locally…';
+  statusEl.textContent = 'Streaming BAM through moonwater.bam-redact@1.0.0 locally…';
 
   try {
     let alignments;

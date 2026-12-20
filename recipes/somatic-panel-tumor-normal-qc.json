@@ -1,11 +1,11 @@
 {
   "ref": {
     "id": "moonwater.somatic-panel-tumor-normal-qc",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "name": "Somatic panel & Tumor-Normal pre-flight QC (exon drop-out + FFPE strand counts + LOH-aware identity)",
   "summary": "Four-step multi-port, dual-sink DAG recipe for browser/clinic-edge oncology panel pre-flight QC (ADR-0018 Phase 3): streams the Tumor BAM against the ordered panel BED to report on-target read fraction, clinical depth floors (100x/250x/500x), and explicit exon drop-out intervals (moonwater.bam-depth with includePanelQc=true), while jointly counting strand-split alleles (FFPE C>T/8-oxoG strand bias via moonwater.bam-allele-counts with includeStrandCounts=true) across a biallelic fingerprinting SNP panel on both Tumor and Normal BAMs and verifying LOH-aware Tumor-Normal sample identity (moonwater.allele-concordance). Structural contract composition only; scientificValidation is not-provided.",
-  "maturity": "experimental",
+  "maturity": "released",
   "inputs": [
     {
       "name": "tumor_alignments",
@@ -98,7 +98,7 @@
       "id": "identity_check",
       "tool": {
         "id": "moonwater.allele-concordance",
-        "version": "0.1.0"
+        "version": "1.0.0"
       },
       "config": {
         "hetMaxAf": "0.75",

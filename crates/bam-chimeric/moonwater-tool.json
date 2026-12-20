@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-chimeric",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM chimeric & gene-fusion breakpoint extractor",
     "summary": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (SA:Z query projection, orientation canonicalization, connected-component clustering, BED gene annotation, and same-gene ITD support) reusing ADR-0004 flate2 with zero new external crates.",
     "domain": "alignments",
     "kind": "reducer",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "alignments",
       "bam",
@@ -56,7 +56,7 @@
         "semanticContractRef": "semantic.alignments.chimeric-fusions-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-chimeric.0.1.0",
+    "documentationRef": "doc.moonwater.bam-chimeric.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-chimeric.v1",
     "resolvedDefaults": {
       "allowSameGeneItd": true,
@@ -73,8 +73,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-chimeric.0.1.0",
-    "title": "BAM chimeric & gene-fusion breakpoint extractor 0.1.0",
+    "id": "doc.moonwater.bam-chimeric.1.0.0",
+    "title": "BAM chimeric & gene-fusion breakpoint extractor 1.0.0",
     "whenToUse": "Use it after upstream alignment (minimap2, STAR, or bwa-mem) to deterministically extract, canonicalize, cluster, and gene-annotate chimeric split-read breakpoints (interchromosomal fusions such as BCR::ABL1, intrachromosomal inversions such as EML4::ALK, and same-gene internal tandem duplications such as FLT3-ITD) directly from a BGZF/gzip SAMv1 §4.2 BAM stream carrying SA:Z tags plus a BED3+ gene model (for example piped from moonwater.gff-to-bed) offline in native CLI or browser WASM.",
     "whenNotToUse": "Do not feed plain-text SAM, CRAM, uncompressed BAM, or compressed BED streams directly (rejected fail-closed with exit code 2). Do not use it as a statistical fusion scorer, discordant-pair-only caller without SA:Z tags, or clinically validated oncology diagnostic.",
     "assumptions": [
@@ -86,14 +86,14 @@
       "Under chromMismatchPolicy=reject (default), when genes is non-empty, BAM has references, 0 gene chromosomes match the BAM header verbatim, and UCSC vs Ensembl naming mismatch (chr1/chrM vs 1/MT) is detected, execution fails closed with exit code 2 (chrom_naming_mismatch) and 0 stdout bytes."
     ],
     "limitations": [
-      "Experimental 0.1.0 optional read-only format adapter reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-bedio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A and ADR-0018 Phase 2.",
+      "Released 1.0.0 optional read-only format adapter (ADR-0023); reusing ADR-0004 pure-Rust flate2 1.1.11 via moonwater-bamio plus zero-dependency internal moonwater-bedio (0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0012 Option 2A and ADR-0018 Phase 2.",
       "Tracks distinct observed breakpoint pairs in a bounded map capped by execution limit max_unique_breakpoints (1,000,000 native / 200,000 browser WASM), failing closed with exit code 4 (too_many_breakpoints) if exceeded.",
       "Component conformance is verified against an independent pure-Python oracle, shuffled-order invariance tests, live samtools view compliance checks, and WASM parity tests on synthetic fixtures; whole-workflow or clinical diagnostic validation is not-provided."
     ],
     "references": [
       {
         "label": "specs/tools/bam-chimeric-v1.md",
-        "note": "Approved contract for moonwater.bam-chimeric 0.1.0 (Exact numerical profile, SAMv1 SA:Z breakpoint algebra, connected-component clustering, and oncology event classification)."
+        "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.bam-chimeric 1.0.0 (Exact numerical profile, SAMv1 SA:Z breakpoint algebra, connected-component clustering, and oncology event classification)."
       },
       {
         "label": "docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md",
@@ -137,7 +137,7 @@
       "computeWeight": "heavy",
       "hostGuidance": "Drain `genes` (BED3+ intervals, e.g. from moonwater.gff-to-bed) to EOF first, then stream `alignments` (BAM) with 256 KiB buffering; peak RAM is O(gene_intervals + unique_breakpoints) regardless of BAM size."
     },
-    "markdown": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (`moonwater-bam-chimeric`, `experimental` `0.1.0`, ADR-0018 Phase 2).\n\n- **Zero new external crates (ADR-0018 / ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: drains `genes` (BED3+) first, then streams `alignments` (BGZF/gzip BAM) in `O(1)` working memory per read.\n- **Exact oncology breakpoint algebra**: strand-exact 5'→3' query projection, reverse-complement canonicalization (`forwardReads` / `reverseReads`), order-independent connected-component clustering (`L_inf <= clusterDistance`), 1-bp anchor gene annotation (`BCR::ABL1`, `EML4::ALK`, `FLT3::FLT3` `same_gene_itd`), and exact `u128` round-half-to-even summary ratios."
+    "markdown": "Exact streaming read-only SAMv1 §4.2 BAM chimeric split-read & gene-fusion breakpoint extractor (`moonwater-bam-chimeric`, `released` `1.0.0`, ADR-0023, ADR-0018 Phase 2).\n\n- **Zero new external crates (ADR-0018 / ADR-0012 Option 2A / ADR-0004)**: builds directly on `moonwater-bamio` (pure-Rust `flate2 1.1.11`) and zero-dependency `moonwater-bedio`, `#![forbid(unsafe_code)]`, zero C dependencies, zero WASM host imports.\n- **Multi-input `moonwater-abi-v2` + `moonwater-stream-v1`**: drains `genes` (BED3+) first, then streams `alignments` (BGZF/gzip BAM) in `O(1)` working memory per read.\n- **Exact oncology breakpoint algebra**: strand-exact 5'→3' query projection, reverse-complement canonicalization (`forwardReads` / `reverseReads`), order-independent connected-component clustering (`L_inf <= clusterDistance`), 1-bp anchor gene annotation (`BCR::ABL1`, `EML4::ALK`, `FLT3::FLT3` `same_gene_itd`), and exact `u128` round-half-to-even summary ratios."
   },
   "configSchema": {
     "id": "schema.moonwater.bam-chimeric.v1",
@@ -227,7 +227,7 @@
     },
     {
       "id": "semantic.alignments.chimeric-fusions-v1",
-      "summary": "Exact canonical JSON chimeric split-read & gene-fusion candidate report emitted by moonwater.bam-chimeric v0.1.0 (bgzfEofPresent, counters, and sorted clustered candidates with exact breakpoints, strands, gene annotations, eventType, and exact 6-decimal mean MAPQ/aligned-base strings)."
+      "summary": "Exact canonical JSON chimeric split-read & gene-fusion candidate report emitted by moonwater.bam-chimeric v1.0.0 (bgzfEofPresent, counters, and sorted clustered candidates with exact breakpoints, strands, gene annotations, eventType, and exact 6-decimal mean MAPQ/aligned-base strings)."
     }
   ],
   "typeDocs": [
@@ -241,7 +241,7 @@
       "id": "moonwater.bam-chimeric.report",
       "version": "1",
       "name": "moonwater.bam-chimeric.report",
-      "summary": "Exact canonical JSON chimeric split-read and gene-fusion candidate report emitted by moonwater.bam-chimeric v0.1.0."
+      "summary": "Exact canonical JSON chimeric split-read and gene-fusion candidate report emitted by moonwater.bam-chimeric v1.0.0."
     }
   ],
   "commandDoc": {
@@ -271,7 +271,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-chimeric-wasm.0.1.0",
+    "manifestId": "manifest.bam-chimeric-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-chimeric-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004, ADR-0012 Option 2A & ADR-0018 Phase 2). {{rustc}}."
   },
   "examples": [

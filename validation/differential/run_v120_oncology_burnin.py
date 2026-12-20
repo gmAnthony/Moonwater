@@ -367,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
             BurnInCase(
                 "onco-bam-filter-vs-samtools",
                 "alignments",
-                "moonwater.bam-filter@0.1.0",
+                "moonwater.bam-filter@1.0.0",
                 "samtools view -q 20 -F 256 -L",
                 "EXACT_AGREEMENT",
                 f"Exact {len(mw_qnames)}/{len(st_qnames)} read parity vs samtools view + bit-for-bit 1T==4T BGZF SHA-256 ({sha256_bytes(p_mw1.stdout)[:12]}).",
@@ -395,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
             BurnInCase(
                 "onco-bam-redact-phi-and-flagstat",
                 "privacy",
-                "moonwater.bam-redact@0.1.0",
+                "moonwater.bam-redact@1.0.0",
                 "samtools quickcheck + flagstat",
                 "EXACT_AGREEMENT",
                 "0/3 PHI sentinels leaked across @RG/@PG/@CO/QNAME, exact samtools flagstat geometry match, bit-for-bit 1T==4T.",
@@ -550,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
             BurnInCase(
                 "onco-tumor-normal-identity-recipe",
                 "recipes",
-                "moonwater.allele-concordance@0.1.0",
+                "moonwater.allele-concordance@1.0.0",
                 "somatic-panel-tumor-normal-qc.json",
                 "INVARIANT_VERIFIED",
                 f"Tumor+Normal with somatic LOH classified `matched` (exact=11/12, lohCompat=12/12, oppositeHom=0); swapped sample caught as `swapped_or_unrelated` (oppositeHom={id_s['oppositeHomSites']}).",
@@ -579,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
             BurnInCase(
                 "onco-bam-chimeric-sa-fusions",
                 "alignments",
-                "moonwater.bam-chimeric@0.1.0",
+                "moonwater.bam-chimeric@1.0.0",
                 "samtools view SA:Z: + 1T==4T",
                 "INVARIANT_VERIFIED",
                 f"Extracted {c_json['candidateCount']} canonical fusion/ITD candidates with bit-for-bit 1T==4T parity.",
@@ -605,7 +605,7 @@ def main(argv: list[str] | None = None) -> int:
             BurnInCase(
                 "onco-mod-pileup-merge-monoid",
                 "alignments",
-                "moonwater.mod-pileup-merge@0.1.0",
+                "moonwater.mod-pileup-merge@1.0.0",
                 "commutative monoid AB == BA",
                 "INVARIANT_VERIFIED",
                 f"Exact byte-for-byte commutativity merge(A,B)==merge(B,A) ({len(m_ab.stdout)} B).",

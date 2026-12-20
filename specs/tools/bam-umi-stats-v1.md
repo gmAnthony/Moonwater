@@ -1,7 +1,7 @@
-# Tool Specification: `moonwater.bam-umi-stats` (`0.1.0`, `experimental`)
+# Tool Specification: `moonwater.bam-umi-stats` (`1.0.0`, `released`)
 
 - **Tool ID:** `moonwater.bam-umi-stats`
-- **Version:** `0.1.0` (`experimental`, ADR-0019 Phase 2B)
+- **Version:** `1.0.0` (`released`, ADR-0019 Phase 2B; graduated via ADR-0023)
 - **Numerical Profile:** Exact (`u64` / `u128` integer counts & exact base-10 6-decimal round-half-to-even ratios; zero floating-point arithmetic)
 - **Dependencies:** Internal `moonwater-bamio` (ADR-0012 / ADR-0004 pure-Rust `flate2` / `miniz_oxide` + `crc32fast`; 0 new external crates, 0 C dependencies, `#![forbid(unsafe_code)]`)
 - **Portability:** `native` + `wasm32-unknown-unknown` (`moonwater-abi-v1` + `moonwater-stream-v1`, 0 host imports) + `wasm32-wasip1`
@@ -52,4 +52,22 @@ Deterministically streams a BGZF- or gzip-compressed SAMv1 §4.2 binary BAM alig
 
 - `max_decompressed_bytes`: default 4 GiB native / 64 MiB legacy WASM / stream meta cap (`exit 4`, `decompressed_too_large`).
 - `max_families`: default `5_000_000` native / `500_000` WASM (`exit 4`, `too_many_families`).
+- `max_references`, `max_ref_name_bytes`, `max_header_text_bytes`: enforced via `moonwater-bamio` (`exit 4`).
 - `threads`: explicit worker threads `>= 1` for deterministic parallel BGZF inflation (`moonwater-bamio`). Never alters scientific output.
+
+## Analytical Complexity
+
+- **Time:** `O(B + F log F)` worst-case time where `B` is decompressed BAM byte volume (single-pass record scan with expected `O(1)` `HashMap` updates per family and duplex stem) and `F` is the number of distinct family keys (`tag` under `groupBy: "tag_only"`, or `(ref_id, pos, is_reverse, tag)` under `groupBy: "coord_and_tag"`), with `O(F log F)` exact `BTreeMap` histogram/median construction at finalize.
+- **Space:** `O(R + F)` auxiliary memory bounded by `max_references` (`R`) and `max_families` (`F`), plus bounded BGZF block buffers.
+
+## Error Contract & Exit Codes
+
+Under the unified `moonwater` CLI (`crates/cli/src/registry.rs`, ADR-0010 Error Contract v2), errors emit canonical PHI-safe JSON on `stderr` with 0 bytes on `stdout` (never echoing read names, sequences, or raw UMI tag payloads):
+
+| Exit Code | Error Kind(s) | Meaning |
+| --- | --- | --- |
+| `0` | — | Success; canonical UMI family-size summary JSON emitted on `stdout`. |
+| `1` | `io_error` | File or stream I/O failure on CLI open/write. (Note: `map_bam_umi_stats_err` currently routes `Error::Bam(err)` non-limit variants to exit `2`.) |
+| `2` | `moonwater-bamio` input/framing errors (`invalid_bam_magic`, `invalid_gzip`, `missing_bgzf_eof`, truncated/malformed BAM records or aux tags) | Malformed BAM/BGZF/gzip stream or record (with 1-based record index where available). |
+| `3` | `invalid_config`, `invalid_usage` | Invalid JSON config (e.g. invalid `umiTag`, invalid `groupBy`, out-of-range `minMapq`, or unknown/duplicate keys). |
+| `4` | `decompressed_too_large`, `too_many_families`, `too_many_references`, `ref_name_too_long`, `header_text_too_large`, `integer_overflow` | Execution resource limit or exact integer counter bound exceeded. |

@@ -126,7 +126,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "1.4.0"
+__version__ = "1.6.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -862,7 +862,7 @@ def bam_umi_stats(
     receipt_path: str | Path | None = None,
     limits: ExecLimits | None = None,
 ) -> dict[str, Any]:
-    """Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size and duplex QC stats (experimental 0.1.0)."""
+    """Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size and duplex QC stats (1.0.0)."""
     return _DEFAULT_CLIENT.bam_umi_stats(
         input_data,
         umi_tag=umi_tag,

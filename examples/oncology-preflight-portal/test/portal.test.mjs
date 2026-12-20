@@ -178,8 +178,8 @@ describe('examples/oncology-preflight-portal (@moonwater/wasm)', () => {
     assert.ok(blocked.findings.some((f) => /FFPE/i.test(f)));
   });
 
-  it('redacts local clinical BAM PHI via moonwater.bam-redact@0.1.0 with verified ADR-0008 receipt', async () => {
-    const phiBam = readAsset('moonwater.bam-redact/0.1.0/sample-phi-full.bam');
+  it('redacts local clinical BAM PHI via moonwater.bam-redact@1.0.0 with verified ADR-0008 receipt', async () => {
+    const phiBam = readAsset('moonwater.bam-redact/1.0.0/sample-phi-full.bam');
     const redacted = await runBamPhiRedaction({
       alignments: new Blob([phiBam]),
       seed: 42,
@@ -207,7 +207,7 @@ describe('examples/oncology-preflight-portal (@moonwater/wasm)', () => {
 
   it('runs a multi-tick intraoperative Nanopore methylation loop accumulating via mod-pileup-merge', async () => {
     const batchBam = readAsset('moonwater.bam-mod-pileup/1.0.0/sample-mods-5mc-5hmc.bam');
-    const priorBed = readAsset('moonwater.mod-pileup-merge/0.1.0/batch-1.bed');
+    const priorBed = readAsset('moonwater.mod-pileup-merge/1.0.0/batch-1.bed');
     const modelBytes = readAsset('moonwater.mlp-infer/0.1.0/demo-mlp.safetensors');
     const probesBytes = new TextEncoder().encode(DEMO_INTRAOP_PROBES_BED);
     const genomeBytes = new TextEncoder().encode(DEMO_INTRAOP_GENOME_SIZES);

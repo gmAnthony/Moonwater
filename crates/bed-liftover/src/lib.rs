@@ -1,5 +1,5 @@
 //! Moonwater Microtool: `moonwater.bed-liftover`
-//! Version: `0.1.0`
+//! Version: `1.0.0`
 //! Contract: `specs/tools/bed-liftover-v1.md` (Numerical profile: Exact; `u128` base-10 `minMatch`, zero floats)
 //! License: `MIT OR Apache-2.0`
 //! Dependencies: `moonwater-bedio` (internal pure Rust; 0 external dependencies)
@@ -9,7 +9,7 @@
 //! Provenance notice: This module is designed to be inspected and copied
 //! directly into your own codebase. If you modify this file, update its
 //! provenance identifier—upstream Moonwater conformance evidence applies only
-//! to the unmodified `0.1.0` implementation.
+//! to the unmodified `1.0.0` implementation.
 //!
 //! Scientific honesty notice: `moonwater.bed-liftover` is a deterministic UCSC
 //! `.chain` coordinate projection utility (`scientificValidation: "not-provided"`).

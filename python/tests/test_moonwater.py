@@ -3431,8 +3431,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_1_4_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "1.4.0")
+    def test_sdk_version_is_1_6_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "1.6.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -4763,7 +4763,7 @@ class BamRedactAndFilterTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-redact")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
     def test_bam_filter_fixtures_fail_closed_and_receipt(self) -> None:
         fx = CRATES_DIR / "bam-filter" / "fixtures"
@@ -4810,7 +4810,7 @@ class BamRedactAndFilterTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bam-filter")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
     def test_bcf_to_vcf_and_vcf_to_bcf_roundtrip_and_receipt(self) -> None:
         b2v_fx = CRATES_DIR / "bcf-to-vcf" / "fixtures"
@@ -4840,7 +4840,7 @@ class BamRedactAndFilterTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.vcf-to-bcf")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
 
 class ModPileupMergeAndIntraopTests(unittest.TestCase):
@@ -4881,7 +4881,7 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.mod-pileup-merge")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
     def test_bed_liftover_fixtures_policies_and_receipt(self) -> None:
         fx = CRATES_DIR / "bed-liftover" / "fixtures"
@@ -4920,7 +4920,7 @@ class ModPileupMergeAndIntraopTests(unittest.TestCase):
             )
             self.assertTrue(verified.verified)
             self.assertEqual(verified.tool_id, "moonwater.bed-liftover")
-            self.assertEqual(verified.tool_version, "0.1.0")
+            self.assertEqual(verified.tool_version, "1.0.0")
 
     def test_mlp_infer_bipolar_temperature_and_abstention(self) -> None:
         fx = CRATES_DIR / "mlp-infer" / "fixtures"
@@ -5252,7 +5252,7 @@ class DoctorTests(unittest.TestCase):
         ):
             self.assertIsInstance(res, DoctorResult)
             self.assertEqual(res.status, "ok")
-            self.assertEqual(res.version, "1.4.0")
+            self.assertEqual(res.version, "1.6.0")
             self.assertEqual(res.tool_count, 42)
             self.assertEqual(res.scientific_validation, "not-provided")
             self.assertEqual(len(res.checks), 3)

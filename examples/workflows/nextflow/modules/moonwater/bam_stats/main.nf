@@ -2,7 +2,7 @@ process MOONWATER_BAM_STATS {
     tag "$meta.id"
     label 'process_single'
 
-    container 'ghcr.io/gmanthony/moonwater:1.4.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.6.0-workflow'
 
     input:
     tuple val(meta), path(bam)

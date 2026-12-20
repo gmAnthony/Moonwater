@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moonwater"
-version = "1.4.0"
+version = "1.6.0"
 description = "Zero-dependency typed Python interface to the Moonwater bioinformatics CLI"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
@@ -28,7 +28,7 @@ keywords = [
     "moonwater",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",

@@ -3,17 +3,17 @@ name: moonwater
 description: Discover, validate, run, compose, and copy zero-dependency Project Moonwater bioinformatics microtools via the unified `moonwater` CLI.
 ---
 
-# Using Project Moonwater (`v1.4.0`)
+# Using Project Moonwater (`v1.6.0`)
 
 Project Moonwater supplies zero-dependency, `#![forbid(unsafe_code)]`,
 dual-licensed (`MIT OR Apache-2.0`) Rust bioinformatics microtools with exact
-scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0022,
-32 Tier A microtools and 12 curated recipes remain frozen at `1.0.0`
-(`maturity: "released"`), while 10 `0.1.0` tools (`allele-concordance`,
-`bam-chimeric`, `bam-filter`, `bam-redact`, `bam-umi-stats`, `bcf-to-vcf`,
-`bed-liftover`, `mlp-infer`, `mod-pileup-merge`, `vcf-to-bcf`) and 4 curated
-recipes remain `0.1.0` (`maturity: "experimental"`). All 42 microtools and 16
-recipes declare `scientificValidation: "not-provided"`.
+scientific contracts and analytical Big-O complexity bounds. Under ADR-0015–ADR-0023,
+41 Tier A microtools and 14 curated recipes are frozen at `1.0.0`
+(`maturity: "released"`), while only 1 Tier B tool (`moonwater.mlp-infer@0.1.0`)
+and its 2 Nanopore MLP recipes (`nanopore-intraoperative-methylation-step`, whose
+`mod-pileup-merge` step pin is now `1.0.0`, and
+`nanopore-methylation-to-mlp-infer`) remain `0.1.0` (`maturity: "experimental"`).
+All 42 microtools and 16 recipes declare `scientificValidation: "not-provided"`.
 
 Always invoke Moonwater through the unified `moonwater` CLI (including `doctor`,
 `--version`, `faidx`, `slice` for pure-Rust `.fai`/`.bai`/`.tbi`/`.csi` random
@@ -119,18 +119,18 @@ moonwater run moonwater.bam-stats \
   --config '{"requireBgzfEof":false}' \
   --input alignments.bam
 
-# Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size & duplication QC (ADR-0019, experimental)
+# Compute exact streaming SAMv1 BAM UMI (RX/MI) family-size & duplication QC (ADR-0019, v1.0.0 released under ADR-0023)
 moonwater run moonwater.bam-umi-stats \
   --config '{"umiTag":"RX","groupBy":"tag_only","minMapq":0,"primaryOnly":true,"excludeUnmapped":false,"requireBgzfEof":false}' \
   --input umi_tagged.bam
 
-# Decode binary GA4GH BCFv2.2 to plain-text VCF 4.x (ADR-0019, experimental)
+# Decode binary GA4GH BCFv2.2 to plain-text VCF 4.x (ADR-0019, v1.0.0 released under ADR-0023)
 moonwater run moonwater.bcf-to-vcf \
   --config '{"stripIdxAttributes":true,"requireBgzfEof":false}' \
   --input calls.bcf \
   --output calls.vcf
 
-# Encode plain-text VCF 4.x into BGZF-compressed GA4GH BCFv2.2 (ADR-0019, experimental)
+# Encode plain-text VCF 4.x into BGZF-compressed GA4GH BCFv2.2 (ADR-0019, v1.0.0 released under ADR-0023)
 moonwater run moonwater.vcf-to-bcf \
   --config '{"compressionLevel":6}' \
   --input calls.vcf \
@@ -244,7 +244,7 @@ Seventeen built-in microtools accept two named input ports via repeatable
 `--input-port <name>=<path>` (at most one port may be `-` for stdin):
 
 ```bash
-# Liftover plain-text BED3+ intervals across UCSC .chain files (exact u128 minMatch, BED6 strand flip; ADR-0019, experimental)
+# Liftover plain-text BED3+ intervals across UCSC .chain files (exact u128 minMatch, BED6 strand flip; ADR-0019, v1.0.0 released under ADR-0023)
 moonwater run moonwater.bed-liftover \
   --config '{"minMatch":"0.95","unmappedPolicy":"drop","multipleMatchPolicy":"highest_chain_score","chromMismatchPolicy":"reject","preserveExtraColumns":true}' \
   --input-port chains=hg19ToHg38.chain \
@@ -634,7 +634,7 @@ quality strings, patient/sample/genotype payloads, or unbounded input lines.
 - Never coerce `null` summary fields (e.g. `n50: null` or `precision: null` on
   empty input) to `0`.
 - Never claim scientific validation or measured benchmarks unless explicitly
-  recorded in the tool's evidence (see `CONSTITUTION.md` v0.6 and
+  recorded in the tool's evidence (see `CONSTITUTION.md` v0.7 and
   `docs/roadmap.md`).
 
 ## 7. Compile a recipe locally (`moonwater compile-recipe`, ADR-0022)

@@ -1,11 +1,11 @@
-# Tool Contract: `moonwater.mod-pileup-merge` v0.1.0
+# Tool Contract: `moonwater.mod-pileup-merge` v1.0.0
 
 - **Tool ID:** `moonwater.mod-pileup-merge`
-- **Version:** `0.1.0`
-- **Status:** Approved (2026-12-15, [ADR-0018](../../docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md))
+- **Version:** `1.0.0`
+- **Status:** Approved (2026-12-15, [ADR-0018](../../docs/decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md); graduated to `1.0.0` via ADR-0023)
 - **Domain:** `alignments`
 - **Kind:** `transform` (pure zero-dependency scientific-core crate)
-- **Maturity:** `experimental`
+- **Maturity:** `released`
 - **Scientific validation:** `not-provided`
 - **Numerical profile:** `Exact` (exact `u64` count summation and exact `u128` 6-decimal round-half-to-even `modFraction`, byte-for-byte identical across native, `wasm32-unknown-unknown`, and `wasm32-wasip1`)
 - **Shipped-core dependencies:** none (Rust `std` only; 0 external dependencies, 0 internal workspace crate dependencies)

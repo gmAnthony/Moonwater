@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bam-redact",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BAM PHI redactor",
     "summary": "Deterministic streaming SAMv1 §4.2 BAM PHI anonymizer scrubbing @RG/@PG/@CO headers, QNAMEs (preserving mate identity in O(1) RAM), SEQ bases, and non-structural aux tags into valid deterministic BGZF BAM.",
     "domain": "privacy",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "privacy",
       "phi",
@@ -43,7 +43,7 @@
         "semanticContractRef": "semantic.alignments.bam-v1"
       }
     ],
-    "documentationRef": "doc.moonwater.bam-redact.0.1.0",
+    "documentationRef": "doc.moonwater.bam-redact.1.0.0",
     "configSchemaRef": "schema.moonwater.bam-redact.v1",
     "resolvedDefaults": {
       "auxTagPolicy": "strip_identifying",
@@ -56,8 +56,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bam-redact.0.1.0",
-    "title": "BAM PHI redactor 0.1.0",
+    "id": "doc.moonwater.bam-redact.1.0.0",
+    "title": "BAM PHI redactor 1.0.0",
     "whenToUse": "Use it to locally scrub clinical PHI from BGZF/gzip SAMv1 §4.2 BAM files—including @RG sample/library/flowcell metadata, @PG command-line paths, @CO comments, read names (QNAME), biological sequences (SEQ), and non-structural auxiliary tags—while preserving exact alignment structure, CIGAR/CG:B,I framing, mate-pair QNAME identity, and @RG referential integrity for safe bug-reproducer sharing.",
     "whenNotToUse": "Do not treat structural redaction as cryptographic anonymization or HIPAA Safe Harbor certification (scientificValidation: not-provided). Do not feed plain-text SAM, binary CRAM, or uncompressed BAM streams (rejected fail-closed with exit code 2).",
     "assumptions": [
@@ -69,12 +69,12 @@
     ],
     "limitations": [
       "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (`miniz_oxide 0.9.1` + `crc32fast 1.5.6`; 0 new external crates in Cargo.lock, 0 C dependencies, `#![forbid(unsafe_code)]`) under ADR-0017 Pillar 2.",
-      "Ships at 0.1.0 (`experimental`) during real-world corpus burn-in; `scientificValidation` is `not-provided`."
+      "Graduated to 1.0.0 (`released`, ADR-0023); `scientificValidation` is `not-provided`."
     ],
     "references": [
       {
         "label": "specs/tools/bam-redact-v1.md",
-        "note": "Approved contract for moonwater.bam-redact 0.1.0 (ADR-0017 Pillar 2)."
+        "note": "Graduated 1.0.0 contract (ADR-0023) for moonwater.bam-redact 1.0.0 (ADR-0017 Pillar 2)."
       },
       {
         "label": "docs/decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md",
@@ -204,7 +204,7 @@
     "interface": "moonwater-abi-v1",
     "demoAdapterId": "moonwater-abi-v1",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bam-redact-wasm.0.1.0",
+    "manifestId": "manifest.bam-redact-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bam-redact-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). {{rustc}}."
   },
   "examples": [

@@ -1,4 +1,4 @@
-# `moonwater-bed-liftover` (`moonwater.bed-liftover` v0.1.0)
+# `moonwater-bed-liftover` (`moonwater.bed-liftover` v1.0.0)
 
 Zero-dependency, `#![forbid(unsafe_code)]` UCSC `.chain` coordinate liftover for plain-text BED3+ intervals ([ADR-0019](../../docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md), [`specs/tools/bed-liftover-v1.md`](../../specs/tools/bed-liftover-v1.md)).
 

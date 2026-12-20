@@ -14,7 +14,7 @@ configfile: "config.yaml"
 
 MOONWATER_IMAGE = config.get(
     "moonwater_container",
-    "docker://ghcr.io/gmanthony/moonwater:1.4.0-workflow",
+    "docker://ghcr.io/gmanthony/moonwater:1.6.0-workflow",
 )
 SAMPLES = config["samples"]
 

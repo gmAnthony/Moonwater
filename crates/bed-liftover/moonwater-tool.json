@@ -3,13 +3,13 @@
   "tool": {
     "ref": {
       "id": "moonwater.bed-liftover",
-      "version": "0.1.0"
+      "version": "1.0.0"
     },
     "name": "BED UCSC .chain liftover",
     "summary": "Zero-dependency deterministic UCSC .chain coordinate liftover for plain-text BED3+ intervals (exact u128 minMatch, BED6 strand flipping, explicit unmapped/ambiguity/contig guardrails).",
     "domain": "intervals",
     "kind": "transform",
-    "maturity": "experimental",
+    "maturity": "released",
     "tags": [
       "intervals",
       "bed",
@@ -54,7 +54,7 @@
         "semanticContractRef": "semantic.intervals.plain-text-bed3"
       }
     ],
-    "documentationRef": "doc.moonwater.bed-liftover.0.1.0",
+    "documentationRef": "doc.moonwater.bed-liftover.1.0.0",
     "configSchemaRef": "schema.moonwater.bed-liftover.v1",
     "resolvedDefaults": {
       "chromMismatchPolicy": "reject",
@@ -65,8 +65,8 @@
     }
   },
   "documentation": {
-    "id": "doc.moonwater.bed-liftover.0.1.0",
-    "title": "BED UCSC .chain liftover 0.1.0",
+    "id": "doc.moonwater.bed-liftover.1.0.0",
+    "title": "BED UCSC .chain liftover 1.0.0",
     "whenToUse": "Use it to deterministically lift plain-text BED3+ target panels or annotations between reference assemblies (such as hg19/GRCh37 to hg38/GRCh38) using a plain-text UCSC .chain file offline in CLI or zero-upload browser WASM, with exact base-10 minMatch thresholds, automatic BED6 strand flipping on minus-strand destination chains, and fail-closed contig-mismatch and ambiguity guardrails.",
     "whenNotToUse": "Do not feed compressed (.gz/.bz2/.xz/.zst) chain or BED files directly without decompressing first (or passing --decompress-port in moonwater CLI), and do not use it for VCF allele/reference-base liftover (which requires reference-sequence re-anchoring and REF/ALT complementation).",
     "assumptions": [
@@ -78,12 +78,12 @@
     "limitations": [
       "Materializes the UCSC .chain alignment block index in memory (`O(chains + blocks)`) before streaming `intervals` in O(1) per-record RAM.",
       "Zero external dependencies (internal moonwater-bedio only) and #![forbid(unsafe_code)].",
-      "Experimental 0.1.0 tool (ADR-0019 Phase 2A); component conformance is verified against an independent pure-Python reference oracle. Biological or clinical validation is not-provided."
+      "Released 1.0.0 tool (ADR-0023; originally ADR-0019 Phase 2A); component conformance is verified against an independent pure-Python reference oracle. Biological or clinical validation is not-provided."
     ],
     "references": [
       {
         "label": "specs/tools/bed-liftover-v1.md",
-        "note": "Approved scientific contract for moonwater.bed-liftover 0.1.0 (ADR-0019 Phase 2A)."
+        "note": "Graduated 1.0.0 scientific contract (ADR-0023) for moonwater.bed-liftover 1.0.0 (ADR-0019 Phase 2A)."
       },
       {
         "label": "docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md",
@@ -216,7 +216,7 @@
     "interface": "moonwater-abi-v2",
     "demoAdapterId": "moonwater-abi-v2",
     "licenseRef": "license.moonwater-core",
-    "manifestId": "manifest.bed-liftover-wasm.0.1.0",
+    "manifestId": "manifest.bed-liftover-wasm.1.0.0",
     "manifestSummaryTemplate": "Release build of moonwater-bed-liftover-wasm for wasm32-unknown-unknown (moonwater-abi-v2 + moonwater-stream-v1, zero host imports, zero external deps). {{rustc}}."
   },
   "examples": [
