@@ -698,6 +698,7 @@ def vcf_concordance(
     sample_index: int = 0,
     phase_sensitive: bool = False,
     chrom_mismatch_policy: ChromMismatchPolicy = "reject",
+    assume_sorted: bool = False,
     limits: ExecLimits | None = None,
     receipt_path: str | Path | None = None,
 ) -> VcfConcordanceResult:
@@ -711,6 +712,7 @@ def vcf_concordance(
         sample_index=sample_index,
         phase_sensitive=phase_sensitive,
         chrom_mismatch_policy=chrom_mismatch_policy,
+        assume_sorted=assume_sorted,
         limits=limits,
         receipt_path=receipt_path,
     )

@@ -381,6 +381,7 @@ To keep Moonwater focused, auditable, and respectful of the broader bioinformati
 | Oncology Phase 3 — Targeted Somatic Panel & FFPE Hardening (strand-split `bam-allele-counts`, on-target/drop-out `bam-depth`, somatic `FORMAT/AF`/`AD` `vcf-filter`, zero-dep `moonwater.allele-concordance@0.1.0` + 16th curated recipe; 38 tools / 25 streaming WASMs) | [ADR-0018](decisions/0018-oncology-realtime-methylation-fusions-and-somatic-panel-qc.md) Phase 3, [allele-concordance-v1](specs/tools/allele-concordance-v1.md) | **Shipped** | `v1.2.0` |
 | Deterministic Parallel BGZF (`--threads <N>`) & `seq-trim` Poly-G / Myers 3' Adapter Matching | [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md) Pillar 4 | **Shipped** | `v1.2.0` |
 | Pure-Rust `.fai` / `.bai` / `.tbi` / `.csi` Random-Access Indexing & GRCh38-Safe Reference Streaming | [ADR-0017](decisions/0017-v1-2-0-browser-edge-streaming-bam-transforms-and-indexing.md) Pillar 5, [genomic-index-v1](specs/types/genomic-index-v1.md) | **Shipped** | `v1.2.0` |
+| LMIC Memory Hardening (`seq-stats` Hybrid Histogram, `vcf-concordance` `assumeSorted`, `vcf-normalize`/`bed-nuc` Streaming WASMs & `.fai` Runner, `@moonwater/wasm` Streaming Sinks & OPFS `StageCut` Checkpoints — 28 Streaming WASMs) | [ADR-0019](decisions/0019-streaming-memory-hardening-and-opfs-sinks.md) | **Shipped** | `v1.3.0` |
 
 ---
 

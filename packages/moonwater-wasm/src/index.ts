@@ -69,10 +69,30 @@ export {
   type MoonwaterWasmErrorOptions,
   type RunMoonwaterToolOptions,
   type RunMoonwaterToolResult,
+  type SliceableInputSource,
   type StreamExecutionMeta,
   type StreamInputSource,
   type StreamProgressEvent,
 } from './abi.js';
+
+export {
+  createMemoryStageStore,
+  createOpfsFileSink,
+  createOpfsStageStore,
+  createSyncAccessSource,
+  createWritableStreamSink,
+  type MemoryStageStoreOptions,
+  type OpfsDirectoryHandleLike,
+  type OpfsFileHandleLike,
+  type OpfsFileSinkOptions,
+  type OpfsStageStoreOptions,
+  type OpfsSyncAccessHandleLike,
+  type OpfsWritableFileStreamLike,
+  type StageCutEntry,
+  type StageCutStore,
+  type StageCutWriter,
+  type StreamOutputSink,
+} from './sink.js';
 
 export {
   runMoonwaterRecipe,
@@ -129,3 +149,17 @@ export {
   type TbiIndex,
   type VirtualChunk,
 } from './indexing.js';
+
+export {
+  DEFAULT_MAX_CONTIG_BYTES,
+  normalizeChrom,
+  runIndexedBedNuc,
+  runIndexedVcfNormalize,
+  type IndexedRefInputSource,
+  type IndexedRefOutputSink,
+  type IndexedRefProgressEvent,
+  type RunIndexedBedNucOptions,
+  type RunIndexedBedNucResult,
+  type RunIndexedVcfNormalizeOptions,
+  type RunIndexedVcfNormalizeResult,
+} from './indexed-ref.js';

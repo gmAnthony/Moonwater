@@ -29,7 +29,7 @@ export const VERIFICATION_COUNTS = {
   totalTools: 38,
   releasedTools: 32,
   experimentalTools: 6,
-  streamingTools: 25,
+  streamingTools: 28,
   differentialStressChecks: 63,
   differentialFuzzChecks: 510,
   differentialFuzzedTools: 17,
@@ -226,7 +226,7 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: false,
     },
     oracle: 'Independent Python reference verifier + native/WASM byte-identical parity',
-    streamingInvariant: false,
+    streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.bed-sample': {
@@ -423,7 +423,7 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
   'moonwater.vcf-concordance': {
     standards: ['GA4GH VCF 4.x', 'Exact site/genotype set metrics'],
     oracle: 'Independent Python reference verifier + GIAB/clinical proof-point integration',
-    streamingInvariant: false,
+    streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.vcf-filter': {
@@ -445,7 +445,7 @@ const TOOL_VERIFICATION_PROFILES: Record<string, ToolVerificationProfile> = {
       fuzzed: true,
     },
     oracle: 'Independent Python reference verifier + Lean 4 VcfNormalize.lean specification proofs',
-    streamingInvariant: false,
+    streamingInvariant: true,
     zeroHostImports: true,
   },
   'moonwater.vcf-stats': {
