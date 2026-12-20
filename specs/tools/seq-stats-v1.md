@@ -141,16 +141,26 @@ bytes are rejected as `CONFIG_ERROR`.
      overflow.
    - Tally each byte in `record.seq` case-insensitively (`b.to_ascii_uppercase()`
      into `A/C/G/T/U/N/other`).
-   - Update `minLength`, `maxLength`, `emptyRecordCount`, and push `len` to
-     `lengths: Vec<u64>`.
+   - Update `minLength`, `maxLength`, `emptyRecordCount`, and increment the
+     exact hybrid length histogram:
+     - For `len < 65_536`, increment `dense[len]` in a grow-on-demand
+       `Vec<u64>` capped at `65_536` buckets (`<= 512 KiB` max; e.g., ~1.2 KiB
+       for 150 bp reads).
+     - For `len >= 65_536`, increment `tail[len]` in a sparse
+       `BTreeMap<u64, u64>`.
 2. **N50 / L50 calculation:**
    - If `totalBases == 0`, set `n50 = None`, `l50 = None`.
-   - Otherwise, sort `lengths` in descending order: $L_1 \ge L_2 \ge \dots \ge L_k$.
-   - Scan $m = 1, 2, \dots, k$ accumulating `cum += L_m` using `u128` arithmetic
-     (cannot overflow for any `u64` `totalBases`).
-   - Stop at the first $m$ such that `cum * 2 >= totalBases as u128`
-     (equivalently `cum >= ceil(totalBases / 2)`).
-   - Set `n50 = Some(L_m)` and `l50 = Some(m as u64)`.
+   - Otherwise, compute `half = (totalBases as u128).div_ceil(2)` (equivalently
+     the smallest integer where `2 * cum >= totalBases as u128`).
+   - Iterate exact `(len, count)` buckets in strictly descending length order:
+     first `tail.iter().rev()`, then `dense.iter().enumerate().rev()` (skipping
+     buckets with `count == 0` or `len == 0`).
+   - Accumulate `cum: u128` and `l50_count: u64`. At the first bucket where
+     `cum + (len as u128) * (count as u128) >= half`, compute
+     `need = half - cum` and `take = need.div_ceil(len as u128)`, and set
+     `n50 = Some(len)` and `l50 = Some(l50_count + take as u64)`.
+   - This is mathematically identical to sorting all record lengths descending
+     and stopping at the first prefix covering at least `ceil(totalBases / 2)`.
 3. **Empty input (`recordCount == 0`):**
    - `recordCount = 0`, `emptyRecordCount = 0`, `totalBases = 0`, all base
      counts `0`, `gcBases = 0`, `calledBases = 0`.
@@ -160,9 +170,9 @@ bytes are rejected as `CONFIG_ERROR`.
    - `minLength = 0`, `maxLength = 0`.
    - `n50 = null`, `l50 = null`.
 5. **Time and space complexity (Constitution Article 6):**
-   - **Time:** `O(B + R log R)` where `B` = total input bytes and `R` = number of records (linear scan over bytes plus in-place unstable sort of lengths for N50/L50).
-   - **Space (RAM):** `O(L_max + R)` where `L_max` = largest single record in bytes. Base counting and min/max use `O(1)` auxiliary memory with one reused record buffer (bounded by `max_record_bytes`); exact N50/L50 stores one `u64` per record (`8 bytes × R`, ~400 MiB at 50M records, bounded by `max_records`).
-   - No sorting of input is required; results are invariant to record order and read buffer chunk size. (Analytical scaling contract; not a measured benchmark.)
+   - **Time:** `O(B + R_long log D_long + min(L_max_seq, 65_536))` where `B` = total input bytes, `L_max_seq` = longest sequence length in bases, `R_long` = number of records with length `>= 65_536` bp, and `D_long` = number of distinct sequence lengths `>= 65_536` bp.
+   - **Space (RAM):** `O(L_max + min(L_max_seq, 65_536) + D_long)` where `L_max` = largest single record in bytes. Base counting and min/max use `O(1)` auxiliary memory with one reused record buffer (bounded by `max_record_bytes`); exact N50/L50 uses a grow-on-demand dense histogram capped at `512 KiB` (`65_536` `u64` buckets) plus `O(D_long)` sparse `BTreeMap` entries for longer sequences. Total record count remains bounded by `max_records`.
+   - No sorting of input is required; parallel worker histograms merge as an exact commutative monoid, and results are invariant to record order, thread count, and read buffer chunk size. (Analytical scaling contract; not a measured benchmark.)
 
 ## 5. Error Contract
 

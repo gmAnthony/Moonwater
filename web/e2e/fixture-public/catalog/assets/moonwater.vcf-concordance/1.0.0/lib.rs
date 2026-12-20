@@ -44,9 +44,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write as _};
-use std::io::BufRead;
+use std::io::{self, BufRead, Read};
+use std::sync::{Arc, Mutex};
 
 use moonwater_vcfio::{Error as VcfIoError, Limits as VcfIoLimits, VcfReader, VcfRecord};
 
@@ -133,7 +135,7 @@ impl ChromMismatchPolicy {
     }
 }
 
-/// Scientific configuration for `moonwater.vcf-concordance` v0.1.0.
+/// Scientific configuration for `moonwater.vcf-concordance` v1.0.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     pub match_mode: MatchMode,
@@ -142,6 +144,7 @@ pub struct Config {
     pub sample_index: u64,
     pub phase_sensitive: bool,
     pub chrom_mismatch_policy: ChromMismatchPolicy,
+    pub assume_sorted: bool,
 }
 
 impl Config {
@@ -160,7 +163,14 @@ impl Config {
             sample_index,
             phase_sensitive,
             chrom_mismatch_policy,
+            assume_sorted: false,
         }
+    }
+
+    /// Enable or disable opt-in coordinate-sorted streaming mode (`assumeSorted`).
+    pub const fn with_assume_sorted(mut self, assume_sorted: bool) -> Self {
+        self.assume_sorted = assume_sorted;
+        self
     }
 }
 
@@ -173,6 +183,7 @@ impl Default for Config {
             sample_index: 0,
             phase_sensitive: false,
             chrom_mismatch_policy: ChromMismatchPolicy::Reject,
+            assume_sorted: false,
         }
     }
 }
@@ -396,6 +407,17 @@ pub enum Error {
         truth_chrom: String,
         query_chrom: String,
     },
+    /// `assumeSorted == true`, but a data record on `port` violates non-decreasing
+    /// ASCII `(CHROM, POS)` order.
+    UnsortedInput {
+        port: Port,
+        line: u64,
+        record: u64,
+        prev_chrom: String,
+        prev_pos: u64,
+        chrom: String,
+        pos: u64,
+    },
     /// Invalid scientific configuration JSON or parameter value.
     InvalidConfig(String),
     /// Exact integer counter overflowed `u64`.
@@ -410,6 +432,7 @@ impl Error {
             Error::VcfIo { source, .. } => source.is_limit(),
             Error::MissingSample { .. }
             | Error::ChromNamingMismatch { .. }
+            | Error::UnsortedInput { .. }
             | Error::InvalidConfig(_) => false,
         }
     }
@@ -436,6 +459,20 @@ impl fmt::Display for Error {
                  but truth `{truth_chrom}` and query `{query_chrom}` match after canonical normalization \
                  (harmonize contig names or set chromMismatchPolicy to `ignore`)"
             ),
+            Error::UnsortedInput {
+                port,
+                line,
+                record,
+                prev_chrom,
+                prev_pos,
+                chrom,
+                pos,
+            } => write!(
+                f,
+                "port `{port}`: unsorted input at line {line} (record {record}): \
+                 `{chrom}:{pos}` precedes previous `{prev_chrom}:{prev_pos}` \
+                 (inputs must be sorted in non-decreasing ASCII (CHROM, POS) order when assumeSorted is true)"
+            ),
             Error::InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
             Error::Overflow => write!(f, "variant counter overflowed u64"),
         }
@@ -448,6 +485,7 @@ impl std::error::Error for Error {
             Error::VcfIo { source, .. } => Some(source),
             Error::MissingSample { .. }
             | Error::ChromNamingMismatch { .. }
+            | Error::UnsortedInput { .. }
             | Error::InvalidConfig(_)
             | Error::Overflow => None,
         }
@@ -673,6 +711,197 @@ fn classify_site_pos_gt(
     }
 }
 
+fn check_sample_availability(
+    port: Port,
+    sample_count: usize,
+    config: &Config,
+) -> Result<usize, Error> {
+    if config.compare_genotypes {
+        if (sample_count as u64) <= config.sample_index {
+            return Err(Error::MissingSample {
+                port,
+                sample_index: config.sample_index,
+                sample_count,
+            });
+        }
+        Ok(config.sample_index as usize)
+    } else {
+        Ok(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum PosKey {
+    ExactAllele {
+        ref_upper: String,
+        alt_upper: String,
+    },
+    SitePos,
+}
+
+#[derive(Default)]
+struct SortOrderTracker {
+    prev_chrom: String,
+    prev_pos: u64,
+    has_prev: bool,
+}
+
+impl SortOrderTracker {
+    fn observe(
+        &mut self,
+        port: Port,
+        line: u64,
+        record: u64,
+        chrom: &str,
+        pos: u64,
+    ) -> Result<(), Error> {
+        if self.has_prev {
+            let ord = self
+                .prev_chrom
+                .as_bytes()
+                .cmp(chrom.as_bytes())
+                .then_with(|| self.prev_pos.cmp(&pos));
+            if ord == Ordering::Greater {
+                return Err(Error::UnsortedInput {
+                    port,
+                    line,
+                    record,
+                    prev_chrom: self.prev_chrom.clone(),
+                    prev_pos: self.prev_pos,
+                    chrom: chrom.to_string(),
+                    pos,
+                });
+            }
+        }
+        if !self.has_prev || self.prev_chrom.as_str() != chrom {
+            self.prev_chrom.clear();
+            self.prev_chrom.push_str(chrom);
+        }
+        self.prev_pos = pos;
+        self.has_prev = true;
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct ConcordanceAccumulator {
+    per_chrom: BTreeMap<String, (u64, u64, u64)>,
+    true_positives: u64,
+    false_positives: u64,
+    false_negatives: u64,
+    gt_concordant: u64,
+    gt_discordant: u64,
+    gt_missing: u64,
+}
+
+impl ConcordanceAccumulator {
+    fn chrom_entry(&mut self, chrom: &str) -> &mut (u64, u64, u64) {
+        if !self.per_chrom.contains_key(chrom) {
+            self.per_chrom.insert(chrom.to_string(), (0, 0, 0));
+        }
+        self.per_chrom
+            .get_mut(chrom)
+            .expect("chrom entry was just ensured")
+    }
+
+    fn record_tp(
+        &mut self,
+        chrom: &str,
+        compare_genotypes: bool,
+        truth_gt: &GenotypeState,
+        query_gt: &GenotypeState,
+    ) -> Result<(), Error> {
+        self.true_positives = self.true_positives.checked_add(1).ok_or(Error::Overflow)?;
+        let entry = self.chrom_entry(chrom);
+        entry.0 = entry.0.checked_add(1).ok_or(Error::Overflow)?;
+
+        if compare_genotypes {
+            if *truth_gt == GenotypeState::Missing || *query_gt == GenotypeState::Missing {
+                self.gt_missing = self.gt_missing.checked_add(1).ok_or(Error::Overflow)?;
+            } else if truth_gt == query_gt {
+                self.gt_concordant = self.gt_concordant.checked_add(1).ok_or(Error::Overflow)?;
+            } else {
+                self.gt_discordant = self.gt_discordant.checked_add(1).ok_or(Error::Overflow)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_fp(&mut self, chrom: &str, count: u64) -> Result<(), Error> {
+        if count == 0 {
+            return Ok(());
+        }
+        self.false_positives = self
+            .false_positives
+            .checked_add(count)
+            .ok_or(Error::Overflow)?;
+        let entry = self.chrom_entry(chrom);
+        entry.1 = entry.1.checked_add(count).ok_or(Error::Overflow)?;
+        Ok(())
+    }
+
+    fn record_fn(&mut self, chrom: &str, count: u64) -> Result<(), Error> {
+        if count == 0 {
+            return Ok(());
+        }
+        self.false_negatives = self
+            .false_negatives
+            .checked_add(count)
+            .ok_or(Error::Overflow)?;
+        let entry = self.chrom_entry(chrom);
+        entry.2 = entry.2.checked_add(count).ok_or(Error::Overflow)?;
+        Ok(())
+    }
+
+    fn into_report(self, config: &Config) -> Result<ConcordanceReport, Error> {
+        let truth_count = self
+            .true_positives
+            .checked_add(self.false_negatives)
+            .ok_or(Error::Overflow)?;
+        let query_count = self
+            .true_positives
+            .checked_add(self.false_positives)
+            .ok_or(Error::Overflow)?;
+
+        let by_chrom = self
+            .per_chrom
+            .into_iter()
+            .map(|(chrom, (tp, fp, fn_))| ChromConcordance {
+                chrom,
+                true_positives: tp,
+                false_positives: fp,
+                false_negatives: fn_,
+            })
+            .collect();
+
+        let genotype_stats = if config.compare_genotypes {
+            let compared = self
+                .gt_concordant
+                .checked_add(self.gt_discordant)
+                .ok_or(Error::Overflow)?;
+            Some(GenotypeStats {
+                compared,
+                concordant: self.gt_concordant,
+                discordant: self.gt_discordant,
+                missing: self.gt_missing,
+            })
+        } else {
+            None
+        };
+
+        Ok(ConcordanceReport {
+            match_mode: config.match_mode,
+            truth_count,
+            query_count,
+            true_positives: self.true_positives,
+            false_positives: self.false_positives,
+            false_negatives: self.false_negatives,
+            by_chrom,
+            genotype_stats,
+        })
+    }
+}
+
 struct ParsedCallset {
     variants: HashMap<VariantKey, GenotypeState>,
     chroms: BTreeSet<String>,
@@ -688,19 +917,7 @@ fn read_callset<R: BufRead>(
     let mut reader = VcfReader::with_limits(reader_in, vcf_limits)
         .map_err(|source| Error::VcfIo { port, source })?;
 
-    let sample_count = reader.header().sample_count;
-    let sample_idx_usize = if config.compare_genotypes {
-        if (sample_count as u64) <= config.sample_index {
-            return Err(Error::MissingSample {
-                port,
-                sample_index: config.sample_index,
-                sample_count,
-            });
-        }
-        config.sample_index as usize
-    } else {
-        0
-    };
+    let sample_idx_usize = check_sample_availability(port, reader.header().sample_count, config)?;
 
     let mut variants: HashMap<VariantKey, GenotypeState> = HashMap::new();
     let mut chroms: BTreeSet<String> = BTreeSet::new();
@@ -740,7 +957,9 @@ fn read_callset<R: BufRead>(
                         ref_upper: ref_u,
                         alt_upper: alt.to_ascii_uppercase(),
                     };
-                    chroms.insert(record.chrom.clone());
+                    if !chroms.contains(record.chrom.as_str()) {
+                        chroms.insert(record.chrom.clone());
+                    }
                     variants.entry(key).or_insert_with(|| {
                         if config.compare_genotypes {
                             classify_exact_allele_gt(
@@ -763,7 +982,9 @@ fn read_callset<R: BufRead>(
                     chrom: record.chrom.clone(),
                     pos: record.pos,
                 };
-                chroms.insert(record.chrom.clone());
+                if !chroms.contains(record.chrom.as_str()) {
+                    chroms.insert(record.chrom.clone());
+                }
                 variants.entry(key).or_insert_with(|| {
                     if config.compare_genotypes {
                         let ref_upper = record.ref_allele.to_ascii_uppercase();
@@ -786,6 +1007,133 @@ fn read_callset<R: BufRead>(
     }
 
     Ok(ParsedCallset { variants, chroms })
+}
+
+fn collect_record_into_pos_map(
+    record: &VcfRecord,
+    raw_line: &[u8],
+    config: &Config,
+    sample_idx: usize,
+    pos_map: &mut HashMap<PosKey, GenotypeState>,
+    chroms: &mut BTreeSet<String>,
+) {
+    if config.pass_only && !record.is_pass() {
+        return;
+    }
+    if record.alt_raw == "." {
+        return;
+    }
+
+    let parsed_gt = if config.compare_genotypes {
+        parse_gt_from_line(raw_line, sample_idx)
+    } else {
+        None
+    };
+
+    match config.match_mode {
+        MatchMode::ExactAllele => {
+            let mut ref_upper: Option<String> = None;
+            for (zero_idx, alt) in record.alt_alleles().enumerate() {
+                if alt == "." {
+                    continue;
+                }
+                let a_idx = zero_idx + 1;
+                let ref_u = ref_upper
+                    .get_or_insert_with(|| record.ref_allele.to_ascii_uppercase())
+                    .clone();
+                let key = PosKey::ExactAllele {
+                    ref_upper: ref_u,
+                    alt_upper: alt.to_ascii_uppercase(),
+                };
+                if !chroms.contains(record.chrom.as_str()) {
+                    chroms.insert(record.chrom.clone());
+                }
+                pos_map.entry(key).or_insert_with(|| {
+                    if config.compare_genotypes {
+                        classify_exact_allele_gt(parsed_gt.as_ref(), a_idx, config.phase_sensitive)
+                    } else {
+                        GenotypeState::NotCompared
+                    }
+                });
+            }
+        }
+        MatchMode::SitePos => {
+            if !record.alt_alleles().any(|alt| alt != ".") {
+                return;
+            }
+            if !chroms.contains(record.chrom.as_str()) {
+                chroms.insert(record.chrom.clone());
+            }
+            pos_map.entry(PosKey::SitePos).or_insert_with(|| {
+                if config.compare_genotypes {
+                    let ref_upper = record.ref_allele.to_ascii_uppercase();
+                    let alts_upper: Vec<String> = record
+                        .alt_alleles()
+                        .map(|a| a.to_ascii_uppercase())
+                        .collect();
+                    classify_site_pos_gt(
+                        parsed_gt.as_ref(),
+                        &ref_upper,
+                        &alts_upper,
+                        config.phase_sensitive,
+                    )
+                } else {
+                    GenotypeState::NotCompared
+                }
+            });
+        }
+    }
+}
+
+struct SortedVcfCursor<R> {
+    reader: VcfReader<R>,
+    port: Port,
+    record: VcfRecord,
+    has_record: bool,
+    sort_tracker: SortOrderTracker,
+}
+
+impl<R: BufRead> SortedVcfCursor<R> {
+    fn new(reader: VcfReader<R>, port: Port) -> Self {
+        Self {
+            reader,
+            port,
+            record: VcfRecord::default(),
+            has_record: false,
+            sort_tracker: SortOrderTracker::default(),
+        }
+    }
+
+    fn coord(&self) -> Option<(&str, u64)> {
+        if self.has_record {
+            Some((self.record.chrom.as_str(), self.record.pos))
+        } else {
+            None
+        }
+    }
+
+    fn advance(&mut self) -> Result<bool, Error> {
+        let ok = self
+            .reader
+            .read_record(&mut self.record)
+            .map_err(|source| Error::VcfIo {
+                port: self.port,
+                source,
+            })?;
+        if !ok {
+            self.has_record = false;
+            return Ok(false);
+        }
+        self.sort_tracker.observe(
+            self.port,
+            self.reader.lines_read(),
+            self.reader.records_read().saturating_sub(1),
+            &self.record.chrom,
+            self.record.pos,
+        )?;
+        self.has_record = true;
+        Ok(true)
+    }
 }
 
 fn check_chrom_mismatch(
@@ -820,9 +1168,7 @@ fn check_chrom_mismatch(
     Ok(())
 }
 
-/// Compare two plain-text VCF 4.x streams (`truth` and `query`) and compute
-/// exact variant and optional genotype concordance metrics.
-pub fn compare_vcf<Rt: BufRead, Rq: BufRead>(
+fn compare_vcf_unsorted<Rt: BufRead, Rq: BufRead>(
     truth_reader: Rt,
     query_reader: Rq,
     config: &Config,
@@ -835,95 +1181,1232 @@ pub fn compare_vcf<Rt: BufRead, Rq: BufRead>(
         check_chrom_mismatch(&truth.chroms, &query.chroms)?;
     }
 
-    let mut per_chrom: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
-    let mut true_positives: u64 = 0;
-    let mut false_negatives: u64 = 0;
-    let mut false_positives: u64 = 0;
-
-    let mut gt_concordant: u64 = 0;
-    let mut gt_discordant: u64 = 0;
-    let mut gt_missing: u64 = 0;
+    let mut acc = ConcordanceAccumulator::default();
 
     for (key, truth_gt) in &truth.variants {
         if let Some(query_gt) = query.variants.get(key) {
-            true_positives = true_positives.checked_add(1).ok_or(Error::Overflow)?;
-            let entry = per_chrom
-                .entry(key.chrom().to_string())
-                .or_insert((0, 0, 0));
-            entry.0 = entry.0.checked_add(1).ok_or(Error::Overflow)?;
-
-            if config.compare_genotypes {
-                if *truth_gt == GenotypeState::Missing || *query_gt == GenotypeState::Missing {
-                    gt_missing = gt_missing.checked_add(1).ok_or(Error::Overflow)?;
-                } else if truth_gt == query_gt {
-                    gt_concordant = gt_concordant.checked_add(1).ok_or(Error::Overflow)?;
-                } else {
-                    gt_discordant = gt_discordant.checked_add(1).ok_or(Error::Overflow)?;
-                }
-            }
+            acc.record_tp(key.chrom(), config.compare_genotypes, truth_gt, query_gt)?;
         } else {
-            false_negatives = false_negatives.checked_add(1).ok_or(Error::Overflow)?;
-            let entry = per_chrom
-                .entry(key.chrom().to_string())
-                .or_insert((0, 0, 0));
-            entry.2 = entry.2.checked_add(1).ok_or(Error::Overflow)?;
+            acc.record_fn(key.chrom(), 1)?;
         }
     }
 
     for key in query.variants.keys() {
         if !truth.variants.contains_key(key) {
-            false_positives = false_positives.checked_add(1).ok_or(Error::Overflow)?;
-            let entry = per_chrom
-                .entry(key.chrom().to_string())
-                .or_insert((0, 0, 0));
-            entry.1 = entry.1.checked_add(1).ok_or(Error::Overflow)?;
+            acc.record_fp(key.chrom(), 1)?;
         }
     }
 
-    let truth_count = true_positives
-        .checked_add(false_negatives)
-        .ok_or(Error::Overflow)?;
-    let query_count = true_positives
-        .checked_add(false_positives)
-        .ok_or(Error::Overflow)?;
+    acc.into_report(config)
+}
 
-    let by_chrom = per_chrom
-        .into_iter()
-        .map(|(chrom, (tp, fp, fn_))| ChromConcordance {
-            chrom,
-            true_positives: tp,
-            false_positives: fp,
-            false_negatives: fn_,
-        })
-        .collect();
+fn compare_vcf_sorted<Rt: BufRead, Rq: BufRead>(
+    truth_reader_in: Rt,
+    query_reader_in: Rq,
+    config: &Config,
+    limits: &Limits,
+) -> Result<ConcordanceReport, Error> {
+    let vcf_limits = VcfIoLimits::new(limits.max_line_bytes, limits.max_records);
 
-    let genotype_stats = if config.compare_genotypes {
-        let compared = gt_concordant
-            .checked_add(gt_discordant)
-            .ok_or(Error::Overflow)?;
-        Some(GenotypeStats {
-            compared,
-            concordant: gt_concordant,
-            discordant: gt_discordant,
-            missing: gt_missing,
-        })
+    let truth_vcf =
+        VcfReader::with_limits(truth_reader_in, vcf_limits).map_err(|source| Error::VcfIo {
+            port: Port::Truth,
+            source,
+        })?;
+    let truth_sample_idx =
+        check_sample_availability(Port::Truth, truth_vcf.header().sample_count, config)?;
+
+    let query_vcf =
+        VcfReader::with_limits(query_reader_in, vcf_limits).map_err(|source| Error::VcfIo {
+            port: Port::Query,
+            source,
+        })?;
+    let query_sample_idx =
+        check_sample_availability(Port::Query, query_vcf.header().sample_count, config)?;
+
+    let mut truth_cursor = SortedVcfCursor::new(truth_vcf, Port::Truth);
+    let mut query_cursor = SortedVcfCursor::new(query_vcf, Port::Query);
+
+    truth_cursor.advance()?;
+    query_cursor.advance()?;
+
+    let mut truth_chroms: BTreeSet<String> = BTreeSet::new();
+    let mut query_chroms: BTreeSet<String> = BTreeSet::new();
+    let mut active_chrom = String::new();
+    let mut truth_pos_map: HashMap<PosKey, GenotypeState> = HashMap::new();
+    let mut query_pos_map: HashMap<PosKey, GenotypeState> = HashMap::new();
+    let mut acc = ConcordanceAccumulator::default();
+
+    while truth_cursor.has_record || query_cursor.has_record {
+        let (take_truth, take_query) = match (truth_cursor.coord(), query_cursor.coord()) {
+            (Some((tc, tp)), Some((qc, qp))) => {
+                match tc.as_bytes().cmp(qc.as_bytes()).then_with(|| tp.cmp(&qp)) {
+                    Ordering::Less => (true, false),
+                    Ordering::Greater => (false, true),
+                    Ordering::Equal => (true, true),
+                }
+            }
+            (Some(_), None) => (true, false),
+            (None, Some(_)) => (false, true),
+            (None, None) => break,
+        };
+
+        let active_pos = if take_truth {
+            active_chrom.clear();
+            active_chrom.push_str(&truth_cursor.record.chrom);
+            truth_cursor.record.pos
+        } else {
+            active_chrom.clear();
+            active_chrom.push_str(&query_cursor.record.chrom);
+            query_cursor.record.pos
+        };
+
+        truth_pos_map.clear();
+        query_pos_map.clear();
+
+        if take_truth {
+            while truth_cursor.has_record
+                && truth_cursor.record.chrom == active_chrom
+                && truth_cursor.record.pos == active_pos
+            {
+                collect_record_into_pos_map(
+                    &truth_cursor.record,
+                    truth_cursor.reader.last_line(),
+                    config,
+                    truth_sample_idx,
+                    &mut truth_pos_map,
+                    &mut truth_chroms,
+                );
+                truth_cursor.advance()?;
+            }
+        }
+
+        if take_query {
+            while query_cursor.has_record
+                && query_cursor.record.chrom == active_chrom
+                && query_cursor.record.pos == active_pos
+            {
+                collect_record_into_pos_map(
+                    &query_cursor.record,
+                    query_cursor.reader.last_line(),
+                    config,
+                    query_sample_idx,
+                    &mut query_pos_map,
+                    &mut query_chroms,
+                );
+                query_cursor.advance()?;
+            }
+        }
+
+        if truth_pos_map.is_empty() && query_pos_map.is_empty() {
+            continue;
+        }
+
+        for (key, truth_gt) in truth_pos_map.drain() {
+            if let Some(query_gt) = query_pos_map.remove(&key) {
+                acc.record_tp(
+                    &active_chrom,
+                    config.compare_genotypes,
+                    &truth_gt,
+                    &query_gt,
+                )?;
+            } else {
+                acc.record_fn(&active_chrom, 1)?;
+            }
+        }
+
+        if !query_pos_map.is_empty() {
+            let fp_here = query_pos_map.len() as u64;
+            query_pos_map.clear();
+            acc.record_fp(&active_chrom, fp_here)?;
+        }
+    }
+
+    if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject {
+        check_chrom_mismatch(&truth_chroms, &query_chroms)?;
+    }
+
+    acc.into_report(config)
+}
+
+/// Compare two plain-text VCF 4.x streams (`truth` and `query`) and compute
+/// exact variant and optional genotype concordance metrics.
+///
+/// When `config.assume_sorted == false` (default), accepts unsorted inputs in
+/// `O(L_max + K_t + K_q + C)` memory. When `config.assume_sorted == true`,
+/// runs a two-cursor merge-join in `O(L_max + K_pos + C)` memory and fails
+/// closed with [`Error::UnsortedInput`] if either stream violates
+/// non-decreasing ASCII `(CHROM, POS)` order.
+pub fn compare_vcf<Rt: BufRead, Rq: BufRead>(
+    truth_reader: Rt,
+    query_reader: Rq,
+    config: &Config,
+    limits: &Limits,
+) -> Result<ConcordanceReport, Error> {
+    if config.assume_sorted {
+        compare_vcf_sorted(truth_reader, query_reader, config, limits)
+    } else {
+        compare_vcf_unsorted(truth_reader, query_reader, config, limits)
+    }
+}
+
+// ============================================================================
+// Push-based incremental streaming (`moonwater-stream-v1`)
+// ============================================================================
+
+const VCF_MAGIC_LEN: usize = 6;
+
+fn vcf_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+fn is_valid_fileformat_line(trimmed: &[u8]) -> bool {
+    trimmed.strip_prefix(b"##fileformat=").is_some_and(|fmt| {
+        fmt.starts_with(b"VCFv")
+            && fmt.len() > b"VCFv".len()
+            && fmt.iter().all(|&b| (0x21..=0x7E).contains(&b))
+    })
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self
+                .inbox
+                .lock()
+                .expect("vcf-concordance line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct VcfPortBody {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: VcfReader<SharedLineFeed>,
+    record: VcfRecord,
+    pending_line: Vec<u8>,
+    sample_idx: usize,
+    sort_tracker: SortOrderTracker,
+}
+
+enum IncrementalVcfPort {
+    Header {
+        port: Port,
+        vcf_limits: VcfIoLimits,
+        prefix: [u8; VCF_MAGIC_LEN],
+        prefix_len: usize,
+        magic_checked: bool,
+        seen_fileformat: bool,
+        header_buf: Vec<u8>,
+        pending_line: Vec<u8>,
+    },
+    Body {
+        port: Port,
+        vcf_limits: VcfIoLimits,
+        body: Box<VcfPortBody>,
+    },
+    Ended,
+    Poisoned,
+}
+
+impl IncrementalVcfPort {
+    fn new(port: Port, limits: &Limits) -> Self {
+        Self::Header {
+            port,
+            vcf_limits: VcfIoLimits::new(limits.max_line_bytes, limits.max_records),
+            prefix: [0u8; VCF_MAGIC_LEN],
+            prefix_len: 0,
+            magic_checked: false,
+            seen_fileformat: false,
+            header_buf: Vec::new(),
+            pending_line: Vec::new(),
+        }
+    }
+
+    fn drain_body_lines<F>(
+        port: Port,
+        body: &mut VcfPortBody,
+        config: &Config,
+        on_record: &mut F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(&VcfRecord, &[u8], usize) -> Result<(), Error>,
+    {
+        while body
+            .reader
+            .read_record(&mut body.record)
+            .map_err(|source| Error::VcfIo { port, source })?
+        {
+            if config.assume_sorted {
+                body.sort_tracker.observe(
+                    port,
+                    body.reader.lines_read(),
+                    body.reader.records_read().saturating_sub(1),
+                    &body.record.chrom,
+                    body.record.pos,
+                )?;
+            }
+            on_record(&body.record, body.reader.last_line(), body.sample_idx)?;
+        }
+        Ok(())
+    }
+
+    fn push<F>(&mut self, mut chunk: &[u8], config: &Config, on_record: &mut F) -> Result<(), Error>
+    where
+        F: FnMut(&VcfRecord, &[u8], usize) -> Result<(), Error>,
+    {
+        let state = std::mem::replace(self, Self::Poisoned);
+        let next = Self::push_state(state, &mut chunk, config, on_record)?;
+        *self = next;
+        Ok(())
+    }
+
+    fn push_state<F>(
+        mut state: Self,
+        chunk: &mut &[u8],
+        config: &Config,
+        on_record: &mut F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut(&VcfRecord, &[u8], usize) -> Result<(), Error>,
+    {
+        while !chunk.is_empty() {
+            match state {
+                Self::Header {
+                    port,
+                    vcf_limits,
+                    mut prefix,
+                    mut prefix_len,
+                    mut magic_checked,
+                    mut seen_fileformat,
+                    mut header_buf,
+                    mut pending_line,
+                } => {
+                    let max_line = vcf_limits.max_line_bytes;
+                    let mut feed_prefix: Option<[u8; VCF_MAGIC_LEN]> = None;
+
+                    if !magic_checked {
+                        let need = VCF_MAGIC_LEN - prefix_len;
+                        let take = chunk.len().min(need);
+                        prefix[prefix_len..prefix_len + take].copy_from_slice(&chunk[..take]);
+                        prefix_len += take;
+                        *chunk = &chunk[take..];
+                        if prefix_len < VCF_MAGIC_LEN {
+                            return Ok(Self::Header {
+                                port,
+                                vcf_limits,
+                                prefix,
+                                prefix_len,
+                                magic_checked,
+                                seen_fileformat,
+                                header_buf,
+                                pending_line,
+                            });
+                        }
+                        if vcf_looks_compressed(&prefix) {
+                            let source = VcfReader::with_limits(&prefix[..], vcf_limits)
+                                .err()
+                                .expect("compressed magic must fail VcfReader");
+                            return Err(Error::VcfIo { port, source });
+                        }
+                        magic_checked = true;
+                        feed_prefix = Some(prefix);
+                    }
+
+                    let process_header_slice = |mut slice: &[u8],
+                                                header_buf: &mut Vec<u8>,
+                                                pending_line: &mut Vec<u8>,
+                                                seen_fileformat: &mut bool|
+                     -> Result<
+                        (usize, Option<Box<VcfPortBody>>),
+                        Error,
+                    > {
+                        let orig_len = slice.len();
+                        while !slice.is_empty() {
+                            match slice.iter().position(|&b| b == b'\n') {
+                                None => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(slice.len())
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(slice.len());
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let source =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect(
+                                                    "oversized header line must fail VcfReader",
+                                                );
+                                        return Err(Error::VcfIo { port, source });
+                                    }
+                                    pending_line.extend_from_slice(slice);
+                                    return Ok((orig_len, None));
+                                }
+                                Some(nl) => {
+                                    if pending_line
+                                        .len()
+                                        .checked_add(nl)
+                                        .is_none_or(|n| n > max_line)
+                                    {
+                                        let take = max_line
+                                            .saturating_sub(pending_line.len())
+                                            .saturating_add(1)
+                                            .min(nl);
+                                        header_buf.extend_from_slice(pending_line);
+                                        header_buf.extend_from_slice(&slice[..take]);
+                                        let source =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect(
+                                                    "oversized header line must fail VcfReader",
+                                                );
+                                        return Err(Error::VcfIo { port, source });
+                                    }
+                                    pending_line.extend_from_slice(&slice[..nl]);
+                                    slice = &slice[nl + 1..];
+
+                                    header_buf.extend_from_slice(pending_line);
+                                    header_buf.push(b'\n');
+
+                                    let trimmed = pending_line
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(pending_line.as_slice());
+
+                                    if !*seen_fileformat {
+                                        if trimmed.is_empty() {
+                                            pending_line.clear();
+                                            continue;
+                                        }
+                                        if !is_valid_fileformat_line(trimmed) {
+                                            let source =
+                                                VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                    .err()
+                                                    .expect(
+                                                        "invalid fileformat must fail VcfReader",
+                                                    );
+                                            return Err(Error::VcfIo { port, source });
+                                        }
+                                        *seen_fileformat = true;
+                                        pending_line.clear();
+                                        continue;
+                                    }
+
+                                    if trimmed.is_empty() {
+                                        let source =
+                                            VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                                .err()
+                                                .expect("empty line in header must fail VcfReader");
+                                        return Err(Error::VcfIo { port, source });
+                                    }
+                                    if trimmed.starts_with(b"##") {
+                                        pending_line.clear();
+                                        continue;
+                                    }
+                                    if trimmed.starts_with(b"#") {
+                                        pending_line.clear();
+                                        let inbox =
+                                            Arc::new(Mutex::new(std::mem::take(header_buf)));
+                                        let feed = SharedLineFeed::new(Arc::clone(&inbox));
+                                        let reader = VcfReader::with_limits(feed, vcf_limits)
+                                            .map_err(|source| Error::VcfIo { port, source })?;
+                                        let sample_idx = check_sample_availability(
+                                            port,
+                                            reader.header().sample_count,
+                                            config,
+                                        )?;
+                                        return Ok((
+                                            orig_len - slice.len(),
+                                            Some(Box::new(VcfPortBody {
+                                                inbox,
+                                                reader,
+                                                record: VcfRecord::default(),
+                                                pending_line: Vec::new(),
+                                                sample_idx,
+                                                sort_tracker: SortOrderTracker::default(),
+                                            })),
+                                        ));
+                                    }
+
+                                    let source =
+                                        VcfReader::with_limits(&header_buf[..], vcf_limits)
+                                            .err()
+                                            .expect("missing #CHROM header must fail VcfReader");
+                                    return Err(Error::VcfIo { port, source });
+                                }
+                            }
+                        }
+                        Ok((orig_len, None))
+                    };
+
+                    if let Some(pref) = feed_prefix {
+                        let (consumed, transition) = process_header_slice(
+                            &pref[..],
+                            &mut header_buf,
+                            &mut pending_line,
+                            &mut seen_fileformat,
+                        )?;
+                        if let Some(body) = transition {
+                            state = Self::Body {
+                                port,
+                                vcf_limits,
+                                body,
+                            };
+                            let leftover = &pref[consumed..];
+                            if !leftover.is_empty() {
+                                let mut leftover_slice = leftover;
+                                state = Self::push_state(
+                                    state,
+                                    &mut leftover_slice,
+                                    config,
+                                    on_record,
+                                )?;
+                            }
+                            continue;
+                        }
+                    }
+
+                    if !chunk.is_empty() {
+                        let (consumed, transition) = process_header_slice(
+                            chunk,
+                            &mut header_buf,
+                            &mut pending_line,
+                            &mut seen_fileformat,
+                        )?;
+                        *chunk = &chunk[consumed..];
+                        if let Some(body) = transition {
+                            state = Self::Body {
+                                port,
+                                vcf_limits,
+                                body,
+                            };
+                            continue;
+                        }
+                    }
+
+                    state = Self::Header {
+                        port,
+                        vcf_limits,
+                        prefix,
+                        prefix_len,
+                        magic_checked,
+                        seen_fileformat,
+                        header_buf,
+                        pending_line,
+                    };
+                }
+
+                Self::Body {
+                    port,
+                    vcf_limits,
+                    mut body,
+                } => {
+                    let max_line = vcf_limits.max_line_bytes;
+                    let bytes = *chunk;
+                    *chunk = &[];
+
+                    let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+                        {
+                            let mut buf = body
+                                .inbox
+                                .lock()
+                                .expect("vcf-concordance line feed poisoned");
+                            buf.extend_from_slice(&body.pending_line);
+                            buf.extend_from_slice(&bytes[..=last_nl]);
+                        }
+                        body.pending_line.clear();
+                        Self::drain_body_lines(port, &mut body, config, on_record)?;
+                        &bytes[last_nl + 1..]
+                    } else {
+                        bytes
+                    };
+
+                    if !tail.is_empty() {
+                        if body
+                            .pending_line
+                            .len()
+                            .checked_add(tail.len())
+                            .is_none_or(|n| n > max_line)
+                        {
+                            let take = max_line
+                                .saturating_sub(body.pending_line.len())
+                                .saturating_add(1)
+                                .min(tail.len());
+                            {
+                                let mut buf = body
+                                    .inbox
+                                    .lock()
+                                    .expect("vcf-concordance line feed poisoned");
+                                buf.extend_from_slice(&body.pending_line);
+                                buf.extend_from_slice(&tail[..take]);
+                            }
+                            body.pending_line.clear();
+                            Self::drain_body_lines(port, &mut body, config, on_record)?;
+                        } else {
+                            body.pending_line.extend_from_slice(tail);
+                        }
+                    }
+
+                    state = Self::Body {
+                        port,
+                        vcf_limits,
+                        body,
+                    };
+                }
+
+                Self::Ended | Self::Poisoned => {
+                    return Err(Error::InvalidConfig(
+                        "streaming VCF port is not active".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    fn end<F>(&mut self, config: &Config, on_record: &mut F) -> Result<(), Error>
+    where
+        F: FnMut(&VcfRecord, &[u8], usize) -> Result<(), Error>,
+    {
+        let state = std::mem::replace(self, Self::Poisoned);
+        match state {
+            Self::Header {
+                port,
+                vcf_limits,
+                prefix,
+                prefix_len,
+                magic_checked,
+                mut header_buf,
+                pending_line,
+                ..
+            } => {
+                let raw = if !magic_checked {
+                    &prefix[..prefix_len]
+                } else {
+                    header_buf.extend_from_slice(&pending_line);
+                    &header_buf[..]
+                };
+                let reader = VcfReader::with_limits(raw, vcf_limits)
+                    .map_err(|source| Error::VcfIo { port, source })?;
+                let _ = check_sample_availability(port, reader.header().sample_count, config)?;
+                *self = Self::Ended;
+                Ok(())
+            }
+            Self::Body { port, mut body, .. } => {
+                if !body.pending_line.is_empty() {
+                    {
+                        let mut buf = body
+                            .inbox
+                            .lock()
+                            .expect("vcf-concordance line feed poisoned");
+                        buf.extend_from_slice(&body.pending_line);
+                    }
+                    body.pending_line.clear();
+                    Self::drain_body_lines(port, &mut body, config, on_record)?;
+                }
+                *self = Self::Ended;
+                Ok(())
+            }
+            Self::Ended | Self::Poisoned => Err(Error::InvalidConfig(
+                "streaming VCF port has already ended or failed".to_string(),
+            )),
+        }
+    }
+}
+
+struct TruthEntry {
+    gt: GenotypeState,
+    matched: bool,
+}
+
+enum QueryDedup {
+    /// Under `assumeSorted == true`, duplicates within `query` can only occur at
+    /// the current `(CHROM, POS)` coordinate, bounding query-side dedup memory to
+    /// `O(K_pos)`.
+    SortedPos {
+        active_chrom: String,
+        active_pos: u64,
+        has_active: bool,
+        seen_at_pos: HashSet<PosKey>,
+    },
+    /// Under `assumeSorted == false`, matched keys are deduplicated via
+    /// `TruthEntry::matched`, and only distinct unmatched FP keys are stored.
+    UnsortedFp { seen_fps: HashSet<VariantKey> },
+}
+
+fn ingest_truth_record(
+    record: &VcfRecord,
+    raw_line: &[u8],
+    sample_idx: usize,
+    config: &Config,
+    truth_variants: &mut HashMap<VariantKey, TruthEntry>,
+    truth_chroms: &mut BTreeSet<String>,
+) -> Result<(), Error> {
+    if config.pass_only && !record.is_pass() {
+        return Ok(());
+    }
+    if record.alt_raw == "." {
+        return Ok(());
+    }
+
+    let parsed_gt = if config.compare_genotypes {
+        parse_gt_from_line(raw_line, sample_idx)
     } else {
         None
     };
 
-    Ok(ConcordanceReport {
-        match_mode: config.match_mode,
-        truth_count,
-        query_count,
-        true_positives,
-        false_positives,
-        false_negatives,
-        by_chrom,
-        genotype_stats,
-    })
+    match config.match_mode {
+        MatchMode::ExactAllele => {
+            let mut ref_upper: Option<String> = None;
+            for (zero_idx, alt) in record.alt_alleles().enumerate() {
+                if alt == "." {
+                    continue;
+                }
+                let a_idx = zero_idx + 1;
+                let ref_u = ref_upper
+                    .get_or_insert_with(|| record.ref_allele.to_ascii_uppercase())
+                    .clone();
+                let key = VariantKey::ExactAllele {
+                    chrom: record.chrom.clone(),
+                    pos: record.pos,
+                    ref_upper: ref_u,
+                    alt_upper: alt.to_ascii_uppercase(),
+                };
+                if !truth_chroms.contains(record.chrom.as_str()) {
+                    truth_chroms.insert(record.chrom.clone());
+                }
+                truth_variants.entry(key).or_insert_with(|| TruthEntry {
+                    gt: if config.compare_genotypes {
+                        classify_exact_allele_gt(parsed_gt.as_ref(), a_idx, config.phase_sensitive)
+                    } else {
+                        GenotypeState::NotCompared
+                    },
+                    matched: false,
+                });
+            }
+        }
+        MatchMode::SitePos => {
+            if !record.alt_alleles().any(|alt| alt != ".") {
+                return Ok(());
+            }
+            let key = VariantKey::SitePos {
+                chrom: record.chrom.clone(),
+                pos: record.pos,
+            };
+            if !truth_chroms.contains(record.chrom.as_str()) {
+                truth_chroms.insert(record.chrom.clone());
+            }
+            truth_variants.entry(key).or_insert_with(|| TruthEntry {
+                gt: if config.compare_genotypes {
+                    let ref_upper = record.ref_allele.to_ascii_uppercase();
+                    let alts_upper: Vec<String> = record
+                        .alt_alleles()
+                        .map(|a| a.to_ascii_uppercase())
+                        .collect();
+                    classify_site_pos_gt(
+                        parsed_gt.as_ref(),
+                        &ref_upper,
+                        &alts_upper,
+                        config.phase_sensitive,
+                    )
+                } else {
+                    GenotypeState::NotCompared
+                },
+                matched: false,
+            });
+        }
+    }
+    Ok(())
 }
 
-/// Parse scientific configuration JSON for `moonwater.vcf-concordance` v0.1.0.
+#[allow(clippy::too_many_arguments)]
+fn ingest_query_record(
+    record: &VcfRecord,
+    raw_line: &[u8],
+    sample_idx: usize,
+    config: &Config,
+    truth_variants: &mut HashMap<VariantKey, TruthEntry>,
+    query_chroms: &mut BTreeSet<String>,
+    query_dedup: &mut QueryDedup,
+    acc: &mut ConcordanceAccumulator,
+) -> Result<(), Error> {
+    if config.pass_only && !record.is_pass() {
+        return Ok(());
+    }
+    if record.alt_raw == "." {
+        return Ok(());
+    }
+
+    if let QueryDedup::SortedPos {
+        active_chrom,
+        active_pos,
+        has_active,
+        seen_at_pos,
+    } = query_dedup
+    {
+        if !*has_active
+            || active_chrom.as_str() != record.chrom.as_str()
+            || *active_pos != record.pos
+        {
+            seen_at_pos.clear();
+            if !*has_active || active_chrom.as_str() != record.chrom.as_str() {
+                active_chrom.clear();
+                active_chrom.push_str(&record.chrom);
+            }
+            *active_pos = record.pos;
+            *has_active = true;
+        }
+    }
+
+    let parsed_gt = if config.compare_genotypes {
+        parse_gt_from_line(raw_line, sample_idx)
+    } else {
+        None
+    };
+
+    match config.match_mode {
+        MatchMode::ExactAllele => {
+            let mut ref_upper: Option<String> = None;
+            for (zero_idx, alt) in record.alt_alleles().enumerate() {
+                if alt == "." {
+                    continue;
+                }
+                let a_idx = zero_idx + 1;
+                let ref_u = ref_upper
+                    .get_or_insert_with(|| record.ref_allele.to_ascii_uppercase())
+                    .clone();
+                let alt_u = alt.to_ascii_uppercase();
+                if !query_chroms.contains(record.chrom.as_str()) {
+                    query_chroms.insert(record.chrom.clone());
+                }
+
+                match query_dedup {
+                    QueryDedup::SortedPos { seen_at_pos, .. } => {
+                        let pos_key = PosKey::ExactAllele {
+                            ref_upper: ref_u.clone(),
+                            alt_upper: alt_u.clone(),
+                        };
+                        if !seen_at_pos.insert(pos_key) {
+                            continue;
+                        }
+                        let key = VariantKey::ExactAllele {
+                            chrom: record.chrom.clone(),
+                            pos: record.pos,
+                            ref_upper: ref_u,
+                            alt_upper: alt_u,
+                        };
+                        if let Some(entry) = truth_variants.get_mut(&key) {
+                            entry.matched = true;
+                            let query_gt = if config.compare_genotypes {
+                                classify_exact_allele_gt(
+                                    parsed_gt.as_ref(),
+                                    a_idx,
+                                    config.phase_sensitive,
+                                )
+                            } else {
+                                GenotypeState::NotCompared
+                            };
+                            acc.record_tp(
+                                &record.chrom,
+                                config.compare_genotypes,
+                                &entry.gt,
+                                &query_gt,
+                            )?;
+                        } else {
+                            acc.record_fp(&record.chrom, 1)?;
+                        }
+                    }
+                    QueryDedup::UnsortedFp { seen_fps } => {
+                        let key = VariantKey::ExactAllele {
+                            chrom: record.chrom.clone(),
+                            pos: record.pos,
+                            ref_upper: ref_u,
+                            alt_upper: alt_u,
+                        };
+                        if let Some(entry) = truth_variants.get_mut(&key) {
+                            if !entry.matched {
+                                entry.matched = true;
+                                let query_gt = if config.compare_genotypes {
+                                    classify_exact_allele_gt(
+                                        parsed_gt.as_ref(),
+                                        a_idx,
+                                        config.phase_sensitive,
+                                    )
+                                } else {
+                                    GenotypeState::NotCompared
+                                };
+                                acc.record_tp(
+                                    &record.chrom,
+                                    config.compare_genotypes,
+                                    &entry.gt,
+                                    &query_gt,
+                                )?;
+                            }
+                        } else if seen_fps.insert(key) {
+                            acc.record_fp(&record.chrom, 1)?;
+                        }
+                    }
+                }
+            }
+        }
+        MatchMode::SitePos => {
+            if !record.alt_alleles().any(|alt| alt != ".") {
+                return Ok(());
+            }
+            if !query_chroms.contains(record.chrom.as_str()) {
+                query_chroms.insert(record.chrom.clone());
+            }
+
+            let compute_site_gt = || {
+                if config.compare_genotypes {
+                    let ref_upper = record.ref_allele.to_ascii_uppercase();
+                    let alts_upper: Vec<String> = record
+                        .alt_alleles()
+                        .map(|a| a.to_ascii_uppercase())
+                        .collect();
+                    classify_site_pos_gt(
+                        parsed_gt.as_ref(),
+                        &ref_upper,
+                        &alts_upper,
+                        config.phase_sensitive,
+                    )
+                } else {
+                    GenotypeState::NotCompared
+                }
+            };
+
+            match query_dedup {
+                QueryDedup::SortedPos { seen_at_pos, .. } => {
+                    if !seen_at_pos.insert(PosKey::SitePos) {
+                        return Ok(());
+                    }
+                    let key = VariantKey::SitePos {
+                        chrom: record.chrom.clone(),
+                        pos: record.pos,
+                    };
+                    if let Some(entry) = truth_variants.get_mut(&key) {
+                        entry.matched = true;
+                        let query_gt = compute_site_gt();
+                        acc.record_tp(
+                            &record.chrom,
+                            config.compare_genotypes,
+                            &entry.gt,
+                            &query_gt,
+                        )?;
+                    } else {
+                        acc.record_fp(&record.chrom, 1)?;
+                    }
+                }
+                QueryDedup::UnsortedFp { seen_fps } => {
+                    let key = VariantKey::SitePos {
+                        chrom: record.chrom.clone(),
+                        pos: record.pos,
+                    };
+                    if let Some(entry) = truth_variants.get_mut(&key) {
+                        if !entry.matched {
+                            entry.matched = true;
+                            let query_gt = compute_site_gt();
+                            acc.record_tp(
+                                &record.chrom,
+                                config.compare_genotypes,
+                                &entry.gt,
+                                &query_gt,
+                            )?;
+                        }
+                    } else if seen_fps.insert(key) {
+                        acc.record_fp(&record.chrom, 1)?;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+enum ConcordanceStreamPhase {
+    ReceivingTruth {
+        config: Config,
+        limits: Limits,
+        truth_port: IncrementalVcfPort,
+        truth_variants: HashMap<VariantKey, TruthEntry>,
+        truth_chroms: BTreeSet<String>,
+    },
+    ReceivingQuery {
+        config: Config,
+        query_port: IncrementalVcfPort,
+        truth_variants: HashMap<VariantKey, TruthEntry>,
+        truth_chroms: BTreeSet<String>,
+        query_chroms: BTreeSet<String>,
+        query_dedup: QueryDedup,
+        acc: ConcordanceAccumulator,
+    },
+    Finished(ConcordanceReport),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.vcf-concordance` session (`moonwater-stream-v1`).
+///
+/// Streams plain-text VCF 4.x bytes on port `truth` incrementally line-by-line
+/// until [`Self::end_truth`], then streams port `query` incrementally line-by-line
+/// probing against `truth`'s index until [`Self::end_query`], and emits the exact
+/// [`ConcordanceReport`] from [`Self::finish`].
+///
+/// Produces byte-for-byte identical output to [`compare_vcf`] across arbitrary
+/// chunk boundaries and enforces `max_line_bytes`, `max_records`,
+/// `missing_sample`, `chrom_naming_mismatch`, and (when `assume_sorted == true`)
+/// `unsorted_input`.
+pub struct VcfConcordanceStream {
+    phase: ConcordanceStreamPhase,
+}
+
+impl VcfConcordanceStream {
+    /// Construct a push-streaming concordance session.
+    pub fn new(config: Config, limits: Limits) -> Self {
+        let truth_port = IncrementalVcfPort::new(Port::Truth, &limits);
+        Self {
+            phase: ConcordanceStreamPhase::ReceivingTruth {
+                config,
+                limits,
+                truth_port,
+                truth_variants: HashMap::new(),
+                truth_chroms: BTreeSet::new(),
+            },
+        }
+    }
+
+    /// Push a chunk of plain-text VCF 4.x bytes to port `truth`.
+    pub fn push_truth(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, ConcordanceStreamPhase::Poisoned);
+        match phase {
+            ConcordanceStreamPhase::ReceivingTruth {
+                config,
+                limits,
+                mut truth_port,
+                mut truth_variants,
+                mut truth_chroms,
+            } => {
+                truth_port.push(chunk, &config, &mut |record, raw_line, sample_idx| {
+                    ingest_truth_record(
+                        record,
+                        raw_line,
+                        sample_idx,
+                        &config,
+                        &mut truth_variants,
+                        &mut truth_chroms,
+                    )
+                })?;
+                self.phase = ConcordanceStreamPhase::ReceivingTruth {
+                    config,
+                    limits,
+                    truth_port,
+                    truth_variants,
+                    truth_chroms,
+                };
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `truth`: port is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `truth` and transition to receiving port `query`.
+    pub fn end_truth(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, ConcordanceStreamPhase::Poisoned);
+        match phase {
+            ConcordanceStreamPhase::ReceivingTruth {
+                config,
+                limits,
+                mut truth_port,
+                mut truth_variants,
+                mut truth_chroms,
+            } => {
+                truth_port.end(&config, &mut |record, raw_line, sample_idx| {
+                    ingest_truth_record(
+                        record,
+                        raw_line,
+                        sample_idx,
+                        &config,
+                        &mut truth_variants,
+                        &mut truth_chroms,
+                    )
+                })?;
+                let query_port = IncrementalVcfPort::new(Port::Query, &limits);
+                let query_dedup = if config.assume_sorted {
+                    QueryDedup::SortedPos {
+                        active_chrom: String::new(),
+                        active_pos: 0,
+                        has_active: false,
+                        seen_at_pos: HashSet::new(),
+                    }
+                } else {
+                    QueryDedup::UnsortedFp {
+                        seen_fps: HashSet::new(),
+                    }
+                };
+                self.phase = ConcordanceStreamPhase::ReceivingQuery {
+                    config,
+                    query_port,
+                    truth_variants,
+                    truth_chroms,
+                    query_chroms: BTreeSet::new(),
+                    query_dedup,
+                    acc: ConcordanceAccumulator::default(),
+                };
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot end port `truth`: port is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Push a chunk of plain-text VCF 4.x bytes to port `query`.
+    pub fn push_query(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, ConcordanceStreamPhase::Poisoned);
+        match phase {
+            ConcordanceStreamPhase::ReceivingQuery {
+                config,
+                mut query_port,
+                mut truth_variants,
+                truth_chroms,
+                mut query_chroms,
+                mut query_dedup,
+                mut acc,
+            } => {
+                query_port.push(chunk, &config, &mut |record, raw_line, sample_idx| {
+                    ingest_query_record(
+                        record,
+                        raw_line,
+                        sample_idx,
+                        &config,
+                        &mut truth_variants,
+                        &mut query_chroms,
+                        &mut query_dedup,
+                        &mut acc,
+                    )
+                })?;
+                self.phase = ConcordanceStreamPhase::ReceivingQuery {
+                    config,
+                    query_port,
+                    truth_variants,
+                    truth_chroms,
+                    query_chroms,
+                    query_dedup,
+                    acc,
+                };
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot push port `query`: port is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Signal EOF on port `query`, validate any trailing record, evaluate the
+    /// chromosome-mismatch guardrail, and finalize exact concordance counts.
+    pub fn end_query(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, ConcordanceStreamPhase::Poisoned);
+        match phase {
+            ConcordanceStreamPhase::ReceivingQuery {
+                config,
+                mut query_port,
+                mut truth_variants,
+                truth_chroms,
+                mut query_chroms,
+                mut query_dedup,
+                mut acc,
+            } => {
+                query_port.end(&config, &mut |record, raw_line, sample_idx| {
+                    ingest_query_record(
+                        record,
+                        raw_line,
+                        sample_idx,
+                        &config,
+                        &mut truth_variants,
+                        &mut query_chroms,
+                        &mut query_dedup,
+                        &mut acc,
+                    )
+                })?;
+
+                if config.chrom_mismatch_policy == ChromMismatchPolicy::Reject {
+                    check_chrom_mismatch(&truth_chroms, &query_chroms)?;
+                }
+
+                for (key, entry) in &truth_variants {
+                    if !entry.matched {
+                        acc.record_fn(key.chrom(), 1)?;
+                    }
+                }
+
+                let report = acc.into_report(&config)?;
+                self.phase = ConcordanceStreamPhase::Finished(report);
+                Ok(())
+            }
+            _ => Err(Error::InvalidConfig(
+                "cannot end port `query`: port is not active".to_string(),
+            )),
+        }
+    }
+
+    /// Return the final [`ConcordanceReport`] after both `truth` and `query` reached EOF.
+    pub fn finish(self) -> Result<ConcordanceReport, Error> {
+        match self.phase {
+            ConcordanceStreamPhase::Finished(report) => Ok(report),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish vcf-concordance stream before both `truth` and `query` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
+}
+
+/// Parse scientific configuration JSON for `moonwater.vcf-concordance` v1.0.0.
 ///
 /// Accepts a JSON object with optional keys:
 /// - `"matchMode"`: `"exact_allele"` | `"site_pos"` (default `"exact_allele"`)
@@ -932,6 +2415,7 @@ pub fn compare_vcf<Rt: BufRead, Rq: BufRead>(
 /// - `"sampleIndex"`: non-negative integer `u64` (default `0`)
 /// - `"phaseSensitive"`: `bool` (default `false`)
 /// - `"chromMismatchPolicy"`: `"reject"` | `"ignore"` (default `"reject"`)
+/// - `"assumeSorted"`: `bool` (default `false`)
 ///
 /// Rejects unknown keys, duplicate keys, wrong JSON types, negative or
 /// non-integer numbers, overflow, non-object JSON, invalid UTF-8, and trailing
@@ -950,6 +2434,7 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
     let mut sample_index: Option<u64> = None;
     let mut phase_sensitive: Option<bool> = None;
     let mut chrom_mismatch_policy: Option<ChromMismatchPolicy> = None;
+    let mut assume_sorted: Option<bool> = None;
 
     if p.peek() != Some(b'}') {
         loop {
@@ -1007,6 +2492,14 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
                     let raw = p.parse_string()?;
                     chrom_mismatch_policy = Some(ChromMismatchPolicy::parse(&raw)?);
                 }
+                "assumeSorted" => {
+                    if assume_sorted.is_some() {
+                        return Err(Error::InvalidConfig(
+                            "duplicate key `assumeSorted`".to_string(),
+                        ));
+                    }
+                    assume_sorted = Some(p.parse_bool("assumeSorted")?);
+                }
                 other => {
                     return Err(Error::InvalidConfig(format!(
                         "unknown config key `{other}`"
@@ -1044,7 +2537,8 @@ pub fn parse_config(bytes: &[u8]) -> Result<Config, Error> {
         sample_index.unwrap_or(defaults.sample_index),
         phase_sensitive.unwrap_or(defaults.phase_sensitive),
         chrom_mismatch_policy.unwrap_or(defaults.chrom_mismatch_policy),
-    ))
+    )
+    .with_assume_sorted(assume_sorted.unwrap_or(defaults.assume_sorted)))
 }
 
 struct JsonParser<'a> {
@@ -1243,8 +2737,10 @@ mod tests {
     #[test]
     fn parse_config_defaults_and_rejects_malformed() {
         assert_eq!(parse_config(b"{}").unwrap(), Config::default());
+        assert!(!Config::default().assume_sorted);
+
         let full = parse_config(
-            br#"{"chromMismatchPolicy":"ignore","compareGenotypes":false,"matchMode":"site_pos","passOnly":true,"phaseSensitive":true,"sampleIndex":2}"#,
+            br#"{"assumeSorted":true,"chromMismatchPolicy":"ignore","compareGenotypes":false,"matchMode":"site_pos","passOnly":true,"phaseSensitive":true,"sampleIndex":2}"#,
         )
         .unwrap();
         assert_eq!(
@@ -1257,7 +2753,11 @@ mod tests {
                 true,
                 ChromMismatchPolicy::Ignore
             )
+            .with_assume_sorted(true)
         );
+
+        let explicit_false = parse_config(br#"{"assumeSorted":false}"#).unwrap();
+        assert_eq!(explicit_false, Config::default());
 
         for bad in [
             br#""not-obj""#.as_slice(),
@@ -1265,6 +2765,9 @@ mod tests {
             br#"{"matchMode":"fuzzy"}"#,
             br#"{"chromMismatchPolicy":"warn"}"#,
             br#"{"passOnly":"true"}"#,
+            br#"{"assumeSorted":"true"}"#,
+            br#"{"assumeSorted":1}"#,
+            br#"{"assumeSorted":true,"assumeSorted":false}"#,
             br#"{"sampleIndex":-1}"#,
             br#"{"sampleIndex":1.5}"#,
             br#"{"sampleIndex":01}"#,
@@ -1276,6 +2779,437 @@ mod tests {
                 "expected error for {:?}",
                 std::str::from_utf8(bad)
             );
+        }
+    }
+
+    fn run_stream_chunked(
+        truth: &[u8],
+        query: &[u8],
+        config: &Config,
+        limits: &Limits,
+        chunk_size: usize,
+    ) -> Result<ConcordanceReport, Error> {
+        let mut stream = VcfConcordanceStream::new(*config, *limits);
+        for chunk in truth.chunks(chunk_size.max(1)) {
+            stream.push_truth(chunk)?;
+        }
+        stream.end_truth()?;
+        for chunk in query.chunks(chunk_size.max(1)) {
+            stream.push_query(chunk)?;
+        }
+        stream.end_query()?;
+        stream.finish()
+    }
+
+    #[test]
+    fn sorted_mode_matches_unsorted_byte_for_byte_across_edge_cases() {
+        let truth = b"##fileformat=VCFv4.2\n\
+                      #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n\
+                      chr1\t10\t.\tA\tG,C\t90\tPASS\t.\tGT\t0|1\t1/1\n\
+                      chr1\t10\t.\tA\tG\t80\tPASS\t.\tGT\t1|1\t0/0\n\
+                      chr1\t10\t.\tAT\tA\t70\tLowQual\t.\tGT\t0/1\t0/1\n\
+                      chr1\t20\t.\tC\t.\t50\tPASS\t.\tGT\t0/0\t0/0\n\
+                      chr1\t20\t.\tG\t.,.\t50\tPASS\t.\tGT\t0/0\t0/0\n\
+                      chr1\t30\t.\tT\tA,A\t60\tPASS\t.\tGT\t0/1\t1/1\n\
+                      chr10\t5\t.\tG\tT\t95\tPASS\t.\tGT\t./.\t0/1\n\
+                      chr2\t100\t.\tC\tT\t40\tLowQual\t.\tGT\t1/1\t1/1\n";
+        let query = b"##fileformat=VCFv4.2\n\
+                      #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n\
+                      chr1\t10\t.\tA\tG\t90\tPASS\t.\tGT\t1|0\t1/1\n\
+                      chr1\t10\t.\tA\tG\t80\tPASS\t.\tGT\t0|1\t0/0\n\
+                      chr1\t10\t.\tAT\tA\t70\tLowQual\t.\tGT\t0/1\t0/1\n\
+                      chr1\t15\t.\tG\tA\t60\tPASS\t.\tGT\t0/1\t0/1\n\
+                      chr1\t15\t.\tG\tA\t60\tPASS\t.\tGT\t1/1\t1/1\n\
+                      chr1\t30\t.\tT\tA\t60\tPASS\t.\tGT\t0/1\t1/1\n\
+                      chr10\t5\t.\tG\tT\t95\tPASS\t.\tGT\t0/1\t0/1\n\
+                      chr2\t200\t.\tA\tC\t50\tPASS\t.\tGT\t0/1\t0/1\n";
+
+        let header_only =
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n";
+
+        for (t, q) in [
+            (truth.as_slice(), query.as_slice()),
+            (header_only.as_slice(), query.as_slice()),
+            (truth.as_slice(), header_only.as_slice()),
+            (header_only.as_slice(), header_only.as_slice()),
+        ] {
+            for mode in [MatchMode::ExactAllele, MatchMode::SitePos] {
+                for pass_only in [false, true] {
+                    for compare_genotypes in [false, true] {
+                        for phase_sensitive in [false, true] {
+                            for sample_index in [0, 1] {
+                                let cfg_unsorted = Config::new(
+                                    mode,
+                                    pass_only,
+                                    compare_genotypes,
+                                    sample_index,
+                                    phase_sensitive,
+                                    ChromMismatchPolicy::Reject,
+                                );
+                                let cfg_sorted = cfg_unsorted.with_assume_sorted(true);
+
+                                let r_unsorted =
+                                    compare_vcf(t, q, &cfg_unsorted, &Limits::default()).unwrap();
+                                let r_sorted =
+                                    compare_vcf(t, q, &cfg_sorted, &Limits::default()).unwrap();
+                                assert_eq!(
+                                    r_sorted.to_canonical_json_line(),
+                                    r_unsorted.to_canonical_json_line(),
+                                    "sorted != unsorted for {cfg_sorted:?}"
+                                );
+
+                                for chunk_size in [1, 13, 65536] {
+                                    let s_unsorted = run_stream_chunked(
+                                        t,
+                                        q,
+                                        &cfg_unsorted,
+                                        &Limits::default(),
+                                        chunk_size,
+                                    )
+                                    .unwrap();
+                                    let s_sorted = run_stream_chunked(
+                                        t,
+                                        q,
+                                        &cfg_sorted,
+                                        &Limits::default(),
+                                        chunk_size,
+                                    )
+                                    .unwrap();
+                                    assert_eq!(
+                                        s_unsorted.to_canonical_json_line(),
+                                        r_unsorted.to_canonical_json_line()
+                                    );
+                                    assert_eq!(
+                                        s_sorted.to_canonical_json_line(),
+                                        r_unsorted.to_canonical_json_line()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sorted_mode_rejects_unsorted_pos_and_chrom_on_both_ports() {
+        let valid = b"##fileformat=VCFv4.2\n\
+                      #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                      chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n\
+                      chr2\t20\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n";
+        let unsorted_pos = b"##fileformat=VCFv4.2\n\
+                             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                             chr1\t20\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n\
+                             chr1\t10\t.\tC\tT\t50\tLowQual\t.\tGT\t1/1\n";
+        let unsorted_chrom = b"##fileformat=VCFv4.2\n\
+                               #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                               chr2\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n\
+                               chr10\t5\t.\tC\t.\t50\tPASS\t.\tGT\t0/0\n";
+
+        // Even with pass_only=true, out-of-order LowQual or ALT=. records fail closed!
+        let cfg = Config {
+            pass_only: true,
+            assume_sorted: true,
+            ..Config::default()
+        };
+
+        // Truth out-of-order POS
+        let err = compare_vcf(
+            unsorted_pos.as_slice(),
+            valid.as_slice(),
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        assert!(!err.is_limit());
+        match err {
+            Error::UnsortedInput {
+                port,
+                line,
+                record,
+                prev_chrom,
+                prev_pos,
+                chrom,
+                pos,
+            } => {
+                assert_eq!(port, Port::Truth);
+                assert_eq!(line, 4);
+                assert_eq!(record, 1);
+                assert_eq!(prev_chrom, "chr1");
+                assert_eq!(prev_pos, 20);
+                assert_eq!(chrom, "chr1");
+                assert_eq!(pos, 10);
+            }
+            other => panic!("expected UnsortedInput on truth POS, got {other:?}"),
+        }
+
+        // Query out-of-order POS
+        let err = compare_vcf(
+            valid.as_slice(),
+            unsorted_pos.as_slice(),
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            Error::UnsortedInput {
+                port: Port::Query,
+                line: 4,
+                record: 1,
+                prev_pos: 20,
+                pos: 10,
+                ..
+            }
+        ));
+
+        // Truth out-of-order CHROM (ASCII: "chr10" < "chr2")
+        let err = compare_vcf(
+            unsorted_chrom.as_slice(),
+            valid.as_slice(),
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        match err {
+            Error::UnsortedInput {
+                port,
+                line,
+                record,
+                prev_chrom,
+                prev_pos,
+                chrom,
+                pos,
+            } => {
+                assert_eq!(port, Port::Truth);
+                assert_eq!(line, 4);
+                assert_eq!(record, 1);
+                assert_eq!(prev_chrom, "chr2");
+                assert_eq!(prev_pos, 10);
+                assert_eq!(chrom, "chr10");
+                assert_eq!(pos, 5);
+            }
+            other => panic!("expected UnsortedInput on truth CHROM, got {other:?}"),
+        }
+
+        // Query out-of-order CHROM
+        let err = compare_vcf(
+            valid.as_slice(),
+            unsorted_chrom.as_slice(),
+            &cfg,
+            &Limits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            Error::UnsortedInput {
+                port: Port::Query,
+                line: 4,
+                record: 1,
+                prev_pos: 10,
+                pos: 5,
+                ..
+            }
+        ));
+
+        // Streaming engine enforces identical UnsortedInput on both ports across chunk sizes
+        for chunk_size in [1, 13, 65536] {
+            let e_t = run_stream_chunked(unsorted_pos, valid, &cfg, &Limits::default(), chunk_size)
+                .unwrap_err();
+            assert!(matches!(
+                e_t,
+                Error::UnsortedInput {
+                    port: Port::Truth,
+                    line: 4,
+                    record: 1,
+                    ..
+                }
+            ));
+            let e_q =
+                run_stream_chunked(valid, unsorted_chrom, &cfg, &Limits::default(), chunk_size)
+                    .unwrap_err();
+            assert!(matches!(
+                e_q,
+                Error::UnsortedInput {
+                    port: Port::Query,
+                    line: 4,
+                    record: 1,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn sorted_mode_preserves_chrom_mismatch_and_missing_sample_guardrails() {
+        let truth = b"##fileformat=VCFv4.2\n\
+                      #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                      chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n";
+        let mismatch = b"##fileformat=VCFv4.2\n\
+                         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+                         1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n";
+        let sites_only = b"##fileformat=VCFv4.2\n\
+                           #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                           chr1\t10\t.\tA\tG\t50\tPASS\t.\n";
+
+        let sorted_cfg = Config {
+            assume_sorted: true,
+            ..Config::default()
+        };
+        assert!(matches!(
+            compare_vcf(
+                truth.as_slice(),
+                mismatch.as_slice(),
+                &sorted_cfg,
+                &Limits::default()
+            )
+            .unwrap_err(),
+            Error::ChromNamingMismatch {
+                truth_chrom,
+                query_chrom
+            } if truth_chrom == "chr1" && query_chrom == "1"
+        ));
+        assert!(matches!(
+            compare_vcf(
+                sites_only.as_slice(),
+                truth.as_slice(),
+                &sorted_cfg,
+                &Limits::default()
+            )
+            .unwrap_err(),
+            Error::MissingSample {
+                port: Port::Truth,
+                sample_index: 0,
+                sample_count: 0
+            }
+        ));
+        assert!(matches!(
+            compare_vcf(
+                truth.as_slice(),
+                sites_only.as_slice(),
+                &sorted_cfg,
+                &Limits::default()
+            )
+            .unwrap_err(),
+            Error::MissingSample {
+                port: Port::Query,
+                sample_index: 0,
+                sample_count: 0
+            }
+        ));
+    }
+
+    #[test]
+    fn seeded_randomized_sorted_vcfs_match_unsorted_and_stream_byte_for_byte() {
+        let mut state: u64 = 0x50A7_ED57_AA12_9835;
+        let mut next_u64 = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+
+        let chroms = ["chr1", "chr10", "chr2", "chrX"];
+        let bases = ["A", "C", "G", "T"];
+        let gts = [
+            "0/0", "0/1", "1/0", "1/1", "0|1", "1|0", "1/2", "./.", "0/.",
+        ];
+
+        for _trial in 0..32 {
+            let n_t = (next_u64() % 30) as usize;
+            let n_q = (next_u64() % 30) as usize;
+
+            let mut build_sorted_vcf = |n: usize| -> Vec<u8> {
+                let mut rows: Vec<(&str, u64, String)> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let c = chroms[(next_u64() as usize) % chroms.len()];
+                    let pos = 1 + (next_u64() % 15);
+                    let r = bases[(next_u64() as usize) % 4];
+                    let alt = match next_u64() % 6 {
+                        0 => ".".to_string(),
+                        1 => {
+                            let a1 = bases[(next_u64() as usize) % 4];
+                            let a2 = bases[(next_u64() as usize) % 4];
+                            format!("{a1},{a2}")
+                        }
+                        _ => bases[(next_u64() as usize) % 4].to_string(),
+                    };
+                    let filter = if next_u64() % 3 == 0 {
+                        "LowQual"
+                    } else {
+                        "PASS"
+                    };
+                    let gt = gts[(next_u64() as usize) % gts.len()];
+                    rows.push((
+                        c,
+                        pos,
+                        format!("{c}\t{pos}\t.\t{r}\t{alt}\t50\t{filter}\t.\tGT\t{gt}\n"),
+                    ));
+                }
+                rows.sort_by(|a, b| {
+                    a.0.as_bytes()
+                        .cmp(b.0.as_bytes())
+                        .then_with(|| a.1.cmp(&b.1))
+                });
+                let mut out = String::from(
+                    "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+                );
+                for (_, _, line) in rows {
+                    out.push_str(&line);
+                }
+                out.into_bytes()
+            };
+
+            let truth = build_sorted_vcf(n_t);
+            let query = build_sorted_vcf(n_q);
+
+            for mode in [MatchMode::ExactAllele, MatchMode::SitePos] {
+                for pass_only in [false, true] {
+                    for phase_sensitive in [false, true] {
+                        let cfg_unsorted = Config::new(
+                            mode,
+                            pass_only,
+                            true,
+                            0,
+                            phase_sensitive,
+                            ChromMismatchPolicy::Ignore,
+                        );
+                        let cfg_sorted = cfg_unsorted.with_assume_sorted(true);
+
+                        let r_unsorted = compare_vcf(
+                            truth.as_slice(),
+                            query.as_slice(),
+                            &cfg_unsorted,
+                            &Limits::default(),
+                        )
+                        .unwrap();
+                        let r_sorted = compare_vcf(
+                            truth.as_slice(),
+                            query.as_slice(),
+                            &cfg_sorted,
+                            &Limits::default(),
+                        )
+                        .unwrap();
+                        let s_sorted =
+                            run_stream_chunked(&truth, &query, &cfg_sorted, &Limits::default(), 13)
+                                .unwrap();
+                        let s_unsorted = run_stream_chunked(
+                            &truth,
+                            &query,
+                            &cfg_unsorted,
+                            &Limits::default(),
+                            13,
+                        )
+                        .unwrap();
+
+                        let expected = r_unsorted.to_canonical_json_line();
+                        assert_eq!(r_sorted.to_canonical_json_line(), expected);
+                        assert_eq!(s_sorted.to_canonical_json_line(), expected);
+                        assert_eq!(s_unsorted.to_canonical_json_line(), expected);
+                    }
+                }
+            }
         }
     }
 }

@@ -41,6 +41,7 @@
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::io::{self, BufRead, Read, Seek, Write};
+use std::sync::{Arc, Mutex};
 
 use moonwater_bedio::{
     normalize_chrom, BedReader, BedRecord, Error as BedIoError, ErrorKind as BedIoErrorKind,
@@ -48,7 +49,8 @@ use moonwater_bedio::{
 };
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FaiError, FaiIndex, FastaReader, FastaRecord,
-    ReaderLimits as SeqReaderLimits,
+    Format as SeqFormat, PushSeqDecoder, PushSeqError, ReaderLimits as SeqReaderLimits,
+    Record as SeqRecord,
 };
 
 /// Denominator mode for `atFraction` and `gcFraction`.
@@ -615,6 +617,251 @@ fn update_min_mismatch(
     }
 }
 
+struct ReferenceBuilder {
+    reference: HashMap<String, Vec<u8>>,
+    ref_records_seen: u64,
+    max_records: usize,
+}
+
+impl ReferenceBuilder {
+    fn new(max_records: usize) -> Self {
+        Self {
+            reference: HashMap::new(),
+            ref_records_seen: 0,
+            max_records,
+        }
+    }
+
+    fn push_contig(&mut self, header: &[u8], seq: Vec<u8>) -> Result<(), Error> {
+        let rec_idx = self.ref_records_seen;
+        if rec_idx >= self.max_records as u64 {
+            return Err(Error::TooManyReferenceContigs {
+                limit: self.max_records,
+            });
+        }
+
+        // First ASCII-whitespace-delimited token of the FASTA header.
+        let id_bytes = header.split(u8::is_ascii_whitespace).next().unwrap_or(&[]);
+        if id_bytes.is_empty() || !id_bytes.iter().all(|&b| (0x21..=0x7E).contains(&b)) {
+            return Err(Error::InvalidRefChrom { record: rec_idx });
+        }
+        let chrom = std::str::from_utf8(id_bytes)
+            .expect("validated printable ASCII contig name is valid UTF-8")
+            .to_string();
+
+        if self.reference.contains_key(&chrom) {
+            return Err(Error::DuplicateChrom {
+                chrom,
+                record: rec_idx,
+            });
+        }
+
+        self.reference.insert(chrom, seq);
+        self.ref_records_seen += 1;
+        Ok(())
+    }
+
+    fn finish(self, config: Config, max_output_bytes: usize) -> NucEngine {
+        let reference_contigs = self.reference.len() as u64;
+        let check_mismatch = config.chrom_mismatch_policy == ChromMismatchPolicy::Reject
+            && !self.reference.is_empty();
+        let ref_norm_to_min_chrom: Option<HashMap<String, String>> = if check_mismatch {
+            let mut map: HashMap<String, String> = HashMap::with_capacity(self.reference.len());
+            for chrom in self.reference.keys() {
+                let norm = normalize_chrom(chrom);
+                match map.get_mut(&norm) {
+                    Some(existing) => {
+                        if chrom.as_bytes() < existing.as_bytes() {
+                            existing.clear();
+                            existing.push_str(chrom);
+                        }
+                    }
+                    None => {
+                        map.insert(norm, chrom.clone());
+                    }
+                }
+            }
+            Some(map)
+        } else {
+            None
+        };
+
+        NucEngine {
+            config,
+            max_output_bytes,
+            reference: self.reference,
+            reference_contigs,
+            check_mismatch,
+            ref_norm_to_min_chrom,
+            output_buf: Vec::new(),
+            suffix_buf: String::with_capacity(96),
+            matched_exact: false,
+            first_unknown: None,
+            min_mismatch: None,
+            emitted_records: 0,
+            total_bases: 0,
+        }
+    }
+}
+
+struct NucEngine {
+    config: Config,
+    max_output_bytes: usize,
+    reference: HashMap<String, Vec<u8>>,
+    reference_contigs: u64,
+    check_mismatch: bool,
+    ref_norm_to_min_chrom: Option<HashMap<String, String>>,
+    output_buf: Vec<u8>,
+    suffix_buf: String,
+    matched_exact: bool,
+    first_unknown: Option<(String, u64, u64)>,
+    min_mismatch: Option<(String, String)>,
+    emitted_records: u64,
+    total_bases: u64,
+}
+
+impl NucEngine {
+    fn observe_record(
+        &mut self,
+        record: &BedRecord,
+        raw_line: &[u8],
+        line: u64,
+        rec_idx: u64,
+    ) -> Result<(), Error> {
+        // Empty FASTA is allowed ONLY if `intervals` is empty.
+        if self.reference.is_empty() {
+            return Err(Error::EmptyReference);
+        }
+
+        let Some(chrom_seq) = self.reference.get(record.chrom.as_str()) else {
+            if !self.check_mismatch || self.matched_exact {
+                return Err(Error::UnknownChrom {
+                    chrom: record.chrom.clone(),
+                    line,
+                    record: rec_idx,
+                });
+            }
+            if self.first_unknown.is_none() {
+                self.first_unknown = Some((record.chrom.clone(), line, rec_idx));
+            }
+            if let Some(ref norm_map) = self.ref_norm_to_min_chrom {
+                let norm = normalize_chrom(&record.chrom);
+                if let Some(ref_chrom) = norm_map.get(&norm) {
+                    update_min_mismatch(&mut self.min_mismatch, &record.chrom, ref_chrom);
+                }
+            }
+            return Ok(());
+        };
+
+        // If we previously saw an unknown chromosome while scanning for a
+        // global naming mismatch, seeing an exact match here proves exact
+        // match count > 0, so the earlier missing contig is a true UnknownChrom.
+        if let Some((chrom, unk_line, unk_rec)) = self.first_unknown.take() {
+            return Err(Error::UnknownChrom {
+                chrom,
+                line: unk_line,
+                record: unk_rec,
+            });
+        }
+        self.matched_exact = true;
+
+        let chrom_size = chrom_seq.len() as u64;
+        if record.end > chrom_size {
+            return Err(Error::OutOfBounds {
+                chrom: record.chrom.clone(),
+                start: record.start,
+                end: record.end,
+                chrom_size,
+                line,
+                record: rec_idx,
+            });
+        }
+
+        let start_idx = record.start as usize;
+        let end_idx = record.end as usize;
+        let seq_len = record.end - record.start;
+        let counts = count_slice(&chrom_seq[start_idx..end_idx]);
+        debug_assert_eq!(
+            counts.a + counts.c + counts.g + counts.t + counts.n + counts.other,
+            seq_len
+        );
+
+        let at_count = counts.a + counts.t;
+        let gc_count = counts.g + counts.c;
+        let denom = match self.config.gc_denominator {
+            GcDenominator::Total => seq_len,
+            GcDenominator::Acgt => at_count + gc_count,
+        };
+
+        self.suffix_buf.clear();
+        self.suffix_buf.push('\t');
+        format_fraction_fixed6(at_count, denom, &mut self.suffix_buf);
+        self.suffix_buf.push('\t');
+        format_fraction_fixed6(gc_count, denom, &mut self.suffix_buf);
+        let _ = writeln!(
+            self.suffix_buf,
+            "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            counts.a, counts.c, counts.g, counts.t, counts.n, counts.other, counts.masked, seq_len
+        );
+
+        let row_bytes =
+            raw_line
+                .len()
+                .checked_add(self.suffix_buf.len())
+                .ok_or(Error::OutputTooLarge {
+                    limit: self.max_output_bytes,
+                })?;
+        let new_total =
+            self.output_buf
+                .len()
+                .checked_add(row_bytes)
+                .ok_or(Error::OutputTooLarge {
+                    limit: self.max_output_bytes,
+                })?;
+        if new_total > self.max_output_bytes {
+            return Err(Error::OutputTooLarge {
+                limit: self.max_output_bytes,
+            });
+        }
+
+        self.output_buf.extend_from_slice(raw_line);
+        self.output_buf
+            .extend_from_slice(self.suffix_buf.as_bytes());
+        self.emitted_records += 1;
+        self.total_bases = self.total_bases.saturating_add(seq_len);
+        Ok(())
+    }
+
+    fn finalize<W: Write>(self, intervals_read: u64, writer: &mut W) -> Result<NucReport, Error> {
+        // Finalize pending mismatch / unknown_chrom error before emitting anything.
+        if let Some((chrom, unk_line, unk_rec)) = self.first_unknown {
+            if let Some((intervals_chrom, reference_chrom)) = self.min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    intervals_chrom,
+                    reference_chrom,
+                });
+            }
+            return Err(Error::UnknownChrom {
+                chrom,
+                line: unk_line,
+                record: unk_rec,
+            });
+        }
+
+        if !self.output_buf.is_empty() {
+            writer.write_all(&self.output_buf).map_err(Error::Io)?;
+        }
+        writer.flush().map_err(Error::Io)?;
+
+        Ok(NucReport {
+            reference_contigs: self.reference_contigs,
+            intervals_read,
+            emitted_records: self.emitted_records,
+            total_bases: self.total_bases,
+        })
+    }
+}
+
 /// Profile exact nucleotide composition of plain-text BED3+ intervals
 /// (`intervals_reader`) against an explicit plain-text FASTA reference
 /// (`reference_reader`).
@@ -639,7 +886,7 @@ pub fn profile_intervals<RI: BufRead, RF: BufRead, W: Write>(
     // 1. Parse and index the entire FASTA reference preserving ASCII case for `maskedCount`.
     let seq_limits = SeqReaderLimits::new(limits.max_record_bytes);
     let mut bounded_ref = BoundedBufReader::new(reference_reader, limits.max_input_bytes);
-    let mut reference: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut ref_builder = ReferenceBuilder::new(limits.max_records);
 
     {
         let mut fasta_reader = FastaReader::with_limits(&mut bounded_ref, seq_limits);
@@ -661,82 +908,24 @@ pub fn profile_intervals<RI: BufRead, RF: BufRead, W: Write>(
                 }
             }
 
-            let rec_idx = fasta_reader.records_read() - 1;
-            if rec_idx >= limits.max_records as u64 {
-                return Err(Error::TooManyReferenceContigs {
-                    limit: limits.max_records,
-                });
-            }
-
-            // First ASCII-whitespace-delimited token of the FASTA header.
-            let id_bytes = fasta_rec
-                .header
-                .split(u8::is_ascii_whitespace)
-                .next()
-                .unwrap_or(&[]);
-            if id_bytes.is_empty() || !id_bytes.iter().all(|&b| (0x21..=0x7E).contains(&b)) {
-                return Err(Error::InvalidRefChrom { record: rec_idx });
-            }
-            let chrom = std::str::from_utf8(id_bytes)
-                .expect("validated printable ASCII contig name is valid UTF-8")
-                .to_string();
-
-            if reference.contains_key(&chrom) {
-                return Err(Error::DuplicateChrom {
-                    chrom,
-                    record: rec_idx,
-                });
-            }
-
             let seq = std::mem::take(&mut fasta_rec.seq);
-            reference.insert(chrom, seq);
+            ref_builder.push_contig(&fasta_rec.header, seq)?;
         }
     }
 
-    let reference_contigs = reference.len() as u64;
     let remaining_input_budget = limits
         .max_input_bytes
         .saturating_sub(bounded_ref.bytes_read);
-
-    // Build deterministic canonical contig index for silent-mismatch guardrail.
-    let check_mismatch =
-        config.chrom_mismatch_policy == ChromMismatchPolicy::Reject && !reference.is_empty();
-    let ref_norm_to_min_chrom: Option<HashMap<String, String>> = if check_mismatch {
-        let mut map: HashMap<String, String> = HashMap::with_capacity(reference.len());
-        for chrom in reference.keys() {
-            let norm = normalize_chrom(chrom);
-            match map.get_mut(&norm) {
-                Some(existing) => {
-                    if chrom.as_bytes() < existing.as_bytes() {
-                        existing.clear();
-                        existing.push_str(chrom);
-                    }
-                }
-                None => {
-                    map.insert(norm, chrom.clone());
-                }
-            }
-        }
-        Some(map)
-    } else {
-        None
-    };
+    let mut engine = ref_builder.finish(*config, limits.max_output_bytes);
 
     // 2. Parse, validate, and format all BED3+ intervals into `output_buf`
     //    (bounded by `limits.max_output_bytes`) so any error leaves 0 bytes written.
     let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
     let mut bounded_iv = BoundedBufReader::new(intervals_reader, remaining_input_budget);
-    let mut output_buf: Vec<u8> = Vec::new();
-    let mut suffix_buf = String::with_capacity(96);
-    let mut emitted_records: u64 = 0;
-    let mut total_bases: u64 = 0;
 
     let intervals_read: u64 = {
         let mut bed_reader = BedReader::with_limits(&mut bounded_iv, bed_limits);
         let mut record = BedRecord::default();
-        let mut matched_exact = false;
-        let mut first_unknown: Option<(String, u64, u64)> = None;
-        let mut min_mismatch: Option<(String, String)> = None;
 
         loop {
             match bed_reader.read_record(&mut record) {
@@ -756,146 +945,13 @@ pub fn profile_intervals<RI: BufRead, RF: BufRead, W: Write>(
 
             let line = bed_reader.lines_read();
             let rec_idx = bed_reader.records_read() - 1;
-
-            // Empty FASTA is allowed ONLY if `intervals` is empty.
-            if reference.is_empty() {
-                return Err(Error::EmptyReference);
-            }
-
-            let Some(chrom_seq) = reference.get(record.chrom.as_str()) else {
-                if !check_mismatch || matched_exact {
-                    return Err(Error::UnknownChrom {
-                        chrom: record.chrom.clone(),
-                        line,
-                        record: rec_idx,
-                    });
-                }
-                if first_unknown.is_none() {
-                    first_unknown = Some((record.chrom.clone(), line, rec_idx));
-                }
-                if let Some(ref norm_map) = ref_norm_to_min_chrom {
-                    let norm = normalize_chrom(&record.chrom);
-                    if let Some(ref_chrom) = norm_map.get(&norm) {
-                        update_min_mismatch(&mut min_mismatch, &record.chrom, ref_chrom);
-                    }
-                }
-                continue;
-            };
-
-            // If we previously saw an unknown chromosome while scanning for a
-            // global naming mismatch, seeing an exact match here proves exact
-            // match count > 0, so the earlier missing contig is a true UnknownChrom.
-            if let Some((chrom, unk_line, unk_rec)) = first_unknown {
-                return Err(Error::UnknownChrom {
-                    chrom,
-                    line: unk_line,
-                    record: unk_rec,
-                });
-            }
-            matched_exact = true;
-
-            let chrom_size = chrom_seq.len() as u64;
-            if record.end > chrom_size {
-                return Err(Error::OutOfBounds {
-                    chrom: record.chrom.clone(),
-                    start: record.start,
-                    end: record.end,
-                    chrom_size,
-                    line,
-                    record: rec_idx,
-                });
-            }
-
-            let start_idx = record.start as usize;
-            let end_idx = record.end as usize;
-            let seq_len = record.end - record.start;
-            let counts = count_slice(&chrom_seq[start_idx..end_idx]);
-            debug_assert_eq!(
-                counts.a + counts.c + counts.g + counts.t + counts.n + counts.other,
-                seq_len
-            );
-
-            let at_count = counts.a + counts.t;
-            let gc_count = counts.g + counts.c;
-            let denom = match config.gc_denominator {
-                GcDenominator::Total => seq_len,
-                GcDenominator::Acgt => at_count + gc_count,
-            };
-
-            suffix_buf.clear();
-            suffix_buf.push('\t');
-            format_fraction_fixed6(at_count, denom, &mut suffix_buf);
-            suffix_buf.push('\t');
-            format_fraction_fixed6(gc_count, denom, &mut suffix_buf);
-            let _ = writeln!(
-                suffix_buf,
-                "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                counts.a,
-                counts.c,
-                counts.g,
-                counts.t,
-                counts.n,
-                counts.other,
-                counts.masked,
-                seq_len
-            );
-
-            let raw_line = bed_reader.current_line();
-            let row_bytes =
-                raw_line
-                    .len()
-                    .checked_add(suffix_buf.len())
-                    .ok_or(Error::OutputTooLarge {
-                        limit: limits.max_output_bytes,
-                    })?;
-            let new_total =
-                output_buf
-                    .len()
-                    .checked_add(row_bytes)
-                    .ok_or(Error::OutputTooLarge {
-                        limit: limits.max_output_bytes,
-                    })?;
-            if new_total > limits.max_output_bytes {
-                return Err(Error::OutputTooLarge {
-                    limit: limits.max_output_bytes,
-                });
-            }
-
-            output_buf.extend_from_slice(raw_line);
-            output_buf.extend_from_slice(suffix_buf.as_bytes());
-            emitted_records += 1;
-            total_bases = total_bases.saturating_add(seq_len);
-        }
-
-        // Finalize pending mismatch / unknown_chrom error before emitting anything.
-        if let Some((chrom, unk_line, unk_rec)) = first_unknown {
-            if let Some((intervals_chrom, reference_chrom)) = min_mismatch {
-                return Err(Error::ChromNamingMismatch {
-                    intervals_chrom,
-                    reference_chrom,
-                });
-            }
-            return Err(Error::UnknownChrom {
-                chrom,
-                line: unk_line,
-                record: unk_rec,
-            });
+            engine.observe_record(&record, bed_reader.current_line(), line, rec_idx)?;
         }
 
         bed_reader.records_read()
     };
 
-    if !output_buf.is_empty() {
-        writer.write_all(&output_buf).map_err(Error::Io)?;
-    }
-    writer.flush().map_err(Error::Io)?;
-
-    Ok(NucReport {
-        reference_contigs,
-        intervals_read,
-        emitted_records,
-        total_bases,
-    })
+    engine.finalize(intervals_read, &mut writer)
 }
 
 fn map_fai_err(err: FaiError) -> Error {
@@ -1147,6 +1203,419 @@ pub fn profile_intervals_indexed<RI: BufRead, RF: Read + Seek, FI: BufRead, W: W
         emitted_records,
         total_bases,
     })
+}
+
+const BED_MAGIC_LEN: usize = 6;
+
+fn bed_looks_compressed(prefix: &[u8]) -> bool {
+    const SIGS: [&[u8]; 4] = [
+        &[0x1f, 0x8b],                         // gzip
+        b"BZh",                                // bzip2
+        &[0x28, 0xb5, 0x2f, 0xfd],             // zstd
+        &[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], // xz
+    ];
+    SIGS.iter().any(|sig| prefix.starts_with(sig))
+}
+
+fn map_push_seq_err(err: PushSeqError<Error>) -> Error {
+    match err {
+        PushSeqError::Seq(e) => Error::SeqIo(e),
+        PushSeqError::Callback(e) => e,
+    }
+}
+
+struct SharedLineFeed {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    local: Vec<u8>,
+    pos: usize,
+}
+
+impl SharedLineFeed {
+    fn new(inbox: Arc<Mutex<Vec<u8>>>) -> Self {
+        Self {
+            inbox,
+            local: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SharedLineFeed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for SharedLineFeed {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.local.len() {
+            self.local.clear();
+            self.pos = 0;
+            let mut inbox = self.inbox.lock().expect("bed-nuc line feed poisoned");
+            std::mem::swap(&mut self.local, &mut *inbox);
+        }
+        Ok(&self.local[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos += amt;
+    }
+}
+
+struct BedStreamBody {
+    inbox: Arc<Mutex<Vec<u8>>>,
+    reader: BedReader<SharedLineFeed>,
+    record: BedRecord,
+    prefix: [u8; BED_MAGIC_LEN],
+    prefix_len: usize,
+    magic_checked: bool,
+    pending_line: Vec<u8>,
+}
+
+enum BedNucPhase {
+    ReceivingReference {
+        config: Config,
+        limits: Limits,
+        ref_bytes_read: usize,
+        decoder: Box<PushSeqDecoder>,
+        builder: Box<ReferenceBuilder>,
+    },
+    ReceivingIntervals {
+        engine: Box<NucEngine>,
+        bed_limits: BedIoLimits,
+        max_input_bytes: usize,
+        remaining_input_budget: usize,
+        iv_bytes_read: usize,
+        body: Box<BedStreamBody>,
+    },
+    Finished(NucReport),
+    Poisoned,
+}
+
+/// Push-based incremental `moonwater.bed-nuc` session (`moonwater-stream-v1`).
+///
+/// Ingests port `reference` (plain-text FASTA, preserving ASCII case for
+/// `maskedCount`) directly into the contig map via [`moonwater_seqio::PushSeqDecoder`]
+/// without retaining a raw FASTA copy, then streams port `intervals` (plain-text
+/// BED3+) line-by-line during [`Self::push_intervals`]. Preserves the contract's
+/// fail-closed **0 output bytes on any error** invariant (including
+/// [`Error::ChromNamingMismatch`]) by flushing validated output rows on
+/// [`Self::end_intervals`], producing 100% byte-for-byte identical output and
+/// errors to [`profile_intervals`].
+pub struct BedNucStream {
+    phase: BedNucPhase,
+}
+
+impl BedNucStream {
+    /// Construct a push-streaming nucleotide profiling session.
+    pub fn new(config: Config, limits: Limits) -> Self {
+        let seq_limits = SeqReaderLimits::new(limits.max_record_bytes);
+        Self {
+            phase: BedNucPhase::ReceivingReference {
+                config,
+                limits,
+                ref_bytes_read: 0,
+                decoder: Box::new(PushSeqDecoder::with_limits(SeqFormat::Fasta, seq_limits)),
+                builder: Box::new(ReferenceBuilder::new(limits.max_records)),
+            },
+        }
+    }
+
+    /// Push a chunk of plain-text FASTA bytes to port `reference`.
+    pub fn push_reference(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedNucPhase::Poisoned);
+        match phase {
+            BedNucPhase::ReceivingReference {
+                config,
+                limits,
+                mut ref_bytes_read,
+                mut decoder,
+                mut builder,
+            } => {
+                let remaining = limits.max_input_bytes.saturating_sub(ref_bytes_read);
+                let take = chunk.len().min(remaining);
+                let exceeded = chunk.len() > take;
+                if take > 0 {
+                    ref_bytes_read += take;
+                    decoder
+                        .push(&chunk[..take], &mut |rec: &SeqRecord| {
+                            builder.push_contig(rec.header(), rec.seq().to_vec())
+                        })
+                        .map_err(map_push_seq_err)?;
+                }
+                if exceeded {
+                    return Err(Error::InputTooLarge {
+                        port: "reference",
+                        limit: limits.max_input_bytes,
+                    });
+                }
+                self.phase = BedNucPhase::ReceivingReference {
+                    config,
+                    limits,
+                    ref_bytes_read,
+                    decoder,
+                    builder,
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "cannot push port `reference` after reference EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Signal EOF on port `reference`, finalize the contig index and canonical
+    /// mismatch map, drop the FASTA decoder buffers, and prepare to stream port
+    /// `intervals`.
+    pub fn end_reference(&mut self) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedNucPhase::Poisoned);
+        match phase {
+            BedNucPhase::ReceivingReference {
+                config,
+                limits,
+                ref_bytes_read,
+                mut decoder,
+                mut builder,
+            } => {
+                decoder
+                    .finish(&mut |rec: &SeqRecord| {
+                        builder.push_contig(rec.header(), rec.seq().to_vec())
+                    })
+                    .map_err(map_push_seq_err)?;
+                drop(decoder);
+
+                let remaining_input_budget = limits.max_input_bytes.saturating_sub(ref_bytes_read);
+                let engine = builder.finish(config, limits.max_output_bytes);
+                let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+                let inbox = Arc::new(Mutex::new(Vec::new()));
+                let feed = SharedLineFeed::new(Arc::clone(&inbox));
+                let reader = BedReader::with_limits(feed, bed_limits);
+
+                self.phase = BedNucPhase::ReceivingIntervals {
+                    engine: Box::new(engine),
+                    bed_limits,
+                    max_input_bytes: limits.max_input_bytes,
+                    remaining_input_budget,
+                    iv_bytes_read: 0,
+                    body: Box::new(BedStreamBody {
+                        inbox,
+                        reader,
+                        record: BedRecord::default(),
+                        prefix: [0u8; BED_MAGIC_LEN],
+                        prefix_len: 0,
+                        magic_checked: false,
+                        pending_line: Vec::new(),
+                    }),
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `reference` has already reached EOF".to_string(),
+                ))
+            }
+        }
+    }
+
+    fn drain_intervals(body: &mut BedStreamBody, engine: &mut NucEngine) -> Result<(), Error> {
+        while body
+            .reader
+            .read_record(&mut body.record)
+            .map_err(Error::BedIo)?
+        {
+            let line = body.reader.lines_read();
+            let rec_idx = body.reader.records_read() - 1;
+            engine.observe_record(&body.record, body.reader.current_line(), line, rec_idx)?;
+        }
+        Ok(())
+    }
+
+    fn feed_interval_slice(
+        bytes: &[u8],
+        max_line: usize,
+        body: &mut BedStreamBody,
+        engine: &mut NucEngine,
+    ) -> Result<(), Error> {
+        let tail = if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+            {
+                let mut buf = body.inbox.lock().expect("bed-nuc line feed poisoned");
+                buf.extend_from_slice(&body.pending_line);
+                buf.extend_from_slice(&bytes[..=last_nl]);
+            }
+            body.pending_line.clear();
+            Self::drain_intervals(body, engine)?;
+            &bytes[last_nl + 1..]
+        } else {
+            bytes
+        };
+
+        if !tail.is_empty() {
+            if body
+                .pending_line
+                .len()
+                .checked_add(tail.len())
+                .is_none_or(|n| n > max_line)
+            {
+                let take = max_line
+                    .saturating_sub(body.pending_line.len())
+                    .saturating_add(1)
+                    .min(tail.len());
+                {
+                    let mut buf = body.inbox.lock().expect("bed-nuc line feed poisoned");
+                    buf.extend_from_slice(&body.pending_line);
+                    buf.extend_from_slice(&tail[..take]);
+                }
+                body.pending_line.clear();
+                Self::drain_intervals(body, engine)?;
+            } else {
+                body.pending_line.extend_from_slice(tail);
+            }
+        }
+        Ok(())
+    }
+
+    /// Push a chunk of plain-text BED3+ bytes to port `intervals`.
+    ///
+    /// Formatted rows are buffered until [`Self::end_intervals`] so any input,
+    /// mismatch, or limit error emits 0 bytes to `out`.
+    pub fn push_intervals<W: Write>(&mut self, chunk: &[u8], _out: &mut W) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedNucPhase::Poisoned);
+        match phase {
+            BedNucPhase::ReceivingIntervals {
+                mut engine,
+                bed_limits,
+                max_input_bytes,
+                remaining_input_budget,
+                mut iv_bytes_read,
+                mut body,
+            } => {
+                let remaining = remaining_input_budget.saturating_sub(iv_bytes_read);
+                let take = chunk.len().min(remaining);
+                let exceeded = chunk.len() > take;
+                let mut slice = &chunk[..take];
+                iv_bytes_read += take;
+
+                if !slice.is_empty() && !body.magic_checked {
+                    let need = BED_MAGIC_LEN - body.prefix_len;
+                    let grab = slice.len().min(need);
+                    body.prefix[body.prefix_len..body.prefix_len + grab]
+                        .copy_from_slice(&slice[..grab]);
+                    body.prefix_len += grab;
+                    slice = &slice[grab..];
+                    if body.prefix_len == BED_MAGIC_LEN {
+                        if bed_looks_compressed(&body.prefix) {
+                            let mut probe = BedReader::with_limits(&body.prefix[..], bed_limits);
+                            let err = probe
+                                .read_record(&mut BedRecord::default())
+                                .expect_err("compressed magic must fail BedReader");
+                            return Err(Error::BedIo(err));
+                        }
+                        body.magic_checked = true;
+                        let pref = body.prefix;
+                        Self::feed_interval_slice(
+                            &pref[..],
+                            bed_limits.max_line_bytes,
+                            &mut body,
+                            &mut engine,
+                        )?;
+                    }
+                }
+
+                if !slice.is_empty() {
+                    Self::feed_interval_slice(
+                        slice,
+                        bed_limits.max_line_bytes,
+                        &mut body,
+                        &mut engine,
+                    )?;
+                }
+
+                if exceeded {
+                    return Err(Error::InputTooLarge {
+                        port: "intervals",
+                        limit: max_input_bytes,
+                    });
+                }
+
+                self.phase = BedNucPhase::ReceivingIntervals {
+                    engine,
+                    bed_limits,
+                    max_input_bytes,
+                    remaining_input_budget,
+                    iv_bytes_read,
+                    body,
+                };
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `intervals` is not active".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Signal EOF on port `intervals`, validate any trailing line, evaluate the
+    /// chrom-mismatch guardrail, write validated TSV output to `out`, and record
+    /// the final [`NucReport`].
+    pub fn end_intervals<W: Write>(&mut self, out: &mut W) -> Result<(), Error> {
+        let phase = std::mem::replace(&mut self.phase, BedNucPhase::Poisoned);
+        match phase {
+            BedNucPhase::ReceivingIntervals {
+                mut engine,
+                mut body,
+                ..
+            } => {
+                if !body.magic_checked {
+                    if body.prefix_len > 0 {
+                        {
+                            let mut buf = body.inbox.lock().expect("bed-nuc line feed poisoned");
+                            buf.extend_from_slice(&body.prefix[..body.prefix_len]);
+                        }
+                        Self::drain_intervals(&mut body, &mut engine)?;
+                    }
+                } else if !body.pending_line.is_empty() {
+                    {
+                        let mut buf = body.inbox.lock().expect("bed-nuc line feed poisoned");
+                        buf.extend_from_slice(&body.pending_line);
+                    }
+                    body.pending_line.clear();
+                    Self::drain_intervals(&mut body, &mut engine)?;
+                }
+
+                let intervals_read = body.reader.records_read();
+                let report = engine.finalize(intervals_read, out)?;
+                self.phase = BedNucPhase::Finished(report);
+                Ok(())
+            }
+            other => {
+                self.phase = other;
+                Err(Error::InvalidConfig(
+                    "port `intervals` is not active".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Return the final [`NucReport`] after both `reference` and `intervals` reached EOF.
+    pub fn finish(self) -> Result<NucReport, Error> {
+        match self.phase {
+            BedNucPhase::Finished(report) => Ok(report),
+            _ => Err(Error::InvalidConfig(
+                "cannot finish bed-nuc stream before both `reference` and `intervals` reach EOF"
+                    .to_string(),
+            )),
+        }
+    }
 }
 
 /// Parse scientific configuration JSON for `moonwater.bed-nuc` v0.1.0

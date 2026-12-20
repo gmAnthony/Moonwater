@@ -56,6 +56,7 @@
     "documentationRef": "doc.moonwater.vcf-concordance.1.0.0",
     "configSchemaRef": "schema.moonwater.vcf-concordance.v1",
     "resolvedDefaults": {
+      "assumeSorted": false,
       "chromMismatchPolicy": "reject",
       "compareGenotypes": true,
       "matchMode": "exact_allele",
@@ -74,11 +75,12 @@
       "Under matchMode=exact_allele (default), each non-'.' ALT allele yields a distinct set key (CHROM, POS, REF_upper, ALT_upper); under matchMode=site_pos, each record with at least one non-'.' ALT allele yields a distinct set key (CHROM, POS). Duplicate keys within a single VCF retain the first occurrence deterministically.",
       "When compareGenotypes=true (default), both truth and query must declare strictly more than sampleIndex sample columns (else exit code 2, kind=missing_sample); exact_allele classifies diploid GT into hom_ref/het/hom_alt/other (or ordered separator+role tuples when phaseSensitive=true), while site_pos compares resolved uppercase allele multisets (or ordered separator+allele tuples when phaseSensitive=true).",
       "Precision, recall, F1 (2*TP / (2*TP + FP + FN)), and genotype concordanceRate are formatted deterministically to 6 decimal places via exact u128 round-half-to-even arithmetic (or null on zero denominator) with zero floating-point drift across native, WASM, and Python.",
-      "Under chromMismatchPolicy=reject (default), if truth and query both have >=1 included variant, share 0 exact chromosomes, and at least one pair matches after canonical contig normalization (chr1<->1, chrM<->MT), execution fails closed with exit code 2 (chrom_naming_mismatch)."
+      "Under chromMismatchPolicy=reject (default), if truth and query both have >=1 included variant, share 0 exact chromosomes, and at least one pair matches after canonical contig normalization (chr1<->1, chrM<->MT), execution fails closed with exit code 2 (chrom_naming_mismatch).",
+      "When assumeSorted=true (opt-in; default false), both truth and query must be sorted in non-decreasing ASCII byte (CHROM, POS) order across all parsed data records; out-of-order records fail closed with exit code 2 (kind=unsorted_input) while sorted pairs emit output byte-for-byte identical to assumeSorted=false."
     ],
     "limitations": [
       "Performs exact coordinate/allele and genotype set comparison only\u2014NOT haplotype-graph equivalence benchmarking (hap.py / rtg vcfeval). Normalize inputs first with moonwater.vcf-normalize.",
-      "Materializes distinct variant keys from truth and query in O(K_t + K_q) memory (bounded per port by max_line_bytes and max_records).",
+      "Default mode (assumeSorted=false) materializes distinct variant keys from truth and query in O(L_max + K_t + K_q + C) memory; opt-in assumeSorted=true streams native two-cursor merge-join in O(L_max + K_pos + C) memory (bounded per port by max_line_bytes and max_records).",
       "Shipped core has 0 external dependencies (internal moonwater-vcfio only) and #![forbid(unsafe_code)].",
       "Component conformance is verified against an independent pure-Python oracle on synthetic fixtures and seeded randomized trials; clinical and whole-workflow scientific validation is not-provided."
     ],
@@ -97,16 +99,17 @@
       }
     ],
     "complexity": {
-      "summary": "Hashes distinct included variant keys from truth and query, then computes exact set intersection and sorted per-chromosome totals",
+      "summary": "Hashes distinct included variant keys from truth and query (or streams a two-cursor merge-join when assumeSorted=true), then emits exact set intersection and sorted per-chromosome totals",
       "time": "O(B_t + B_q + K_t + K_q + C log C)",
       "space": "O(L_max + K_t + K_q + C)",
       "variables": [
         "B_t, B_q = input bytes on ports truth and query",
         "K_t, K_q = distinct included variant keys in truth and query",
+        "K_pos = maximum distinct included variant keys at a single (CHROM, POS) coordinate (for assumeSorted=true)",
         "L_max = maximum single line length in bytes",
         "C = distinct chromosomes across included variants"
       ],
-      "note": "Streams truth and query independently through moonwater-vcfio into hash maps of distinct variant keys and genotype states (bounded independently per port by max_line_bytes and max_records), then sorts the C distinct chromosomes ascending by ASCII name."
+      "note": "Default mode (assumeSorted=false) streams truth and query independently through moonwater-vcfio into hash maps of distinct variant keys and genotype states in O(L_max + K_t + K_q + C) space. Opt-in assumeSorted=true runs a lockstep two-cursor merge-join in O(L_max + K_pos + C) space on native readers, failing closed with unsorted_input if either stream violates non-decreasing ASCII (CHROM, POS) order. Under moonwater-stream-v1, truth is indexed incrementally first and query streams incrementally line-by-line (O(L_max + K_pos + C) query-side dedup when assumeSorted=true)."
     },
     "dataFlow": {
       "memoryClass": "full-reference-or-sort",
@@ -124,9 +127,9 @@
       "pipelineBreaker": true,
       "volumeProfile": "fixed-summary",
       "computeWeight": "moderate",
-      "hostGuidance": "Materializes normalized genotype keys for both `truth` and `query` callsets before computing TP/FP/FN/Gt concordance at finish; isolate behind Wave `stageCut` boundaries."
+      "hostGuidance": "Default mode (assumeSorted=false) materializes normalized genotype keys for both `truth` and `query` callsets before computing TP/FP/FN/GT concordance at finish; opt-in `assumeSorted=true` enables O(L_max + K_pos + C) two-cursor merge-join on native streams, and `moonwater-stream-v1` ingests `truth` then streams `query` incrementally (`[\"truth\",\"query\"]`). Isolate behind Wave `stageCut` boundaries."
     },
-    "markdown": "Exact 2-input VCF 4.x variant and single-sample genotype concordance microtool (`moonwater-vcf-concordance`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007)**: accepts named input ports `truth` and `query` (plain-text VCF 4.x).\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact set & genotype metrics**: computes `truePositives`, `falsePositives`, `falseNegatives`, `precision`, `recall`, `f1`, ASCII-sorted `byChrom`, and optional `genotypeStats` (`exact_allele` or `site_pos`, `passOnly`, `phaseSensitive`, `sampleIndex`).\n- **Honest scope (Article 2)**: exact coordinate/allele and genotype set comparison only\u2014NOT a haplotype-graph engine like `hap.py` or `rtg vcfeval`. Normalize both callsets first with `moonwater.vcf-normalize`; clinical validation belongs to the laboratory/study (`scientificValidation: not-provided`)."
+    "markdown": "Exact 2-input VCF 4.x variant and single-sample genotype concordance microtool (`moonwater-vcf-concordance`).\n\n- **Multi-input `moonwater-abi-v2` (ADR-0007) & `moonwater-stream-v1` (ADR-0013)**: accepts named input ports `truth` and `query` (plain-text VCF 4.x).\n- **Opt-in `assumeSorted` merge-join**: default `assumeSorted=false` accepts unsorted VCFs; `assumeSorted=true` streams a fail-closed `O(L_max + K_pos + C)` merge-join on non-decreasing ASCII `(CHROM, POS)`-sorted VCFs with byte-for-byte identical output.\n- **Zero external dependencies** (`moonwater-vcfio` internal only) and `#![forbid(unsafe_code)]`.\n- **Exact set & genotype metrics**: computes `truePositives`, `falsePositives`, `falseNegatives`, `precision`, `recall`, `f1`, ASCII-sorted `byChrom`, and optional `genotypeStats` (`exact_allele` or `site_pos`, `passOnly`, `phaseSensitive`, `sampleIndex`).\n- **Honest scope (Article 2)**: exact coordinate/allele and genotype set comparison only\u2014NOT a haplotype-graph engine like `hap.py` or `rtg vcfeval`. Normalize both callsets first with `moonwater.vcf-normalize`; clinical validation belongs to the laboratory/study (`scientificValidation: not-provided`)."
   },
   "configSchema": {
     "id": "schema.moonwater.vcf-concordance.v1",
@@ -171,6 +174,11 @@
           "ignore"
         ],
         "default": "reject"
+      },
+      {
+        "name": "assumeSorted",
+        "kind": "boolean",
+        "default": false
       }
     ]
   },

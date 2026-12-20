@@ -300,13 +300,17 @@ export async function fetchSealedWasm(toolId, version, catalogBase = '/catalog/a
  * Normalize a StreamInputSource into a Blob for File.slice() indexing.
  *
  * @param {StreamInputSource} source
- * @returns {Blob}
+ * @returns {Promise<Blob>}
  */
-function toBlob(source) {
+async function toBlob(source) {
   if (source instanceof Blob) return source;
-  const copy = new Uint8Array(new ArrayBuffer(source.byteLength));
-  copy.set(source);
-  return new Blob([copy]);
+  if (source instanceof Uint8Array) {
+    const copy = new Uint8Array(new ArrayBuffer(source.byteLength));
+    copy.set(source);
+    return new Blob([copy]);
+  }
+  const buf = await source.slice(0, source.size).arrayBuffer();
+  return new Blob([buf]);
 }
 
 /**
@@ -471,7 +475,7 @@ export async function runSomaticPanelPreflight(options) {
     if (parsedIndex.kind === 'tbi' || (parsedIndex.kind === 'csi' && parsedIndex.tabixHeader !== null)) {
       throw new Error('BAM pre-slicing requires a .bai or BAM .csi index.');
     }
-    const tumorBlob = toBlob(options.tumorAlignments);
+    const tumorBlob = await toBlob(options.tumorAlignments);
     const sliced = await sliceIndexedBamBlob(tumorBlob, options.tumorIndexBytes, trimmedRegion);
     const slicedCopy = new Uint8Array(new ArrayBuffer(sliced.bytes.byteLength));
     slicedCopy.set(sliced.bytes);

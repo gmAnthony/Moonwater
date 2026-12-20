@@ -21,12 +21,19 @@ import {
   type ReceiptDigest,
 } from './receipt.js';
 import { IncrementalSha256, sha256Hex } from './sha256.js';
+import type { StreamOutputSink } from './sink.js';
 
 export const DEFAULT_PREVIEW_LIMIT_BYTES = 64 * 1024; // 64 KiB
 
 export type MoonwaterModuleInput = ArrayBuffer | Uint8Array | WebAssembly.Module;
 
-export type StreamInputSource = Uint8Array | Blob;
+export type SliceableInputSource = {
+  readonly size: number;
+  slice(start?: number, end?: number): { arrayBuffer(): Promise<ArrayBuffer> };
+  arrayBuffer?(): Promise<ArrayBuffer>;
+};
+
+export type StreamInputSource = Uint8Array | Blob | SliceableInputSource;
 
 export type StreamProgressEvent = {
   port: string;
@@ -80,6 +87,13 @@ export type RunMoonwaterToolOptions = {
    */
   gzipDecompressModule?: MoonwaterModuleInput;
   moonwaterVersion?: string;
+  /**
+   * Optional streaming output sink (`WritableStream`, OPFS file handle, etc.).
+   * When provided, emitted output chunks are written directly to `outputSink`
+   * without accumulating `outputChunks` in JS heap RAM, while preserving
+   * identical `outputDigest`, `outputTextPreview`, and ADR-0008 `receiptJson`.
+   */
+  outputSink?: StreamOutputSink;
   onProgress?: (event: StreamProgressEvent) => void;
 };
 
@@ -90,6 +104,7 @@ export type RunMoonwaterToolResult = {
   outputDigest: ReceiptDigest;
   inputDigests: Record<string, ReceiptDigest>;
   streamed: boolean;
+  outputStreamedToSink?: boolean;
   chunkBytes?: number;
   portOrder?: string[];
   receiptJson?: string;
@@ -498,7 +513,10 @@ async function materializeSource(source: StreamInputSource): Promise<Uint8Array<
   if (source instanceof Uint8Array) {
     return toOwnedBytes(source);
   }
-  return new Uint8Array(await source.arrayBuffer());
+  if (typeof source.arrayBuffer === 'function') {
+    return new Uint8Array(await source.arrayBuffer());
+  }
+  return new Uint8Array(await source.slice(0, source.size).arrayBuffer());
 }
 
 function decodeTextPreview(bytes: Uint8Array): string {
@@ -953,224 +971,469 @@ async function decompressSourceToBytes(
 export async function runMoonwaterTool(
   options: RunMoonwaterToolOptions,
 ): Promise<RunMoonwaterToolResult> {
-  if (options.input !== undefined && options.inputs !== undefined) {
-    throw new MoonwaterWasmError({
-      kind: 'config',
-      status: 3,
-      message: 'Pass either `input` or `inputs`, not both.',
-    });
-  }
-  if (options.input === undefined && options.inputs === undefined) {
-    throw new MoonwaterWasmError({
-      kind: 'config',
-      status: 3,
-      message: 'Either `input` or `inputs` must be provided.',
-    });
-  }
+  const outputSink = options.outputSink;
+  let sinkFinalized = false;
+  const abortSinkSafely = async (reason: unknown) => {
+    if (!outputSink || sinkFinalized) return;
+    sinkFinalized = true;
+    try {
+      await outputSink.abort?.(reason);
+    } catch {
+      // Preserve the original failure reason.
+    }
+  };
 
-  const config = options.config ?? {};
-  if (!isPlainObject(config)) {
-    throw new MoonwaterWasmError({
-      kind: 'config',
-      status: 3,
-      message: 'Tool `config` must be a plain JSON object.',
-    });
-  }
-
-  const inlineOutputLimitBytes =
-    options.inlineOutputLimitBytes !== undefined
-      ? Math.max(0, Math.floor(options.inlineOutputLimitBytes))
-      : STREAM_INLINE_OUTPUT_LIMIT_BYTES;
-  const previewLimitBytes =
-    options.previewLimitBytes !== undefined
-      ? Math.max(0, Math.floor(options.previewLimitBytes))
-      : DEFAULT_PREVIEW_LIMIT_BYTES;
-
-  const { compiled } = await compileMoonwaterModule(options.module);
-  const instance = await instantiateZeroImportModule(compiled);
-  const exports = instance.exports;
-
-  // 1. Streaming path (`moonwater-stream-v1`)
-  if (hasStreamingExports(exports)) {
-    const profile = resolveBrowserExecutionProfile();
-    let chunkBytes: number;
-    if (options.chunkBytes !== undefined) {
-      if (!Number.isSafeInteger(options.chunkBytes) || options.chunkBytes <= 0) {
-        throw new MoonwaterWasmError({
-          kind: 'config',
-          status: 3,
-          message: 'Streaming `chunkBytes` must be a positive safe integer.',
-        });
-      }
-      if (options.chunkBytes > MAX_STREAM_CHUNK_BYTES) {
-        throw new MoonwaterWasmError({
-          kind: 'limit',
-          status: 4,
-          message: `Streaming chunkBytes (${options.chunkBytes}) exceeds the ${MAX_STREAM_CHUNK_BYTES}-byte safe ceiling.`,
-        });
-      }
-      chunkBytes = options.chunkBytes;
-    } else {
-      chunkBytes = profile.chunkBytes;
+  try {
+    if (options.input !== undefined && options.inputs !== undefined) {
+      throw new MoonwaterWasmError({
+        kind: 'config',
+        status: 3,
+        message: 'Pass either `input` or `inputs`, not both.',
+      });
+    }
+    if (options.input === undefined && options.inputs === undefined) {
+      throw new MoonwaterWasmError({
+        kind: 'config',
+        status: 3,
+        message: 'Either `input` or `inputs` must be provided.',
+      });
     }
 
-    const portOrder = readStreamPortOrder(exports);
-    const streamInputs: Record<string, StreamInputSource> = {};
-    if (options.input !== undefined) {
-      if (portOrder.length !== 1) {
-        throw new MoonwaterWasmError({
-          kind: 'config',
-          status: 3,
-          message: `Multi-port module requires named \`inputs\` for ports [${portOrder.join(', ')}].`,
-        });
+    const config = options.config ?? {};
+    if (!isPlainObject(config)) {
+      throw new MoonwaterWasmError({
+        kind: 'config',
+        status: 3,
+        message: 'Tool `config` must be a plain JSON object.',
+      });
+    }
+
+    const inlineOutputLimitBytes =
+      options.inlineOutputLimitBytes !== undefined
+        ? Math.max(0, Math.floor(options.inlineOutputLimitBytes))
+        : STREAM_INLINE_OUTPUT_LIMIT_BYTES;
+    const previewLimitBytes =
+      options.previewLimitBytes !== undefined
+        ? Math.max(0, Math.floor(options.previewLimitBytes))
+        : DEFAULT_PREVIEW_LIMIT_BYTES;
+
+    const { compiled } = await compileMoonwaterModule(options.module);
+    const instance = await instantiateZeroImportModule(compiled);
+    const exports = instance.exports;
+
+    // 1. Streaming path (`moonwater-stream-v1`)
+    if (hasStreamingExports(exports)) {
+      const profile = resolveBrowserExecutionProfile();
+      let chunkBytes: number;
+      if (options.chunkBytes !== undefined) {
+        if (!Number.isSafeInteger(options.chunkBytes) || options.chunkBytes <= 0) {
+          throw new MoonwaterWasmError({
+            kind: 'config',
+            status: 3,
+            message: 'Streaming `chunkBytes` must be a positive safe integer.',
+          });
+        }
+        if (options.chunkBytes > MAX_STREAM_CHUNK_BYTES) {
+          throw new MoonwaterWasmError({
+            kind: 'limit',
+            status: 4,
+            message: `Streaming chunkBytes (${options.chunkBytes}) exceeds the ${MAX_STREAM_CHUNK_BYTES}-byte safe ceiling.`,
+          });
+        }
+        chunkBytes = options.chunkBytes;
+      } else {
+        chunkBytes = profile.chunkBytes;
       }
-      streamInputs[portOrder[0]] = options.input;
-    } else {
-      const supplied = options.inputs!;
-      const expected = new Set(portOrder);
+
+      const portOrder = readStreamPortOrder(exports);
+      const streamInputs: Record<string, StreamInputSource> = {};
+      if (options.input !== undefined) {
+        if (portOrder.length !== 1) {
+          throw new MoonwaterWasmError({
+            kind: 'config',
+            status: 3,
+            message: `Multi-port module requires named \`inputs\` for ports [${portOrder.join(', ')}].`,
+          });
+        }
+        streamInputs[portOrder[0]] = options.input;
+      } else {
+        const supplied = options.inputs!;
+        const expected = new Set(portOrder);
+        for (const port of portOrder) {
+          if (!Object.prototype.hasOwnProperty.call(supplied, port)) {
+            throw new MoonwaterWasmError({
+              kind: 'config',
+              status: 3,
+              message: `Missing required streaming input port "${port}".`,
+            });
+          }
+          streamInputs[port] = supplied[port];
+        }
+        for (const suppliedPort of Object.keys(supplied)) {
+          if (!expected.has(suppliedPort)) {
+            throw new MoonwaterWasmError({
+              kind: 'config',
+              status: 3,
+              message: `Unexpected streaming input port "${suppliedPort}".`,
+            });
+          }
+        }
+      }
+
+      const { ports: decompressPortSet, normalized: normalizedDecompress } =
+        resolveDecompressPortSet(options.decompress, portOrder);
+      const gzCompiled =
+        options.gzipDecompressModule !== undefined && decompressPortSet.size > 0
+          ? await compileStreamingGzipModule(options.gzipDecompressModule)
+          : null;
+
+      const resolvedMeta: StreamExecutionMeta = {
+        maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
+        ...options.meta,
+      };
+
+      const outputHasher = new IncrementalSha256();
+      const outputChunks: Uint8Array<ArrayBuffer>[] = [];
+      const pendingSinkChunks: Uint8Array<ArrayBuffer>[] = [];
+      let outputTotalBytes = 0;
+
+      const previewChunks: Uint8Array<ArrayBuffer>[] = [];
+      let previewCollectedBytes = 0;
+
+      const onEmit = (view: Uint8Array) => {
+        if (view.byteLength === 0) return;
+        outputHasher.update(view);
+        const owned = new Uint8Array(view);
+        if (outputSink) {
+          pendingSinkChunks.push(owned);
+        } else {
+          outputChunks.push(owned);
+        }
+        outputTotalBytes += owned.byteLength;
+        if (previewCollectedBytes < previewLimitBytes) {
+          const remaining = previewLimitBytes - previewCollectedBytes;
+          const take = owned.byteLength <= remaining ? owned : owned.slice(0, remaining);
+          previewChunks.push(take);
+          previewCollectedBytes += take.byteLength;
+        }
+      };
+
+      const flushPendingToSink = async () => {
+        if (!outputSink || pendingSinkChunks.length === 0) return;
+        const batch = pendingSinkChunks.splice(0, pendingSinkChunks.length);
+        for (const chunk of batch) {
+          await outputSink.write(chunk);
+        }
+      };
+
+      let maxInputSize = 0;
       for (const port of portOrder) {
-        if (!Object.prototype.hasOwnProperty.call(supplied, port)) {
-          throw new MoonwaterWasmError({
-            kind: 'config',
-            status: 3,
-            message: `Missing required streaming input port "${port}".`,
-          });
-        }
-        streamInputs[port] = supplied[port];
+        const source = streamInputs[port];
+        const len = source instanceof Uint8Array ? source.byteLength : source.size;
+        if (len > maxInputSize) maxInputSize = len;
       }
-      for (const suppliedPort of Object.keys(supplied)) {
-        if (!expected.has(suppliedPort)) {
-          throw new MoonwaterWasmError({
-            kind: 'config',
-            status: 3,
-            message: `Unexpected streaming input port "${suppliedPort}".`,
-          });
+      const initialChunkCap = maxInputSize > 0 ? Math.min(chunkBytes, maxInputSize) : 0;
+
+      const session = initStreamSession(
+        exports,
+        config,
+        resolvedMeta,
+        initialChunkCap,
+        portOrder,
+      );
+
+      const inputDigests: Record<string, ReceiptDigest> = {};
+      try {
+        for (const port of portOrder) {
+          const source = streamInputs[port];
+          const isBlob = !(source instanceof Uint8Array);
+          const totalBytes = isBlob ? source.size : source.byteLength;
+          const portHasher = new IncrementalSha256();
+          const shouldDecompress = gzCompiled !== null && decompressPortSet.has(port);
+
+          if (shouldDecompress && gzCompiled !== null) {
+            const gzInstance = await instantiateZeroImportModule(gzCompiled);
+            const gzExports = gzInstance.exports as MoonwaterStreamV1Exports;
+            const gzChunkCap = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
+            const gzSession = initStreamSession(gzExports, {}, resolvedMeta, gzChunkCap, ['compressed']);
+            const forwardDecompressed = (decompressedView: Uint8Array) => {
+              if (decompressedView.byteLength === 0) return;
+              session.push(port, decompressedView, onEmit);
+            };
+            try {
+              if (totalBytes === 0) {
+                options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
+              } else {
+                for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+                  const end = Math.min(totalBytes, offset + chunkBytes);
+                  const chunk = isBlob
+                    ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+                    : source.subarray(offset, end);
+                  portHasher.update(chunk);
+                  gzSession.push('compressed', chunk, forwardDecompressed);
+                  await flushPendingToSink();
+                  options.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
+                }
+              }
+              gzSession.endPort('compressed', forwardDecompressed);
+              await flushPendingToSink();
+              gzSession.finish(forwardDecompressed);
+              await flushPendingToSink();
+            } finally {
+              gzSession.dispose();
+            }
+          } else if (totalBytes === 0) {
+            options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
+          } else {
+            for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
+              const end = Math.min(totalBytes, offset + chunkBytes);
+              const chunk = isBlob
+                ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
+                : source.subarray(offset, end);
+              portHasher.update(chunk);
+              session.push(port, chunk, onEmit);
+              await flushPendingToSink();
+              options.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
+            }
+          }
+
+          session.endPort(port, onEmit);
+          await flushPendingToSink();
+          inputDigests[port] = {
+            bytes: portHasher.totalBytes(),
+            sha256: portHasher.digestHex(),
+          };
         }
+
+        session.finish(onEmit);
+        await flushPendingToSink();
+      } finally {
+        session.dispose();
       }
+
+      if (outputSink) {
+        sinkFinalized = true;
+        await outputSink.finish?.();
+      }
+
+      const outputBlob = outputSink
+        ? new Blob([], { type: 'application/octet-stream' })
+        : new Blob(outputChunks, { type: 'application/octet-stream' });
+      const outputBytes = outputSink
+        ? undefined
+        : outputTotalBytes <= inlineOutputLimitBytes
+          ? concatChunks(outputChunks, outputTotalBytes)
+          : undefined;
+      const outputTextPreview = decodeTextPreview(concatChunks(previewChunks, previewCollectedBytes));
+      const outputDigest: ReceiptDigest = {
+        bytes: outputHasher.totalBytes(),
+        sha256: outputHasher.digestHex(),
+      };
+
+      const receiptJson = options.tool
+        ? buildToolReceipt({
+            tool: options.tool,
+            config,
+            decompress: normalizedDecompress,
+            inputs: inputDigests,
+            output: outputDigest,
+            moonwaterVersion: options.moonwaterVersion,
+          })
+        : undefined;
+
+      return {
+        outputBytes,
+        outputBlob,
+        outputTextPreview,
+        outputDigest,
+        inputDigests,
+        streamed: true,
+        ...(outputSink !== undefined ? { outputStreamedToSink: true } : {}),
+        chunkBytes,
+        portOrder,
+        ...(receiptJson !== undefined ? { receiptJson } : {}),
+      };
     }
 
-    const { ports: decompressPortSet, normalized: normalizedDecompress } =
-      resolveDecompressPortSet(options.decompress, portOrder);
-    const gzCompiled =
-      options.gzipDecompressModule !== undefined && decompressPortSet.size > 0
-        ? await compileStreamingGzipModule(options.gzipDecompressModule)
-        : null;
+    // 2. Non-streaming fallback (`moonwater-abi-v1` or `moonwater-abi-v2`)
+    if (!hasBaseAbiExports(exports)) {
+      throw new MoonwaterWasmError({
+        kind: 'preparation',
+        message: 'Module is missing required moonwater-abi-v1 / moonwater-abi-v2 exports.',
+      });
+    }
+    const abiVersion = exports.mw_abi_version();
+    if (abiVersion !== 1 && abiVersion !== 2) {
+      throw new MoonwaterWasmError({
+        kind: 'preparation',
+        message: `Unsupported Moonwater WASM ABI version: ${abiVersion}.`,
+      });
+    }
 
-    const resolvedMeta: StreamExecutionMeta = {
+    const profile = resolveBrowserExecutionProfile();
+    const fallbackChunkBytes = options.chunkBytes ?? profile.chunkBytes;
+    const fallbackMeta: StreamExecutionMeta = {
       maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
       ...options.meta,
     };
 
-    const outputHasher = new IncrementalSha256();
-    const outputChunks: Uint8Array<ArrayBuffer>[] = [];
-    let outputTotalBytes = 0;
-
-    const previewChunks: Uint8Array<ArrayBuffer>[] = [];
-    let previewCollectedBytes = 0;
-
-    const onEmit = (view: Uint8Array) => {
-      if (view.byteLength === 0) return;
-      outputHasher.update(view);
-      const owned = new Uint8Array(view);
-      outputChunks.push(owned);
-      outputTotalBytes += owned.byteLength;
-      if (previewCollectedBytes < previewLimitBytes) {
-        const remaining = previewLimitBytes - previewCollectedBytes;
-        const take = owned.byteLength <= remaining ? owned : owned.slice(0, remaining);
-        previewChunks.push(take);
-        previewCollectedBytes += take.byteLength;
-      }
-    };
-
-    let maxInputSize = 0;
-    for (const port of portOrder) {
-      const source = streamInputs[port];
-      const len = source instanceof Uint8Array ? source.byteLength : source.size;
-      if (len > maxInputSize) maxInputSize = len;
-    }
-    const initialChunkCap = maxInputSize > 0 ? Math.min(chunkBytes, maxInputSize) : 0;
-
-    const session = initStreamSession(
-      exports,
-      config,
-      resolvedMeta,
-      initialChunkCap,
-      portOrder,
-    );
-
+    let payloadBytes: Uint8Array<ArrayBuffer>;
     const inputDigests: Record<string, ReceiptDigest> = {};
-    try {
-      for (const port of portOrder) {
-        const source = streamInputs[port];
-        const isBlob = !(source instanceof Uint8Array);
-        const totalBytes = isBlob ? source.size : source.byteLength;
-        const portHasher = new IncrementalSha256();
-        const shouldDecompress = gzCompiled !== null && decompressPortSet.has(port);
+    let normalizedDecompress: ReceiptDecompressCodec = null;
 
-        if (shouldDecompress && gzCompiled !== null) {
-          const gzInstance = await instantiateZeroImportModule(gzCompiled);
-          const gzExports = gzInstance.exports as MoonwaterStreamV1Exports;
-          const gzChunkCap = totalBytes > 0 ? Math.min(chunkBytes, totalBytes) : 0;
-          const gzSession = initStreamSession(gzExports, {}, resolvedMeta, gzChunkCap, ['compressed']);
-          const forwardDecompressed = (decompressedView: Uint8Array) => {
-            if (decompressedView.byteLength === 0) return;
-            session.push(port, decompressedView, onEmit);
-          };
-          try {
-            if (totalBytes === 0) {
-              options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
-            } else {
-              for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
-                const end = Math.min(totalBytes, offset + chunkBytes);
-                const chunk = isBlob
-                  ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
-                  : source.subarray(offset, end);
-                portHasher.update(chunk);
-                gzSession.push('compressed', chunk, forwardDecompressed);
-                options.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
-              }
-            }
-            gzSession.endPort('compressed', forwardDecompressed);
-            gzSession.finish(forwardDecompressed);
-          } finally {
-            gzSession.dispose();
-          }
-        } else if (totalBytes === 0) {
-          options.onProgress?.({ port, bytesProcessed: 0, totalBytes: 0, chunkBytes });
-        } else {
-          for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
-            const end = Math.min(totalBytes, offset + chunkBytes);
-            const chunk = isBlob
-              ? new Uint8Array(await source.slice(offset, end).arrayBuffer())
-              : source.subarray(offset, end);
-            portHasher.update(chunk);
-            session.push(port, chunk, onEmit);
-            options.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
-          }
+    if (abiVersion === 1) {
+      let portName: string;
+      let source: StreamInputSource;
+      if (options.input !== undefined) {
+        portName = 'input';
+        source = options.input;
+      } else {
+        const entries = Object.entries(options.inputs!);
+        if (entries.length !== 1) {
+          throw new MoonwaterWasmError({
+            kind: 'config',
+            status: 3,
+            message: `Single-input moonwater-abi-v1 module expects exactly 1 input port; received ${entries.length}.`,
+          });
         }
-
-        session.endPort(port, onEmit);
-        inputDigests[port] = {
-          bytes: portHasher.totalBytes(),
-          sha256: portHasher.digestHex(),
+        [portName, source] = entries[0];
+      }
+      const resolved = resolveDecompressPortSet(options.decompress, [portName]);
+      normalizedDecompress = resolved.normalized;
+      if (options.gzipDecompressModule !== undefined && resolved.ports.has(portName)) {
+        const gzCompiled = await compileStreamingGzipModule(options.gzipDecompressModule);
+        const { decompressed, rawDigest } = await decompressSourceToBytes(
+          gzCompiled,
+          source,
+          fallbackMeta,
+          fallbackChunkBytes,
+        );
+        payloadBytes = decompressed;
+        inputDigests[portName] = rawDigest;
+      } else {
+        payloadBytes = await materializeSource(source);
+        inputDigests[portName] = {
+          bytes: payloadBytes.byteLength,
+          sha256: sha256Hex(payloadBytes),
         };
       }
-
-      session.finish(onEmit);
-    } finally {
-      session.dispose();
+    } else {
+      if (options.inputs === undefined) {
+        throw new MoonwaterWasmError({
+          kind: 'config',
+          status: 3,
+          message: 'Multi-input moonwater-abi-v2 module requires named `inputs`.',
+        });
+      }
+      const portNames = Object.keys(options.inputs).sort();
+      if (portNames.length === 0) {
+        throw new MoonwaterWasmError({
+          kind: 'config',
+          status: 3,
+          message: 'Multi-input moonwater-abi-v2 module requires at least one named input port.',
+        });
+      }
+      const resolved = resolveDecompressPortSet(options.decompress, portNames);
+      normalizedDecompress = resolved.normalized;
+      const gzCompiled =
+        options.gzipDecompressModule !== undefined && resolved.ports.size > 0
+          ? await compileStreamingGzipModule(options.gzipDecompressModule)
+          : null;
+      const materialized: Record<string, Uint8Array<ArrayBuffer>> = {};
+      for (const portName of portNames) {
+        if (gzCompiled !== null && resolved.ports.has(portName)) {
+          const { decompressed, rawDigest } = await decompressSourceToBytes(
+            gzCompiled,
+            options.inputs[portName],
+            fallbackMeta,
+            fallbackChunkBytes,
+          );
+          materialized[portName] = decompressed;
+          inputDigests[portName] = rawDigest;
+        } else {
+          const bytes = await materializeSource(options.inputs[portName]);
+          materialized[portName] = bytes;
+          inputDigests[portName] = {
+            bytes: bytes.byteLength,
+            sha256: sha256Hex(bytes),
+          };
+        }
+      }
+      payloadBytes = encodeMultiInputs(materialized);
     }
 
-    const outputBlob = new Blob(outputChunks, { type: 'application/octet-stream' });
-    const outputBytes =
-      outputTotalBytes <= inlineOutputLimitBytes
-        ? concatChunks(outputChunks, outputTotalBytes)
-        : undefined;
-    const outputTextPreview = decodeTextPreview(concatChunks(previewChunks, previewCollectedBytes));
+    const configBytes = new TextEncoder().encode(canonicalJson(config));
+    const payloadPtr = payloadBytes.byteLength > 0 ? exports.mw_alloc(payloadBytes.byteLength) : 0;
+    if (payloadBytes.byteLength > 0 && payloadPtr === 0) {
+      throw new MoonwaterWasmError({
+        kind: 'limit',
+        status: 4,
+        message: 'Module refused to allocate input buffer.',
+      });
+    }
+    let configPtr = 0;
+    let outputSlice: Uint8Array<ArrayBuffer>;
+    try {
+      configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
+      if (configBytes.byteLength > 0 && configPtr === 0) {
+        throw new MoonwaterWasmError({
+          kind: 'limit',
+          status: 4,
+          message: 'Module refused to allocate config buffer.',
+        });
+      }
+
+      if (payloadBytes.byteLength > 0) {
+        new Uint8Array(exports.memory.buffer, payloadPtr, payloadBytes.byteLength).set(payloadBytes);
+      }
+      if (configBytes.byteLength > 0) {
+        new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
+      }
+
+      let status: number;
+      try {
+        status = exports.mw_execute(payloadPtr, payloadBytes.byteLength, configPtr, configBytes.byteLength);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new MoonwaterWasmError({
+          kind: 'trap',
+          message: `WASM trap during mw_execute: ${detail}`,
+        });
+      }
+
+      outputSlice = readOutputSlice(exports);
+      if (status !== 0) {
+        throwStatusError(status, new TextDecoder().decode(outputSlice), 'mw_execute');
+      }
+    } finally {
+      if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
+      if (payloadPtr !== 0 && payloadBytes.byteLength > 0) exports.mw_dealloc(payloadPtr, payloadBytes.byteLength);
+    }
+
     const outputDigest: ReceiptDigest = {
-      bytes: outputHasher.totalBytes(),
-      sha256: outputHasher.digestHex(),
+      bytes: outputSlice.byteLength,
+      sha256: sha256Hex(outputSlice),
     };
+    const previewSlice =
+      outputSlice.byteLength <= previewLimitBytes ? outputSlice : outputSlice.subarray(0, previewLimitBytes);
+    const outputTextPreview = decodeTextPreview(previewSlice);
+
+    if (outputSink) {
+      if (outputSlice.byteLength > 0) {
+        await outputSink.write(outputSlice);
+      }
+      sinkFinalized = true;
+      await outputSink.finish?.();
+    }
+
+    const outputBlob = outputSink
+      ? new Blob([], { type: 'application/octet-stream' })
+      : new Blob([outputSlice], { type: 'application/octet-stream' });
+    const outputBytes = outputSink
+      ? undefined
+      : outputSlice.byteLength <= inlineOutputLimitBytes
+        ? outputSlice
+        : undefined;
 
     const receiptJson = options.tool
       ? buildToolReceipt({
@@ -1189,196 +1452,12 @@ export async function runMoonwaterTool(
       outputTextPreview,
       outputDigest,
       inputDigests,
-      streamed: true,
-      chunkBytes,
-      portOrder,
+      streamed: false,
+      ...(outputSink !== undefined ? { outputStreamedToSink: true } : {}),
       ...(receiptJson !== undefined ? { receiptJson } : {}),
     };
+  } catch (error) {
+    await abortSinkSafely(error);
+    throw error;
   }
-
-  // 2. Non-streaming fallback (`moonwater-abi-v1` or `moonwater-abi-v2`)
-  if (!hasBaseAbiExports(exports)) {
-    throw new MoonwaterWasmError({
-      kind: 'preparation',
-      message: 'Module is missing required moonwater-abi-v1 / moonwater-abi-v2 exports.',
-    });
-  }
-  const abiVersion = exports.mw_abi_version();
-  if (abiVersion !== 1 && abiVersion !== 2) {
-    throw new MoonwaterWasmError({
-      kind: 'preparation',
-      message: `Unsupported Moonwater WASM ABI version: ${abiVersion}.`,
-    });
-  }
-
-  const profile = resolveBrowserExecutionProfile();
-  const fallbackChunkBytes = options.chunkBytes ?? profile.chunkBytes;
-  const fallbackMeta: StreamExecutionMeta = {
-    maxDecompressedBytes: profile.maxDecompressedBytes ?? DEFAULT_STREAM_MAX_DECOMPRESSED_BYTES,
-    ...options.meta,
-  };
-
-  let payloadBytes: Uint8Array<ArrayBuffer>;
-  const inputDigests: Record<string, ReceiptDigest> = {};
-  let normalizedDecompress: ReceiptDecompressCodec = null;
-
-  if (abiVersion === 1) {
-    let portName: string;
-    let source: StreamInputSource;
-    if (options.input !== undefined) {
-      portName = 'input';
-      source = options.input;
-    } else {
-      const entries = Object.entries(options.inputs!);
-      if (entries.length !== 1) {
-        throw new MoonwaterWasmError({
-          kind: 'config',
-          status: 3,
-          message: `Single-input moonwater-abi-v1 module expects exactly 1 input port; received ${entries.length}.`,
-        });
-      }
-      [portName, source] = entries[0];
-    }
-    const resolved = resolveDecompressPortSet(options.decompress, [portName]);
-    normalizedDecompress = resolved.normalized;
-    if (options.gzipDecompressModule !== undefined && resolved.ports.has(portName)) {
-      const gzCompiled = await compileStreamingGzipModule(options.gzipDecompressModule);
-      const { decompressed, rawDigest } = await decompressSourceToBytes(
-        gzCompiled,
-        source,
-        fallbackMeta,
-        fallbackChunkBytes,
-      );
-      payloadBytes = decompressed;
-      inputDigests[portName] = rawDigest;
-    } else {
-      payloadBytes = await materializeSource(source);
-      inputDigests[portName] = {
-        bytes: payloadBytes.byteLength,
-        sha256: sha256Hex(payloadBytes),
-      };
-    }
-  } else {
-    if (options.inputs === undefined) {
-      throw new MoonwaterWasmError({
-        kind: 'config',
-        status: 3,
-        message: 'Multi-input moonwater-abi-v2 module requires named `inputs`.',
-      });
-    }
-    const portNames = Object.keys(options.inputs).sort();
-    if (portNames.length === 0) {
-      throw new MoonwaterWasmError({
-        kind: 'config',
-        status: 3,
-        message: 'Multi-input moonwater-abi-v2 module requires at least one named input port.',
-      });
-    }
-    const resolved = resolveDecompressPortSet(options.decompress, portNames);
-    normalizedDecompress = resolved.normalized;
-    const gzCompiled =
-      options.gzipDecompressModule !== undefined && resolved.ports.size > 0
-        ? await compileStreamingGzipModule(options.gzipDecompressModule)
-        : null;
-    const materialized: Record<string, Uint8Array<ArrayBuffer>> = {};
-    for (const portName of portNames) {
-      if (gzCompiled !== null && resolved.ports.has(portName)) {
-        const { decompressed, rawDigest } = await decompressSourceToBytes(
-          gzCompiled,
-          options.inputs[portName],
-          fallbackMeta,
-          fallbackChunkBytes,
-        );
-        materialized[portName] = decompressed;
-        inputDigests[portName] = rawDigest;
-      } else {
-        const bytes = await materializeSource(options.inputs[portName]);
-        materialized[portName] = bytes;
-        inputDigests[portName] = {
-          bytes: bytes.byteLength,
-          sha256: sha256Hex(bytes),
-        };
-      }
-    }
-    payloadBytes = encodeMultiInputs(materialized);
-  }
-
-  const configBytes = new TextEncoder().encode(canonicalJson(config));
-  const payloadPtr = payloadBytes.byteLength > 0 ? exports.mw_alloc(payloadBytes.byteLength) : 0;
-  if (payloadBytes.byteLength > 0 && payloadPtr === 0) {
-    throw new MoonwaterWasmError({
-      kind: 'limit',
-      status: 4,
-      message: 'Module refused to allocate input buffer.',
-    });
-  }
-  let configPtr = 0;
-  let outputSlice: Uint8Array<ArrayBuffer>;
-  try {
-    configPtr = configBytes.byteLength > 0 ? exports.mw_alloc(configBytes.byteLength) : 0;
-    if (configBytes.byteLength > 0 && configPtr === 0) {
-      throw new MoonwaterWasmError({
-        kind: 'limit',
-        status: 4,
-        message: 'Module refused to allocate config buffer.',
-      });
-    }
-
-    if (payloadBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, payloadPtr, payloadBytes.byteLength).set(payloadBytes);
-    }
-    if (configBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, configPtr, configBytes.byteLength).set(configBytes);
-    }
-
-    let status: number;
-    try {
-      status = exports.mw_execute(payloadPtr, payloadBytes.byteLength, configPtr, configBytes.byteLength);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new MoonwaterWasmError({
-        kind: 'trap',
-        message: `WASM trap during mw_execute: ${detail}`,
-      });
-    }
-
-    outputSlice = readOutputSlice(exports);
-    if (status !== 0) {
-      throwStatusError(status, new TextDecoder().decode(outputSlice), 'mw_execute');
-    }
-  } finally {
-    if (configPtr !== 0 && configBytes.byteLength > 0) exports.mw_dealloc(configPtr, configBytes.byteLength);
-    if (payloadPtr !== 0 && payloadBytes.byteLength > 0) exports.mw_dealloc(payloadPtr, payloadBytes.byteLength);
-  }
-
-  const outputDigest: ReceiptDigest = {
-    bytes: outputSlice.byteLength,
-    sha256: sha256Hex(outputSlice),
-  };
-  const outputBlob = new Blob([outputSlice], { type: 'application/octet-stream' });
-  const outputBytes = outputSlice.byteLength <= inlineOutputLimitBytes ? outputSlice : undefined;
-  const previewSlice =
-    outputSlice.byteLength <= previewLimitBytes ? outputSlice : outputSlice.subarray(0, previewLimitBytes);
-  const outputTextPreview = decodeTextPreview(previewSlice);
-
-  const receiptJson = options.tool
-    ? buildToolReceipt({
-        tool: options.tool,
-        config,
-        decompress: normalizedDecompress,
-        inputs: inputDigests,
-        output: outputDigest,
-        moonwaterVersion: options.moonwaterVersion,
-      })
-    : undefined;
-
-  return {
-    outputBytes,
-    outputBlob,
-    outputTextPreview,
-    outputDigest,
-    inputDigests,
-    streamed: false,
-    ...(receiptJson !== undefined ? { receiptJson } : {}),
-  };
 }

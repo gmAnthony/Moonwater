@@ -2690,6 +2690,10 @@ fn map_vcf_concordance_err(err: moonwater_vcf_concordance::Error) -> CliError {
             CliError::input("missing_sample", err.to_string(), None, None)
                 .with_port(port.to_string())
         }
+        moonwater_vcf_concordance::Error::UnsortedInput {
+            port, line, record, ..
+        } => CliError::input("unsorted_input", err.to_string(), Some(line), Some(record))
+            .with_port(port.to_string()),
         moonwater_vcf_concordance::Error::VcfIo { port, source } => {
             let mut mapped = map_vcfio_err(source);
             mapped.message = format!("port `{port}`: {}", mapped.message);

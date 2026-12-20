@@ -29,6 +29,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::io::BufRead;
 
@@ -77,14 +78,14 @@ impl Default for Config {
 pub struct Limits {
     /// Maximum bytes held for a single record by `moonwater-seqio`.
     pub max_record_bytes: usize,
-    /// Maximum number of sequence lengths stored for exact N50/L50 computation.
+    /// Maximum number of sequence records accepted before returning [`Error::TooManyRecords`].
     pub max_records: usize,
     /// Explicit worker thread count (`>= 1`). Default `1` uses the single-threaded fast path.
     pub threads: usize,
 }
 
 impl Limits {
-    /// Default record cap (50 million records ≈ 400 MiB for `Vec<u64>`).
+    /// Default record cap (50 million records).
     pub const DEFAULT_MAX_RECORDS: usize = 50_000_000;
     /// Default explicit worker thread count (single-threaded fast path).
     pub const DEFAULT_THREADS: usize = 1;
@@ -296,6 +297,26 @@ impl From<SeqIoError> for Error {
     }
 }
 
+/// Exclusive upper bound for dense length histogram buckets (`0..65_536`, `<= 512 KiB`).
+const DENSE_LENGTH_LIMIT: usize = 65_536;
+
+/// Grow `dense` on demand up to `DENSE_LENGTH_LIMIT` without over-allocating past
+/// `512 KiB` (`65_536 * 8` bytes).
+fn grow_dense(dense: &mut Vec<u64>, needed_len: usize) {
+    debug_assert!(needed_len <= DENSE_LENGTH_LIMIT);
+    if needed_len > dense.len() {
+        if needed_len > dense.capacity() {
+            let next_cap = dense
+                .capacity()
+                .saturating_mul(2)
+                .max(needed_len)
+                .min(DENSE_LENGTH_LIMIT);
+            dense.reserve_exact(next_cap - dense.len());
+        }
+        dense.resize(needed_len, 0);
+    }
+}
+
 struct Accumulator {
     record_count: u64,
     empty_record_count: u64,
@@ -303,7 +324,10 @@ struct Accumulator {
     min_length: Option<u64>,
     max_length: Option<u64>,
     hist: [u64; 256],
-    lengths: Vec<u64>,
+    /// Exact counts for sequence lengths `0..DENSE_LENGTH_LIMIT` (grows on demand, `<= 512 KiB`).
+    dense: Vec<u64>,
+    /// Exact counts for sequence lengths `>= DENSE_LENGTH_LIMIT`.
+    tail: BTreeMap<u64, u64>,
     max_records: usize,
 }
 
@@ -316,13 +340,24 @@ impl Accumulator {
             min_length: None,
             max_length: None,
             hist: [0u64; 256],
-            lengths: Vec::new(),
+            dense: Vec::new(),
+            tail: BTreeMap::new(),
             max_records,
         }
     }
 
+    fn record_length(&mut self, len: u64) {
+        if len < DENSE_LENGTH_LIMIT as u64 {
+            let idx = len as usize;
+            grow_dense(&mut self.dense, idx + 1);
+            self.dense[idx] += 1;
+        } else {
+            *self.tail.entry(len).or_insert(0) += 1;
+        }
+    }
+
     fn push(&mut self, seq: &[u8]) -> Result<(), Error> {
-        if self.lengths.len() >= self.max_records {
+        if self.record_count >= self.max_records as u64 {
             return Err(Error::TooManyRecords {
                 limit: self.max_records,
             });
@@ -341,16 +376,22 @@ impl Accumulator {
         for &byte in seq {
             self.hist[byte as usize] += 1;
         }
-        self.lengths.push(len);
+        self.record_length(len);
         Ok(())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     fn merge_from(&mut self, other: Accumulator) -> Result<(), Error> {
-        self.record_count = self
+        let new_record_count = self
             .record_count
             .checked_add(other.record_count)
             .ok_or(Error::LengthOverflow)?;
+        if new_record_count > self.max_records as u64 {
+            return Err(Error::TooManyRecords {
+                limit: self.max_records,
+            });
+        }
+        self.record_count = new_record_count;
         self.empty_record_count = self
             .empty_record_count
             .checked_add(other.empty_record_count)
@@ -370,12 +411,25 @@ impl Accumulator {
         for (dst, &src) in self.hist.iter_mut().zip(other.hist.iter()) {
             *dst = dst.checked_add(src).ok_or(Error::LengthOverflow)?;
         }
-        self.lengths.extend_from_slice(&other.lengths);
+        if other.dense.len() > self.dense.len() {
+            grow_dense(&mut self.dense, other.dense.len());
+        }
+        for (dst, &src) in self.dense.iter_mut().zip(other.dense.iter()) {
+            if src != 0 {
+                *dst = dst.checked_add(src).ok_or(Error::LengthOverflow)?;
+            }
+        }
+        for (len, count) in other.tail {
+            if count != 0 {
+                let entry = self.tail.entry(len).or_insert(0);
+                *entry = entry.checked_add(count).ok_or(Error::LengthOverflow)?;
+            }
+        }
         Ok(())
     }
 
-    fn finish(mut self) -> Stats {
-        let (n50, l50) = compute_n50_l50(&mut self.lengths, self.total_bases);
+    fn finish(self) -> Stats {
+        let (n50, l50) = compute_n50_l50(&self.dense, &self.tail, self.total_bases);
         let base_counts = BaseCounts::from_histogram(&self.hist, self.total_bases);
         let gc_bases = base_counts.gc_bases();
         let called_bases = base_counts.called_bases();
@@ -394,22 +448,44 @@ impl Accumulator {
     }
 }
 
-/// Exact integer N50 and L50: sort lengths descending and pick the smallest
-/// prefix covering at least half of `total_bases` (`2 * cum >= total_bases`).
-fn compute_n50_l50(lengths: &mut [u64], total_bases: u64) -> (Option<u64>, Option<u64>) {
+/// Exact integer N50 and L50 from the hybrid length histogram: scan `tail` (`>= DENSE_LENGTH_LIMIT`)
+/// then `dense` (`0..DENSE_LENGTH_LIMIT`) in strictly descending length order and pick the smallest
+/// prefix covering at least half of `total_bases` (`cum >= ceil(total_bases / 2)`).
+fn compute_n50_l50(
+    dense: &[u64],
+    tail: &BTreeMap<u64, u64>,
+    total_bases: u64,
+) -> (Option<u64>, Option<u64>) {
     if total_bases == 0 {
         return (None, None);
     }
-    lengths.sort_unstable_by(|a, b| b.cmp(a));
-    let total = u128::from(total_bases);
+    let half = u128::from(total_bases).div_ceil(2);
     let mut cum: u128 = 0;
-    for (idx, &len) in lengths.iter().enumerate() {
-        cum += u128::from(len);
-        if cum * 2 >= total {
-            return (Some(len), Some((idx as u64) + 1));
+    let mut l50_count: u64 = 0;
+
+    let buckets = tail.iter().rev().map(|(&len, &count)| (len, count)).chain(
+        dense
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(idx, &count)| (idx as u64, count)),
+    );
+
+    for (len, count) in buckets {
+        if count == 0 || len == 0 {
+            continue;
         }
+        let group_bases = u128::from(len) * u128::from(count);
+        if cum + group_bases >= half {
+            let need = half - cum;
+            let take = need.div_ceil(u128::from(len));
+            return (Some(len), Some(l50_count + take as u64));
+        }
+        cum += group_bases;
+        l50_count += count;
     }
-    unreachable!("sum of lengths equals total_bases > 0")
+
+    unreachable!("sum of histogram lengths equals total_bases > 0")
 }
 
 /// Target sequence bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
@@ -457,7 +533,7 @@ impl SeqBatch {
 /// The calling thread parses FASTA/FASTQ records sequentially (no `Send` bound on `R`),
 /// enforces `Limits::max_records` in exact input order, and dispatches flat recycled
 /// batches over a bounded `sync_channel(2 * threads)`. Workers tally local base
-/// histograms and length vectors without contention and merge deterministically at EOF.
+/// histograms and exact length histograms without contention and merge deterministically at EOF.
 #[cfg(not(target_arch = "wasm32"))]
 fn compute_stats_parallel<R: BufRead>(
     reader: R,
@@ -683,18 +759,10 @@ fn compute_stats_parallel<R: BufRead>(
     let largest_idx = worker_results
         .iter()
         .enumerate()
-        .max_by_key(|(_, (acc, _))| acc.lengths.len())
+        .max_by_key(|(_, (acc, _))| (acc.tail.len(), acc.dense.len()))
         .map(|(i, _)| i)
         .unwrap_or(0);
     let (mut merged, _) = worker_results.swap_remove(largest_idx);
-    let total_len: usize = merged.lengths.len()
-        + worker_results
-            .iter()
-            .map(|(acc, _)| acc.lengths.len())
-            .sum::<usize>();
-    if total_len > merged.lengths.capacity() {
-        merged.lengths.reserve(total_len - merged.lengths.len());
-    }
     for (other, _) in worker_results {
         merged.merge_from(other)?;
     }
@@ -937,5 +1005,332 @@ impl JsonParser<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    /// Independent naive reference: sort every record length descending and find the
+    /// smallest prefix covering at least half of `total_bases` (`2 * cum >= total_bases`).
+    fn naive_n50_l50(lengths: &[u64]) -> (Option<u64>, Option<u64>) {
+        let total_bases: u64 = lengths.iter().copied().sum();
+        if total_bases == 0 {
+            return (None, None);
+        }
+        let mut sorted = lengths.to_vec();
+        sorted.sort_unstable_by(|a, b| b.cmp(a));
+        let total = u128::from(total_bases);
+        let mut cum: u128 = 0;
+        for (idx, &len) in sorted.iter().enumerate() {
+            cum += u128::from(len);
+            if cum * 2 >= total {
+                return (Some(len), Some((idx as u64) + 1));
+            }
+        }
+        unreachable!("sum of lengths equals total_bases > 0")
+    }
+
+    fn build_histogram_acc(lengths: &[u64]) -> Accumulator {
+        let mut acc = Accumulator::new(usize::MAX);
+        for &len in lengths {
+            acc.record_count += 1;
+            if len == 0 {
+                acc.empty_record_count += 1;
+            }
+            acc.total_bases += len;
+            acc.min_length = Some(acc.min_length.map_or(len, |m| m.min(len)));
+            acc.max_length = Some(acc.max_length.map_or(len, |m| m.max(len)));
+            acc.record_length(len);
+        }
+        acc
+    }
+
+    struct XorShift64(u64);
+
+    impl XorShift64 {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    #[test]
+    fn hybrid_histogram_matches_naive_sort_reference() {
+        let mut long_plus_ones = Vec::with_capacity(65_538);
+        long_plus_ones.push(65_536);
+        long_plus_ones.resize(65_538, 1);
+
+        let deterministic_cases: Vec<Vec<u64>> = vec![
+            vec![],
+            vec![0],
+            vec![0, 0, 0],
+            vec![1],
+            vec![150],
+            vec![65_535],
+            vec![65_536],
+            vec![65_537],
+            vec![5, 5],
+            vec![4, 4, 2],
+            vec![6, 4],
+            vec![5, 3, 1],
+            vec![4, 3, 2],
+            vec![65_535, 65_535],
+            vec![65_536, 65_536],
+            vec![65_536, 65_535],
+            vec![65_536, 65_535, 65_535],
+            vec![65_537, 65_536, 65_535],
+            vec![65_537, 65_535, 2],
+            vec![0, 150, 150, 0, 65_535, 65_536, 65_537, 100_000, 100_000, 1],
+            vec![u64::MAX / 4, u64::MAX / 4, u64::MAX / 4],
+            long_plus_ones,
+        ];
+
+        for case in &deterministic_cases {
+            let acc = build_histogram_acc(case);
+            assert!(acc.dense.len() <= DENSE_LENGTH_LIMIT);
+            assert!(acc.dense.capacity() <= DENSE_LENGTH_LIMIT);
+            let actual = compute_n50_l50(&acc.dense, &acc.tail, acc.total_bases);
+            let expected = naive_n50_l50(case);
+            assert_eq!(
+                actual,
+                expected,
+                "mismatch on deterministic case len={}",
+                case.len()
+            );
+        }
+
+        // Seeded randomized trials covering short, boundary (65_530..=65_542), and long reads,
+        // plus commutative monoid merge checks.
+        let mut rng = XorShift64(0x9e37_79b9_7f4a_7c15);
+        for trial in 0..500usize {
+            let n = rng.below(120) as usize;
+            let mut lengths = Vec::with_capacity(n);
+            for _ in 0..n {
+                let len = match trial % 4 {
+                    // Pure short reads (dense only)
+                    0 => rng.below(300),
+                    // Boundary-concentrated reads around DENSE_LENGTH_LIMIT
+                    1 => 65_530 + rng.below(13),
+                    // Mixed short + boundary + long with zeros and duplicates
+                    2 => match rng.below(5) {
+                        0 => 0,
+                        1 => rng.below(500),
+                        2 => 65_534 + rng.below(5),
+                        3 => 65_536 + rng.below(200_000),
+                        _ => [150, 65_535, 65_536, 65_537, 100_000][rng.below(5) as usize],
+                    },
+                    // Sparse long reads (tail only)
+                    _ => 65_536 + rng.below(1_000_000),
+                };
+                lengths.push(len);
+            }
+
+            let acc = build_histogram_acc(&lengths);
+            assert!(acc.dense.len() <= DENSE_LENGTH_LIMIT);
+            assert!(acc.dense.capacity() <= DENSE_LENGTH_LIMIT);
+            let actual = compute_n50_l50(&acc.dense, &acc.tail, acc.total_bases);
+            let expected = naive_n50_l50(&lengths);
+            assert_eq!(actual, expected, "trial {trial} mismatch");
+
+            // Verify exact commutative monoid merge across 3 splits (forward and reverse).
+            let mid1 = lengths.len() / 3;
+            let mid2 = (lengths.len() * 2) / 3;
+            let mut fwd = build_histogram_acc(&lengths[..mid1]);
+            fwd.merge_from(build_histogram_acc(&lengths[mid1..mid2]))
+                .unwrap();
+            fwd.merge_from(build_histogram_acc(&lengths[mid2..]))
+                .unwrap();
+
+            let mut rev = build_histogram_acc(&lengths[mid2..]);
+            rev.merge_from(build_histogram_acc(&lengths[mid1..mid2]))
+                .unwrap();
+            rev.merge_from(build_histogram_acc(&lengths[..mid1]))
+                .unwrap();
+
+            assert!(fwd.dense.capacity() <= DENSE_LENGTH_LIMIT);
+            assert!(rev.dense.capacity() <= DENSE_LENGTH_LIMIT);
+            assert_eq!(fwd.dense, acc.dense);
+            assert_eq!(fwd.tail, acc.tail);
+            assert_eq!(rev.dense, acc.dense);
+            assert_eq!(rev.tail, acc.tail);
+            assert_eq!(
+                compute_n50_l50(&fwd.dense, &fwd.tail, fwd.total_bases),
+                expected
+            );
+            assert_eq!(
+                compute_n50_l50(&rev.dense, &rev.tail, rev.total_bases),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn parallel_threads_match_across_dense_tail_boundary() {
+        let mut lengths: Vec<u64> = Vec::new();
+        for cycle in 0..4u64 {
+            lengths.extend_from_slice(&[
+                0,
+                1,
+                150,
+                150,
+                1_000,
+                65_535,
+                65_535,
+                65_536,
+                65_536,
+                65_537,
+                131_072 + cycle,
+            ]);
+            for k in 0..64u64 {
+                lengths.push(80 + ((cycle * 64 + k) % 180));
+            }
+        }
+        let (expected_n50, expected_l50) = naive_n50_l50(&lengths);
+
+        let alphabet = b"ACGTacgtNnUuR";
+        for format in [Format::Fasta, Format::Fastq] {
+            let mut input = Vec::new();
+            for (idx, &len) in lengths.iter().enumerate() {
+                let fill = alphabet[idx % alphabet.len()];
+                match format {
+                    Format::Fasta => {
+                        let _ = writeln!(&mut input, ">s{idx}");
+                        if len > 0 {
+                            input.extend(std::iter::repeat_n(fill, len as usize));
+                            input.push(b'\n');
+                        }
+                    }
+                    Format::Fastq => {
+                        let _ = writeln!(&mut input, "@r{idx}");
+                        input.extend(std::iter::repeat_n(fill, len as usize));
+                        input.extend_from_slice(b"\n+\n");
+                        input.extend(std::iter::repeat_n(b'I', len as usize));
+                        input.push(b'\n');
+                    }
+                }
+            }
+
+            let cfg = Config::new(format);
+            let s1 = compute_stats(&input[..], &cfg, &Limits::default().with_threads(1)).unwrap();
+            let s4 = compute_stats(&input[..], &cfg, &Limits::default().with_threads(4)).unwrap();
+            assert_eq!(s1, s4);
+            assert_eq!(s1.to_canonical_json(), s4.to_canonical_json());
+            assert_eq!(s1.record_count, lengths.len() as u64);
+            assert_eq!((s1.n50, s1.l50), (expected_n50, expected_l50));
+        }
+    }
+
+    #[test]
+    fn high_record_count_stream_bounded_dense_histogram() {
+        // Stream 1,000,000 short records through StatsStream using reusable chunks:
+        //   500,000 x  10 bp =  5,000,000
+        //   300,000 x  20 bp =  6,000,000
+        //   199,990 x  30 bp =  5,999,700
+        //        10 x 199 bp =      1,990
+        //   total_bases = 17,001,690, half = 8,500,845
+        //   after 199 (10) + 30 (199,990): cum = 6,001,690, count = 200,000
+        //   need = 2,499,155 -> ceil(2,499,155 / 20) = 124,958
+        //   => N50 = 20, L50 = 324,958
+        let cfg = Config::new(Format::Fasta);
+        let mut stream = StatsStream::new(&cfg, &Limits::default());
+
+        let make_chunk = |len: usize, reps: usize| -> Vec<u8> {
+            let mut buf = Vec::with_capacity(reps * (len + 4));
+            for _ in 0..reps {
+                buf.extend_from_slice(b">r\n");
+                buf.extend(std::iter::repeat_n(b'A', len));
+                buf.push(b'\n');
+            }
+            buf
+        };
+
+        let chunk_10 = make_chunk(10, 1_000);
+        for _ in 0..500 {
+            stream.push(&chunk_10).unwrap();
+        }
+        let chunk_20 = make_chunk(20, 1_000);
+        for _ in 0..300 {
+            stream.push(&chunk_20).unwrap();
+        }
+        let chunk_30 = make_chunk(30, 1_000);
+        for _ in 0..199 {
+            stream.push(&chunk_30).unwrap();
+        }
+        stream.push(&make_chunk(30, 990)).unwrap();
+        stream.push(&make_chunk(199, 10)).unwrap();
+
+        assert!(
+            stream.acc.dense.len() <= 200,
+            "dense len {} exceeded 200",
+            stream.acc.dense.len()
+        );
+        assert!(
+            stream.acc.dense.capacity() <= 512,
+            "dense capacity {} grew unexpectedly",
+            stream.acc.dense.capacity()
+        );
+        assert!(stream.acc.tail.is_empty());
+
+        let stats = stream.finish().unwrap();
+        assert_eq!(stats.record_count, 1_000_000);
+        assert_eq!(stats.empty_record_count, 0);
+        assert_eq!(stats.total_bases, 17_001_690);
+        assert_eq!(stats.min_length, Some(10));
+        assert_eq!(stats.max_length, Some(199));
+        assert_eq!(stats.n50, Some(20));
+        assert_eq!(stats.l50, Some(324_958));
+        assert_eq!(stats.base_counts.a, 17_001_690);
+    }
+
+    #[test]
+    fn max_records_enforced_on_push_stream_and_merge() {
+        let mut acc = Accumulator::new(2);
+        acc.push(b"ACGT").unwrap();
+        acc.push(b"GG").unwrap();
+        assert!(matches!(
+            acc.push(b"A"),
+            Err(Error::TooManyRecords { limit: 2 })
+        ));
+
+        let mut acc0 = Accumulator::new(0);
+        assert!(matches!(
+            acc0.push(b""),
+            Err(Error::TooManyRecords { limit: 0 })
+        ));
+
+        let mut left = Accumulator::new(2);
+        left.push(b"AC").unwrap();
+        let mut right = Accumulator::new(2);
+        right.push(b"GT").unwrap();
+        right.push(b"AA").unwrap();
+        assert!(matches!(
+            left.merge_from(right),
+            Err(Error::TooManyRecords { limit: 2 })
+        ));
+
+        let mut stream = StatsStream::new(&Config::new(Format::Fasta), &Limits::new(1024, 2));
+        // Trailing FASTA record `>c` is flushed at `finish()`.
+        stream.push(b">a\nAC\n>b\nGT\n>c\nAA\n").unwrap();
+        assert!(matches!(
+            stream.finish(),
+            Err(Error::TooManyRecords { limit: 2 })
+        ));
+
+        let mut stream2 = StatsStream::new(&Config::new(Format::Fasta), &Limits::new(1024, 2));
+        assert!(matches!(
+            stream2.push(b">a\nAC\n>b\nGT\n>c\nAA\n>d\nTT\n"),
+            Err(Error::TooManyRecords { limit: 2 })
+        ));
     }
 }
