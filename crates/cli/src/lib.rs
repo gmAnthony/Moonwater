@@ -8,6 +8,7 @@
 // returned only at cold CLI orchestration boundaries, never in per-record loops.
 #![allow(clippy::result_large_err)]
 
+pub mod doctor;
 pub mod json;
 pub mod pipe;
 pub mod receipt;

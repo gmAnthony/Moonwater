@@ -3,7 +3,14 @@
 //! Subcommands:
 //!   moonwater list [--json]
 //!   moonwater describe <tool-id[@version]> [--json]
-//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--decompress gzip] [--threads N] [--input FILE] [--output FILE] [--receipt FILE]
+//!   moonwater doctor [--json]
+//!   moonwater run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [--echo-config] [--decompress gzip] [--threads N] [--input FILE | FILE] [--output FILE] [--receipt FILE]
+//!   moonwater seq-stats --format <fasta|fastq> [OPTIONS] [FILE]
+//!   moonwater bam-stats [OPTIONS] [FILE]
+//!   moonwater vcf-stats [OPTIONS] [FILE]
+//!   moonwater bed-stats [OPTIONS] [FILE]
+//!   moonwater gff-stats --format <gff3|gtf> [OPTIONS] [FILE]
+//!   moonwater seq-detect [OPTIONS] [FILE]
 //!   moonwater check-recipe <recipe.json> [--json]
 //!   moonwater run-recipe <recipe.json> [--decompress gzip] [--threads N] [--input FILE] [--output FILE] [--receipt FILE]
 //!   moonwater verify-receipt <receipt.json> [--input FILE | --input-port NAME=FILE] [--recipe FILE] [--output FILE] [--threads N] [--json]
@@ -38,7 +45,7 @@ use moonwater_cli::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json,
     run_bed_nuc_indexed, run_recipe, run_recipe_multi, run_tool, run_tool_multi,
     run_vcf_normalize_indexed, tool_input_ports, validate_tool_config, validated_recipe_json,
-    CliError, ExecLimits, EXIT_OK,
+    CliError, ExecLimits, ToolEntry, EXIT_IO, EXIT_OK,
 };
 
 const USAGE: &str = "\
@@ -51,21 +58,32 @@ Global options:
       Format errors on stderr as canonical JSON (default: json) or human-readable
       text (text). Accepted before or after <COMMAND>; never alters exit codes,
       stdout, provenance receipts, or scientific results (ADR-0010).
+  -V, --version
+      Print `moonwater <version>` and exit 0.
 
 Commands:
+  version
+      Print `moonwater <version>` and exit 0.
+
+  doctor [--json]
+      Run offline, deterministic, privacy-safe self-checks (catalog registry,
+      NIST FIPS 180-4 SHA-256 vectors, and in-memory execution + receipt round-trip).
+
   list [--json]
       List built-in microtools with ports, defaults, and analytical Big-O complexity.
 
   describe <tool-id[@version]> [--json]
       Print a tool's exact contract manifest (ports, config schema, Big-O, examples).
 
-  run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [OPTIONS]
+  run <tool-id[@version]> (--config <JSON> | --config-file <PATH>) [OPTIONS] [FILE]
       Execute one microtool using its exact scientific JSON configuration.
+      For single-input tools, an optional trailing positional [FILE] binds `--input <FILE>`.
       Options:
         --input <FILE>                 Single-input file path (default: stdin, or `-`)
         --input-port <NAME>=<FILE>     Named input port binding (repeatable; required for multi-input tools; at most one `-` for stdin)
         --output <FILE>                Output file path (default: stdout, or `-`)
         --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+        --echo-config                  Print resolved canonical JSON config notice to stderr after validation (never alters stdout or receipts)
         --decompress <CODEC>           Explicit opt-in input decompression before execution (supported: gzip; single-input tools)
         --decompress-port <NAME>=gzip  Explicit opt-in per-port gzip/BGZF decompression (repeatable; supported on multi-input and single-input tools)
         --reference-fai <FILE>         SAMtools .fai index for O(window)-RAM GRCh38-safe reference loading (vcf-normalize, bed-nuc; never alters output)
@@ -78,6 +96,30 @@ Commands:
         --max-input-bytes <BYTES>      Execution limit on input bytes (bed-nuc, bed-windows)
         --max-output-bytes <BYTES>     Execution limit on output / decompressed bytes
         --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (bam-allele-counts, bam-depth, bam-mod-pileup, bam-stats; default: 4294967296)
+
+  seq-stats --format <fasta|fastq> [OPTIONS] [FILE]
+      Shortcut for `moonwater.seq-stats@1.0.0` (`--format`/`-f` required; never guessed from filename).
+      Options: -f/--format <fasta|fastq>, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --threads <N>, --receipt <FILE>, --echo-config, --max-record-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
+
+  bam-stats [OPTIONS] [FILE]
+      Shortcut for `moonwater.bam-stats@1.0.0` (natively BGZF/gzip SAMv1 BAM).
+      Options: --require-bgzf-eof, -i/--input <FILE>, -o/--output <FILE>, --threads <N>, --receipt <FILE>, --echo-config, --max-decompressed-bytes <N>
+
+  vcf-stats [OPTIONS] [FILE]
+      Shortcut for `moonwater.vcf-stats@1.0.0`.
+      Options: --include-sv-breakdown, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --threads <N>, --receipt <FILE>, --echo-config, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
+
+  bed-stats [OPTIONS] [FILE]
+      Shortcut for `moonwater.bed-stats@1.0.0`.
+      Options: -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --receipt <FILE>, --echo-config, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
+
+  gff-stats --format <gff3|gtf> [OPTIONS] [FILE]
+      Shortcut for `moonwater.gff-stats@1.0.0` (`--format`/`-f` required; never guessed from filename).
+      Options: -f/--format <gff3|gtf>, -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --receipt <FILE>, --echo-config, --max-line-bytes <BYTES>, --max-records <COUNT>, --max-output-bytes <BYTES>
+
+  seq-detect [OPTIONS] [FILE]
+      Shortcut for `moonwater.seq-detect@1.0.0`.
+      Options: -i/--input <FILE>, -o/--output <FILE>, --decompress gzip, --receipt <FILE>, --echo-config, --max-leading-empty-lines <N>, --max-output-bytes <BYTES>
 
   slice --input <FILE> --index <BAI|TBI|CSI> --region <CHR[:START-END]> [OPTIONS]
       Pure-Rust BGZF random-access region slicer for indexed BAM (.bai/.csi) and Tabix (.tbi/.csi) files (ADR-0017 Pillar 5).
@@ -279,7 +321,7 @@ fn extract_error_format(raw_args: &[String]) -> (ErrorFormat, Result<Vec<String>
     (format, Ok(filtered))
 }
 
-fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
+fn run_main(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
     let Some(cmd) = args.first().map(String::as_str) else {
         print!("{USAGE}");
         return Ok(ExitCode::from(EXIT_OK));
@@ -290,9 +332,25 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
             print!("{USAGE}");
             Ok(ExitCode::from(EXIT_OK))
         }
+        "-V" | "--version" | "version" => {
+            if args.len() > 1 {
+                return Err(CliError::usage(format!(
+                    "`{cmd}` does not accept extra arguments"
+                )));
+            }
+            println!("moonwater {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::from(EXIT_OK))
+        }
+        "doctor" => cmd_doctor(&args[1..]),
         "list" => cmd_list(&args[1..]),
         "describe" => cmd_describe(&args[1..]),
-        "run" => cmd_run(&args[1..]),
+        "run" => cmd_run(&args[1..], error_format),
+        "seq-stats" => cmd_seq_stats(&args[1..], error_format),
+        "bam-stats" => cmd_bam_stats(&args[1..], error_format),
+        "vcf-stats" => cmd_vcf_stats(&args[1..], error_format),
+        "bed-stats" => cmd_bed_stats(&args[1..], error_format),
+        "gff-stats" => cmd_gff_stats(&args[1..], error_format),
+        "seq-detect" => cmd_seq_detect(&args[1..], error_format),
         "slice" => cmd_slice(&args[1..]),
         "faidx" => cmd_faidx(&args[1..]),
         "bam-allele-counts" => cmd_bam_allele_counts(&args[1..]),
@@ -308,6 +366,49 @@ fn run_main(args: &[String]) -> Result<ExitCode, CliError> {
         other => Err(CliError::usage(format!(
             "unknown command `{other}`; run `moonwater --help` for usage"
         ))),
+    }
+}
+
+const DOCTOR_USAGE: &str = "\
+Usage: moonwater doctor [--json]
+
+Run offline, deterministic, privacy-safe self-checks (no hostnames, usernames,
+paths, environment variables, or timestamps):
+  1. catalog_registry                Verify every built-in tool manifest and resolvedDefaults
+  2. sha256_selftest                 Verify FIPS 180-4 SHA-256 vectors
+  3. execution_and_receipt_roundtrip Execute moonwater.seq-stats@1.0.0 in-memory and round-trip an ADR-0008 receipt
+
+Options:
+  --json         Emit canonical JSON report on stdout
+  -h, --help     Show this help message
+";
+
+fn cmd_doctor(args: &[String]) -> Result<ExitCode, CliError> {
+    let mut as_json = false;
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print!("{DOCTOR_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--json" => as_json = true,
+            other => {
+                return Err(CliError::usage(format!(
+                    "unknown option `{other}` for `doctor`"
+                )));
+            }
+        }
+    }
+    let report = moonwater_cli::doctor::run_doctor();
+    if as_json {
+        println!("{}", report.to_canonical_json());
+    } else {
+        print!("{}", report.to_human_text());
+    }
+    if report.all_ok() {
+        Ok(ExitCode::from(EXIT_OK))
+    } else {
+        Ok(ExitCode::from(EXIT_IO))
     }
 }
 
@@ -430,14 +531,16 @@ fn cmd_describe(args: &[String]) -> Result<ExitCode, CliError> {
     Ok(ExitCode::from(EXIT_OK))
 }
 
-fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
+fn cmd_run(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
     let mut tool_spec: Option<String> = None;
+    let mut positional_input: Option<String> = None;
     let mut config_inline: Option<String> = None;
     let mut config_file: Option<String> = None;
     let mut input_path: Option<String> = None;
     let mut input_ports: BTreeMap<String, String> = BTreeMap::new();
     let mut output_path: Option<String> = None;
     let mut receipt_path: Option<String> = None;
+    let mut echo_config = false;
     let mut decompress: Option<DecompressCodec> = None;
     let mut decompress_ports: BTreeMap<String, DecompressCodec> = BTreeMap::new();
     let mut reference_fai: Option<String> = None;
@@ -521,6 +624,9 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     return Err(CliError::usage("--receipt path must be non-empty"));
                 }
                 receipt_path = Some(path.clone());
+            }
+            "--echo-config" => {
+                echo_config = true;
             }
             "--decompress" => {
                 i += 1;
@@ -620,16 +726,34 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
                     return Err(CliError::config("--threads must be >= 1"));
                 }
             }
+            "-" => {
+                if tool_spec.is_none() {
+                    return Err(CliError::usage(
+                        "`run` requires `<tool-id[@version]>` before positional `[FILE]`",
+                    ));
+                }
+                if positional_input.is_some() {
+                    return Err(CliError::usage(
+                        "`run` accepts at most one positional `[FILE]` argument",
+                    ));
+                }
+                positional_input = Some("-".to_string());
+            }
             other if other.starts_with('-') => {
                 return Err(CliError::usage(format!(
                     "unknown option `{other}` for `run`"
                 )));
             }
             spec => {
-                if tool_spec.is_some() {
-                    return Err(CliError::usage("`run` takes exactly one tool id"));
+                if tool_spec.is_none() {
+                    tool_spec = Some(spec.to_string());
+                } else if positional_input.is_none() {
+                    positional_input = Some(spec.to_string());
+                } else {
+                    return Err(CliError::usage(
+                        "`run` accepts at most one positional `[FILE]` argument after `<tool-id[@version]>`",
+                    ));
                 }
-                tool_spec = Some(spec.to_string());
             }
         }
         i += 1;
@@ -666,6 +790,18 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
 
     let declared_ports = tool_input_ports(tool)?;
     if declared_ports.len() > 1 {
+        if positional_input.is_some() {
+            let bindings: Vec<String> = declared_ports
+                .iter()
+                .map(|(name, _)| format!("--input-port {name}=<FILE>"))
+                .collect();
+            return Err(CliError::usage(format!(
+                "{} takes multiple named inputs; positional `[FILE]` is not supported (pass {})",
+                tool.id,
+                bindings.join(" ")
+            ))
+            .with_tool(tool.id));
+        }
         if input_path.is_some() {
             return Err(CliError::usage(format!(
                 "{} takes multiple named inputs; use `--input-port <name>=<PATH>` instead of `--input`",
@@ -727,6 +863,9 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         }
 
         validate_tool_config(tool, &config_bytes)?;
+        if echo_config {
+            emit_echo_config(tool, &config_bytes, error_format)?;
+        }
 
         if let Some(fai_path) = reference_fai.as_deref() {
             if !matches!(tool.id, "moonwater.vcf-normalize" | "moonwater.bed-nuc") {
@@ -1016,6 +1155,15 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         ))
         .with_tool(tool.id));
     }
+    if let Some(pos) = positional_input {
+        if input_path.is_some() || !input_ports.is_empty() {
+            return Err(CliError::usage(
+                "cannot combine positional `[FILE]` with `--input` or `--input-port`",
+            )
+            .with_tool(tool.id));
+        }
+        input_path = Some(pos);
+    }
     if !input_ports.is_empty() {
         if input_path.is_some() {
             return Err(
@@ -1051,6 +1199,70 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         }
     }
 
+    let port_name = declared_ports
+        .first()
+        .map(|(name, _)| name.as_str())
+        .unwrap_or("input");
+    execute_single_input_tool(
+        tool,
+        &config_bytes,
+        input_path.as_deref(),
+        output_path.as_deref(),
+        receipt_path.as_deref(),
+        decompress,
+        &limits,
+        echo_config,
+        error_format,
+        port_name,
+    )
+}
+
+fn emit_echo_config(
+    tool: &ToolEntry,
+    config_bytes: &[u8],
+    error_format: ErrorFormat,
+) -> Result<(), CliError> {
+    let canonical =
+        parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+    match error_format {
+        ErrorFormat::Json => {
+            let mut obj = BTreeMap::new();
+            obj.insert(
+                "notice".to_string(),
+                JsonValue::String("resolved_config".to_string()),
+            );
+            obj.insert("resolvedConfig".to_string(), canonical);
+            obj.insert(
+                "tool".to_string(),
+                JsonValue::String(format!("{}@{}", tool.id, tool.version)),
+            );
+            eprintln!("{}", JsonValue::Object(obj).to_canonical_string());
+        }
+        ErrorFormat::Text => {
+            eprintln!(
+                "moonwater: resolved config for {}@{}: {}",
+                tool.id,
+                tool.version,
+                canonical.to_canonical_string()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_single_input_tool(
+    tool: &ToolEntry,
+    config_bytes: &[u8],
+    input_path: Option<&str>,
+    output_path: Option<&str>,
+    receipt_path: Option<&str>,
+    decompress: Option<DecompressCodec>,
+    limits: &ExecLimits,
+    echo_config: bool,
+    error_format: ErrorFormat,
+    declared_port_name: &str,
+) -> Result<ExitCode, CliError> {
     if decompress == Some(DecompressCodec::Gzip)
         && matches!(
             tool.id,
@@ -1069,27 +1281,26 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         );
     }
 
-    if decompress.is_some() || receipt_path.is_some() {
-        validate_tool_config(tool, &config_bytes)?;
+    if decompress.is_some() || receipt_path.is_some() || echo_config {
+        validate_tool_config(tool, config_bytes)?;
+    }
+    if echo_config {
+        emit_echo_config(tool, config_bytes, error_format)?;
     }
 
-    if let Some(rpath) = receipt_path.as_deref() {
-        let port_name = declared_ports
-            .first()
-            .map(|(name, _)| name.clone())
-            .unwrap_or_else(|| "input".to_string());
+    if let Some(rpath) = receipt_path {
         let (input_digest, output_digest) = with_io_hashing(
-            input_path.as_deref(),
-            output_path.as_deref(),
+            input_path,
+            output_path,
             decompress,
-            &limits,
-            |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
+            limits,
+            |reader, writer| run_tool(tool, config_bytes, reader, writer, limits),
         )
         .map_err(|e| e.with_tool_if_none(tool.id))?;
         let mut inputs = BTreeMap::new();
-        inputs.insert(port_name, input_digest);
+        inputs.insert(declared_port_name.to_string(), input_digest);
         let config_val =
-            parse_canonical_config(&config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
+            parse_canonical_config(config_bytes).map_err(|e| e.with_tool_if_none(tool.id))?;
         let receipt = Receipt::for_tool(
             tool.id,
             tool.version,
@@ -1101,15 +1312,672 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, CliError> {
         write_receipt_file(rpath, &receipt).map_err(|e| e.with_tool_if_none(tool.id))?;
     } else {
         with_io(
-            input_path.as_deref(),
-            output_path.as_deref(),
+            input_path,
+            output_path,
             decompress,
-            &limits,
-            |reader, writer| run_tool(tool, &config_bytes, reader, writer, &limits),
+            limits,
+            |reader, writer| run_tool(tool, config_bytes, reader, writer, limits),
         )
         .map_err(|e| e.with_tool_if_none(tool.id))?;
     }
     Ok(ExitCode::from(EXIT_OK))
+}
+
+#[derive(Default)]
+struct SingleShortcutOpts {
+    input_path: Option<String>,
+    output_path: Option<String>,
+    receipt_path: Option<String>,
+    decompress: Option<DecompressCodec>,
+    echo_config: bool,
+    limits: ExecLimits,
+}
+
+#[derive(Clone, Copy)]
+struct ShortcutCaps {
+    decompress: bool,
+    threads: bool,
+    record_bytes: bool,
+    line_bytes: bool,
+    max_records: bool,
+    max_output: bool,
+    max_decompressed: bool,
+    max_leading_empty_lines: bool,
+}
+
+fn parse_common_single_arg(
+    tool_id: &str,
+    args: &[String],
+    idx: &mut usize,
+    opts: &mut SingleShortcutOpts,
+    caps: ShortcutCaps,
+) -> Result<bool, CliError> {
+    match args[*idx].as_str() {
+        "-i" | "--input" => {
+            if opts.input_path.is_some() {
+                return Err(
+                    CliError::usage("at most one input file may be provided").with_tool(tool_id)
+                );
+            }
+            *idx += 1;
+            opts.input_path = Some(
+                args.get(*idx)
+                    .ok_or_else(|| CliError::usage("--input requires a path").with_tool(tool_id))?
+                    .clone(),
+            );
+            Ok(true)
+        }
+        "-o" | "--output" => {
+            *idx += 1;
+            opts.output_path = Some(
+                args.get(*idx)
+                    .ok_or_else(|| CliError::usage("--output requires a path").with_tool(tool_id))?
+                    .clone(),
+            );
+            Ok(true)
+        }
+        "--receipt" => {
+            *idx += 1;
+            let path = args
+                .get(*idx)
+                .ok_or_else(|| CliError::usage("--receipt requires a path").with_tool(tool_id))?;
+            if path.is_empty() {
+                return Err(CliError::usage("--receipt path must be non-empty").with_tool(tool_id));
+            }
+            opts.receipt_path = Some(path.clone());
+            Ok(true)
+        }
+        "--echo-config" => {
+            opts.echo_config = true;
+            Ok(true)
+        }
+        "--decompress" if caps.decompress => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--decompress requires a codec (gzip)").with_tool(tool_id)
+            })?;
+            opts.decompress = Some(parse_decompress_codec(raw).map_err(|e| e.with_tool(tool_id))?);
+            Ok(true)
+        }
+        "--decompress" => {
+            *idx += 1;
+            Err(CliError::config(format!(
+                "cannot combine --decompress with {tool_id} (input is natively BGZF/gzip)"
+            ))
+            .with_tool(tool_id))
+        }
+        "--threads" if caps.threads => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--threads requires a positive integer >= 1").with_tool(tool_id)
+            })?;
+            opts.limits.threads = raw.parse::<usize>().map_err(|_| {
+                CliError::config(format!("invalid --threads `{raw}`")).with_tool(tool_id)
+            })?;
+            if opts.limits.threads == 0 {
+                return Err(CliError::config("--threads must be >= 1").with_tool(tool_id));
+            }
+            Ok(true)
+        }
+        "--max-record-bytes" if caps.record_bytes => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--max-record-bytes requires an integer").with_tool(tool_id)
+            })?;
+            opts.limits.max_record_bytes = raw.parse::<usize>().map_err(|_| {
+                CliError::config(format!("invalid --max-record-bytes `{raw}`")).with_tool(tool_id)
+            })?;
+            Ok(true)
+        }
+        "--max-line-bytes" if caps.line_bytes => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--max-line-bytes requires an integer").with_tool(tool_id)
+            })?;
+            opts.limits.max_line_bytes = raw.parse::<usize>().map_err(|_| {
+                CliError::config(format!("invalid --max-line-bytes `{raw}`")).with_tool(tool_id)
+            })?;
+            Ok(true)
+        }
+        "--max-records" if caps.max_records => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--max-records requires an integer").with_tool(tool_id)
+            })?;
+            opts.limits.max_records = raw.parse::<usize>().map_err(|_| {
+                CliError::config(format!("invalid --max-records `{raw}`")).with_tool(tool_id)
+            })?;
+            Ok(true)
+        }
+        "--max-output-bytes" if caps.max_output => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--max-output-bytes requires an integer").with_tool(tool_id)
+            })?;
+            opts.limits.max_output_bytes = raw.parse::<usize>().map_err(|_| {
+                CliError::config(format!("invalid --max-output-bytes `{raw}`")).with_tool(tool_id)
+            })?;
+            Ok(true)
+        }
+        "--max-decompressed-bytes" if caps.max_decompressed => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--max-decompressed-bytes requires an integer").with_tool(tool_id)
+            })?;
+            opts.limits.max_decompressed_bytes = raw.parse::<u64>().map_err(|_| {
+                CliError::config(format!("invalid --max-decompressed-bytes `{raw}`"))
+                    .with_tool(tool_id)
+            })?;
+            Ok(true)
+        }
+        "--max-leading-empty-lines" if caps.max_leading_empty_lines => {
+            *idx += 1;
+            let raw = args.get(*idx).ok_or_else(|| {
+                CliError::config("--max-leading-empty-lines requires an integer").with_tool(tool_id)
+            })?;
+            opts.limits.max_leading_empty_lines = raw.parse::<u64>().map_err(|_| {
+                CliError::config(format!("invalid --max-leading-empty-lines `{raw}`"))
+                    .with_tool(tool_id)
+            })?;
+            Ok(true)
+        }
+        "-" => {
+            if opts.input_path.is_some() {
+                return Err(
+                    CliError::usage("at most one input file may be provided").with_tool(tool_id)
+                );
+            }
+            opts.input_path = Some("-".to_string());
+            Ok(true)
+        }
+        other if other.starts_with('-') => Ok(false),
+        file => {
+            if opts.input_path.is_some() {
+                return Err(
+                    CliError::usage("at most one input file may be provided").with_tool(tool_id)
+                );
+            }
+            opts.input_path = Some(file.to_string());
+            Ok(true)
+        }
+    }
+}
+
+const SEQ_STATS_USAGE: &str = "\
+Usage: moonwater seq-stats --format <fasta|fastq> [OPTIONS] [FILE]
+
+Exact streaming summary statistics (record count, lengths, N50/L50, and
+case-insensitive base counts) for plain-text FASTA and FASTQ
+(`moonwater.seq-stats@1.0.0`).
+
+Required scientific configuration:
+  -f, --format <fasta|fastq>     Explicit input format (never guessed from filename)
+
+Execution and I/O options:
+  -i, --input <FILE>             Input FASTA/FASTQ file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
+  --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
+  --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --echo-config                  Print resolved canonical JSON config notice to stderr after validation
+  --max-record-bytes <BYTES>     Execution limit per sequence record
+  --max-records <COUNT>          Execution limit on record count
+  --max-output-bytes <BYTES>     Execution limit on decompressed input bytes
+  -h, --help                     Show this help message
+";
+
+fn cmd_seq_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.seq-stats@1.0.0")?;
+    let mut format: Option<&'static str> = None;
+    let mut opts = SingleShortcutOpts::default();
+    const CAPS: ShortcutCaps = ShortcutCaps {
+        decompress: true,
+        threads: true,
+        record_bytes: true,
+        line_bytes: false,
+        max_records: true,
+        max_output: true,
+        max_decompressed: false,
+        max_leading_empty_lines: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{SEQ_STATS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "-f" | "--format" => {
+                if format.is_some() {
+                    return Err(
+                        CliError::usage("duplicate `-f`/`--format` option").with_tool(tool.id)
+                    );
+                }
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--format requires `fasta` or `fastq`").with_tool(tool.id)
+                })?;
+                format = Some(match raw.as_str() {
+                    "fasta" => "fasta",
+                    "fastq" => "fastq",
+                    other => {
+                        return Err(CliError::config(format!(
+                            "invalid --format `{other}` (expected `fasta` or `fastq`)"
+                        ))
+                        .with_tool(tool.id));
+                    }
+                });
+            }
+            _ => {
+                if !parse_common_single_arg(tool.id, args, &mut i, &mut opts, CAPS)? {
+                    return Err(CliError::usage(format!(
+                        "unknown option `{}` for `seq-stats`",
+                        args[i]
+                    ))
+                    .with_tool(tool.id));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let format = format.ok_or_else(|| {
+        CliError::config(
+            "missing required `--format <fasta|fastq>` for `seq-stats` (never guessed from filename)",
+        )
+        .with_tool(tool.id)
+    })?;
+    let config_bytes = format!(r#"{{"format":"{format}"}}"#).into_bytes();
+    execute_single_input_tool(
+        tool,
+        &config_bytes,
+        opts.input_path.as_deref(),
+        opts.output_path.as_deref(),
+        opts.receipt_path.as_deref(),
+        opts.decompress,
+        &opts.limits,
+        opts.echo_config,
+        error_format,
+        "sequences",
+    )
+}
+
+const BAM_STATS_USAGE: &str = "\
+Usage: moonwater bam-stats [OPTIONS] [FILE]
+
+Exact streaming read-only SAMv1 §4.2 BAM alignment summary (flagstat, idxstats,
+header metadata, read lengths, MAPQ, and CIGAR op totals; `moonwater.bam-stats@1.0.0`).
+Input is natively BGZF/gzip-compressed BAM (do not pass `--decompress`).
+
+Optional scientific configuration:
+  --require-bgzf-eof             Fail closed (exit 2) if trailing 28-byte BGZF EOF marker is absent
+
+Execution and I/O options:
+  -i, --input <FILE>             Input BGZF/gzip BAM file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
+  --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --echo-config                  Print resolved canonical JSON config notice to stderr after validation
+  --max-decompressed-bytes <N>   Execution limit on decompressed BAM bytes (default: 4294967296)
+  -h, --help                     Show this help message
+";
+
+fn cmd_bam_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.bam-stats@1.0.0")?;
+    let mut require_bgzf_eof = false;
+    let mut opts = SingleShortcutOpts::default();
+    const CAPS: ShortcutCaps = ShortcutCaps {
+        decompress: false,
+        threads: true,
+        record_bytes: false,
+        line_bytes: false,
+        max_records: false,
+        max_output: false,
+        max_decompressed: true,
+        max_leading_empty_lines: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{BAM_STATS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--require-bgzf-eof" => {
+                require_bgzf_eof = true;
+            }
+            _ => {
+                if !parse_common_single_arg(tool.id, args, &mut i, &mut opts, CAPS)? {
+                    return Err(CliError::usage(format!(
+                        "unknown option `{}` for `bam-stats`",
+                        args[i]
+                    ))
+                    .with_tool(tool.id));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let config_bytes = format!(r#"{{"requireBgzfEof":{require_bgzf_eof}}}"#).into_bytes();
+    execute_single_input_tool(
+        tool,
+        &config_bytes,
+        opts.input_path.as_deref(),
+        opts.output_path.as_deref(),
+        opts.receipt_path.as_deref(),
+        None,
+        &opts.limits,
+        opts.echo_config,
+        error_format,
+        "alignments",
+    )
+}
+
+const VCF_STATS_USAGE: &str = "\
+Usage: moonwater vcf-stats [OPTIONS] [FILE]
+
+Exact streaming genome-wide and per-chromosome VCF 4.x variant statistics as
+canonical JSON (`moonwater.vcf-stats@1.0.0`).
+
+Optional scientific configuration:
+  --include-sv-breakdown         Include additive `bndCount` and `svTypeCounts` SV/BND summaries
+
+Execution and I/O options:
+  -i, --input <FILE>             Input VCF file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
+  --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
+  --threads <N>                  Explicit intra-tool worker threads >= 1 (default: 1)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --echo-config                  Print resolved canonical JSON config notice to stderr after validation
+  --max-line-bytes <BYTES>       Execution limit per VCF line (default: 1048576)
+  --max-records <COUNT>          Execution limit on record count
+  --max-output-bytes <BYTES>     Execution limit on decompressed input bytes
+  -h, --help                     Show this help message
+";
+
+fn cmd_vcf_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.vcf-stats@1.0.0")?;
+    let mut include_sv_breakdown = false;
+    let mut opts = SingleShortcutOpts::default();
+    const CAPS: ShortcutCaps = ShortcutCaps {
+        decompress: true,
+        threads: true,
+        record_bytes: false,
+        line_bytes: true,
+        max_records: true,
+        max_output: true,
+        max_decompressed: false,
+        max_leading_empty_lines: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{VCF_STATS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "--include-sv-breakdown" => {
+                include_sv_breakdown = true;
+            }
+            _ => {
+                if !parse_common_single_arg(tool.id, args, &mut i, &mut opts, CAPS)? {
+                    return Err(CliError::usage(format!(
+                        "unknown option `{}` for `vcf-stats`",
+                        args[i]
+                    ))
+                    .with_tool(tool.id));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let config_bytes = format!(r#"{{"includeSvBreakdown":{include_sv_breakdown}}}"#).into_bytes();
+    execute_single_input_tool(
+        tool,
+        &config_bytes,
+        opts.input_path.as_deref(),
+        opts.output_path.as_deref(),
+        opts.receipt_path.as_deref(),
+        opts.decompress,
+        &opts.limits,
+        opts.echo_config,
+        error_format,
+        "variants",
+    )
+}
+
+const BED_STATS_USAGE: &str = "\
+Usage: moonwater bed-stats [OPTIONS] [FILE]
+
+Exact genome-wide and per-chromosome BED3+ interval summary statistics as
+canonical JSON (`moonwater.bed-stats@1.0.0`).
+
+Execution and I/O options:
+  -i, --input <FILE>             Input BED file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
+  --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --echo-config                  Print resolved canonical JSON config notice to stderr after validation
+  --max-line-bytes <BYTES>       Execution limit per BED line (default: 1048576)
+  --max-records <COUNT>          Execution limit on interval count
+  --max-output-bytes <BYTES>     Execution limit on decompressed input bytes
+  -h, --help                     Show this help message
+";
+
+fn cmd_bed_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.bed-stats@1.0.0")?;
+    let mut opts = SingleShortcutOpts::default();
+    const CAPS: ShortcutCaps = ShortcutCaps {
+        decompress: true,
+        threads: false,
+        record_bytes: false,
+        line_bytes: true,
+        max_records: true,
+        max_output: true,
+        max_decompressed: false,
+        max_leading_empty_lines: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{BED_STATS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            _ => {
+                if !parse_common_single_arg(tool.id, args, &mut i, &mut opts, CAPS)? {
+                    return Err(CliError::usage(format!(
+                        "unknown option `{}` for `bed-stats`",
+                        args[i]
+                    ))
+                    .with_tool(tool.id));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    execute_single_input_tool(
+        tool,
+        b"{}",
+        opts.input_path.as_deref(),
+        opts.output_path.as_deref(),
+        opts.receipt_path.as_deref(),
+        opts.decompress,
+        &opts.limits,
+        opts.echo_config,
+        error_format,
+        "intervals",
+    )
+}
+
+const GFF_STATS_USAGE: &str = "\
+Usage: moonwater gff-stats --format <gff3|gtf> [OPTIONS] [FILE]
+
+Exact genome-wide, per-seqid, and per-featureType summary statistics over
+plain-text GFF3 or GTF annotations as canonical JSON (`moonwater.gff-stats@1.0.0`).
+
+Required scientific configuration:
+  -f, --format <gff3|gtf>        Explicit annotation format (never guessed from filename)
+
+Execution and I/O options:
+  -i, --input <FILE>             Input GFF3/GTF file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
+  --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --echo-config                  Print resolved canonical JSON config notice to stderr after validation
+  --max-line-bytes <BYTES>       Execution limit per GFF/GTF line (default: 1048576)
+  --max-records <COUNT>          Execution limit on record count
+  --max-output-bytes <BYTES>     Execution limit on decompressed input bytes
+  -h, --help                     Show this help message
+";
+
+fn cmd_gff_stats(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.gff-stats@1.0.0")?;
+    let mut format: Option<&'static str> = None;
+    let mut opts = SingleShortcutOpts::default();
+    const CAPS: ShortcutCaps = ShortcutCaps {
+        decompress: true,
+        threads: false,
+        record_bytes: false,
+        line_bytes: true,
+        max_records: true,
+        max_output: true,
+        max_decompressed: false,
+        max_leading_empty_lines: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{GFF_STATS_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            "-f" | "--format" => {
+                if format.is_some() {
+                    return Err(
+                        CliError::usage("duplicate `-f`/`--format` option").with_tool(tool.id)
+                    );
+                }
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    CliError::config("--format requires `gff3` or `gtf`").with_tool(tool.id)
+                })?;
+                format = Some(match raw.as_str() {
+                    "gff3" => "gff3",
+                    "gtf" => "gtf",
+                    other => {
+                        return Err(CliError::config(format!(
+                            "invalid --format `{other}` (expected `gff3` or `gtf`)"
+                        ))
+                        .with_tool(tool.id));
+                    }
+                });
+            }
+            _ => {
+                if !parse_common_single_arg(tool.id, args, &mut i, &mut opts, CAPS)? {
+                    return Err(CliError::usage(format!(
+                        "unknown option `{}` for `gff-stats`",
+                        args[i]
+                    ))
+                    .with_tool(tool.id));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let format = format.ok_or_else(|| {
+        CliError::config(
+            "missing required `--format <gff3|gtf>` for `gff-stats` (never guessed from filename)",
+        )
+        .with_tool(tool.id)
+    })?;
+    let config_bytes = format!(r#"{{"format":"{format}"}}"#).into_bytes();
+    execute_single_input_tool(
+        tool,
+        &config_bytes,
+        opts.input_path.as_deref(),
+        opts.output_path.as_deref(),
+        opts.receipt_path.as_deref(),
+        opts.decompress,
+        &opts.limits,
+        opts.echo_config,
+        error_format,
+        "annotations",
+    )
+}
+
+const SEQ_DETECT_USAGE: &str = "\
+Usage: moonwater seq-detect [OPTIONS] [FILE]
+
+Exact leading-byte format detector classifying streams as FASTA, FASTQ,
+compressed (gzip/bzip2/xz/zstd), empty, or unknown (`moonwater.seq-detect@1.0.0`).
+
+Execution and I/O options:
+  -i, --input <FILE>             Input file (default: stdin, or `-`; may also pass positional FILE)
+  -o, --output <FILE>            Output JSON file (default: stdout, or `-`)
+  --decompress <CODEC>           Explicit opt-in input decompression (supported: gzip)
+  --receipt <FILE>               Write a self-certifying SHA-256 provenance receipt JSON on success (ADR-0008)
+  --echo-config                  Print resolved canonical JSON config notice to stderr after validation
+  --max-leading-empty-lines <N>  Execution limit on leading blank lines
+  --max-output-bytes <BYTES>     Execution limit on decompressed input bytes
+  -h, --help                     Show this help message
+";
+
+fn cmd_seq_detect(args: &[String], error_format: ErrorFormat) -> Result<ExitCode, CliError> {
+    let tool = find_tool("moonwater.seq-detect@1.0.0")?;
+    let mut opts = SingleShortcutOpts::default();
+    const CAPS: ShortcutCaps = ShortcutCaps {
+        decompress: true,
+        threads: false,
+        record_bytes: false,
+        line_bytes: false,
+        max_records: false,
+        max_output: true,
+        max_decompressed: false,
+        max_leading_empty_lines: true,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                print!("{SEQ_DETECT_USAGE}");
+                return Ok(ExitCode::from(EXIT_OK));
+            }
+            _ => {
+                if !parse_common_single_arg(tool.id, args, &mut i, &mut opts, CAPS)? {
+                    return Err(CliError::usage(format!(
+                        "unknown option `{}` for `seq-detect`",
+                        args[i]
+                    ))
+                    .with_tool(tool.id));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    execute_single_input_tool(
+        tool,
+        b"{}",
+        opts.input_path.as_deref(),
+        opts.output_path.as_deref(),
+        opts.receipt_path.as_deref(),
+        opts.decompress,
+        &opts.limits,
+        opts.echo_config,
+        error_format,
+        "bytes",
+    )
 }
 
 const BAM_ALLELE_COUNTS_USAGE: &str = "\
@@ -4875,7 +5743,7 @@ fn cmd_faidx(args: &[String]) -> Result<ExitCode, CliError> {
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let (error_format, filtered) = extract_error_format(&raw_args);
-    let result = filtered.and_then(|args| run_main(&args));
+    let result = filtered.and_then(|args| run_main(&args, error_format));
     match result {
         Ok(code) => code,
         Err(err) => {

@@ -21,6 +21,10 @@ import { useCatalog } from '../catalog/catalog-context.ts';
 import { canonicalJson, sha256Hex } from '../catalog/hash.ts';
 import { findTool, refKey } from '../catalog/model.ts';
 import type { Catalog, Recipe } from '../catalog/types.ts';
+import { CliCommandSnippet } from '../components/CliCommandSnippet.tsx';
+import { buildRecipeCliCommand } from '../components/cli-command-model.ts';
+import { QcSummaryCard } from '../components/QcSummaryCard.tsx';
+import { extractQcSummary, tryParseJsonObject } from '../components/qc-summary-model.ts';
 import { downloadBlob, downloadBytes, downloadJson } from '../components/download.ts';
 import {
   CodeBlock,
@@ -453,6 +457,92 @@ function RecipeDetailPage({
     runner.state.finalOutputByteLength
     ?? runner.state.finalOutputBytes?.byteLength
     ?? runner.state.finalOutputBlob?.size;
+
+  const recipeInputFilenames = useMemo<Record<string, string>>(() => {
+    if (isMultiPort) {
+      const map: Record<string, string> = {};
+      for (const binding of recipeInputs) {
+        const ps = portStates[binding.name];
+        map[binding.name] = ps?.source.kind === 'file'
+          ? ps.source.filename
+          : ps?.source.kind === 'preset'
+            ? ps.source.label
+            : `${binding.name}.txt`;
+      }
+      return map;
+    }
+    const singlePort = resolvedSteps[0]?.tool.inputs[0]?.name ?? 'input';
+    const singleFile = inputSource.kind === 'file'
+      ? inputSource.filename
+      : inputSource.kind === 'preset'
+        ? inputSource.label
+        : 'input.txt';
+    return { [singlePort]: singleFile };
+  }, [inputSource, isMultiPort, portStates, recipeInputs, resolvedSteps]);
+
+  const recipeCliCommand = useMemo(() => {
+    const ext = finalIsJson ? 'json' : 'out';
+    if (isMultiPort) {
+      return buildRecipeCliCommand({
+        recipeId: recipe.ref.id,
+        recipeFilename: `${recipe.ref.id}.json`,
+        inputPorts: recipeInputFilenames,
+        outputFilename: `${recipe.ref.id}.${ext}`,
+        receiptFilename: 'receipt.json',
+      });
+    }
+    const singleFilename = Object.values(recipeInputFilenames)[0] ?? 'input.txt';
+    return buildRecipeCliCommand({
+      recipeId: recipe.ref.id,
+      recipeFilename: `${recipe.ref.id}.json`,
+      inputFilename: singleFilename,
+      decompressGzip: Boolean(canOptInGzip && decompressGzip),
+      outputFilename: `${recipe.ref.id}.${ext}`,
+      receiptFilename: 'receipt.json',
+    });
+  }, [canOptInGzip, decompressGzip, finalIsJson, isMultiPort, recipe.ref.id, recipeInputFilenames]);
+
+  const recipeQcSummary = useMemo(() => {
+    if (
+      !plan.ok
+      || runner.state.phase !== 'completed'
+      || runner.state.finalPreviewTruncated
+      || !runner.state.finalOutputSha256
+    ) {
+      return null;
+    }
+    const parsed = tryParseJsonObject(finalText);
+    if (!parsed) return null;
+    const stepById = new Map(resolvedSteps.map((s) => [s.stepId, s]));
+    if (plan.sinkStepIds.length >= 2) {
+      const recipeSinkTools: Record<string, { id: string; version: string }> = {};
+      for (const sinkId of plan.sinkStepIds) {
+        const sinkStep = stepById.get(sinkId);
+        if (sinkStep) {
+          recipeSinkTools[sinkId] = { id: sinkStep.tool.ref.id, version: sinkStep.tool.ref.version };
+        }
+      }
+      return extractQcSummary({
+        recipeId: recipe.ref.id,
+        recipeVersion: recipe.ref.version,
+        recipeSinkTools,
+        outputJson: parsed,
+        inputFilenames: recipeInputFilenames,
+        outputSha256: runner.state.finalOutputSha256,
+      });
+    }
+    const singleSink = stepById.get(plan.sinkStepIds[0] ?? '') ?? resolvedSteps[resolvedSteps.length - 1];
+    if (!singleSink) return null;
+    return extractQcSummary({
+      recipeId: recipe.ref.id,
+      recipeVersion: recipe.ref.version,
+      toolId: singleSink.tool.ref.id,
+      toolVersion: singleSink.tool.ref.version,
+      outputJson: parsed,
+      inputFilenames: recipeInputFilenames,
+      outputSha256: runner.state.finalOutputSha256,
+    });
+  }, [finalText, plan, recipe.ref.id, recipe.ref.version, recipeInputFilenames, resolvedSteps, runner.state.finalOutputSha256, runner.state.finalPreviewTruncated, runner.state.phase]);
 
   function handlePresetChange(exampleId: string) {
     setSelectedPresetId(exampleId);
@@ -1095,6 +1185,7 @@ function RecipeDetailPage({
                   {presetLoading ? 'Loading sample fixture…' : runner.state.summary}
                 </p>
               </div>
+              <CliCommandSnippet command={recipeCliCommand} />
             </CardContent>
           </Card>
         )}
@@ -1283,6 +1374,8 @@ function RecipeDetailPage({
               Preview truncated to 1 MiB. Copy and download use the full observed output bytes.
             </p>
           ) : null}
+
+          {recipeQcSummary ? <QcSummaryCard summary={recipeQcSummary} /> : null}
 
           <CodeBlock
             aria-label="Recipe final output"

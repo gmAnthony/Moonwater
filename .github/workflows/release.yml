@@ -1,10 +1,13 @@
 name: Release
 
-# Builds prebuilt native `moonwater` CLI tarballs, LMIC air-gapped offline
-# bundles (CLI + static offline moonwater.dev catalog & WASM workbench),
-# Homebrew formula (`moonwater.rb`), and `SHA256SUMS.txt` on `v*` tags, and
-# supports `workflow_dispatch` dry-runs that upload build artifacts without
-# creating a release.
+# Builds prebuilt native `moonwater` CLI archives (`.tar.gz` on POSIX, `.zip` on
+# Windows), LMIC air-gapped offline bundles (CLI + static offline moonwater.dev
+# catalog & WASM workbench), checksum-verifying installers (`install.sh` /
+# `install.ps1`), multi-arch Homebrew formula (`moonwater.rb`), and
+# `SHA256SUMS.txt` on `v*` tags. Supports `workflow_dispatch` dry-runs that
+# upload build artifacts without creating a release, and optionally syncs
+# `Formula/moonwater.rb` to `gmAnthony/homebrew-tap` when `HOMEBREW_TAP_TOKEN`
+# is configured.
 
 on:
   push:
@@ -56,7 +59,8 @@ jobs:
           if-no-files-found: error
 
   build:
-    name: Build CLI (${{ matrix.target }})
+    name: Build CLI & Offline Bundle (${{ matrix.target }})
+    needs: [build-web-dist]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -65,12 +69,33 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
+            archive_ext: tar.gz
+            is_windows: false
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            archive_ext: tar.gz
+            is_windows: false
           - target: aarch64-apple-darwin
             os: macos-15
+            archive_ext: tar.gz
+            is_windows: false
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            archive_ext: zip
+            is_windows: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ matrix.is_windows }}
+        with:
+          python-version: "3.12"
 
       - name: Install pinned Rust toolchain
         shell: bash
@@ -108,7 +133,14 @@ jobs:
             -p moonwater-cli \
             --bin moonwater
 
-      - name: Smoke check and package archive
+      - name: Download built web/dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: web-dist
+
+      - name: Smoke check, package archives & verify offline bundle (POSIX)
+        if: ${{ !matrix.is_windows }}
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -146,17 +178,120 @@ jobs:
           tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg"
           ls -lh "dist/${pkg}.tar.gz"
 
-      - name: Upload target tarball
+          offline_out="dist/moonwater-offline-${VERSION}-${TARGET}.tar.gz"
+          node scripts/build-offline-bundle.mjs \
+            --version "$VERSION" \
+            --target "$TARGET" \
+            --binary "$stage/moonwater" \
+            --web-dist web-dist \
+            --out "$offline_out"
+
+          verify_dir="$(mktemp -d)"
+          trap 'rm -rf "$verify_dir"' EXIT
+          tar -C "$verify_dir" -xzf "$offline_out"
+          "${verify_dir}/moonwater-offline-${VERSION}-${TARGET}/verify-offline.sh"
+
+      - name: Smoke check and package archives (Windows)
+        if: ${{ matrix.is_windows }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          pkg="moonwater-${VERSION}-${TARGET}"
+          stage="dist/${pkg}"
+          mkdir -p "$stage"
+
+          cp "target/${TARGET}/release/moonwater.exe" "$stage/moonwater.exe"
+          cp README.md "$stage/README.md"
+          if [[ -f CHANGELOG.md ]]; then
+            cp CHANGELOG.md "$stage/CHANGELOG.md"
+          fi
+          if [[ -f CONSTITUTION.md ]]; then
+            cp CONSTITUTION.md "$stage/CONSTITUTION.md"
+          fi
+          for license_file in LICENSE LICENSE-MIT LICENSE-APACHE; do
+            if [[ -f "$license_file" ]]; then
+              cp "$license_file" "$stage/$license_file"
+            fi
+          done
+
+          "$stage/moonwater.exe" list
+          "$stage/moonwater.exe" vendor --list
+          "$stage/moonwater.exe" check-recipe recipes/vcf-filter-and-stats.json
+          printf '>s1\nACGTACGT\n' | "$stage/moonwater.exe" run moonwater.seq-kmer \
+            --threads 2 \
+            --config '{"format":"fasta","alphabet":"dna","k":3,"canonical":true,"ambiguousBasePolicy":"skip","minCount":1}'
+          printf '>s1\nACGTACGT\n' | "$stage/moonwater.exe" run-recipe recipes/filter-revcomp-stats.json --threads 2
+
+          python - "$pkg" <<'PY'
+          import os, sys, zipfile
+          pkg = sys.argv[1]
+          stage = os.path.join("dist", pkg)
+          out_zip = os.path.join("dist", f"{pkg}.zip")
+          files = []
+          for root, dirs, names in os.walk(stage):
+              dirs.sort()
+              for name in sorted(names):
+                  full = os.path.join(root, name)
+                  rel = os.path.relpath(full, stage).replace(os.sep, "/")
+                  files.append((rel, full))
+          files.sort(key=lambda item: item[0])
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for rel, full in files:
+                  info = zipfile.ZipInfo(filename=f"{pkg}/{rel}", date_time=(2026, 1, 1, 0, 0, 0))
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  with open(full, "rb") as fh:
+                      zf.writestr(info, fh.read())
+          PY
+          ls -lh "dist/${pkg}.zip"
+
+          node scripts/build-offline-bundle.mjs \
+            --version "$VERSION" \
+            --target "$TARGET" \
+            --binary "$stage/moonwater.exe" \
+            --web-dist web-dist \
+            --out "dist/moonwater-offline-${VERSION}-${TARGET}.zip"
+
+      - name: Verify Windows offline bundle (PowerShell)
+        if: ${{ matrix.is_windows }}
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $BundleZip = "dist/moonwater-offline-$env:VERSION-$env:TARGET.zip"
+          $VerifyDir = Join-Path ([System.IO.Path]::GetTempPath()) ("moonwater-win-verify-" + [System.Guid]::NewGuid().ToString("N"))
+          try {
+            Expand-Archive -LiteralPath $BundleZip -DestinationPath $VerifyDir -Force
+            $VerifyScript = Join-Path $VerifyDir "moonwater-offline-$env:VERSION-$env:TARGET/verify-offline.ps1"
+            & pwsh -NoProfile -File $VerifyScript
+            if ($LASTEXITCODE -ne 0) {
+              throw "verify-offline.ps1 failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            if (Test-Path -LiteralPath $VerifyDir) {
+              Remove-Item -LiteralPath $VerifyDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Upload target CLI and offline archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: moonwater-${{ matrix.target }}
-          path: dist/moonwater-*.tar.gz
+          path: |
+            dist/moonwater-*.tar.gz
+            dist/moonwater-*.zip
           retention-days: 14
           if-no-files-found: error
 
   release:
-    name: Offline Bundles, Checksums, Formula & GitHub Release
-    needs: [build, build-web-dist]
+    name: Checksums, Installers, Formula, Release & Tap Sync
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -165,10 +300,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
 
       - name: Resolve release version
         id: version
@@ -185,54 +316,27 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: ${version}"
 
-      - name: Download built CLI tarballs
+      - name: Download built CLI and offline archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: moonwater-*
           path: release-assets
           merge-multiple: true
 
-      - name: Download built web/dist artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-dist
-          path: web-dist
-
-      - name: Build LMIC air-gapped offline bundles
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          tmp_bins="$(mktemp -d)"
-          trap 'rm -rf "$tmp_bins"' EXIT
-
-          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
-            pkg="moonwater-${VERSION}-${target}"
-            tar -C "$tmp_bins" -xzf "release-assets/${pkg}.tar.gz"
-            node scripts/build-offline-bundle.mjs \
-              --version "$VERSION" \
-              --target "$target" \
-              --binary "${tmp_bins}/${pkg}/moonwater" \
-              --web-dist web-dist \
-              --out "release-assets/moonwater-offline-${VERSION}-${target}.tar.gz"
-          done
-
-          # End-to-end verify the Linux x86_64 offline bundle natively.
-          verify_dir="${tmp_bins}/verify-linux"
-          mkdir -p "$verify_dir"
-          tar -C "$verify_dir" -xzf "release-assets/moonwater-offline-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
-          "${verify_dir}/moonwater-offline-${VERSION}-x86_64-unknown-linux-gnu/verify-offline.sh"
-
-      - name: Generate SHA256SUMS.txt
+      - name: Stage installers and generate SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
+          cp scripts/packaging/install.sh release-assets/install.sh
+          chmod +x release-assets/install.sh
+          cp scripts/packaging/install.ps1 release-assets/install.ps1
+
           cd release-assets
-          LC_ALL=C sha256sum moonwater-*.tar.gz > SHA256SUMS.txt
+          LC_ALL=C sha256sum install.ps1 install.sh moonwater-*.tar.gz moonwater-*.zip \
+            | LC_ALL=C sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Render Homebrew formula (moonwater.rb)
+      - name: Render multi-arch Homebrew formula (moonwater.rb)
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -242,14 +346,31 @@ jobs:
             --version "$VERSION" \
             --checksums release-assets/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
+            --require-linux-arm64 \
             --out release-assets/moonwater.rb
           python3 scripts/packaging/render-homebrew.py \
             --version "$VERSION" \
             --checksums release-assets/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
+            --require-linux-arm64 \
             --check release-assets/moonwater.rb
 
-      - name: Upload release bundle (CLI tarballs, offline bundles, moonwater.rb, SHA256SUMS.txt)
+      - name: Smoke-test install.sh against staged Linux x86_64 release assets
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          smoke_bin="$(mktemp -d)"
+          trap 'rm -rf "$smoke_bin"' EXIT
+          ./release-assets/install.sh \
+            --version "$VERSION" \
+            --base-url "file://${PWD}/release-assets" \
+            --target x86_64-unknown-linux-gnu \
+            --install-dir "$smoke_bin"
+          "$smoke_bin/moonwater" list >/dev/null
+
+      - name: Upload release bundle (archives, offline bundles, installers, moonwater.rb, SHA256SUMS.txt)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: moonwater-release-bundle
@@ -266,6 +387,9 @@ jobs:
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" \
             release-assets/*.tar.gz \
+            release-assets/*.zip \
+            release-assets/install.sh \
+            release-assets/install.ps1 \
             release-assets/moonwater.rb \
             release-assets/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
@@ -273,8 +397,40 @@ jobs:
             --generate-notes \
             --verify-tag
 
+      - name: Sync Formula/moonwater.rb to gmAnthony/homebrew-tap (optional)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: gmAnthony/homebrew-tap
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${HOMEBREW_TAP_TOKEN}" ]]; then
+            echo "Skipping Homebrew tap sync: HOMEBREW_TAP_TOKEN secret is not configured."
+            exit 0
+          fi
+          tap_dir="$(mktemp -d)"
+          trap 'rm -rf "$tap_dir"' EXIT
+          auth_header="$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" \
+            clone --depth 1 "https://github.com/${TAP_REPO}.git" "$tap_dir"
+          mkdir -p "${tap_dir}/Formula"
+          cp release-assets/moonwater.rb "${tap_dir}/Formula/moonwater.rb"
+          git -C "$tap_dir" add Formula/moonwater.rb
+          if git -C "$tap_dir" diff --cached --quiet; then
+            echo "Homebrew tap Formula/moonwater.rb already up to date for v${VERSION}."
+            exit 0
+          fi
+          git -C "$tap_dir" config user.name "moonwater-release-bot"
+          git -C "$tap_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$tap_dir" commit -m "moonwater v${VERSION}"
+          git -C "$tap_dir" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" \
+            push origin HEAD
+          echo "Synced Formula/moonwater.rb to ${TAP_REPO} for v${VERSION}."
+
       - name: Dry-run summary (workflow_dispatch)
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
-          echo "Dry-run completed: uploaded CLI tarballs, offline LMIC bundles, moonwater.rb, and SHA256SUMS.txt without creating a GitHub Release."
+          echo "Dry-run completed: uploaded 4-target CLI archives, offline LMIC bundles, install.sh, install.ps1, multi-arch moonwater.rb, and SHA256SUMS.txt without creating a GitHub Release."

@@ -55,17 +55,17 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
     id: 'next-v1-4',
     eyebrow: 'Next · v1.4.0',
     release: 'v1.4.0',
-    statusLabel: 'Next priority',
-    statusKind: 'pass',
+    statusLabel: 'In progress',
+    statusKind: 'warn',
     title: 'Zero-Friction Install & Task-First UX (< 60s to First Result)',
     summary:
       'Eliminate every adoption hurdle between discovering Moonwater and running a verified pre-flight check or PHI redaction on local files.',
     sprawlPolicy: '0 new microtools — 100% packaging, install & UX',
     highlights: [
-      'Self-contained pip install moonwater platform wheels bundling the compiled moonwater binary (Linux x86_64/arm64, macOS arm64, Windows x86_64)',
-      'Official Homebrew tap, Windows x86_64 + Linux aarch64 release/LMIC bundles, task-first moonwater.dev launchers, and streaming browser file-sink downloads',
+      'Implemented (ADR-0021): bundled 4-target pip wheels, Windows x86_64 + Linux arm64 releases/bundles, install.sh/install.ps1, multi-arch Homebrew tap sync, and moonwater doctor + explicit CLI shortcuts',
+      'Implemented (ADR-0021): ACK-paced browser streaming disk sinks (showSaveFilePicker), live copy-paste CLI snippets, and printable zero-threshold QC summary cards on moonwater.dev',
     ],
-    exitCriterion: 'Clean-room install or browser drop-in reaches a verified run + SHA-256 receipt in under 60 seconds across all 4 OS/arch targets.',
+    exitCriterion: 'Tagged release validates clean-room install (< 60s) across all 4 OS/arch targets and browser streams > 1 GiB directly to disk with verified SHA-256 receipts.',
     anchor: '#next-v140-zero-friction-installation-task-first-ux-first-result-in-60-seconds',
   },
   {
@@ -79,8 +79,8 @@ export const ROADMAP_HORIZONS: readonly RoadmapHorizonTrack[] = [
       'Stress-test experimental clinical, oncology, and cohort microtools against multi-GB public datasets and freeze qualifying Tier A contracts at 1.0.0.',
     sprawlPolicy: '0 new domains — harden & graduate existing 0.1.0 tools',
     highlights: [
-      'Public corpus burn-in across UCSC hg19↔hg38/T2T chains, 1000G/GIAB BCF2 cohorts, UMI ctDNA/somatic panels, chimeric fusions, and Nanopore methylation streams',
-      'Six-gate 0.1.0 → 1.0.0 contract graduation wave, nf-core/Snakemake/WDL pre-flight subworkflows, and PyPI 5 - Production/Stable promotion',
+      'Implemented (ADR-0021): drop-in nf-core Nextflow, Snakemake, and WDL Pre-Flight QC subworkflows plus 42-tool / 16-recipe AMP/CAP/ISO 20397-2 IQ/OQ/PQ report templates',
+      'Next: public corpus burn-in (UCSC chains, 1000G/GIAB BCF2, UMI ctDNA, fusions, methylation), six-gate 0.1.0 → 1.0.0 graduation, and PyPI 5 - Production/Stable promotion',
     ],
     exitCriterion: 'Qualifying Tier A 0.1.0 tools pass all 6 graduation gates and freeze at 1.0.0 (scientificValidation stays not-provided).',
     anchor: '#next-v150-real-world-corpus-burn-in-010-100-contract-graduation',

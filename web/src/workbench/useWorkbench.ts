@@ -41,6 +41,13 @@ export type StreamingProgress = {
   active: boolean;
 };
 
+export type OutputWritableSink = {
+  filename: string;
+  write: (chunk: Uint8Array) => Promise<void>;
+  close: () => Promise<void>;
+  abort: (reason?: unknown) => Promise<void>;
+};
+
 export type WorkbenchView = {
   phase: WorkbenchPhase;
   summary: string;
@@ -49,6 +56,8 @@ export type WorkbenchView = {
   decompression?: GzipDecompressionSummary;
   streaming?: StreamingProgress;
   outputBlob?: Blob;
+  streamedOutputFilename?: string;
+  streamedOutputBytes?: number;
   preview: string;
   previewTruncated: boolean;
   warnings: string[];
@@ -92,6 +101,7 @@ export type RunInput = {
   /** Multi-input port names explicitly selected for opt-in gzip/BGZF decompression. */
   decompressPorts?: string[];
   executionProfileOptions?: BrowserExecutionProfileOptions;
+  outputSink?: OutputWritableSink;
 };
 
 type WorkerProgressMessage = {
@@ -103,9 +113,17 @@ type WorkerProgressMessage = {
   chunkBytes: number;
 };
 
+type WorkerOutputChunkMessage = {
+  type: 'output-chunk';
+  runId: number;
+  seq: number;
+  chunk: ArrayBuffer;
+};
+
 type WorkerResponse =
   | { type: 'ready'; runId: number; supportsStreaming?: boolean; streamPortOrder?: string[] }
   | WorkerProgressMessage
+  | WorkerOutputChunkMessage
   | { type: 'result'; runId: number; outputBytes: ArrayBuffer; preview: unknown; warnings: string[] }
   | {
       type: 'stream-result';
@@ -119,6 +137,7 @@ type WorkerResponse =
       outputDigest: StreamDigest;
       portOrder: string[];
       chunkBytes: number;
+      streamedToSink?: boolean;
       decompression?: StreamDecompressionMetrics;
     }
   | { type: 'error'; runId: number; failure: FailureKind; message: string };
@@ -154,11 +173,17 @@ export function useWorkbench() {
   const runSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const activeSinkRef = useRef<OutputWritableSink | null>(null);
 
   const stopWorker = useCallback(() => {
     abortRef.current?.abort();
     workerRef.current?.terminate();
     workerRef.current = null;
+    const sink = activeSinkRef.current;
+    if (sink) {
+      activeSinkRef.current = null;
+      void sink.abort().catch(() => {});
+    }
   }, []);
 
   const dismiss = useCallback(() => {
@@ -178,6 +203,16 @@ export function useWorkbench() {
     stopWorker();
     const abort = new AbortController();
     abortRef.current = abort;
+    activeSinkRef.current = input.outputSink ?? null;
+    let sinkHandled = false;
+    const abortThisSink = (reason?: unknown) => {
+      if (!input.outputSink || sinkHandled) return;
+      sinkHandled = true;
+      if (activeSinkRef.current === input.outputSink) {
+        activeSinkRef.current = null;
+      }
+      void input.outputSink.abort(reason).catch(() => {});
+    };
     let timer = 0;
     setView({ ...idleView, phase: 'preparing', summary: 'Preparing example. Fetching catalog assets.' });
     try {
@@ -245,6 +280,7 @@ export function useWorkbench() {
           runSeq.current += 1;
           worker.terminate();
           if (workerRef.current === worker) workerRef.current = null;
+          abortThisSink(new Error('Timed out.'));
           abort.abort();
           setView({ ...idleView, phase: 'timed-out', summary: 'Timed out. The worker was terminated.' });
         }, timeoutBudget);
@@ -258,6 +294,13 @@ export function useWorkbench() {
       if (prepared.type === 'error') throw new WorkbenchError(prepared.failure, prepared.message);
       if (prepared.type !== 'ready') {
         throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
+      }
+
+      if (input.outputSink && !prepared.supportsStreaming) {
+        throw new WorkbenchError(
+          'preparation',
+          'This module does not support moonwater-stream-v1 streaming output to disk. Execution was not started.',
+        );
       }
 
       if (prepared.supportsStreaming) {
@@ -349,9 +392,11 @@ export function useWorkbench() {
           note: profile.note,
           active: true,
         };
-        const runningSummary = effectiveDecompressPorts.length > 0
-          ? 'Streaming gzip / BGZF decompression and execution in a worker.'
-          : 'Streaming in a worker.';
+        const runningSummary = input.outputSink
+          ? `Streaming directly to ${input.outputSink.filename} in a worker.`
+          : effectiveDecompressPorts.length > 0
+            ? 'Streaming gzip / BGZF decompression and execution in a worker.'
+            : 'Streaming in a worker.';
         setView({
           ...idleView,
           phase: 'running',
@@ -359,6 +404,9 @@ export function useWorkbench() {
           streaming: lastProgress,
         });
         armTimer(true);
+
+        let writeChain = Promise.resolve();
+        let sinkWriteError: Error | null = null;
 
         worker.postMessage(
           {
@@ -368,6 +416,7 @@ export function useWorkbench() {
             config: input.config,
             meta: { maxDecompressedBytes: profile.maxDecompressedBytes },
             chunkBytes: profile.chunkBytes,
+            ...(input.outputSink ? { streamToSink: true } : {}),
             ...(gzTransferBuf
               ? { gzipModuleBytes: gzTransferBuf, decompressPorts: effectiveDecompressPorts }
               : {}),
@@ -375,31 +424,66 @@ export function useWorkbench() {
           transferables,
         );
 
-        const result = await nextTerminalMessage(worker, runId, abort.signal, (progressMsg) => {
-          if (runSeq.current !== runId) return;
-          // Refresh inactivity timeout whenever a chunk completes so multi-GB streams stay alive.
-          armTimer(true);
-          lastProgress = {
-            port: progressMsg.port,
-            bytesProcessed: progressMsg.bytesProcessed,
-            totalBytes: progressMsg.totalBytes,
-            chunkBytes: progressMsg.chunkBytes,
-            tier: profile.tier,
-            note: profile.note,
-            active: true,
-          };
-          setView((prev) => ({
-            ...prev,
-            phase: 'running',
-            summary: runningSummary,
-            streaming: lastProgress,
-          }));
-        });
+        const result = await nextTerminalMessage(
+          worker,
+          runId,
+          abort.signal,
+          (progressMsg) => {
+            if (runSeq.current !== runId) return;
+            // Refresh inactivity timeout whenever a chunk completes so multi-GB streams stay alive.
+            armTimer(true);
+            lastProgress = {
+              port: progressMsg.port,
+              bytesProcessed: progressMsg.bytesProcessed,
+              totalBytes: progressMsg.totalBytes,
+              chunkBytes: progressMsg.chunkBytes,
+              tier: profile.tier,
+              note: profile.note,
+              active: true,
+            };
+            setView((prev) => ({
+              ...prev,
+              phase: 'running',
+              summary: runningSummary,
+              streaming: lastProgress,
+            }));
+          },
+          input.outputSink
+            ? (chunkMsg) => {
+                const sink = input.outputSink;
+                if (!sink) return;
+                const chunkCopy = new Uint8Array(chunkMsg.chunk);
+                writeChain = writeChain.then(async () => {
+                  if (sinkWriteError || sinkHandled || runSeq.current !== runId) return;
+                  try {
+                    await sink.write(chunkCopy);
+                    armTimer(true);
+                    if (runSeq.current === runId) {
+                      worker.postMessage({ type: 'output-chunk-ack', runId, seq: chunkMsg.seq });
+                    }
+                  } catch (err) {
+                    const errorObj = err instanceof Error ? err : new Error(String(err));
+                    sinkWriteError = errorObj;
+                    if (runSeq.current === runId) {
+                      worker.postMessage({
+                        type: 'output-chunk-error',
+                        runId,
+                        seq: chunkMsg.seq,
+                        message: `Failed to write streamed output to "${sink.filename}": ${errorObj.message}`,
+                      });
+                    }
+                  }
+                });
+              }
+            : undefined,
+        );
         window.clearTimeout(timer);
         if (runSeq.current !== runId) return;
         worker.terminate();
         workerRef.current = null;
 
+        await writeChain;
+        if (sinkWriteError) throw sinkWriteError;
         if (result.type === 'error') throw new WorkbenchError(result.failure, result.message);
         if (result.type !== 'stream-result') {
           throw new WorkbenchError('preparation', 'The worker returned an unexpected message. Execution was not started.');
@@ -422,15 +506,19 @@ export function useWorkbench() {
         setView({
           ...idleView,
           phase: 'comparing',
-          summary: 'Comparing with the published expected output.',
+          summary: input.outputSink
+            ? `Finalizing streamed output file ${input.outputSink.filename}.`
+            : 'Comparing with the published expected output.',
           decompression: streamDecompression,
           streaming: completedStreaming,
           warnings: result.warnings,
         });
 
-        const comparison = result.outputBytes
-          ? finishComparison(input, expectedBytes, new Uint8Array(result.outputBytes))
-          : finishLargeStreamComparison(input);
+        const comparison = result.streamedToSink && input.outputSink
+          ? await finishSinkComparison(input, expectedBytes, result.outputDigest.sha256)
+          : result.outputBytes
+            ? finishComparison(input, expectedBytes, new Uint8Array(result.outputBytes))
+            : finishLargeStreamComparison(input);
 
         const previewBytes = new Uint8Array(result.previewBytes);
         const preview = result.outputDigest.bytes > sitePolicy.previewBudgetBytes
@@ -458,6 +546,23 @@ export function useWorkbench() {
         const configSha256 = await sha256Hex(configBytes);
         if (runSeq.current !== runId) return;
 
+        if (input.outputSink) {
+          try {
+            await input.outputSink.close();
+            sinkHandled = true;
+            if (activeSinkRef.current === input.outputSink) {
+              activeSinkRef.current = null;
+            }
+          } catch (closeErr) {
+            abortThisSink(closeErr);
+            throw new WorkbenchError(
+              'preparation',
+              `Failed to finalize streamed output "${input.outputSink.filename}": ${closeErr instanceof Error ? closeErr.message : String(closeErr)}`,
+            );
+          }
+          if (runSeq.current !== runId) return;
+        }
+
         const receiptDecompress: ReceiptDecompressCodec =
           effectiveDecompressPorts.length === 0
             ? null
@@ -471,7 +576,9 @@ export function useWorkbench() {
           comparison,
           decompression: streamDecompression,
           streaming: completedStreaming,
-          outputBlob: result.outputBlob,
+          outputBlob: input.outputSink ? undefined : result.outputBlob,
+          streamedOutputFilename: input.outputSink?.filename,
+          streamedOutputBytes: input.outputSink ? result.outputDigest.bytes : undefined,
           preview: preview.text,
           previewTruncated: preview.truncated,
           warnings: result.warnings,
@@ -756,6 +863,7 @@ export function useWorkbench() {
       window.clearTimeout(timer);
       workerRef.current?.terminate();
       workerRef.current = null;
+      abortThisSink(error);
       if (runSeq.current !== runId) return;
       if (error instanceof DOMException && error.name === 'AbortError') return;
       const failure = error instanceof WorkbenchError ? error.failure : 'preparation';
@@ -781,6 +889,37 @@ function finishComparison(input: RunInput, expectedBytes: Uint8Array | undefined
     return { status: 'unavailable', summary: 'Comparison unavailable. Expected bytes were not loaded. This is not a pass.' };
   }
   return compareOutput(input.policy, expectedBytes, output);
+}
+
+async function finishSinkComparison(
+  input: RunInput,
+  expectedBytes: Uint8Array | undefined,
+  outputDigestSha256: string,
+): Promise<Comparison> {
+  if (input.expectation.kind === 'not-applicable') {
+    return { status: 'not-applicable', summary: `Comparison not applicable. ${input.expectation.summary}` };
+  }
+  if (input.expectation.kind === 'unavailable') {
+    const summary = input.expectation.summary.startsWith('Comparison')
+      ? input.expectation.summary
+      : `Comparison unavailable. ${input.expectation.summary}`;
+    return { status: 'unavailable', summary };
+  }
+  if (!expectedBytes) {
+    return { status: 'unavailable', summary: 'Comparison unavailable. Expected bytes were not loaded. This is not a pass.' };
+  }
+  const expectedSha256 = await sha256Hex(expectedBytes);
+  if (expectedSha256 === outputDigestSha256) {
+    return {
+      status: 'passed',
+      policyId: input.expectation.policyId,
+      summary: 'Passed. Streamed output SHA-256 matched the published expected output.',
+    };
+  }
+  return {
+    status: 'unavailable',
+    summary: 'Comparison unavailable. Streamed output SHA-256 did not match raw expected bytes (policy-based comparison requires inline output). This is not a pass.',
+  };
 }
 
 function finishLargeStreamComparison(input: RunInput): Comparison {
@@ -834,12 +973,26 @@ function nextTerminalMessage(
   runId: number,
   signal: AbortSignal,
   onProgress: (event: WorkerProgressMessage) => void,
+  onOutputChunk?: (event: WorkerOutputChunkMessage) => void,
 ): Promise<WorkerResponse> {
   return new Promise((resolve, reject) => {
     const onMessage = (event: MessageEvent<WorkerResponse>) => {
       if (event.data.runId !== runId) return;
       if (event.data.type === 'progress') {
         onProgress(event.data);
+        return;
+      }
+      if (event.data.type === 'output-chunk') {
+        if (onOutputChunk) {
+          onOutputChunk(event.data);
+        } else {
+          worker.postMessage({
+            type: 'output-chunk-error',
+            runId,
+            seq: event.data.seq,
+            message: 'No output disk sink was configured for this run.',
+          });
+        }
         return;
       }
       cleanup();

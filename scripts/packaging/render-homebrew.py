@@ -18,6 +18,7 @@ from pathlib import Path
 
 DEFAULT_REPO = "gmAnthony/Moonwater"
 TARGET_MACOS_ARM64 = "aarch64-apple-darwin"
+TARGET_LINUX_ARM64 = "aarch64-unknown-linux-gnu"
 TARGET_LINUX_X86_64 = "x86_64-unknown-linux-gnu"
 REQUIRED_TARGETS = (TARGET_MACOS_ARM64, TARGET_LINUX_X86_64)
 
@@ -88,13 +89,19 @@ def render_formula(
     version: str,
     checksums: dict[str, str],
     repo: str = DEFAULT_REPO,
+    require_linux_arm64: bool = False,
 ) -> str:
     """Render deterministic Ruby Homebrew formula for `moonwater`."""
     validate_version(version)
     validate_repo(repo)
 
     digests: dict[str, str] = {}
-    for target in REQUIRED_TARGETS:
+    targets = (
+        (TARGET_MACOS_ARM64, TARGET_LINUX_ARM64, TARGET_LINUX_X86_64)
+        if require_linux_arm64
+        else REQUIRED_TARGETS
+    )
+    for target in targets:
         tarball = f"moonwater-{version}-{target}.tar.gz"
         digest = checksums.get(tarball)
         if digest is None:
@@ -107,9 +114,34 @@ def render_formula(
             )
         digests[target] = digest.lower()
 
+    linux_arm_tarball = f"moonwater-{version}-{TARGET_LINUX_ARM64}.tar.gz"
+    if TARGET_LINUX_ARM64 not in digests and linux_arm_tarball in checksums:
+        linux_arm_digest = checksums[linux_arm_tarball]
+        if not SHA256_RE.fullmatch(linux_arm_digest):
+            raise FormulaRenderError(
+                f"invalid SHA-256 digest for `{linux_arm_tarball}`: `{linux_arm_digest}`"
+            )
+        digests[TARGET_LINUX_ARM64] = linux_arm_digest.lower()
+
     base_url = f"https://github.com/{repo}/releases/download/v{version}"
     macos_tarball = f"moonwater-{version}-{TARGET_MACOS_ARM64}.tar.gz"
     linux_tarball = f"moonwater-{version}-{TARGET_LINUX_X86_64}.tar.gz"
+
+    linux_blocks = []
+    if TARGET_LINUX_ARM64 in digests:
+        linux_blocks.append(
+            "    on_arm do\n"
+            f'      url "{base_url}/{linux_arm_tarball}"\n'
+            f'      sha256 "{digests[TARGET_LINUX_ARM64]}"\n'
+            "    end\n"
+        )
+    linux_blocks.append(
+        "    on_intel do\n"
+        f'      url "{base_url}/{linux_tarball}"\n'
+        f'      sha256 "{digests[TARGET_LINUX_X86_64]}"\n'
+        "    end\n"
+    )
+    linux_body = "\n".join(linux_blocks)
 
     return (
         "# typed: false\n"
@@ -134,10 +166,7 @@ def render_formula(
         "  end\n"
         "\n"
         "  on_linux do\n"
-        "    on_intel do\n"
-        f'      url "{base_url}/{linux_tarball}"\n'
-        f'      sha256 "{digests[TARGET_LINUX_X86_64]}"\n'
-        "    end\n"
+        f"{linux_body}"
         "  end\n"
         "\n"
         "  def install\n"
@@ -181,6 +210,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=DEFAULT_REPO,
         help=f"GitHub repository in owner/name format (default: {DEFAULT_REPO}).",
     )
+    parser.add_argument(
+        "--require-linux-arm64",
+        action="store_true",
+        help=f"Fail if {TARGET_LINUX_ARM64} tarball digest is absent from SHA256SUMS.txt.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--out",
@@ -204,7 +238,12 @@ def main(argv: list[str] | None = None) -> int:
             raise FormulaRenderError(f"checksums file not found: {args.checksums}")
         checksum_text = args.checksums.read_text(encoding="utf-8")
         checksums = parse_checksums(checksum_text)
-        rendered = render_formula(args.version, checksums, repo=args.repo)
+        rendered = render_formula(
+            args.version,
+            checksums,
+            repo=args.repo,
+            require_linux_arm64=args.require_linux_arm64,
+        )
     except FormulaRenderError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

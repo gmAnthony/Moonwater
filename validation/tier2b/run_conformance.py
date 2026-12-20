@@ -3,14 +3,17 @@
 
 Zero external dependencies (Python 3.10+ stdlib only). Verifies:
   1. Constitution Article 10 dependency boundary (`scripts/ci/check-deps.py`).
-  2. All 33 sealed tool manifests and passing golden examples via native
+  2. All sealed tool manifests and passing golden examples discovered dynamically
+     from `web/public/catalog/snapshot.json` (currently 42 tools) via native
      `moonwater run --receipt` + `moonwater verify-receipt` + sealed expected
      asset verification (honoring each example's declared comparisonPolicyRef).
-  3. All 13 curated recipes (`recipes/*.json`) via `moonwater check-recipe --json`,
+  3. All curated recipes discovered dynamically from `recipes/*.json`
+     (currently 16 recipes) via `moonwater check-recipe --json`,
      `moonwater run-recipe --receipt`, and offline `moonwater verify-receipt`.
-  4. `@moonwater/wasm` SDK suite, 33-WASM zero-host-import audit, and 18-tool
-     streaming chunk-boundary invariance & adversarial zero-trap tests
-     (`node --test packages/moonwater-wasm/test/*.test.mjs`).
+  4. `@moonwater/wasm` SDK suite, zero-host-import audit across all sealed
+     `.wasm` artifacts, and streaming chunk-boundary invariance & adversarial
+     zero-trap tests across all `moonwater-stream-v1` tools (currently 32
+     streaming WASMs) via `node --test packages/moonwater-wasm/test/*.test.mjs`.
   5. Optional WASI target test suite (`cargo test --target wasm32-wasip1 --workspace`),
      skipped when `--skip-wasi` is provided.
 
@@ -546,23 +549,77 @@ def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
         )
 
     passed_count = 0
+    per_recipe: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="moonwater-tier2b-recipes-") as tmp:
         tmp_dir = Path(tmp)
         for idx, recipe_path in enumerate(recipe_paths):
             name = recipe_path.name
+            recipe_id = recipe_path.stem
+            recipe_version = "unknown"
+            step_count = 0
+            try:
+                recipe_doc = json.loads(recipe_path.read_text(encoding="utf-8"))
+                ref = recipe_doc.get("ref", {})
+                if isinstance(ref.get("id"), str) and ref["id"]:
+                    recipe_id = ref["id"]
+                if isinstance(ref.get("version"), str) and ref["version"]:
+                    recipe_version = ref["version"]
+                steps = recipe_doc.get("steps")
+                if isinstance(steps, list):
+                    step_count = len(steps)
+            except Exception as exc:
+                failures.append(f"{name}: failed reading recipe JSON: {exc}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
+                continue
+
             r_check = run_cmd([str(cli_bin), "check-recipe", str(recipe_path), "--json"])
             if r_check.returncode != 0:
                 stderr = r_check.stderr.decode("utf-8", errors="replace").strip()
                 failures.append(f"{name}: check-recipe failed (rc={r_check.returncode}): {stderr}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
             try:
                 check_doc = json.loads(r_check.stdout.decode("utf-8"))
             except Exception as exc:
                 failures.append(f"{name}: check-recipe returned invalid JSON: {exc}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
             if check_doc.get("composition") != "compatible":
                 failures.append(
                     f"{name}: check-recipe composition={check_doc.get('composition')!r}, expected 'compatible'"
+                )
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
                 )
                 continue
 
@@ -572,6 +629,15 @@ def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
                 mode, binding = prepare_recipe_inputs(name, sub_dir)
             except Exception as exc:
                 failures.append(f"{name}: failed preparing inputs: {exc}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
 
             out_path = sub_dir / "recipe.out"
@@ -611,29 +677,75 @@ def check_recipes(cli_bin: Path, documents: dict[str, Any]) -> dict[str, Any]:
             if r_run.returncode != 0:
                 stderr = r_run.stderr.decode("utf-8", errors="replace").strip()
                 failures.append(f"{name}: run-recipe failed (rc={r_run.returncode}): {stderr}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
 
             r_verify = run_cmd(verify_args)
             if r_verify.returncode != 0:
                 stderr = r_verify.stderr.decode("utf-8", errors="replace").strip()
                 failures.append(f"{name}: verify-receipt failed (rc={r_verify.returncode}): {stderr}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
             try:
                 verify_doc = json.loads(r_verify.stdout.decode("utf-8"))
             except Exception as exc:
                 failures.append(f"{name}: verify-receipt returned invalid JSON: {exc}")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
             if verify_doc.get("verified") is not True:
                 failures.append(f"{name}: verify-receipt returned verified != true")
+                per_recipe.append(
+                    {
+                        "id": recipe_id,
+                        "version": recipe_version,
+                        "steps": step_count,
+                        "receiptVerified": False,
+                        "status": "fail",
+                    }
+                )
                 continue
 
             passed_count += 1
+            per_recipe.append(
+                {
+                    "id": recipe_id,
+                    "version": recipe_version,
+                    "steps": step_count,
+                    "receiptVerified": True,
+                    "status": "pass",
+                }
+            )
 
     return {
         "status": "pass" if not failures else "fail",
         "recipeCount": len(recipe_paths),
         "passed": passed_count,
         "failed": len(failures),
+        "perRecipe": per_recipe,
         "failures": failures,
     }
 
@@ -808,7 +920,7 @@ def render_iq_oq_markdown(
         "",
         f"> **Qualification Outcome:** **`{overall_status}`** | **Tier:** `2b-component-conformance` | **Scientific Validation:** `not-provided`",
         ">",
-        "> **Scope Notice (Constitution Article 2):** This report records deterministic Installation Qualification (IQ) and Operational Qualification (OQ) component verification — binary integrity, Constitution Article 10 dependency boundaries, sealed golden reproduction, ADR-0008 SHA-256 provenance receipt verification, zero-host-import WebAssembly isolation, and streaming chunk-boundary invariance. It does **not** constitute Tier 3 biological or clinical validation for any laboratory-developed test (LDT) or clinical assay.",
+        "> **Scope Notice (Constitution Article 2):** This AMP / CAP NGS Dry-Bench / ISO 20397-2–oriented template records deterministic Installation Qualification (IQ) and Operational Qualification (OQ) component verification — binary integrity, Constitution Article 10 dependency boundaries, sealed golden reproduction, ADR-0008 SHA-256 provenance receipt verification, curated multi-step recipes, zero-host-import WebAssembly isolation, and streaming chunk-boundary invariance. It does **not** constitute Tier 3 Performance Qualification (PQ) or biological/clinical validation for any laboratory-developed test (LDT) or clinical assay.",
         "",
         "## 1. Execution Envelope (Constitution Article 4)",
         "",
@@ -849,9 +961,27 @@ def render_iq_oq_markdown(
             lines.append(f"- `[{sec_name}]` {err}")
         lines.append("")
 
+    wasm_sandbox_status = (
+        "PASS"
+        if total_wasm_count > 0 and zero_import_count == total_wasm_count
+        else "FAIL"
+    )
     lines.extend(
         [
-            "## 3. Tool-by-Tool Verification Matrix",
+            "## 3. AMP / CAP NGS Dry-Bench / ISO 20397-2 Qualification Traceability Matrix",
+            "",
+            "| Phase | Control Objective | Moonwater Verification Control | Status | Evidence / Owner |",
+            "| --- | --- | --- | :---: | --- |",
+            f"| **Installation Qualification (IQ)** | Executable binary identity & integrity | `moonwater` binary SHA-256 digest | **RECORDED** | `{cli_sha256}` (Moonwater harness) |",
+            f"| **Installation Qualification (IQ)** | Sealed catalog & schema identity | `snapshot.json` & `documents.json` SHA-256 (`snapshotId={snapshot_id}`) | **RECORDED** | `snapshot.json`: `{snapshot_sha256}`; `documents.json`: `{documents_sha256}` |",
+            f"| **Installation Qualification (IQ)** | Supply-chain & zero-external-dependency boundary | Constitution Article 10 gate (`scripts/ci/check-deps.py`) | **{status_badge(dg['status'])}** | `{dg['detail']}` |",
+            f"| **Installation Qualification (IQ)** | Sandboxed execution / zero host I/O | Zero-host-import audit across all sealed `.wasm` artifacts | **{wasm_sandbox_status}** | `{zero_import_count}/{total_wasm_count}` WASM modules with `0` host imports |",
+            f"| **Operational Qualification (OQ)** | Deterministic tool outputs & offline provenance | All {st['toolCount']} sealed tools golden runs + ADR-0008 `verify-receipt` round-trips | **{status_badge(st['status'])}** | `{st['toolsCovered']}/{st['toolCount']}` tools; `{st['passed']}/{st['examplesChecked']}` examples + receipts verified |",
+            f"| **Operational Qualification (OQ)** | Multi-step pipeline DAG composition & receipts | All {cr['recipeCount']} curated recipes (`check-recipe` + `run-recipe` + `verify-receipt`) | **{status_badge(cr['status'])}** | `{cr['passed']}/{cr['recipeCount']}` recipes verified |",
+            f"| **Operational Qualification (OQ)** | Chunk-boundary streaming determinism & zero-trap safety | `@moonwater/wasm` `moonwater-stream-v1` invariance suite (`node --test`) | **{status_badge(ws['status'])}** | `{streaming_count}/{streaming_count}` streaming tools; `{ws['passed']}` assertions passed |",
+            "| **Performance Qualification (PQ — Laboratory-Owned Tier 3)** | End-to-end clinical assay accuracy, LoD, sensitivity/specificity & regulatory readiness | Site-specific clinical specimens, orthogonal truth sets (e.g., GIAB), and assay validation protocol | **NOT PROVIDED** | **Not Provided by Moonwater** (`scientificValidation: \"not-provided\"`) — owned and signed off by the **Laboratory Director** |",
+            "",
+            "## 4. Tool-by-Tool Verification Matrix",
             "",
             "| # | Tool ID | Version | Maturity | Examples Verified | WASM ABI & Streaming | Host Imports | Status |",
             "| ---: | --- | :---: | :---: | :---: | --- | :---: | :---: |",
@@ -886,6 +1016,31 @@ def render_iq_oq_markdown(
             f"| {idx} | `{tid}` | `{tver}` | `{maturity}` | `{passed}/{checked}` | {abi_str} | {imp_str} | **{row_status}** |"
         )
 
+    lines.extend(
+        [
+            "",
+            "## 5. Curated Recipe Verification Matrix",
+            "",
+            "| # | Recipe ID | Version | Steps | Receipt Verified | Status |",
+            "| ---: | --- | :---: | ---: | :---: | :---: |",
+        ]
+    )
+
+    per_recipe = sorted(cr.get("perRecipe", []), key=lambda item: str(item.get("id", "")))
+    if per_recipe:
+        for idx, rec in enumerate(per_recipe, start=1):
+            rid = rec.get("id", "unknown")
+            rver = rec.get("version", "unknown")
+            steps = rec.get("steps", 0)
+            rcpt_ok = rec.get("receiptVerified") is True
+            rcpt_str = "**Verified**" if rcpt_ok else "**No**"
+            rec_status = "PASS" if rec.get("status") == "pass" and rcpt_ok else "FAIL"
+            lines.append(
+                f"| {idx} | `{rid}` | `{rver}` | `{steps}` | {rcpt_str} | **{rec_status}** |"
+            )
+    else:
+        lines.append("| - | _no per-recipe details recorded_ | - | - | - | - |")
+
     experimental_tools = [
         f"`{t['ref']['id']}@{t['ref']['version']}`"
         for t in sorted_tools
@@ -898,12 +1053,12 @@ def render_iq_oq_markdown(
     lines.extend(
         [
             "",
-            "## 4. Honest Scope & Regulatory Boundary Notice",
+            "## 6. Honest Scope & Regulatory Boundary Notice",
             "",
             f"- **What this IQ/OQ report establishes (Tier 2b Component Conformance):** Installed binary and catalog cryptographic identity (SHA-256), Constitution Article 10 zero-external-dependency compliance across scientific-core crates, exact reproduction of sealed golden outputs and offline ADR-0008 SHA-256 provenance receipts across all {st['toolCount']} tools and {cr['recipeCount']} curated recipes, zero-host-import WebAssembly sandboxing, and chunk-boundary streaming invariance.",
-            f"- **What this IQ/OQ report does NOT establish (Tier 3 Clinical Validation):** This report carries `scientificValidation: \"not-provided\"`. It does **not** validate clinical sensitivity, specificity, limit of detection, biological accuracy, or regulatory clearance (FDA/IVDR/CLIA/CAP/ISO 15189) for any diagnostic workflow or specimen cohort. Any tool marked `experimental`{exp_clause} is subject to interface revision and requires independent model- and assay-specific validation prior to clinical use.",
+            f"- **What this IQ/OQ report does NOT establish (Tier 3 Clinical Validation / PQ):** This report carries `scientificValidation: \"not-provided\"`. Performance Qualification (PQ) is **Not Provided by Moonwater**. It does **not** validate clinical sensitivity, specificity, limit of detection, biological accuracy, or regulatory clearance (FDA/IVDR/CLIA/CAP/ISO 15189/ISO 20397-2) for any diagnostic workflow or specimen cohort. Any tool marked `experimental`{exp_clause} is subject to interface revision and requires independent model- and assay-specific validation prior to clinical use.",
             "",
-            "## 5. Quality Assurance & Laboratory Director Sign-Off",
+            "## 7. Quality Assurance & Laboratory Director Sign-Off",
             "",
             "| Role | Name & Credentials | Disposition | Signature | Date (UTC) |",
             "| --- | --- | --- | --- | --- |",

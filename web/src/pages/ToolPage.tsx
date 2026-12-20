@@ -18,9 +18,13 @@ import {
 } from '../catalog/model.ts';
 import type { Asset, ConfigSchema, Example, Port, ToolDoc, ToolVersion } from '../catalog/types.ts';
 import { BenchmarkTable } from '../components/BenchmarkTable.tsx';
+import { CliCommandSnippet } from '../components/CliCommandSnippet.tsx';
+import { buildToolCliCommand } from '../components/cli-command-model.ts';
 import { ToolFormalProofCard } from '../components/FormalProofViewer.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { ParameterForm } from '../components/ParameterForm.tsx';
+import { QcSummaryCard } from '../components/QcSummaryCard.tsx';
+import { extractQcSummary, tryParseJsonObject } from '../components/qc-summary-model.ts';
 import { RegionSlicePanel } from '../components/RegionSlicePanel.tsx';
 import { CodeBlock, Field, Hash, Mono, PageHeader, SectionHeading, StatusBadge } from '../components/design.tsx';
 import { formalProofForTool } from './formalProofs.ts';
@@ -70,7 +74,7 @@ import {
   type ReceiptVerificationResult,
 } from '../workbench/receipt.ts';
 import { formatByteCount } from '../workbench/recipeRunner.ts';
-import { useWorkbench } from '../workbench/useWorkbench.ts';
+import { useWorkbench, type OutputWritableSink } from '../workbench/useWorkbench.ts';
 
 const TABS = ['overview', 'contract', 'source', 'examples', 'validation', 'benchmarks', 'downloads'] as const;
 type Tab = (typeof TABS)[number];
@@ -86,6 +90,55 @@ type UploadedToolInput = {
   previewText: string;
   tooLargeForPreview: boolean;
 };
+
+type SaveFileWritable = {
+  write: (data: Uint8Array<ArrayBuffer>) => Promise<void>;
+  close: () => Promise<void>;
+  abort: (reason?: unknown) => Promise<void>;
+};
+
+type SaveFileHandle = {
+  name: string;
+  createWritable: () => Promise<SaveFileWritable>;
+};
+
+type ShowSaveFilePickerFn = (options?: { suggestedName?: string }) => Promise<SaveFileHandle>;
+
+function getSaveFilePicker(): ShowSaveFilePickerFn | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  return typeof candidate === 'function' ? (candidate as ShowSaveFilePickerFn) : null;
+}
+
+function suggestedOutputFilename(tool: ToolVersion, selected: Example | undefined): string {
+  const id = tool.ref.id;
+  const outType = tool.outputs[0]?.type.id ?? '';
+  let ext = 'out';
+  if (
+    outType.includes('json')
+    || id.endsWith('-stats')
+    || id.endsWith('-qual')
+    || id.endsWith('-check')
+    || id.endsWith('-depth')
+    || id.endsWith('-counts')
+    || id.endsWith('-concordance')
+  ) {
+    ext = 'json';
+  } else if (id === 'moonwater.bcf-to-vcf' || id.startsWith('moonwater.vcf-')) {
+    ext = 'vcf';
+  } else if (id === 'moonwater.vcf-to-bcf') {
+    ext = 'bcf';
+  } else if (id === 'moonwater.bgzf-compress') {
+    ext = 'gz';
+  } else if (id.startsWith('moonwater.bam-')) {
+    ext = 'bam';
+  } else if (id.startsWith('moonwater.bed-')) {
+    ext = 'bed';
+  } else if (id.startsWith('moonwater.gff-')) {
+    ext = 'gff';
+  }
+  return `${id}-${selected?.id ?? 'run'}.${ext}`;
+}
 
 export function ToolPage() {
   const state = useCatalog();
@@ -566,6 +619,86 @@ function ToolVersionPage({ tool, pinned }: { tool: ToolVersion; pinned: boolean 
                     <Play /> Run example
                   </Button>
                 ) : null}
+                {runnable
+                  && artifact
+                  && getSaveFilePicker() !== null
+                  && artifact.demoAdapterId !== 'calibration-abi-v1'
+                  && verificationProfileForTool(tool.ref.id)?.streamingInvariant !== false ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      data-testid="stream-output-to-disk-btn"
+                      aria-disabled={blocked}
+                      onClick={() => {
+                        if (blocked || !selected || !artifact) return;
+                        const picker = getSaveFilePicker();
+                        if (!picker) return;
+                        void (async () => {
+                          let handle: SaveFileHandle;
+                          try {
+                            handle = await picker({ suggestedName: suggestedOutputFilename(tool, selected) });
+                          } catch (err) {
+                            if (err instanceof DOMException && err.name === 'AbortError') return;
+                            return;
+                          }
+                          let writable: SaveFileWritable;
+                          try {
+                            writable = await handle.createWritable();
+                          } catch {
+                            return;
+                          }
+                          const outputSink: OutputWritableSink = {
+                            filename: handle.name,
+                            write: async (chunk) => {
+                              await writable.write(chunk.slice());
+                            },
+                            close: async () => {
+                              await writable.close();
+                            },
+                            abort: async (reason) => {
+                              await writable.abort(reason);
+                            },
+                          };
+                          setTab('examples');
+                          const mappedLocalInputs = isMultiInput && uploadedPortNames.length > 0
+                            ? Object.fromEntries(
+                                Object.entries(localInputs).map(([portName, uploaded]) => [
+                                  portName,
+                                  { kind: 'local' as const, filename: uploaded.filename, file: uploaded.file },
+                                ]),
+                              )
+                            : undefined;
+                          const wantsGzip = canOptInGzip && (isMultiInput ? selectedDecompressPorts.length > 0 : decompressGzip);
+                          await workbench.run({
+                            snapshotId: catalog.snapshot.snapshotId,
+                            tool: tool.ref,
+                            exampleId: selected.id,
+                            artifact,
+                            input: selected.input,
+                            inputPortName: tool.inputs[0]?.name,
+                            inputs: selected.inputs,
+                            localInput: localInput
+                              ? { kind: 'local', filename: localInput.filename, file: localInput.file }
+                              : undefined,
+                            localInputs: mappedLocalInputs,
+                            moduleAsset: artifact.asset,
+                            config,
+                            expectation: expectation ?? {
+                              kind: 'not-applicable',
+                              summary: 'Output streamed directly to disk sink.',
+                            },
+                            policy,
+                            timeoutMs: budget,
+                            gzipDecompressArtifact: wantsGzip ? gzipArtifact : undefined,
+                            decompressPorts: wantsGzip && isMultiInput ? selectedDecompressPorts : undefined,
+                            outputSink,
+                          });
+                        })();
+                      }}
+                    >
+                      <Download /> Stream output to disk
+                    </Button>
+                  ) : null}
                 {!runnable && downloadable ? (
                   <Button asChild>
                     <a href={catalogAssetUrl(downloadable.asset.path)} download>
@@ -1163,7 +1296,52 @@ function ExamplesPanel(props: {
         </Section>
       ) : null}
 
+      {(() => {
+        const inputPorts = multiInputs
+          ? Object.fromEntries(
+              orderedPortNames.map((portName) => [
+                portName,
+                props.localInputs[portName]?.filename ?? multiInputs[portName].path.split('/').pop() ?? portName,
+              ]),
+            )
+          : undefined;
+        const selectedDecompress = multiInputs && props.canOptInGzip
+          ? Object.entries(props.decompressGzipPorts)
+              .filter(([, checked]) => checked)
+              .map(([portName]) => portName)
+              .sort()
+          : undefined;
+        const cliCommand = buildToolCliCommand({
+          toolId: props.tool.ref.id,
+          version: props.tool.ref.version,
+          config: props.config,
+          inputPorts,
+          inputFilename: !multiInputs
+            ? (props.localInput?.filename ?? props.selected?.input?.path.split('/').pop())
+            : undefined,
+          decompressGzip: !multiInputs && props.canOptInGzip && props.decompressGzip,
+          decompressPorts: selectedDecompress,
+          outputFilename: suggestedOutputFilename(props.tool, props.selected),
+          receiptFilename: 'receipt.json',
+        });
+        return <CliCommandSnippet command={cliCommand} />;
+      })()}
+
       <Section title="Observed output">
+        {props.view.phase === 'completed' && props.view.streamedOutputFilename ? (
+          <div
+            data-testid="streamed-output-summary"
+            className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+          >
+            <StatusBadge kind={props.view.comparison?.status === 'passed' ? 'pass' : 'quiet'}>disk</StatusBadge>
+            <span className="text-foreground">
+              Streamed <Mono>{formatByteCount(props.view.streamedOutputBytes ?? 0)}</Mono> directly to{' '}
+              <Mono>{props.view.streamedOutputFilename}</Mono> ·{' '}
+              {props.view.comparison?.status === 'passed' ? 'SHA-256 verified' : 'SHA-256 computed'}
+              {props.view.outputSha256 ? <> (<Hash value={props.view.outputSha256} />)</> : null}
+            </span>
+          </div>
+        ) : null}
         {props.view.streaming ? (
           <div
             data-testid="tool-streaming-status"
@@ -1214,6 +1392,38 @@ function ExamplesPanel(props: {
             <span className="text-foreground">{formatGzipDecompressionNotice(props.view.decompression)}</span>
           </div>
         ) : null}
+        {(() => {
+          if (
+            props.view.phase !== 'completed'
+            || props.view.previewTruncated
+            || !props.view.outputSha256
+          ) {
+            return null;
+          }
+          const parsed = tryParseJsonObject(props.view.preview);
+          if (!parsed) return null;
+          const qcInputFilenames: Record<string, string> = multiInputs
+            ? Object.fromEntries(
+                orderedPortNames.map((portName) => [
+                  portName,
+                  props.localInputs[portName]?.filename ?? multiInputs[portName].path.split('/').pop() ?? portName,
+                ]),
+              )
+            : props.selected?.input
+              ? {
+                  [props.tool.inputs[0]?.name ?? 'input']:
+                    props.localInput?.filename ?? props.selected.input.path.split('/').pop() ?? 'input',
+                }
+              : {};
+          const qcSummary = extractQcSummary({
+            toolId: props.tool.ref.id,
+            toolVersion: props.tool.ref.version,
+            outputJson: parsed,
+            inputFilenames: qcInputFilenames,
+            outputSha256: props.view.outputSha256,
+          });
+          return qcSummary ? <QcSummaryCard summary={qcSummary} /> : null;
+        })()}
         {props.view.previewTruncated ? <p className="text-sm text-muted-foreground">Preview truncated to 1 MiB. The comparison used the full output.</p> : null}
         <CodeBlock aria-label="Observed output" className="min-h-24 whitespace-pre-wrap break-all">{props.view.preview || <span className="text-muted-foreground">No output yet.</span>}</CodeBlock>
         {props.view.comparison?.status === 'failed' ? (

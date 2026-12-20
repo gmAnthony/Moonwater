@@ -39,6 +39,7 @@ export type ExecuteStreamParams = {
   gzipDecompressModuleBytes?: ArrayBuffer;
   decompressPorts?: string[];
   onProgress?: (event: StreamProgressEvent) => void;
+  onOutputChunk?: (chunk: Uint8Array) => void | Promise<void>;
 };
 
 export type StreamDecompressionMetrics = {
@@ -59,6 +60,7 @@ export type StreamAdapterResult = {
   outputDigest: StreamDigest;
   portOrder: string[];
   chunkBytes: number;
+  streamedToSink?: boolean;
   decompression?: StreamDecompressionMetrics;
 };
 
@@ -540,8 +542,11 @@ export async function executeStream(
     ...params.meta,
   };
 
+  const sinkCallback = params.onOutputChunk;
+  const useSink = typeof sinkCallback === 'function';
   const outputHasher = new IncrementalSha256();
   const outputChunks: Uint8Array<ArrayBuffer>[] = [];
+  const pendingSinkChunks: Uint8Array<ArrayBuffer>[] = [];
   let outputTotalBytes = 0;
 
   const previewChunks: Uint8Array<ArrayBuffer>[] = [];
@@ -552,13 +557,29 @@ export async function executeStream(
     if (view.byteLength === 0) return;
     outputHasher.update(view);
     const owned = new Uint8Array(view);
-    outputChunks.push(owned);
+    if (useSink) {
+      pendingSinkChunks.push(owned);
+    } else {
+      outputChunks.push(owned);
+    }
     outputTotalBytes += owned.byteLength;
     if (previewCollectedBytes < previewBudget) {
       const remaining = previewBudget - previewCollectedBytes;
-      const take = owned.byteLength <= remaining ? owned : owned.slice(0, remaining);
+      // Copy when streaming to a sink so caller/worker transfer cannot detach preview buffers.
+      const take =
+        !useSink && owned.byteLength <= remaining
+          ? owned
+          : owned.slice(0, Math.min(owned.byteLength, remaining));
       previewChunks.push(take);
       previewCollectedBytes += take.byteLength;
+    }
+  };
+
+  const flushPendingSinkChunks = async () => {
+    if (!sinkCallback || pendingSinkChunks.length === 0) return;
+    const batch = pendingSinkChunks.splice(0, pendingSinkChunks.length);
+    for (const chunk of batch) {
+      await sinkCallback(chunk);
     }
   };
 
@@ -659,11 +680,14 @@ export async function executeStream(
               portHasher.update(chunk);
               gzInputBytesTotal += chunk.byteLength;
               gzSession.push('compressed', chunk, forwardDecompressed);
+              await flushPendingSinkChunks();
               params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
             }
           }
           gzSession.endPort('compressed', forwardDecompressed);
+          await flushPendingSinkChunks();
           gzSession.finish(forwardDecompressed);
+          await flushPendingSinkChunks();
         } finally {
           gzSession.dispose();
         }
@@ -679,11 +703,13 @@ export async function executeStream(
             : source.subarray(offset, end);
           portHasher.update(chunk);
           session.push(port, chunk, collectOutputView);
+          await flushPendingSinkChunks();
           params.onProgress?.({ port, bytesProcessed: end, totalBytes, chunkBytes });
         }
       }
 
       session.endPort(port, collectOutputView);
+      await flushPendingSinkChunks();
       inputDigests[port] = {
         bytes: portHasher.totalBytes(),
         sha256: portHasher.digestHex(),
@@ -691,13 +717,16 @@ export async function executeStream(
     }
 
     session.finish(collectOutputView);
+    await flushPendingSinkChunks();
   } finally {
     session.dispose();
   }
 
-  const outputBlob = new Blob(outputChunks, { type: 'application/octet-stream' });
+  const outputBlob = useSink
+    ? new Blob([], { type: 'application/octet-stream' })
+    : new Blob(outputChunks, { type: 'application/octet-stream' });
   const outputBytes =
-    outputTotalBytes <= inlineOutputLimitBytes
+    !useSink && outputTotalBytes <= inlineOutputLimitBytes
       ? concatChunks(outputChunks, outputTotalBytes)
       : undefined;
   const previewBytes = concatChunks(previewChunks, previewCollectedBytes);
@@ -727,6 +756,7 @@ export async function executeStream(
     },
     portOrder,
     chunkBytes,
+    ...(useSink ? { streamedToSink: true } : {}),
     ...(decompression ? { decompression } : {}),
   };
 }

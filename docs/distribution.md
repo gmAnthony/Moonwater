@@ -20,76 +20,129 @@ laboratories.
 ## 0. Canonical Public Distribution Channels
 
 - **Public GitHub Repository:** [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater)
-- **GitHub Releases (Prebuilt CLI, LMIC Offline Bundles, `moonwater.rb`, `SHA256SUMS.txt`):** [github.com/gmAnthony/Moonwater/releases](https://github.com/gmAnthony/Moonwater/releases)
+- **GitHub Releases (4-target CLI archives, LMIC Offline Bundles, `install.sh` / `install.ps1`, `moonwater.rb`, `SHA256SUMS.txt`):** [github.com/gmAnthony/Moonwater/releases](https://github.com/gmAnthony/Moonwater/releases)
+- **Homebrew Tap:** `brew install gmAnthony/tap/moonwater` (multi-arch macOS arm64 + Linux arm64/x86_64)
 - **JS/TS WebAssembly SDK (`@moonwater/wasm`, 0 runtime deps):** [npmjs.com/package/@moonwater/wasm](https://www.npmjs.com/package/@moonwater/wasm) (`npm install @moonwater/wasm`)
 - **Typed Python SDK (`moonwater`, 0 runtime deps):** [pypi.org/project/moonwater](https://pypi.org/project/moonwater/) (`pip install moonwater`)
 
-## 1. Prebuilt CLI Tarballs & `SHA256SUMS.txt` Verification
+## 1. 1-Command Checksum-Verifying Installers & Prebuilt Archives
+
+### Quickstart: 1-Command Install (`install.sh` / `install.ps1`)
+
+Both installers are zero-telemetry, verify the archive's SHA-256 digest against
+`SHA256SUMS.txt` **before** extracting, refuse to proceed on mismatch, and run
+`moonwater list` as a post-install smoke check:
+
+```bash
+# Linux (x86_64 / arm64) and macOS (Apple Silicon)
+curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/install.sh | bash
+
+# Pin a specific version or install directory
+curl -fsSL https://github.com/gmAnthony/Moonwater/releases/latest/download/install.sh | \
+  bash -s -- --version 1.4.0 --install-dir "$HOME/.local/bin"
+
+# Air-gapped mirror or local file:// directory (requires explicit --version)
+./install.sh --version 1.4.0 --base-url "file:///path/to/release-assets" --install-dir "$HOME/.local/bin"
+```
+
+```powershell
+# Windows (x86_64)
+irm https://github.com/gmAnthony/Moonwater/releases/latest/download/install.ps1 | iex
+
+# Pin a specific version, install directory, or air-gapped mirror
+.\install.ps1 -Version 1.4.0 -InstallDir "$HOME\.moonwater\bin"
+.\install.ps1 -Version 1.4.0 -BaseUrl "file:///C:/path/to/release-assets" -InstallDir "$HOME\.moonwater\bin"
+```
+
+### 4-Target Release Archive & LMIC Offline Bundle Matrix
 
 [GitHub Releases](https://github.com/gmAnthony/Moonwater/releases) (`.github/workflows/release.yml`) build native `moonwater` CLI
-archives with the pinned Rust toolchain for:
+archives and self-contained LMIC offline bundles with the pinned Rust toolchain
+for all 4 targets:
 
-- `x86_64-unknown-linux-gnu` (Linux x86_64)
-- `aarch64-apple-darwin` (macOS Apple Silicon)
+| Target Triple | Runner OS | CLI Archive | LMIC Offline Bundle | Offline Verifier |
+| --- | --- | --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `moonwater-<VER>-x86_64-unknown-linux-gnu.tar.gz` | `moonwater-offline-<VER>-x86_64-unknown-linux-gnu.tar.gz` | `./verify-offline.sh` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `moonwater-<VER>-aarch64-unknown-linux-gnu.tar.gz` | `moonwater-offline-<VER>-aarch64-unknown-linux-gnu.tar.gz` | `./verify-offline.sh` |
+| `aarch64-apple-darwin` | `macos-15` | `moonwater-<VER>-aarch64-apple-darwin.tar.gz` | `moonwater-offline-<VER>-aarch64-apple-darwin.tar.gz` | `./verify-offline.sh` |
+| `x86_64-pc-windows-msvc` | `windows-2022` | `moonwater-<VER>-x86_64-pc-windows-msvc.zip` | `moonwater-offline-<VER>-x86_64-pc-windows-msvc.zip` | `pwsh ./verify-offline.ps1` |
 
-Download the archive for your platform together with `SHA256SUMS.txt` and
-verify the SHA-256 digest before extracting:
+To verify and extract a downloaded archive manually:
 
 ```bash
 # Linux
 sha256sum --ignore-missing -c SHA256SUMS.txt
+tar -xzf moonwater-<VERSION>-<TARGET>.tar.gz
+./moonwater-<VERSION>-<TARGET>/moonwater list
 
 # macOS
 shasum -a 256 --ignore-missing -c SHA256SUMS.txt
-```
-
-Extract and run a quick smoke check:
-
-```bash
 tar -xzf moonwater-<VERSION>-<TARGET>.tar.gz
 ./moonwater-<VERSION>-<TARGET>/moonwater list
 ```
 
-## 2. Homebrew Formula (`Formula/moonwater.rb`)
+```powershell
+# Windows
+Get-FileHash -Algorithm SHA256 moonwater-<VERSION>-x86_64-pc-windows-msvc.zip
+Expand-Archive -LiteralPath moonwater-<VERSION>-x86_64-pc-windows-msvc.zip -DestinationPath .
+.\moonwater-<VERSION>-x86_64-pc-windows-msvc\moonwater.exe list
+```
+
+## 2. Homebrew Formula (`Formula/moonwater.rb`) & Tap Sync
 
 Moonwater ships a deterministic Homebrew formula generator
 (`scripts/packaging/render-homebrew.py`) that renders `Formula/moonwater.rb`
-directly from release `SHA256SUMS.txt` digests for both macOS Apple Silicon
-(`aarch64-apple-darwin`) and Linux x86_64 (`x86_64-unknown-linux-gnu`):
+directly from release `SHA256SUMS.txt` digests for macOS Apple Silicon
+(`aarch64-apple-darwin`), Linux arm64 (`aarch64-unknown-linux-gnu`), and Linux
+x86_64 (`x86_64-unknown-linux-gnu`):
 
 ```bash
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.2.0 \
+  --version 1.4.0 \
   --checksums SHA256SUMS.txt \
+  --require-linux-arm64 \
   --out Formula/moonwater.rb
 
 # Verify no drift against release checksums
 python3 scripts/packaging/render-homebrew.py \
-  --version 1.2.0 \
+  --version 1.4.0 \
   --checksums SHA256SUMS.txt \
+  --require-linux-arm64 \
   --check Formula/moonwater.rb
 ```
 
-Each GitHub Release also attaches the rendered `moonwater.rb` alongside the
-tarballs and `SHA256SUMS.txt`.
+Each GitHub Release attaches the rendered multi-arch `moonwater.rb` alongside
+the archives, installers, and `SHA256SUMS.txt`. When the `HOMEBREW_TAP_TOKEN`
+repository secret is configured, tagged `v*` releases automatically sync
+`Formula/moonwater.rb` to `gmAnthony/homebrew-tap` (otherwise the release
+workflow logs a skip notice without failing).
 
 ### Installation & Publication Notes
 
+- **Homebrew tap install:**
+  ```bash
+  brew install gmAnthony/tap/moonwater
+  brew test moonwater
+  ```
 - **Local formula install (from a checkout):**
   ```bash
   brew install --formula ./Formula/moonwater.rb
   brew test moonwater
   ```
-- **Tap / Homebrew Core status:** Moonwater is **not yet submitted to
-  `homebrew-core`**. You can install directly from the rendered `moonwater.rb`
-  attached to any public [GitHub Release](https://github.com/gmAnthony/Moonwater/releases)
+- **Homebrew Core status:** Moonwater is **not yet submitted to
+  `homebrew-core`**. Install via `gmAnthony/tap/moonwater`, from the rendered
+  `moonwater.rb` attached to any public [GitHub Release](https://github.com/gmAnthony/Moonwater/releases),
   or from a checkout of [github.com/gmAnthony/Moonwater](https://github.com/gmAnthony/Moonwater).
 
 ## 3. Python SDK (`python/moonwater`) & JS/TS SDK (`@moonwater/wasm`)
 
-The typed Python interface in `python/` is a pure-Python 3.10+ package with
-**zero runtime dependencies** (`dependencies = []` in `python/pyproject.toml`),
-delegating all scientific computation to the compiled `moonwater` CLI binary.
+The typed Python interface in `python/` is a Python 3.10+ package with
+**zero runtime dependencies** (`dependencies = []` in `python/pyproject.toml`).
+Platform wheels for all 4 release targets (`x86_64-unknown-linux-gnu`,
+`aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and
+`x86_64-pc-windows-msvc`) bundle the matching prebuilt native `moonwater`
+binary directly so `pip install moonwater` runs offline without a separate
+CLI or Rust installation, alongside the pure-Python fallback wheel.
 
 ### Published Packages (OIDC Trusted Publishing)
 
@@ -114,10 +167,12 @@ pip install --no-build-isolation --no-deps ./python
 ## 4. LMIC Air-Gapped Offline Deployment
 
 For low-connectivity, bandwidth-constrained, or air-gapped clinical and
-research laboratories, each release packages a single self-contained archive:
+research laboratories, each release packages a single self-contained archive per
+target (`.tar.gz` on Linux/macOS, deterministic `.zip` on Windows):
 
 ```text
-moonwater-offline-<VERSION>-<TARGET>.tar.gz
+moonwater-offline-<VERSION>-<TARGET>.tar.gz   # Linux x86_64/arm64, macOS arm64
+moonwater-offline-<VERSION>-<TARGET>.zip      # Windows x86_64
 ```
 
 Transfer one archive via USB drive or low-bandwidth link to obtain the entire
@@ -125,13 +180,15 @@ local Moonwater environment with zero runtime network dependencies:
 
 ```text
 moonwater-offline-<VERSION>-<TARGET>/
-├── bin/moonwater              # Native CLI binary (zero runtime deps)
+├── bin/moonwater(.exe)        # Native CLI binary (zero runtime deps)
 ├── web/                       # Built static offline moonwater.dev site
 │   ├── index.html
 │   ├── assets/                # Bundled JS/CSS/fonts (no external CDNs)
 │   └── catalog/               # Sealed snapshot.json, documents.json, WASM & copyable Rust source
 ├── scripts/serve-offline.py   # Zero-dep Python 3.10+ loopback static server
-├── verify-offline.sh          # Offline checksum + CLI + receipt + catalog verification
+├── verify-offline.sh          # POSIX checksum + CLI + receipt + catalog verification
+├── verify-offline.ps1         # PowerShell checksum + CLI + receipt + catalog verification
+├── BUNDLE_MANIFEST.json       # Deterministic bundle metadata (binary path, target, format)
 ├── README-OFFLINE.md          # Quick air-gapped usage guide
 └── SHA256SUMS.txt             # Deterministic SHA-256 digests of bundle artifacts
 ```
@@ -141,7 +198,12 @@ moonwater-offline-<VERSION>-<TARGET>/
 1. **Verify the downloaded archive checksum** against the release
    `SHA256SUMS.txt` (before or after USB transfer):
    ```bash
+   # Linux (use `shasum -a 256 --ignore-missing -c SHA256SUMS.txt` on macOS)
    sha256sum --ignore-missing -c SHA256SUMS.txt
+   ```
+   ```powershell
+   # Windows
+   Get-FileHash -Algorithm SHA256 moonwater-offline-<VERSION>-x86_64-pc-windows-msvc.zip
    ```
 2. **Extract and run the offline integrity & smoke check:**
    ```bash
@@ -149,10 +211,15 @@ moonwater-offline-<VERSION>-<TARGET>/
    cd moonwater-offline-<VERSION>-<TARGET>
    ./verify-offline.sh
    ```
-   `verify-offline.sh` requires no internet access. It checks all internal
-   `SHA256SUMS.txt` digests, runs `./bin/moonwater list --json`, executes
-   `moonwater.seq-stats` on an inline FASTA with `--receipt`, verifies the
-   provenance receipt round-trip offline via `verify-receipt`, and parses
+   ```powershell
+   Expand-Archive -LiteralPath moonwater-offline-<VERSION>-x86_64-pc-windows-msvc.zip -DestinationPath .
+   cd moonwater-offline-<VERSION>-x86_64-pc-windows-msvc
+   pwsh ./verify-offline.ps1
+   ```
+   Both verifiers require no internet access. They check all internal
+   `SHA256SUMS.txt` digests, run `list --json`, execute `moonwater.seq-stats`
+   on an inline FASTA with `--receipt`, verify the provenance receipt
+   round-trip offline via `verify-receipt`, and parse
    `web/catalog/snapshot.json`.
 3. **Run CLI microtools and recipes completely offline:**
    ```bash
@@ -184,11 +251,19 @@ cargo build --release --locked -p moonwater-cli --bin moonwater
 npm ci --ignore-scripts --no-audit --no-fund --prefix web
 npm run build
 node scripts/build-offline-bundle.mjs \
-  --version 1.2.0 \
+  --version 1.4.0 \
   --target x86_64-unknown-linux-gnu \
   --binary target/release/moonwater \
   --web-dist web/dist \
-  --out dist/moonwater-offline-1.2.0-x86_64-unknown-linux-gnu.tar.gz
+  --out dist/moonwater-offline-1.4.0-x86_64-unknown-linux-gnu.tar.gz
+
+# Windows deterministic .zip bundle (stages bin/moonwater.exe + verify-offline.ps1)
+node scripts/build-offline-bundle.mjs \
+  --version 1.4.0 \
+  --target x86_64-pc-windows-msvc \
+  --binary target/release/moonwater.exe \
+  --web-dist web/dist \
+  --out dist/moonwater-offline-1.4.0-x86_64-pc-windows-msvc.zip
 ```
 
 ## 5. Signed OCI Containers (GHCR) & Workflow Engine Modules
