@@ -215,7 +215,7 @@ fn encode_vcf_data_line(
     let pos1: u64 = cols[1].parse().map_err(|_| {
         Error::Bcf(BcfError::InvalidRecord {
             record_index,
-            detail: format!("invalid VCF POS `{}`", cols[1]),
+            detail: "invalid VCF POS integer".to_string(),
         })
     })?;
     let (format_raw, samples_raw) = if cols.len() == 8 {

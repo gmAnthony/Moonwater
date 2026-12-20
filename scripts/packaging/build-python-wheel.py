@@ -23,6 +23,9 @@ import hashlib
 import io
 import os
 import re
+import shutil
+import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -44,12 +47,17 @@ UNIX_CREATE_SYSTEM = 3
 TARGET_TO_PLATFORM: dict[str, str] = {
     "x86_64-unknown-linux-gnu": "manylinux_2_28_x86_64",
     "aarch64-unknown-linux-gnu": "manylinux_2_28_aarch64",
+    "x86_64-unknown-linux-musl": "manylinux_2_28_x86_64.musllinux_1_2_x86_64",
+    "aarch64-unknown-linux-musl": "manylinux_2_28_aarch64.musllinux_1_2_aarch64",
     "aarch64-apple-darwin": "macosx_11_0_arm64",
     "x86_64-pc-windows-msvc": "win_amd64",
 }
 
 LICENSE_FILENAMES = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE")
-PLATFORM_TAG_RE = re.compile(r"^[a-z0-9_]+$")
+PLATFORM_TAG_SEGMENT_RE = re.compile(r"^[a-z0-9_]+$")
+MANYLINUX_TAG_RE = re.compile(r"^manylinux_(\d+)_(\d+)_.+$")
+GLIBC_VERSION_STR_RE = re.compile(r"GLIBC_(\d+)\.(\d+)(?:\.(\d+))?")
+GLIBC_VERSION_BYTES_RE = re.compile(rb"GLIBC_(\d+)\.(\d+)(?:\.(\d+))?")
 VERSION_RE = re.compile(r"^[0-9A-Za-z._!+-]+$")
 
 
@@ -74,9 +82,14 @@ def resolve_platform_tag(target: str | None, platform_tag: str | None) -> str:
             )
         return mapped
     if platform_tag is not None:
-        if not PLATFORM_TAG_RE.fullmatch(platform_tag):
+        segments = platform_tag.split(".")
+        if (
+            not segments
+            or any(not PLATFORM_TAG_SEGMENT_RE.fullmatch(seg) for seg in segments)
+            or len(set(segments)) != len(segments)
+        ):
             raise WheelBuildError(
-                f"invalid --platform-tag {platform_tag!r}: expected lowercase PEP 425 tag (e.g. manylinux_2_28_x86_64)"
+                f"invalid --platform-tag {platform_tag!r}: expected lowercase PEP 425 tag or dot-separated compressed tag set (e.g. manylinux_2_28_x86_64 or manylinux_2_28_x86_64.musllinux_1_2_x86_64)"
             )
         return platform_tag
     raise WheelBuildError("specify either --target or --platform-tag")
@@ -193,13 +206,133 @@ def render_metadata(
     return text.encode("utf-8")
 
 
+def _read_elf_interps(data: bytes, binary_path: Path) -> list[str]:
+    if len(data) < 52 or data[:4] != b"\x7fELF":
+        raise WheelBuildError(
+            f"Linux wheel binary is not a valid ELF file: {binary_path}"
+        )
+    ei_class = data[4]
+    ei_data = data[5]
+    if ei_class not in (1, 2) or ei_data not in (1, 2):
+        raise WheelBuildError(
+            f"unsupported ELF header (class={ei_class}, data={ei_data}) in {binary_path}"
+        )
+    endian = "<" if ei_data == 1 else ">"
+    if ei_class == 2:
+        if len(data) < 64:
+            raise WheelBuildError(f"truncated ELF64 header in {binary_path}")
+        phoff = struct.unpack_from(endian + "Q", data, 32)[0]
+        phentsize, phnum = struct.unpack_from(endian + "HH", data, 54)
+    else:
+        phoff = struct.unpack_from(endian + "I", data, 28)[0]
+        phentsize, phnum = struct.unpack_from(endian + "HH", data, 42)
+
+    min_phentsize = 56 if ei_class == 2 else 32
+    if phnum > 0 and phentsize < min_phentsize:
+        raise WheelBuildError(
+            f"invalid ELF program header entry size {phentsize} in {binary_path}"
+        )
+
+    interps: list[str] = []
+    for idx in range(phnum):
+        off = phoff + idx * phentsize
+        if off + phentsize > len(data):
+            raise WheelBuildError(f"truncated ELF program header table in {binary_path}")
+        p_type = struct.unpack_from(endian + "I", data, off)[0]
+        if p_type != 3:  # PT_INTERP
+            continue
+        if ei_class == 2:
+            p_offset, _, _, p_filesz = struct.unpack_from(endian + "QQQQ", data, off + 8)
+        else:
+            p_offset, _, _, p_filesz = struct.unpack_from(endian + "IIII", data, off + 4)
+        if p_offset + p_filesz > len(data):
+            raise WheelBuildError(f"truncated PT_INTERP segment in {binary_path}")
+        raw_interp = data[p_offset : p_offset + p_filesz].rstrip(b"\x00")
+        interps.append(raw_interp.decode("ascii", errors="replace"))
+    return interps
+
+
+def _collect_glibc_versions(binary_path: Path, data: bytes) -> list[tuple[tuple[int, int, int], str]]:
+    found: dict[tuple[int, int, int], str] = {}
+    objdump = shutil.which("objdump")
+    used_objdump = False
+    if objdump is not None:
+        proc = subprocess.run(
+            [objdump, "-T", os.fspath(binary_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            used_objdump = True
+            for match in GLIBC_VERSION_STR_RE.finditer(proc.stdout):
+                maj, min_ = int(match.group(1)), int(match.group(2))
+                patch = int(match.group(3)) if match.group(3) is not None else 0
+                found[(maj, min_, patch)] = match.group(0)
+
+    if not used_objdump:
+        for match in GLIBC_VERSION_BYTES_RE.finditer(data):
+            maj, min_ = int(match.group(1)), int(match.group(2))
+            patch = int(match.group(3)) if match.group(3) is not None else 0
+            found[(maj, min_, patch)] = match.group(0).decode("ascii")
+
+    return sorted(found.items(), key=lambda item: item[0])
+
+
+def verify_linux_abi(binary_path: Path, platform_tag: str) -> None:
+    tags = platform_tag.split(".")
+    manylinux_limits: list[tuple[str, int, int]] = []
+    musllinux_tags: list[str] = []
+    for tag in tags:
+        m = MANYLINUX_TAG_RE.fullmatch(tag)
+        if m is not None:
+            manylinux_limits.append((tag, int(m.group(1)), int(m.group(2))))
+        elif tag.startswith("musllinux_"):
+            musllinux_tags.append(tag)
+
+    if not manylinux_limits and not musllinux_tags:
+        return
+
+    data = binary_path.read_bytes()
+    interps = _read_elf_interps(data, binary_path)
+    glibc_versions = _collect_glibc_versions(binary_path, data)
+
+    for tag, max_maj, max_min in manylinux_limits:
+        offending = [
+            label
+            for (maj, min_, _patch), label in glibc_versions
+            if (maj, min_) > (max_maj, max_min)
+        ]
+        if offending:
+            raise WheelBuildError(
+                f"Linux ABI check failed for {binary_path} tagged {tag}: "
+                f"references glibc symbol versions newer than GLIBC_{max_maj}.{max_min}: "
+                f"{', '.join(offending)}"
+            )
+
+    for tag in musllinux_tags:
+        if glibc_versions:
+            labels = [label for _, label in glibc_versions]
+            raise WheelBuildError(
+                f"Linux ABI check failed for {binary_path} tagged {tag}: "
+                f"binary references glibc symbol versions: {', '.join(labels)}"
+            )
+        glibc_interps = [interp for interp in interps if "ld-linux" in interp]
+        if glibc_interps:
+            raise WheelBuildError(
+                f"Linux ABI check failed for {binary_path} tagged {tag}: "
+                f"binary uses glibc PT_INTERP loader: {', '.join(glibc_interps)}"
+            )
+
+
 def render_wheel_file(platform_tag: str) -> bytes:
     lines = [
         "Wheel-Version: 1.0",
         "Generator: moonwater-build-python-wheel",
         "Root-Is-Purelib: false",
-        f"Tag: py3-none-{platform_tag}",
     ]
+    for tag in platform_tag.split("."):
+        lines.append(f"Tag: py3-none-{tag}")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -250,9 +383,13 @@ def build_wheel(
     binary_path: Path,
     platform_tag: str,
     outdir: Path,
+    check_linux_abi: bool = False,
 ) -> Path:
     if not binary_path.is_file():
         raise WheelBuildError(f"native binary not found: {binary_path}")
+
+    if check_linux_abi:
+        verify_linux_abi(binary_path, platform_tag)
 
     project = load_pyproject(python_dir)
     dist_name = normalize_dist_name(str(project["name"]))
@@ -347,6 +484,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         required=True,
         help="Output directory where the .whl file will be written",
     )
+    parser.add_argument(
+        "--verify-linux-abi",
+        action="store_true",
+        help="Verify Linux ELF PT_INTERP and GLIBC symbol versions satisfy manylinux/musllinux tags",
+    )
     return parser.parse_args(argv)
 
 
@@ -359,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
             binary_path=args.binary,
             platform_tag=platform_tag,
             outdir=args.outdir,
+            check_linux_abi=args.verify_linux_abi,
         )
     except WheelBuildError as exc:
         print(f"error: {exc}", file=sys.stderr)

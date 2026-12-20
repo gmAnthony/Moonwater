@@ -93,7 +93,8 @@ impl BcfHeader {
         filter_ids.insert("PASS".to_string());
         let mut has_explicit_pass_filter = false;
 
-        for raw_line in trimmed.split('\n') {
+        for (line_idx, raw_line) in trimmed.split('\n').enumerate() {
+            let line_no = line_idx + 1;
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             if line.is_empty() {
                 continue;
@@ -107,7 +108,9 @@ impl BcfHeader {
                 if let Some(ff) = rest.strip_prefix("fileformat=") {
                     if !ff.starts_with("VCFv4.") {
                         return Err(BcfError::InvalidHeader {
-                            detail: format!("unsupported VCF fileformat `{ff}` (expected VCFv4.x)"),
+                            detail: format!(
+                                "unsupported VCF fileformat on header line {line_no} (expected VCFv4.x)"
+                            ),
                         });
                     }
                     saw_fileformat = true;
@@ -117,7 +120,9 @@ impl BcfHeader {
                 {
                     let kv = parse_structured_kv(body)?;
                     let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
-                        detail: format!("##contig line missing ID: `{line}`"),
+                        detail: format!(
+                            "##contig header line {line_no} missing required ID attribute"
+                        ),
                     })?;
                     let idx = if let Some(raw_idx) = kv.get("IDX") {
                         parse_idx(raw_idx, "contig")?
@@ -135,7 +140,7 @@ impl BcfHeader {
                         if existing as usize != idx {
                             return Err(BcfError::InvalidHeader {
                                 detail: format!(
-                                    "conflicting IDX for contig `{id}` ({existing} vs {idx})"
+                                    "conflicting IDX for ##contig on header line {line_no} ({existing} vs {idx})"
                                 ),
                             });
                         }
@@ -149,7 +154,9 @@ impl BcfHeader {
                 {
                     let kv = parse_structured_kv(body)?;
                     let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
-                        detail: format!("##FILTER line missing ID: `{line}`"),
+                        detail: format!(
+                            "##FILTER header line {line_no} missing required ID attribute"
+                        ),
                     })?;
                     if id == "PASS" {
                         has_explicit_pass_filter = true;
@@ -169,14 +176,20 @@ impl BcfHeader {
                 {
                     let kv = parse_structured_kv(body)?;
                     let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
-                        detail: format!("##INFO line missing ID: `{line}`"),
+                        detail: format!(
+                            "##INFO header line {line_no} missing required ID attribute"
+                        ),
                     })?;
                     let type_str = kv.get("Type").ok_or_else(|| BcfError::InvalidHeader {
-                        detail: format!("##INFO=<ID={id}> missing Type"),
+                        detail: format!(
+                            "##INFO header line {line_no} missing required Type attribute"
+                        ),
                     })?;
                     let tag_type =
                         TagType::parse(type_str).ok_or_else(|| BcfError::InvalidHeader {
-                            detail: format!("##INFO=<ID={id}> unsupported Type `{type_str}`"),
+                            detail: format!(
+                                "##INFO header line {line_no} declares unsupported Type"
+                            ),
                         })?;
                     let number = kv.get("Number").cloned().unwrap_or_else(|| ".".to_string());
                     let explicit_idx = kv.get("IDX").map(|s| parse_idx(s, "INFO")).transpose()?;
@@ -202,14 +215,20 @@ impl BcfHeader {
                 {
                     let kv = parse_structured_kv(body)?;
                     let id = kv.get("ID").ok_or_else(|| BcfError::InvalidHeader {
-                        detail: format!("##FORMAT line missing ID: `{line}`"),
+                        detail: format!(
+                            "##FORMAT header line {line_no} missing required ID attribute"
+                        ),
                     })?;
                     let type_str = kv.get("Type").ok_or_else(|| BcfError::InvalidHeader {
-                        detail: format!("##FORMAT=<ID={id}> missing Type"),
+                        detail: format!(
+                            "##FORMAT header line {line_no} missing required Type attribute"
+                        ),
                     })?;
                     let tag_type =
                         TagType::parse(type_str).ok_or_else(|| BcfError::InvalidHeader {
-                            detail: format!("##FORMAT=<ID={id}> unsupported Type `{type_str}`"),
+                            detail: format!(
+                                "##FORMAT header line {line_no} declares unsupported Type"
+                            ),
                         })?;
                     let number = kv.get("Number").cloned().unwrap_or_else(|| ".".to_string());
                     let explicit_idx = kv.get("IDX").map(|s| parse_idx(s, "FORMAT")).transpose()?;
@@ -261,8 +280,7 @@ impl BcfHeader {
                     if cols[8] != "FORMAT" {
                         return Err(BcfError::InvalidHeader {
                             detail: format!(
-                                "expected column 9 to be `FORMAT`, found `{}`",
-                                cols[8]
+                                "expected #CHROM column 9 to be `FORMAT` on header line {line_no}"
                             ),
                         });
                     }
@@ -272,7 +290,9 @@ impl BcfHeader {
                 raw_lines.push(line.to_string());
             } else {
                 return Err(BcfError::InvalidHeader {
-                    detail: format!("unexpected non-header line in header section: `{line}`"),
+                    detail: format!(
+                        "unexpected non-header line in header section (line {line_no})"
+                    ),
                 });
             }
         }
@@ -435,7 +455,7 @@ impl BcfHeader {
 
 fn parse_idx(raw: &str, kind: &str) -> Result<usize, BcfError> {
     let v: u32 = raw.parse().map_err(|_| BcfError::InvalidHeader {
-        detail: format!("invalid {kind} IDX value `{raw}`"),
+        detail: format!("invalid {kind} IDX integer value"),
     })?;
     if v > 10_000_000 {
         return Err(BcfError::LimitExceeded {
@@ -457,9 +477,7 @@ fn ensure_slot(
     if let Some(existing) = &vec[idx] {
         if existing != name {
             return Err(BcfError::InvalidHeader {
-                detail: format!(
-                    "duplicate {kind} IDX {idx}: already bound to `{existing}`, cannot bind `{name}`"
-                ),
+                detail: format!("duplicate {kind} IDX {idx}"),
             });
         }
     } else {
@@ -479,9 +497,7 @@ fn intern_string(
         if let Some(explicit) = explicit_idx {
             if existing as usize != explicit {
                 return Err(BcfError::InvalidHeader {
-                    detail: format!(
-                        "conflicting string dictionary IDX for `{id}` ({existing} vs {explicit})"
-                    ),
+                    detail: format!("conflicting string dictionary IDX ({existing} vs {explicit})"),
                 });
             }
         }
@@ -522,7 +538,7 @@ fn parse_structured_kv(body: &str) -> Result<BTreeMap<String, String>, BcfError>
         }
         if pos >= n {
             return Err(BcfError::InvalidHeader {
-                detail: format!("malformed structured header entry (missing `=`): `{body}`"),
+                detail: "malformed structured header entry (missing `=`)".to_string(),
             });
         }
         let key = &body[key_start..pos];
@@ -553,7 +569,7 @@ fn parse_structured_kv(body: &str) -> Result<BTreeMap<String, String>, BcfError>
             }
             if !closed {
                 return Err(BcfError::InvalidHeader {
-                    detail: format!("unterminated quoted string in header entry: `{body}`"),
+                    detail: "unterminated quoted string in structured header entry".to_string(),
                 });
             }
             if pos < n && bytes[pos] == b',' {

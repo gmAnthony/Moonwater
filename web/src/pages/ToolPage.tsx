@@ -1681,7 +1681,7 @@ function VerifyReceiptSection({ view }: { view: ReturnType<typeof useWorkbench>[
             setReceiptText(event.target.value);
             setCheckState({ status: 'idle' });
           }}
-          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"1.2.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"1.0.0"}}'
+          placeholder='{"config":{...},"decompress":null,"inputs":{...},"kind":"tool","moonwaterVersion":"1.4.0","output":{"bytes":0,"sha256":"..."},"schemaVersion":"1","tool":{"id":"...","version":"1.0.0"}}'
           className="w-full rounded-md border border-input bg-transparent p-3 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
 
@@ -2273,7 +2273,7 @@ function DownloadsPanel({ tool }: { tool: ToolVersion }) {
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
-                Multi-arch (<Mono>amd64</Mono>/<Mono>arm64</Mono>) <Mono>FROM scratch</Mono> static binary (<Mono>ghcr.io/gmanthony/moonwater:1.2.0</Mono>) and Nextflow/Snakemake/WDL image (<Mono>ghcr.io/gmanthony/moonwater:1.2.0-workflow</Mono>) with SLSA build-provenance attestations.
+                Multi-arch (<Mono>amd64</Mono>/<Mono>arm64</Mono>) <Mono>FROM scratch</Mono> static binary (<Mono>ghcr.io/gmanthony/moonwater:1.4.0</Mono>) and Nextflow/Snakemake/WDL image (<Mono>ghcr.io/gmanthony/moonwater:1.4.0-workflow</Mono>) with SLSA build-provenance attestations.
               </p>
             </div>
           </div>

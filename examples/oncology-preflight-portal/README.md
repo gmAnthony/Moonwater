@@ -1,6 +1,6 @@
 # Moonwater Zero-Upload LMIC Oncology Pre-Flight Portal
 
-A copy-pasteable, zero-upload browser portal starter powered by `@moonwater/wasm` (`v1.2.0`), demonstrating three clinical-edge oncology workflows running 100% locally in the browser with **zero host imports** and **zero bytes uploaded**:
+A copy-pasteable, zero-upload browser portal starter powered by `@moonwater/wasm` (`v1.4.0`), demonstrating three clinical-edge oncology workflows running 100% locally in the browser with **zero host imports** and **zero bytes uploaded**:
 
 1. **Targeted Somatic Panel & Tumor–Normal Pre-Flight Gate (`moonwater.somatic-panel-tumor-normal-qc@0.1.0`):**
    - Streams local Tumor and Normal BAMs against the ordered panel BED and biallelic fingerprinting SNP VCF via `moonwater-stream-v1` (`File.slice()` in O(1) RAM).

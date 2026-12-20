@@ -1,7 +1,7 @@
 /**
  * Project Moonwater — Zero-Upload LMIC Oncology Pre-Flight Portal Core
  *
- * Composes three v1.2.0 browser-edge clinical oncology workflows via `@moonwater/wasm`:
+ * Composes three v1.4.0 browser-edge clinical oncology workflows via `@moonwater/wasm`:
  *   1. Targeted somatic panel pre-flight & Tumor-Normal identity gate
  *      (`moonwater.somatic-panel-tumor-normal-qc@0.1.0` + optional `.bai`/`.csi`
  *      `File.slice()` region pre-slicing)

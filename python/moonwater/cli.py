@@ -54,6 +54,7 @@ from .types import (
     ChromRenameUnmappedPolicy,
     ConcordanceMatchMode,
     DecompressCodec,
+    DoctorResult,
     ExecLimits,
     FastqIdMatching,
     FastqMismatchPolicy,
@@ -386,6 +387,17 @@ class Moonwater:
                 kind="invalid_output",
             )
         return cast(dict[str, Any], parsed)
+
+    def doctor(self) -> DoctorResult:
+        """Run offline CLI self-checks via ``moonwater doctor --json``."""
+        out = self._exec(["doctor", "--json"])
+        payload = _decode_json_output(out, "moonwater doctor --json")
+        if not isinstance(payload, dict):
+            raise MoonwaterError(
+                "expected JSON object from `moonwater doctor --json`",
+                kind="invalid_output",
+            )
+        return DoctorResult.from_dict(payload)
 
     def run(
         self,

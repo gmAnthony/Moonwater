@@ -33,7 +33,7 @@ process MOONWATER_FASTQ_PAIR_CHECK {
     tag "$meta.id"
     label 'process_single'
 
-    container 'ghcr.io/gmanthony/moonwater:1.2.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.4.0-workflow'
 
     input:
     tuple val(meta), path(r1), path(r2)
@@ -88,7 +88,7 @@ process MOONWATER_FASTQ_QC_BUNDLE {
     tag "$meta.id"
     label 'process_low'
 
-    container 'ghcr.io/gmanthony/moonwater:1.2.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.4.0-workflow'
 
     input:
     tuple val(meta), path(reads)
@@ -150,7 +150,7 @@ process MOONWATER_BAM_PANEL_QC {
     tag "$meta.id"
     label 'process_single'
 
-    container 'ghcr.io/gmanthony/moonwater:1.2.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.4.0-workflow'
 
     input:
     tuple val(meta), path(bam), path(panel)
@@ -229,7 +229,7 @@ process MOONWATER_CLINICAL_PANEL_VCF_QC {
     tag "$meta.id"
     label 'process_low'
 
-    container 'ghcr.io/gmanthony/moonwater:1.2.0-workflow'
+    container 'ghcr.io/gmanthony/moonwater:1.4.0-workflow'
 
     input:
     tuple val(meta), path(variants), path(panel)

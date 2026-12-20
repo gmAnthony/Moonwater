@@ -65,6 +65,8 @@ from .types import (
     ConcordanceMatchMode,
     DecompressCodec,
     DetectedFormat,
+    DoctorCheck,
+    DoctorResult,
     ExecLimits,
     FastqFirstMismatch,
     FastqIdMatching,
@@ -119,7 +121,7 @@ from .types import (
     VendorResult,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.4.0"
 
 _DEFAULT_CLIENT = Moonwater()
 
@@ -132,6 +134,12 @@ def list_tools() -> list[dict[str, Any]]:
 def describe(tool_id: str) -> dict[str, Any]:
     """Return the full contract manifest JSON for ``tool_id``."""
     return _DEFAULT_CLIENT.describe(tool_id)
+
+
+def doctor(*, binary: str | Path | None = None) -> DoctorResult:
+    """Run offline CLI self-checks via ``moonwater doctor --json``."""
+    client = _DEFAULT_CLIENT if binary is None else Moonwater(binary=binary)
+    return client.doctor()
 
 
 def run(
@@ -1411,6 +1419,8 @@ __all__ = [
     "DataInput",
     "DecompressCodec",
     "DetectedFormat",
+    "DoctorCheck",
+    "DoctorResult",
     "EXIT_CONFIG",
     "EXIT_INPUT",
     "EXIT_IO",
@@ -1501,6 +1511,7 @@ __all__ = [
     "check_recipe",
     "chrom_rename",
     "describe",
+    "doctor",
     "faidx",
     "fastq_pair_check",
     "gff_stats",

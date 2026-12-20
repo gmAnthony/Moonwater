@@ -5,6 +5,49 @@ All notable changes to Project Moonwater are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] — 2026-12-20
+
+Consolidates the `v1.3.0-dev` clinical/cohort plumbing and LMIC memory-hardening
+waves (**ADR-0019**, **ADR-0020**) together with the `v1.4.0` zero-friction
+installation, CLI ergonomics, and browser workbench UX wave (**ADR-0021**) into
+the official **`1.4.0`** release (alongside the `v1.5.0` Pre-Flight QC workflow
+subworkflows, AMP/CAP/ISO 20397-2 IQ/OQ/PQ report templates, and preparation for
+the upcoming Track 2 real-data burn-in and `0.1.0 → 1.0.0` graduation audit
+harness). Brings the catalog to **42 microtools** (**32 `released` Tier A tools
+frozen at `1.0.0`** + **10 `experimental` tools at `0.1.0`**), **32
+`moonwater-stream-v1` WASM modules** (`0` host imports), **16 curated recipes**
+(**12 `released` at `1.0.0`** + **4 `experimental` at `0.1.0`**), **121 passing
+golden evidence records**, **40 Lean 4 theorems** (zero `sorry`), and **0 new
+external dependencies** across Rust, Python, and `@moonwater/wasm`. Every tool
+and recipe retains `scientificValidation: "not-provided"`.
+
+### Added
+- **Architecture Decision Records:** `docs/decisions/0019-clinical-and-cohort-plumbing-primitives.md`, `docs/decisions/0020-streaming-memory-hardening-and-opfs-sinks.md`, and `docs/decisions/0021-v1-4-0-zero-friction-install-cli-ergonomics-and-workbench-ux.md` (published on `/about/decisions`).
+- **Clinical & cohort plumbing primitives (ADR-0019, 0 new external crates):**
+  - **`moonwater.bed-liftover@0.1.0`** (`experimental`, `intervals`, `0` external deps): streaming 2-input (`chains`, `intervals`) UCSC `.chain` coordinate liftover with exact `u128` base-10 `minMatch`, BED6 strand flipping on minus destination chains, and explicit `unmappedPolicy`/`multipleMatchPolicy`/`chromMismatchPolicy` guardrails (`moonwater-abi-v2` + `moonwater-stream-v1`).
+  - **Additive UMI extraction in `moonwater.seq-trim@1.0.0`:** opt-in `umiLength`, `umiSkip`, `umiReadEnd`, and `umiHeaderSeparator` (default `umiLength: 0` disabled, preserving frozen `1.0.0` behavior byte-for-byte).
+  - **`moonwater.bam-umi-stats@0.1.0`** (`experimental`, `alignments`, reuses `moonwater-bamio`): streaming SAMv1 BAM UMI (`RX`/`MI`) family-size histogram, duplication fraction, and duplex QC summary (`moonwater-abi-v1` + `moonwater-stream-v1`, `--threads <N>`).
+  - **Pure-Rust GA4GH BCFv2.2 codec (`moonwater-bcfio`, `moonwater.bcf-to-vcf@0.1.0`, `moonwater.vcf-to-bcf@0.1.0`, `experimental`, `variants`):** streaming binary BCFv2.2 ↔ plain-text VCF 4.x encoder/decoder reusing ADR-0004 pure-Rust `flate2` with `bcftools`-compatible IDX dictionaries, `moonwater-stream-v1`, and deterministic parallel BGZF (`--threads <N>`).
+  - **Opt-in SV/BND interval & breakdown semantics:** additive `useSvEnd: false` (default) in `moonwater.vcf-bed-intersect@1.0.0` for symbolic `INFO/END` spans and `BND` mate coordinates, and additive `includeSvBreakdown: false` (default; CLI shortcut `--include-sv-breakdown`) in `moonwater.vcf-stats@1.0.0`.
+- **LMIC browser-scale memory hardening & OPFS sinks (ADR-0020, 0 new external crates):**
+  - **Exact hybrid length histogram in `moonwater.seq-stats@1.0.0`:** replaced the `O(R)` length vector with a lazy dense array (`<= 65,536` entries) plus sparse `BTreeMap<u64, u64>` tail, computing exact `u128` N50/L50 without sorting while preserving `1T == NT` and exact `1.0.0` JSON output.
+  - **Opt-in sorted streaming in `moonwater.vcf-concordance@1.0.0`:** added `assumeSorted: false` (default) two-cursor merge-join with fail-closed `unsorted_input` rejection (`exit 2`), plus `moonwater-stream-v1` (`["truth","query"]`).
+  - **GRCh38-scale `.fai`-sliced WASM execution (29 → 32 streaming WASMs):** added `moonwater-stream-v1` to `vcf-normalize` (`["reference","variants"]`) and `bed-nuc` (`["reference","intervals"]`), plus zero-dependency `runIndexedVcfNormalize` and `runIndexedBedNuc` in `@moonwater/wasm`.
+  - **Streaming output sinks & opt-in OPFS `StageCut` checkpointing in `@moonwater/wasm`:** exported `StreamOutputSink`, `StageCutStore`, `createWritableStreamSink`, `createOpfsFileSink`, `createSyncAccessSource`, `createOpfsStageStore` (SHA-256-verified sidecars, opt-in only), and `createMemoryStageStore`; wired `outputSink`, `stageStore`, and `resumeFromCheckpoints` into `runMoonwaterTool` and `runMoonwaterRecipe`.
+- **Zero-friction install, CLI ergonomics & workbench UX (ADR-0021, 0 new external deps):**
+  - **4-target release matrix & checksum-verifying installers:** expanded releases and LMIC air-gapped offline bundles to `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc` (`.zip` + `verify-offline.ps1`); added zero-telemetry fail-closed `scripts/packaging/install.sh` and `scripts/packaging/install.ps1`; extended `render-homebrew.py` with Linux `arm64` and secret-gated `gmAnthony/homebrew-tap` sync.
+  - **Self-contained Python wheels & `Moonwater.doctor()`:** added stdlib `scripts/packaging/build-python-wheel.py`, `[project.scripts] moonwater`, static zero-glibc musl Linux wheel hardening (`manylinux_2_28_*.musllinux_1_2_*` alongside `macosx_11_0_arm64` and `win_amd64` + pure-Python `sdist`), and `Moonwater.doctor()` in `python/moonwater`.
+  - **Human-friendly CLI ergonomics:** added `moonwater --version` / `-V` / `version`, offline privacy-safe `moonwater doctor [--json]` (catalog registry, NIST FIPS 180-4 SHA-256 vectors, in-memory `seq-stats` receipt round-trip), `--echo-config`, single trailing positional `[FILE]` on `moonwater run`, and 6 explicit zero-guessing single-file shortcuts (`seq-stats --format`, `bam-stats`, `vcf-stats`, `bed-stats`, `gff-stats --format`, `seq-detect`).
+  - **`moonwater.dev` streaming disk sinks, CLI snippets & QC summary cards:** wired transferable ACK-paced `Stream output to disk` (`window.showSaveFilePicker`), live POSIX-escaped `<CliCommandSnippet />`, and printable contract-only `<QcSummaryCard />` components (`scientificValidation: "not-provided"`).
+- **Pre-Flight QC subworkflows, IQ/OQ templates & `v1.5.0` burn-in / graduation readiness suite:** added drop-in Nextflow DSL2, Snakemake, and WDL 1.1 Pre-Flight QC subworkflows (`examples/workflows/`), enhanced `validation/tier2b/run_conformance.py --report-md` with the 42-tool / 16-recipe AMP/CAP/ISO 20397-2 IQ/OQ/PQ traceability matrix, added `validation/differential/{run_v150_cohort_burnin.py,run_v150_graduation_audit.py}` (+ `public_corpus.json` cohort entries), added Rust `SplitMix64` adversarial fuzzing & PHI-safety audit `crates/cli/tests/adversarial_v150_experimental.rs`, and generated `docs/v150-graduation-readiness.md` (Gate 6 remains `AWAITING_MAINTAINER_APPROVAL`).
+
+### Fixed
+- **PHI-safe error diagnostics in `moonwater-bcfio` and `moonwater-vcf-to-bcf` (ADR-0010 / Constitution Article 3):** Track 2C adversarial fuzzing (`crates/cli/tests/adversarial_v150_experimental.rs`) caught raw header `ID` and VCF `POS` echoing (plus sibling raw-token interpolation sites in `crates/bcfio/src/{error,header,codec}.rs` and `crates/vcf-to-bcf/src/lib.rs`). All raw input tokens were removed from error messages in favor of 1-based line/record/field indices without changing scientific outputs or goldens.
+
+### Changed
+- **Distribution release bump (`1.4.0`):** Bumped `moonwater` CLI, `python/moonwater`, `@moonwater/wasm`, `MOONWATER_VERSION`, OCI tags (`ghcr.io/gmanthony/moonwater:1.4.0` and `:1.4.0-workflow`), receipt test/E2E pins, and official `web/public/catalog/` snapshot (`v1.4.0`) while keeping all 32 Tier A tools and 12 Tier A recipes frozen at **`1.0.0` (`maturity: "released"`)** (`10` tools and `4` recipes at `0.1.0` `experimental`, `scientificValidation: "not-provided"` everywhere).
+- Synced `README.md`, `skills/moonwater/SKILL.md`, `docs/for-agents.md`, `docs/distribution.md`, `docs/ecosystem-comparison.md`, `packages/moonwater-wasm/README.md`, `examples/oncology-preflight-portal/`, and `web/src/pages/AboutPages.tsx` (`121 passing goldens`, pluralized `experimental microtools`).
+
 ## [1.2.0] — 2026-12-16
 
 Ships **ADR-0017** (all five pillars: browser-edge streaming completeness,

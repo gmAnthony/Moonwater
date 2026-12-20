@@ -35,6 +35,8 @@ from moonwater import (
     BamReferenceStat,
     BamStatsResult,
     BedStatsResult,
+    DoctorCheck,
+    DoctorResult,
     ExecLimits,
     FastqFirstMismatch,
     FastqPairCheckResult,
@@ -3429,8 +3431,8 @@ class BamStatsTests(unittest.TestCase):
         self.client = Moonwater()
         self.fx = CRATES_DIR / "bam-stats" / "fixtures"
 
-    def test_sdk_version_is_1_2_0(self) -> None:
-        self.assertEqual(moonwater.__version__, "1.2.0")
+    def test_sdk_version_is_1_4_0(self) -> None:
+        self.assertEqual(moonwater.__version__, "1.4.0")
 
     def test_bam_stats_sample_empty_and_no_eof(self) -> None:
         sample_path = self.fx / "sample.bam"
@@ -5238,6 +5240,46 @@ class BamUmiStatsAndSeqTrimUmiTests(unittest.TestCase):
 
         mi = moonwater.bam_umi_stats(sample, umi_tag="MI", threads=2)
         self.assertEqual(mi, rx)
+
+
+class DoctorTests(unittest.TestCase):
+    def test_doctor_client_and_top_level(self) -> None:
+        mw = Moonwater()
+        for res in (
+            mw.doctor(),
+            moonwater.doctor(),
+            moonwater.doctor(binary=resolve_binary()),
+        ):
+            self.assertIsInstance(res, DoctorResult)
+            self.assertEqual(res.status, "ok")
+            self.assertEqual(res.version, "1.4.0")
+            self.assertEqual(res.tool_count, 42)
+            self.assertEqual(res.scientific_validation, "not-provided")
+            self.assertEqual(len(res.checks), 3)
+            self.assertEqual(
+                [check.name for check in res.checks],
+                [
+                    "catalog_registry",
+                    "sha256_selftest",
+                    "execution_and_receipt_roundtrip",
+                ],
+            )
+            for check in res.checks:
+                self.assertIsInstance(check, DoctorCheck)
+                self.assertEqual(check.status, "ok")
+                self.assertTrue(check.ok)
+                self.assertTrue(check.detail)
+            self.assertEqual(DoctorResult.from_dict(res.to_dict()), res)
+
+        failed = DoctorCheck.from_dict(
+            {"name": "synthetic", "ok": False, "detail": "mismatch"}
+        )
+        self.assertEqual(failed.status, "error")
+        self.assertFalse(failed.ok)
+        self.assertEqual(
+            failed.to_dict(),
+            {"detail": "mismatch", "name": "synthetic", "ok": False},
+        )
 
 
 if __name__ == "__main__":

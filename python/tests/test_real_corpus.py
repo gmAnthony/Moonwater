@@ -65,6 +65,10 @@ class PublicCorpusManifestTests(unittest.TestCase):
             "gencode-grch38-gff3",
             "giab-hg002-illumina-fastq",
             "giab-hg002-ont-fastq",
+            "ucsc-hg19-to-hg38-chain",
+            "ucsc-hg38-to-hs1-chain",
+            "1000g-grch38-chr22-bcf",
+            "public-umi-amplicon-bam",
         }
         self.assertEqual(ids, expected_ids)
 
@@ -88,7 +92,11 @@ class PublicCorpusManifestTests(unittest.TestCase):
             self.assertTrue(ds["url"].startswith("https://"), ds["url"])
             self.assertIn(
                 ds["phiStatus"],
-                {"public-open-consent-benchmark", "public-reference-annotation"},
+                {
+                    "public-open-consent-benchmark",
+                    "public-reference-annotation",
+                    "public-reference-assembly",
+                },
             )
             self.assertGreater(len(ds["coveredTools"]), 0)
             self.assertGreater(len(ds["referenceTools"]), 0)

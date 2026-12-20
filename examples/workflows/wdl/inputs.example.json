@@ -6,5 +6,5 @@
   "MoonwaterPanelQc.recipe_json": "recipes/clinical-panel-vcf-qc.json",
   "MoonwaterPanelQc.require_bgzf_eof": false,
   "MoonwaterPanelQc.threads": 2,
-  "MoonwaterPanelQc.moonwater_docker": "ghcr.io/gmanthony/moonwater:1.2.0-workflow"
+  "MoonwaterPanelQc.moonwater_docker": "ghcr.io/gmanthony/moonwater:1.4.0-workflow"
 }

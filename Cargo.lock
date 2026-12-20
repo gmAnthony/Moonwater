@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "moonwater-cli"
-version = "1.2.0"
+version = "1.4.0"
 dependencies = [
  "moonwater-allele-concordance",
  "moonwater-bam-allele-counts",

@@ -27,9 +27,19 @@ BUILD_WHEEL_SCRIPT = REPO_ROOT / "scripts" / "packaging" / "build-python-wheel.p
 TARGET_PLATFORMS: dict[str, tuple[str, str]] = {
     "x86_64-unknown-linux-gnu": ("manylinux_2_28_x86_64", "moonwater"),
     "aarch64-unknown-linux-gnu": ("manylinux_2_28_aarch64", "moonwater"),
+    "x86_64-unknown-linux-musl": (
+        "manylinux_2_28_x86_64.musllinux_1_2_x86_64",
+        "moonwater",
+    ),
+    "aarch64-unknown-linux-musl": (
+        "manylinux_2_28_aarch64.musllinux_1_2_aarch64",
+        "moonwater",
+    ),
     "aarch64-apple-darwin": ("macosx_11_0_arm64", "moonwater"),
     "x86_64-pc-windows-msvc": ("win_amd64", "moonwater.exe"),
 }
+
+MUSL_BINARY = REPO_ROOT / "target" / "x86_64-unknown-linux-musl" / "release" / "moonwater"
 
 
 def _find_native_binary() -> Path:
@@ -67,30 +77,59 @@ def _extract_wheel_preserving_modes(wheel_path: Path, dest: Path) -> None:
 
 
 class WheelBundlingTests(unittest.TestCase):
-    def _build_wheel(self, binary: Path, target: str, outdir: Path) -> Path:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(BUILD_WHEEL_SCRIPT),
-                "--python-dir",
-                str(PYTHON_DIR),
-                "--binary",
-                str(binary),
-                "--target",
-                target,
-                "--outdir",
-                str(outdir),
-            ],
+    def _run_build_wheel(
+        self,
+        binary: Path,
+        target: str,
+        outdir: Path,
+        *,
+        verify_linux_abi: bool = False,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd = [
+            sys.executable,
+            str(BUILD_WHEEL_SCRIPT),
+            "--python-dir",
+            str(PYTHON_DIR),
+            "--binary",
+            str(binary),
+            "--target",
+            target,
+            "--outdir",
+            str(outdir),
+        ]
+        if verify_linux_abi:
+            cmd.append("--verify-linux-abi")
+        return subprocess.run(
+            cmd,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
+        )
+
+    def _build_wheel(
+        self,
+        binary: Path,
+        target: str,
+        outdir: Path,
+        *,
+        verify_linux_abi: bool = False,
+        env: dict[str, str] | None = None,
+    ) -> Path:
+        proc = self._run_build_wheel(
+            binary,
+            target,
+            outdir,
+            verify_linux_abi=verify_linux_abi,
+            env=env,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         wheel_path = Path(proc.stdout.strip())
         self.assertTrue(wheel_path.is_file(), f"expected built wheel at {wheel_path}")
         return wheel_path
 
-    def test_all_four_target_mappings_metadata_modes_and_record(self) -> None:
+    def test_all_target_mappings_metadata_modes_and_record(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             fake_bin = tmp_dir / "moonwater-fake"
@@ -131,7 +170,13 @@ class WheelBundlingTests(unittest.TestCase):
                         wheel_entry = next(n for n in names if n.endswith(".dist-info/WHEEL"))
                         wheel_lines = zf.read(wheel_entry).decode("utf-8").splitlines()
                         self.assertIn("Root-Is-Purelib: false", wheel_lines)
-                        self.assertIn(f"Tag: py3-none-{platform_tag}", wheel_lines)
+                        expected_tags = [
+                            f"Tag: py3-none-{seg}" for seg in platform_tag.split(".")
+                        ]
+                        actual_tags = [
+                            line for line in wheel_lines if line.startswith("Tag: ")
+                        ]
+                        self.assertEqual(actual_tags, expected_tags)
 
                         meta_entry = next(n for n in names if n.endswith(".dist-info/METADATA"))
                         meta = email.parser.Parser().parsestr(
@@ -284,6 +329,110 @@ class WheelBundlingTests(unittest.TestCase):
             self.assertEqual(payload["code"], 1)
             self.assertEqual(payload["kind"], "io_error")
             self.assertIsInstance(payload["message"], str)
+
+    def test_verify_linux_abi_accepts_static_musl_and_rejects_newer_glibc(self) -> None:
+        gnu_binary = _find_native_binary()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+
+            # 1. Static musl binary (when built locally or in publish-python.yml) passes
+            #    --verify-linux-abi with both objdump and pure-Python scan, and executes doctor().
+            if MUSL_BINARY.is_file():
+                built_musl_wheel: Path | None = None
+                for label, env in (("objdump", None), ("pure-python", {"PATH": ""})):
+                    with self.subTest(scanner=label, case="musl-pass"):
+                        out_dir = tmp_dir / f"musl-{label}"
+                        wheel_path = self._build_wheel(
+                            MUSL_BINARY,
+                            "x86_64-unknown-linux-musl",
+                            out_dir,
+                            verify_linux_abi=True,
+                            env=env,
+                        )
+                        self.assertTrue(
+                            wheel_path.name.endswith(
+                                "-py3-none-manylinux_2_28_x86_64.musllinux_1_2_x86_64.whl"
+                            ),
+                            wheel_path.name,
+                        )
+                        built_musl_wheel = wheel_path
+
+                assert built_musl_wheel is not None
+                extract_dir = tmp_dir / "musl-site-packages"
+                extract_dir.mkdir()
+                _extract_wheel_preserving_modes(built_musl_wheel, extract_dir)
+                smoke = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "import moonwater; "
+                            "r = moonwater.doctor(); "
+                            "assert r.status == 'ok' and r.version == '1.4.0', r"
+                        ),
+                    ],
+                    env={"PYTHONPATH": str(extract_dir), "PATH": ""},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(smoke.returncode, 0, msg=smoke.stdout + smoke.stderr)
+            else:
+                # CI's standard job only builds the host GNU binary; still verify pure-Python
+                # ELF static-binary acceptance using a minimal header-only ELF64 image.
+                stub = tmp_dir / "moonwater-static-stub"
+                elf_hdr = bytearray(64)
+                elf_hdr[0:4] = b"\x7fELF"
+                elf_hdr[4] = 2  # ELFCLASS64
+                elf_hdr[5] = 1  # ELFDATA2LSB
+                elf_hdr[6] = 1  # EV_CURRENT
+                elf_hdr[16:18] = (2).to_bytes(2, "little")  # ET_EXEC
+                elf_hdr[18:20] = (62).to_bytes(2, "little")  # EM_X86_64
+                elf_hdr[20:24] = (1).to_bytes(4, "little")  # EV_CURRENT
+                elf_hdr[52:54] = (64).to_bytes(2, "little")  # e_ehsize
+                stub.write_bytes(bytes(elf_hdr))
+                stub.chmod(0o755)
+                wheel_path = self._build_wheel(
+                    stub,
+                    "x86_64-unknown-linux-musl",
+                    tmp_dir / "musl-stub",
+                    verify_linux_abi=True,
+                    env={"PATH": ""},
+                )
+                self.assertTrue(
+                    wheel_path.name.endswith(
+                        "-py3-none-manylinux_2_28_x86_64.musllinux_1_2_x86_64.whl"
+                    ),
+                    wheel_path.name,
+                )
+
+            # 2. Dynamically linked glibc binary newer than 2.28 is rejected under manylinux_2_28.
+            for label, env in (("objdump", None), ("pure-python", {"PATH": ""})):
+                with self.subTest(scanner=label, case="glibc-manylinux-reject"):
+                    reject_dir = tmp_dir / f"reject-gnu-{label}"
+                    proc = self._run_build_wheel(
+                        gnu_binary,
+                        "x86_64-unknown-linux-gnu",
+                        reject_dir,
+                        verify_linux_abi=True,
+                        env=env,
+                    )
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertRegex(proc.stderr, r"GLIBC_2\.(29|[3-9]\d)")
+                    self.assertIn("GLIBC_2.28", proc.stderr)
+                    self.assertFalse(reject_dir.exists())
+
+            # 3. Dynamically linked glibc binary is also rejected for dual-tagged musllinux wheels.
+            reject_musl_dir = tmp_dir / "reject-musl"
+            proc_musl = self._run_build_wheel(
+                gnu_binary,
+                "x86_64-unknown-linux-musl",
+                reject_musl_dir,
+                verify_linux_abi=True,
+            )
+            self.assertNotEqual(proc_musl.returncode, 0)
+            self.assertRegex(proc_musl.stderr, r"GLIBC_2\.\d+")
+            self.assertFalse(reject_musl_dir.exists())
 
 
 if __name__ == "__main__":
