@@ -15,11 +15,11 @@ import {
 const ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const VCF_NORM_WASM_PATH = resolve(
   ROOT,
-  'target/wasm32-unknown-unknown/release/moonwater_vcf_normalize_wasm.wasm',
+  'web/public/catalog/assets/moonwater.vcf-normalize/1.0.0/moonwater_vcf_normalize_wasm.wasm',
 );
 const BED_NUC_WASM_PATH = resolve(
   ROOT,
-  'target/wasm32-unknown-unknown/release/moonwater_bed_nuc_wasm.wasm',
+  'web/public/catalog/assets/moonwater.bed-nuc/1.0.0/moonwater_bed_nuc_wasm.wasm',
 );
 
 const VCF_NORM_WASM = readFileSync(VCF_NORM_WASM_PATH);
