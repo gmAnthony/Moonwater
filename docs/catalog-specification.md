@@ -19,6 +19,16 @@ inspectable, copyable source. It is a scientific-tool catalog with an
 interactive workbench, not a UI-component documentation site, marketing landing
 page, or hosted analysis service.
 
+A single plain-language project home page at `/` may explain what Moonwater is,
+who it is for, and how its execution design works, for readers who are not
+systems programmers. It is bound by the same evidence rules as the rest of the
+catalog: catalog counts and validation states come from the served snapshot;
+every performance number cites a committed benchmark record with its machine,
+toolchain, thread settings, and method, and includes results where reference
+tools are faster; designs that are not yet accepted are labeled as previews;
+explanatory animations are labeled as illustrations, not measurements; and the
+page claims no scientific validation and loads no WASM module.
+
 The catalog lives in the same monorepo as the Rust workspace (`web/` alongside
 `crates/`), but communicates strictly across an explicit, versioned, immutable
 catalog snapshot (`snapshot.json`, `documents.json`, and content-addressed
@@ -100,7 +110,8 @@ Routes:
 
 | Route | Content |
 | --- | --- |
-| `/tools` | Searchable tool catalog; default landing page |
+| `/` | Project home page: purpose, audiences, execution design, measured results with conditions, links into the catalog (see §1) |
+| `/tools` | Searchable tool catalog |
 | `/tools/:toolId/versions/:version` | Version-specific tool page |
 | `/tools/:toolId` | Resolve to an explicitly displayed default version; preserve an immutable version link |
 | `/recipes` | Curated recipe catalog |
