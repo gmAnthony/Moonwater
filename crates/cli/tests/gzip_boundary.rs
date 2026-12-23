@@ -556,3 +556,131 @@ fn run_multi_input_with_decompress_port_and_verify_receipt_round_trip() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn multi_megabyte_streaming_decompress_gzip_receipt_and_midstream_bomb_guard() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("moonwater-gzip-stream-mb-{unique}"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Build a > 2 MiB plain FASTQ stream (well past the 64 KiB prime window) and gzip it.
+    let record = b"@read_0001\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    let mut plain = Vec::with_capacity(2 * 1024 * 1024 + 1024);
+    while plain.len() < 2 * 1024 * 1024 {
+        plain.extend_from_slice(record);
+    }
+    let plain_path = dir.join("reads.fq");
+    std::fs::write(&plain_path, &plain).unwrap();
+
+    let gz_path = dir.join("reads.fq.gz");
+    let comp = moonwater_bin()
+        .args([
+            "run",
+            "moonwater.bgzf-compress",
+            "--config",
+            r#"{"format":"gzip","compressionLevel":1}"#,
+            "--input",
+        ])
+        .arg(&plain_path)
+        .arg("--output")
+        .arg(&gz_path)
+        .output()
+        .unwrap();
+    assert!(
+        comp.status.success(),
+        "bgzf-compress failed: {}",
+        String::from_utf8_lossy(&comp.stderr)
+    );
+
+    let out_plain = dir.join("stats_plain.json");
+    let out_gz = dir.join("stats_gz.json");
+    let receipt_gz = dir.join("stats_gz.receipt.json");
+
+    let run_plain = moonwater_bin()
+        .args(["seq-stats", "--format", "fastq", "--input"])
+        .arg(&plain_path)
+        .arg("--output")
+        .arg(&out_plain)
+        .output()
+        .unwrap();
+    assert!(run_plain.status.success());
+
+    let run_gz = moonwater_bin()
+        .args([
+            "seq-stats",
+            "--format",
+            "fastq",
+            "--decompress",
+            "gzip",
+            "--threads",
+            "2",
+            "--input",
+        ])
+        .arg(&gz_path)
+        .arg("--output")
+        .arg(&out_gz)
+        .arg("--receipt")
+        .arg(&receipt_gz)
+        .output()
+        .unwrap();
+    assert!(
+        run_gz.status.success(),
+        "streaming seq-stats --decompress gzip failed: {}",
+        String::from_utf8_lossy(&run_gz.stderr)
+    );
+    assert_eq!(
+        std::fs::read(&out_plain).unwrap(),
+        std::fs::read(&out_gz).unwrap()
+    );
+
+    // Verify receipt round-trips via streaming verify_single_io.
+    let verify = moonwater_bin()
+        .arg("verify-receipt")
+        .arg(&receipt_gz)
+        .arg("--input")
+        .arg(&gz_path)
+        .arg("--output")
+        .arg(&out_gz)
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "verify-receipt on streaming gzip failed: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+
+    // Mid-stream bomb guard (> 64 KiB prime window, < 2 MiB total) fails closed with exit 4
+    // and never creates the output or receipt file.
+    let bomb_out_file = dir.join("bomb.json");
+    let bomb_receipt = dir.join("bomb.receipt.json");
+    let bomb = moonwater_bin()
+        .args([
+            "seq-stats",
+            "--format",
+            "fastq",
+            "--decompress",
+            "gzip",
+            "--max-output-bytes",
+            "524288",
+            "--input",
+        ])
+        .arg(&gz_path)
+        .arg("--output")
+        .arg(&bomb_out_file)
+        .arg("--receipt")
+        .arg(&bomb_receipt)
+        .output()
+        .unwrap();
+    assert_eq!(bomb.status.code(), Some(4));
+    assert!(!bomb_out_file.exists());
+    assert!(!bomb_receipt.exists());
+    assert_eq!(
+        parse_error_json(&bomb.stderr).get("kind"),
+        Some(&JsonValue::String("output_too_large".to_string()))
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
