@@ -134,6 +134,78 @@ async function runMoonwaterAbiV2(wasm, namedInputs, config) {
   return { status, output };
 }
 
+async function runMoonwaterStreamV2(wasm, namedInputs, config) {
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const exports = instance.exports;
+  if (exports.mw_stream_abi_version() !== 2) {
+    throw new Error(`unexpected mw_stream_abi_version ${exports.mw_stream_abi_version()} (expected 2)`);
+  }
+  const readOut = () => {
+    const outLen = exports.mw_output_len();
+    return outLen > 0
+      ? Buffer.from(new Uint8Array(exports.memory.buffer, exports.mw_output_ptr(), outLen))
+      : Buffer.alloc(0);
+  };
+  if (exports.mw_stream_port_specs() !== 0) {
+    throw new Error(`mw_stream_port_specs failed: ${readOut().toString('utf8')}`);
+  }
+  const portSpecs = JSON.parse(readOut().toString('utf8'));
+  const configBytes = Buffer.from(canonicalJson(config));
+  const metaBytes = Buffer.from('{}');
+  const configPtr = exports.mw_alloc(configBytes.length);
+  const metaPtr = exports.mw_alloc(metaBytes.length);
+  if (configBytes.length > 0) new Uint8Array(exports.memory.buffer, configPtr, configBytes.length).set(configBytes);
+  if (metaBytes.length > 0) new Uint8Array(exports.memory.buffer, metaPtr, metaBytes.length).set(metaBytes);
+  const beginStatus = exports.mw_stream_begin(configPtr, configBytes.length, metaPtr, metaBytes.length);
+  if (metaBytes.length > 0) exports.mw_dealloc(metaPtr, metaBytes.length);
+  if (configBytes.length > 0) exports.mw_dealloc(configPtr, configBytes.length);
+  if (beginStatus !== 0) {
+    return { status: beginStatus, output: readOut() };
+  }
+
+  const outChunks = [];
+  for (const spec of portSpecs) {
+    const portBytes = Buffer.from(spec.name, 'utf8');
+    const portPtr = exports.mw_alloc(portBytes.length);
+    new Uint8Array(exports.memory.buffer, portPtr, portBytes.length).set(portBytes);
+    try {
+      const raw = namedInputs[spec.name];
+      const items = spec.variadic ? (Array.isArray(raw) ? raw : [raw]) : [raw];
+      for (const item of items) {
+        const bytes = Buffer.isBuffer(item) ? item : Buffer.from(item);
+        const chunkSize = 65536;
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          const slice = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
+          const chunkPtr = exports.mw_alloc(slice.length);
+          new Uint8Array(exports.memory.buffer, chunkPtr, slice.length).set(slice);
+          const pushStatus = exports.mw_stream_push(portPtr, portBytes.length, chunkPtr, slice.length);
+          exports.mw_dealloc(chunkPtr, slice.length);
+          if (pushStatus !== 0) return { status: pushStatus, output: readOut() };
+          const emitted = readOut();
+          if (emitted.length > 0) outChunks.push(emitted);
+        }
+        if (spec.variadic) {
+          const itemStatus = exports.mw_stream_end_item(portPtr, portBytes.length);
+          if (itemStatus !== 0) return { status: itemStatus, output: readOut() };
+          const emitted = readOut();
+          if (emitted.length > 0) outChunks.push(emitted);
+        }
+      }
+      const endPortStatus = exports.mw_stream_end_port(portPtr, portBytes.length);
+      if (endPortStatus !== 0) return { status: endPortStatus, output: readOut() };
+      const emitted = readOut();
+      if (emitted.length > 0) outChunks.push(emitted);
+    } finally {
+      exports.mw_dealloc(portPtr, portBytes.length);
+    }
+  }
+  const finishStatus = exports.mw_stream_finish();
+  if (finishStatus !== 0) return { status: finishStatus, output: readOut() };
+  const emitted = readOut();
+  if (emitted.length > 0) outChunks.push(emitted);
+  return { status: 0, output: Buffer.concat(outChunks) };
+}
+
 function discoverToolManifests() {
   const cratesDir = join(root, 'crates');
   const entries = readdirSync(cratesDir, { withFileTypes: true })
@@ -287,6 +359,12 @@ const documents = {
       supportedTargets: ['wasm32-browser'],
       summary: 'Reviewed site adapter for zero-import, multi-input Moonwater v2 WASM microtools.',
     },
+    {
+      id: 'moonwater-stream-v2',
+      supportedAbi: 'moonwater-stream-v2',
+      supportedTargets: ['wasm32-browser'],
+      summary: 'Reviewed site adapter for zero-import, variadic push-streaming Moonwater stream-v2 WASM microtools.',
+    },
     ...(withDevFixtures ? [{
       id: 'calibration-abi-v1',
       supportedAbi: 'calibration-abi-v1',
@@ -372,19 +450,44 @@ for (const { crateDir, manifest } of discoveredTools) {
       }
       const digestMap = {};
       for (const portName of portNames) {
-        const bytes = readFileSync(join(crateDir, ex.inputPaths[portName]));
-        const assetName = ex.assetNames?.[portName] ?? `${ex.id}-${portName}`;
+        const rawSpec = ex.inputPaths[portName];
         const mediaType = ex.inputMediaTypes?.[portName] ?? 'text/plain';
-        const record = add(asset(
-          `${assetPrefix}/${assetName}`,
-          bytes,
-          mediaType,
-          'allowed',
-          'license.fixture-text',
-        ));
-        inputBytesByPort[portName] = bytes;
-        inputAssetsByPort[portName] = record;
-        digestMap[portName] = record.sha256;
+        if (Array.isArray(rawSpec)) {
+          const itemBytes = [];
+          const itemRecords = [];
+          const assetNameList = Array.isArray(ex.assetNames?.[portName]) ? ex.assetNames[portName] : [];
+          for (let idx = 0; idx < rawSpec.length; idx += 1) {
+            const bytes = readFileSync(join(crateDir, rawSpec[idx]));
+            const assetName = assetNameList[idx] ?? `${ex.id}-${portName}-${idx + 1}`;
+            const record = add(asset(
+              `${assetPrefix}/${assetName}`,
+              bytes,
+              mediaType,
+              'allowed',
+              'license.fixture-text',
+            ));
+            itemBytes.push(bytes);
+            itemRecords.push(record);
+          }
+          inputBytesByPort[portName] = itemBytes;
+          inputAssetsByPort[portName] = itemRecords;
+          digestMap[portName] = sha256(
+            Buffer.from(canonicalJson(itemRecords.map((r) => ({ bytes: r.bytes, sha256: r.sha256 })))),
+          );
+        } else {
+          const bytes = readFileSync(join(crateDir, rawSpec));
+          const assetName = ex.assetNames?.[portName] ?? `${ex.id}-${portName}`;
+          const record = add(asset(
+            `${assetPrefix}/${assetName}`,
+            bytes,
+            mediaType,
+            'allowed',
+            'license.fixture-text',
+          ));
+          inputBytesByPort[portName] = bytes;
+          inputAssetsByPort[portName] = record;
+          digestMap[portName] = record.sha256;
+        }
       }
       fixtureSha256 = sha256(Buffer.from(canonicalJson(digestMap)));
     } else {
@@ -415,11 +518,19 @@ for (const { crateDir, manifest } of discoveredTools) {
     }
 
     // Verify the compiled WASM module against independent goldens or expected error status.
-    if (wasmBytes && (manifest.wasmArtifact?.interface === 'moonwater-abi-v1' || manifest.wasmArtifact?.interface === 'moonwater-abi-v2')) {
+    const wasmInterface = manifest.wasmArtifact?.interface;
+    if (
+      wasmBytes
+      && (wasmInterface === 'moonwater-abi-v1'
+        || wasmInterface === 'moonwater-abi-v2'
+        || wasmInterface === 'moonwater-stream-v2')
+    ) {
       const resolvedConfig = { ...manifest.tool.resolvedDefaults, ...ex.config };
-      const run = manifest.wasmArtifact.interface === 'moonwater-abi-v2'
-        ? await runMoonwaterAbiV2(wasmBytes, inputBytesByPort, resolvedConfig)
-        : await runMoonwaterAbiV1(wasmBytes, inputBytes, resolvedConfig);
+      const run = wasmInterface === 'moonwater-stream-v2'
+        ? await runMoonwaterStreamV2(wasmBytes, inputBytesByPort, resolvedConfig)
+        : wasmInterface === 'moonwater-abi-v2'
+          ? await runMoonwaterAbiV2(wasmBytes, inputBytesByPort, resolvedConfig)
+          : await runMoonwaterAbiV1(wasmBytes, inputBytes, resolvedConfig);
       const wantStatus = ex.expectedStatus ?? 0;
       if (run.status !== wantStatus) {
         throw new Error(`${ex.id}: expected WASM status ${wantStatus}, got ${run.status} (${run.output.toString()})`);
@@ -444,7 +555,10 @@ for (const { crateDir, manifest } of discoveredTools) {
       ...(isMultiInput
         ? {
             inputs: Object.fromEntries(
-              Object.entries(inputAssetsByPort).map(([portName, record]) => [portName, published(record)]),
+              Object.entries(inputAssetsByPort).map(([portName, record]) => [
+                portName,
+                Array.isArray(record) ? record.map((item) => published(item)) : published(record),
+              ]),
             ),
           }
         : { input: published(inputAsset) }),
@@ -591,12 +705,13 @@ function inspectWasmStreaming(wasmPath) {
     const exps = new Set(WebAssembly.Module.exports(mod).map((e) => e.name));
     if (!exps.has('mw_stream_abi_version')) return null;
     const inst = new WebAssembly.Instance(mod, {});
-    if (inst.exports.mw_stream_abi_version() !== 1) return null;
+    const streamAbiVersion = inst.exports.mw_stream_abi_version();
+    if (streamAbiVersion !== 1 && streamAbiVersion !== 2) return null;
     inst.exports.mw_stream_port_order();
     const ptr = inst.exports.mw_output_ptr();
     const len = inst.exports.mw_output_len();
     const ports = JSON.parse(Buffer.from(inst.exports.memory.buffer, ptr, len).toString('utf8'));
-    return { ports, bytes: bytes.length };
+    return { ports, bytes: bytes.length, streamAbiVersion };
   } catch {
     return null;
   }
@@ -632,7 +747,7 @@ const maturitySummary = [
 llmsLines.push('# Project Moonwater');
 llmsLines.push('');
 llmsLines.push(
-  `> Clean, zero-dependency, \`#![forbid(unsafe_code)]\`, dual-licensed (\`MIT OR Apache-2.0\`) Rust bioinformatics microtools and streaming WebAssembly modules. ${realTools.length} sealed microtools across ${toolsByDomain.size} domains (${streamingTools.length} supporting \`moonwater-stream-v1\` chunked \`File.slice()\` streaming with 0 host imports) and ${realRecipes.length} curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: ${maturitySummary}; \`scientificValidation: "not-provided"\`.`,
+  `> Clean, zero-dependency, \`#![forbid(unsafe_code)]\`, dual-licensed (\`MIT OR Apache-2.0\`) Rust bioinformatics microtools and streaming WebAssembly modules. ${realTools.length} sealed microtools across ${toolsByDomain.size} domains (${streamingTools.length} supporting \`moonwater-stream-v1\`/\`v2\` chunked \`File.slice()\` streaming with 0 host imports) and ${realRecipes.length} curated DAG recipes. All runs stay 100% local and offline with self-certifying ADR-0008 SHA-256 receipts. Maturity: ${maturitySummary}; \`scientificValidation: "not-provided"\`.`,
 );
 llmsLines.push('');
 llmsLines.push('## Public Source Repository, Packages & Verification Artifacts');

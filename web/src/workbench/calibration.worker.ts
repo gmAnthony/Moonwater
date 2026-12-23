@@ -3,7 +3,7 @@ import {
   createAdapter,
   type DemoAdapter,
   type StreamExecutionMeta,
-  type StreamInputSource,
+  type StreamPortInput,
 } from './adapter.ts';
 import type { BrowserExecutionProfileOptions } from './environment.ts';
 import { WorkbenchError } from './errors.ts';
@@ -80,7 +80,7 @@ type WorkerRequest = {
   decompressPorts?: string[];
   inputBytes?: ArrayBuffer;
   inputs?: Record<string, ArrayBuffer>;
-  streamInputs?: Record<string, StreamInputSource>;
+  streamInputs?: Record<string, StreamPortInput>;
   config?: unknown;
   meta?: StreamExecutionMeta;
   chunkBytes?: number;
@@ -263,6 +263,7 @@ async function handle(message: WorkerRequest) {
       }
       let lastProgressAt = 0;
       let lastPort = '';
+      let lastItemIndex: number | undefined;
       let nextChunkSeq = 0;
       const runPrefix = `${message.runId}:`;
       const onOutputChunk = message.streamToSink
@@ -289,11 +290,13 @@ async function handle(message: WorkerRequest) {
             const nowMs = performance.now();
             const flush =
               event.port !== lastPort
+              || event.itemIndex !== lastItemIndex
               || event.bytesProcessed === 0
               || event.bytesProcessed >= event.totalBytes
               || nowMs - lastProgressAt >= PROGRESS_THROTTLE_MS;
             if (!flush) return;
             lastPort = event.port;
+            lastItemIndex = event.itemIndex;
             lastProgressAt = nowMs;
             scope.postMessage({
               type: 'progress',
@@ -302,6 +305,8 @@ async function handle(message: WorkerRequest) {
               bytesProcessed: event.bytesProcessed,
               totalBytes: event.totalBytes,
               chunkBytes: event.chunkBytes,
+              ...(event.itemIndex !== undefined ? { itemIndex: event.itemIndex } : {}),
+              ...(event.itemCount !== undefined ? { itemCount: event.itemCount } : {}),
             });
           },
         });

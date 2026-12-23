@@ -248,7 +248,7 @@ def main() -> int:
         doctor_json = json.loads(doctor_out)
         assert doctor_json.get("status") == "ok", doctor_json
         assert doctor_json.get("scientificValidation") == "not-provided", doctor_json
-        assert doctor_json.get("toolCount") == 42, doctor_json
+        assert doctor_json.get("toolCount") == 43, doctor_json
         assert doctor_json.get("version") == version, doctor_json
 
         check_out = run_cmd(

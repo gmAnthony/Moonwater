@@ -148,7 +148,15 @@ export async function validateCatalog(
         if (portNames.length === 0) errors.push(`${path}.inputs must define at least one port`);
         for (const portName of portNames) {
           if (portName.length === 0) errors.push(`${path}.inputs port name must be non-empty`);
-          rememberAsset(portMap[portName], `${path}.inputs.${portName}`);
+          const val = portMap[portName];
+          if (Array.isArray(val)) {
+            if (val.length === 0) errors.push(`${path}.inputs.${portName} array must not be empty`);
+            for (const [itemIdx, itemAsset] of val.entries()) {
+              rememberAsset(itemAsset, `${path}.inputs.${portName}[${itemIdx}]`);
+            }
+          } else {
+            rememberAsset(val, `${path}.inputs.${portName}`);
+          }
         }
       }
     }
@@ -460,7 +468,7 @@ function checkReferences(catalog: Catalog, errors: string[]) {
       if (!artifact) errors.push(`example ${example.id} executable artifact is missing`);
       else if (refKey(artifact.subject) !== refKey(example.subject)) errors.push(`example ${example.id} artifact belongs to another version`);
     }
-    const inputAssets = example.inputs ? Object.values(example.inputs) : example.input ? [example.input] : [];
+    const inputAssets = example.inputs ? Object.values(example.inputs).flat() : example.input ? [example.input] : [];
     for (const asset of [...inputAssets, example.expected].filter((asset) => asset !== undefined)) {
       if (asset.licenseRef && !licenses.has(asset.licenseRef)) errors.push(`example ${example.id} license ${asset.licenseRef} is missing`);
     }
@@ -518,7 +526,15 @@ async function exampleFixtureSha256(example: Example): Promise<string | null> {
   if (example.inputs) {
     const digestMap: Record<string, string> = {};
     for (const [port, asset] of Object.entries(example.inputs)) {
-      digestMap[port] = asset.sha256;
+      if (Array.isArray(asset)) {
+        digestMap[port] = await sha256Hex(
+          new TextEncoder().encode(
+            canonicalJson(asset.map((item) => ({ bytes: item.bytes, sha256: item.sha256 }))),
+          ),
+        );
+      } else {
+        digestMap[port] = asset.sha256;
+      }
     }
     return sha256Hex(new TextEncoder().encode(canonicalJson(digestMap)));
   }
@@ -706,10 +722,14 @@ function checkFieldDefault(field: SchemaField, path: string, errors: string[]) {
 function checkPort(value: unknown, path: string, errors: string[]) {
   const port = record(value, path, errors);
   if (!port) return;
-  allow(port, path, ['name', 'type', 'required', 'semanticContractRef'], errors);
+  allow(port, path, ['name', 'type', 'required', 'variadic', 'minItems', 'semanticContractRef'], errors);
   stringField(port, path, 'name', errors);
   readRef(port.type, `${path}.type`, errors);
   if (typeof port.required !== 'boolean') errors.push(`${path}.required must be a boolean`);
+  if (port.variadic !== undefined && typeof port.variadic !== 'boolean') errors.push(`${path}.variadic must be a boolean`);
+  if (port.minItems !== undefined && (typeof port.minItems !== 'number' || !Number.isInteger(port.minItems) || port.minItems < 0)) {
+    errors.push(`${path}.minItems must be a non-negative integer`);
+  }
   stringField(port, path, 'semanticContractRef', errors);
 }
 

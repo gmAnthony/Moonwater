@@ -43,6 +43,23 @@ impl StreamDigest {
         obj.insert("sha256".to_string(), JsonValue::String(self.sha256.clone()));
         Ok(JsonValue::Object(obj))
     }
+
+    /// Combine an ordered list of per-item digests on a variadic input port into
+    /// a single canonical [`StreamDigest`] committing to both exact item contents
+    /// and exact item ordering: `bytes = sum(item.bytes)`,
+    /// `sha256 = sha256(canonicalJson([{"bytes":N,"sha256":"..."}, ...]))`.
+    pub fn from_variadic_items(items: &[StreamDigest]) -> Result<Self, CliError> {
+        let mut total_bytes: u64 = 0;
+        let mut arr = Vec::with_capacity(items.len());
+        for item in items {
+            total_bytes = total_bytes.checked_add(item.bytes).ok_or_else(|| {
+                CliError::limit("overflow", "variadic input byte count overflowed")
+            })?;
+            arr.push(item.to_json_value()?);
+        }
+        let canonical = JsonValue::Array(arr).to_canonical_string();
+        Ok(Self::new(sha256_hex(canonical.as_bytes()), total_bytes))
+    }
 }
 
 /// Discriminated receipt payload for either a single microtool or a recipe.

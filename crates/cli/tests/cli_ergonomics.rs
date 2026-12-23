@@ -90,7 +90,7 @@ fn doctor_human_and_json_pass_without_leaking_host_or_env() {
     assert_eq!(parsed.to_canonical_string(), trimmed);
     let root = parsed.as_object().unwrap();
     assert_eq!(root.get("status").and_then(JsonValue::as_str), Some("ok"));
-    assert_eq!(root.get("toolCount"), Some(&JsonValue::Int(42)));
+    assert_eq!(root.get("toolCount"), Some(&JsonValue::Int(43)));
     assert_eq!(
         root.get("scientificValidation").and_then(JsonValue::as_str),
         Some("not-provided")
