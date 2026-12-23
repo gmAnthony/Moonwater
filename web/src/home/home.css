@@ -1,0 +1,294 @@
+/*
+ * Home page illustration styles. The rest of the site keeps its neutral,
+ * status-only palette; the "moonlit water" navy and teal accents below are
+ * scoped to .mw-home so they never leak into catalog or evidence pages.
+ */
+.mw-home {
+  --mw-navy: oklch(0.33 0.07 262);
+  --mw-navy-soft: oklch(0.955 0.014 262);
+  --mw-teal: oklch(0.62 0.1 195);
+  --mw-teal-strong: oklch(0.48 0.085 200);
+  --mw-teal-soft: oklch(0.955 0.03 195);
+  --mw-amber: var(--warning);
+}
+
+.mw-home .mw-accent-text {
+  color: var(--mw-teal-strong);
+}
+
+.mw-home .mw-hero-panel {
+  background:
+    radial-gradient(120% 90% at 85% 0%, var(--mw-navy-soft) 0%, transparent 60%),
+    linear-gradient(180deg, var(--background) 0%, var(--mw-teal-soft) 100%);
+}
+
+.mw-svg {
+  display: block;
+  overflow: hidden;
+}
+
+.mw-svg text {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--muted-foreground);
+}
+
+.mw-svg .mw-label {
+  fill: var(--mw-navy);
+  font-weight: 500;
+}
+
+.mw-svg .mw-small {
+  font-size: 9.5px;
+}
+
+.mw-svg .mw-strong-text {
+  fill: var(--mw-teal-strong);
+  font-weight: 500;
+}
+
+.mw-svg .mw-warn-text {
+  fill: var(--mw-amber);
+  font-weight: 500;
+}
+
+.mw-svg .mw-ok-text {
+  fill: var(--success);
+  font-weight: 500;
+}
+
+.mw-svg .mw-on-teal {
+  fill: var(--background);
+  font-weight: 500;
+}
+
+.mw-node {
+  fill: var(--background);
+  stroke: var(--mw-navy);
+  stroke-width: 1.25;
+}
+
+.mw-node-soft {
+  fill: var(--mw-navy-soft);
+  stroke: var(--mw-navy);
+  stroke-width: 1.25;
+}
+
+.mw-node-ghost {
+  fill: color-mix(in oklch, var(--background) 85%, transparent);
+  stroke: var(--mw-navy);
+  stroke-width: 1.25;
+}
+
+.mw-region {
+  fill: none;
+  stroke: color-mix(in oklch, var(--mw-navy) 30%, transparent);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 5;
+}
+
+.mw-wire {
+  fill: none;
+  stroke: color-mix(in oklch, var(--mw-navy) 22%, transparent);
+  stroke-width: 1.5;
+}
+
+.mw-wire-dashed {
+  fill: none;
+  stroke: var(--mw-navy);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 4;
+}
+
+.mw-wire-flow {
+  fill: none;
+  stroke: var(--mw-teal);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 7;
+  animation: mw-dash 1.2s linear infinite;
+}
+
+.mw-packet,
+.mw-teal-fill {
+  fill: var(--mw-teal);
+}
+
+.mw-packet-alt {
+  fill: var(--mw-navy);
+}
+
+.mw-teal-soft-fill {
+  fill: var(--mw-teal-soft);
+  stroke: var(--mw-teal);
+  stroke-width: 1;
+}
+
+.mw-navy-fill {
+  fill: var(--mw-navy);
+}
+
+.mw-navy-soft-fill {
+  fill: var(--mw-navy-soft);
+  stroke: var(--mw-navy);
+  stroke-width: 1;
+}
+
+.mw-packet-drop,
+.mw-amber-fill {
+  fill: var(--mw-amber);
+}
+
+.mw-muted-fill {
+  fill: var(--muted);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.mw-bg-fill {
+  fill: var(--background);
+}
+
+.mw-ok-fill {
+  fill: var(--success);
+}
+
+.mw-amber-stroke {
+  fill: none;
+  stroke: var(--mw-amber);
+  stroke-width: 2;
+}
+
+.mw-text-lines {
+  stroke: color-mix(in oklch, var(--mw-navy) 35%, transparent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.mw-wave-line {
+  fill: none;
+  stroke: var(--mw-teal);
+  stroke-width: 1.25;
+}
+
+/* Frame-by-frame illustrations move between states with transitions. */
+.mw-move {
+  transition:
+    transform 520ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 320ms ease,
+    fill 320ms ease;
+}
+
+.mw-grow-x {
+  transform-box: fill-box;
+  transform-origin: left center;
+  transition: transform 520ms ease;
+}
+
+.mw-fade {
+  transition: opacity 400ms ease;
+}
+
+.mw-wave {
+  animation: mw-wave 10s linear infinite;
+}
+
+.mw-wave-slow {
+  animation: mw-wave 16s linear infinite;
+}
+
+.mw-shimmer {
+  animation: mw-shimmer 3.6s ease-in-out infinite;
+}
+
+.mw-pulse {
+  animation: mw-pulse 2.6s ease-in-out infinite;
+}
+
+.mw-return {
+  animation: mw-return 760ms ease-in forwards;
+}
+
+.mw-svg[data-active='false'] *,
+.mw-home[data-motion='paused'] .mw-svg * {
+  animation-play-state: paused !important;
+}
+
+@keyframes mw-dash {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes mw-wave {
+  to {
+    transform: translateX(-140px);
+  }
+}
+
+@keyframes mw-shimmer {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes mw-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes mw-return {
+  from {
+    transform: translateX(0);
+    opacity: 0.9;
+  }
+  to {
+    transform: translateX(-300px);
+    opacity: 0.15;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-move,
+  .mw-grow-x,
+  .mw-fade {
+    transition: none;
+  }
+}
+
+.mw-ring {
+  fill: none;
+  stroke: var(--mw-teal);
+  stroke-width: 1;
+}
+
+.mw-cloud {
+  fill: var(--muted);
+  stroke: none;
+}
+
+.mw-x-ring {
+  fill: var(--background);
+  stroke: var(--destructive);
+  stroke-width: 1.5;
+}
+
+.mw-x-stroke {
+  fill: none;
+  stroke: var(--destructive);
+  stroke-width: 1.5;
+}
+
+.mw-navy-stroke {
+  fill: none;
+  stroke: var(--mw-navy);
+  stroke-width: 1.5;
+}
