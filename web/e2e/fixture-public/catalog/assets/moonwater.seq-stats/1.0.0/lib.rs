@@ -856,6 +856,34 @@ impl StatsStream {
     }
 }
 
+/// Record-level `moonwater.seq-stats` sink for fused single-pass sequence pipelines
+/// (Constitution Article 13).
+///
+/// Shares 100% of base counting and exact N50/L50 logic with [`compute_stats`]
+/// without requiring intermediate FASTA/FASTQ serialization and re-parsing.
+pub struct SeqStatsRecordSink {
+    acc: Accumulator,
+}
+
+impl SeqStatsRecordSink {
+    /// Construct a record-level sequence statistics sink with explicit execution limits.
+    pub fn new(limits: &Limits) -> Self {
+        Self {
+            acc: Accumulator::new(limits.max_records),
+        }
+    }
+
+    /// Observe one decoded sequence slice from a shared fused FASTA/FASTQ reader.
+    pub fn observe_seq(&mut self, seq: &[u8]) -> Result<(), Error> {
+        self.acc.push(seq)
+    }
+
+    /// Finalize exact [`Stats`].
+    pub fn finish(self) -> Stats {
+        self.acc.finish()
+    }
+}
+
 /// Parse scientific configuration JSON (`{"format":"fasta"}` or `{"format":"fastq"}`).
 ///
 /// Rejects unknown keys, missing `format`, duplicate keys, nested values,

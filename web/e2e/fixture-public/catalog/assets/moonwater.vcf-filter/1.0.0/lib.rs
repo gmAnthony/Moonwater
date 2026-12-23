@@ -1549,6 +1549,51 @@ fn filter_vcf_record<W: Write>(
     Ok(())
 }
 
+/// Record-level `moonwater.vcf-filter` predicate stage for fused single-pass VCF
+/// pipelines (Constitution Article 13 Phase E).
+///
+/// Shares 100% of header validation, exact decimal `QUAL` filtering, site allele
+/// classification, and somatic `FORMAT` sample filtering with [`filter_vcf`] without
+/// intermediate VCF serialization or re-parsing.
+pub struct VcfFilterRecordStage {
+    config: Config,
+    somatic: Option<CompiledSomaticFilter>,
+}
+
+impl VcfFilterRecordStage {
+    /// Validate `config` and construct a record-level VCF filter stage.
+    pub fn new(config: Config) -> Result<Self, Error> {
+        config.validate()?;
+        let somatic = CompiledSomaticFilter::from_config(&config)?;
+        Ok(Self { config, somatic })
+    }
+
+    /// Validate sample columns in the shared decoded [`moonwater_vcfio::VcfHeader`].
+    pub fn validate_header(&self, header: &moonwater_vcfio::VcfHeader) -> Result<(), Error> {
+        validate_header_samples(header, self.somatic)
+    }
+
+    /// Evaluate all site and somatic `FORMAT` predicates for one decoded VCF record.
+    pub fn keep(
+        &self,
+        record: &VcfRecord,
+        raw_line: &[u8],
+        line_no: u64,
+        rec_idx: u64,
+    ) -> Result<bool, Error> {
+        let site_keep = keep_record(record, &self.config).map_err(|_| Error::InvalidQual {
+            line: line_no,
+            record: rec_idx,
+            value: record.qual.clone(),
+        })?;
+        let somatic_keep = match self.somatic {
+            Some(sf) => keep_somatic_format_fields(raw_line, line_no, rec_idx, sf)?,
+            None => true,
+        };
+        Ok(site_keep && somatic_keep)
+    }
+}
+
 /// Stream-filter plain-text VCF 4.x records in `O(H + L_max)` memory.
 ///
 /// Preserves all original `##` meta-information lines and the `#CHROM\t...`

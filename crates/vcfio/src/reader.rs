@@ -160,6 +160,176 @@ impl<R: BufRead> VcfReader<R> {
         Ok(true)
     }
 
+    /// Read a batch of complete `\n`-delimited raw VCF data lines into `out`
+    /// (up to approximately `target_bytes`), enforcing `max_line_bytes` and
+    /// `max_records` identically to [`Self::read_record`].
+    ///
+    /// Returns `Ok(Some((first_line_no, first_rec_idx, record_count)))` when at
+    /// least one line was read, or `Ok(None)` on clean EOF.
+    pub fn read_raw_chunk(
+        &mut self,
+        target_bytes: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<Option<(u64, u64, u64)>, Error> {
+        if self.failed {
+            return Err(Error::new(ErrorKind::AfterError, None, None));
+        }
+        out.clear();
+        let target = target_bytes.max(1);
+        let first_line_no = self.line_number + 1;
+        let first_rec_idx = self.records_read;
+        let mut count: u64 = 0;
+
+        // Fast path: once prefix bytes are drained (always true after header),
+        // copy whole lines directly from the underlying BufRead buffer.
+        while out.len() < target {
+            if self.records_read >= self.limits.max_records as u64 {
+                // Check if another line exists so we only fail on actual excess records.
+                self.line_buf.clear();
+                let has_more = match self.read_bounded_line() {
+                    Ok(v) => v,
+                    Err(LineReadError::Io(e)) => {
+                        self.failed = true;
+                        return Err(Error::io(
+                            e,
+                            Some(self.line_number + 1),
+                            Some(self.records_read),
+                        ));
+                    }
+                    Err(LineReadError::TooLong) => {
+                        self.line_number += 1;
+                        self.failed = true;
+                        return Err(Error::new(
+                            ErrorKind::LineTooLong {
+                                limit: self.limits.max_line_bytes,
+                            },
+                            Some(self.line_number),
+                            Some(self.records_read),
+                        ));
+                    }
+                };
+                if !has_more {
+                    break;
+                }
+                self.line_number += 1;
+                if self.line_buf.is_empty() {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::EmptyLine,
+                        Some(self.line_number),
+                        Some(self.records_read),
+                    ));
+                }
+                if self.line_buf.starts_with(b"#") {
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::InvalidHeader,
+                        Some(self.line_number),
+                        Some(self.records_read),
+                    ));
+                }
+                self.failed = true;
+                return Err(Error::new(
+                    ErrorKind::TooManyRecords {
+                        limit: self.limits.max_records,
+                    },
+                    Some(self.line_number),
+                    Some(self.records_read),
+                ));
+            }
+
+            if self.prefix_pos >= self.prefix_len {
+                let buf = match fill(&mut self.inner) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.failed = true;
+                        return Err(Error::io(
+                            e,
+                            Some(self.line_number + 1),
+                            Some(self.records_read),
+                        ));
+                    }
+                };
+                if buf.is_empty() {
+                    break;
+                }
+                // Fast scan complete lines inside `buf` without intermediate `line_buf` copy.
+                let max_line = self.limits.max_line_bytes;
+                let max_recs = self.limits.max_records as u64;
+                let mut pos = 0usize;
+                let mut took_any = false;
+                while pos < buf.len() && out.len() + pos < target && self.records_read < max_recs {
+                    let Some(rel_nl) = buf[pos..].iter().position(|&b| b == b'\n') else {
+                        break;
+                    };
+                    if rel_nl > max_line {
+                        if took_any {
+                            out.extend_from_slice(&buf[..pos]);
+                            self.inner.consume(pos);
+                            return Ok(Some((first_line_no, first_rec_idx, count)));
+                        }
+                        self.line_number += 1;
+                        self.failed = true;
+                        return Err(Error::new(
+                            ErrorKind::LineTooLong { limit: max_line },
+                            Some(self.line_number),
+                            Some(self.records_read),
+                        ));
+                    }
+                    self.line_number += 1;
+                    self.records_read += 1;
+                    count += 1;
+                    pos += rel_nl + 1;
+                    took_any = true;
+                }
+                if took_any {
+                    out.extend_from_slice(&buf[..pos]);
+                    self.inner.consume(pos);
+                    continue;
+                }
+            }
+
+            // Fallback for a single line spanning buffer refills or EOF without trailing `\n`.
+            self.line_buf.clear();
+            let read_any = match self.read_bounded_line() {
+                Ok(v) => v,
+                Err(LineReadError::Io(e)) => {
+                    self.failed = true;
+                    return Err(Error::io(
+                        e,
+                        Some(self.line_number + 1),
+                        Some(self.records_read),
+                    ));
+                }
+                Err(LineReadError::TooLong) => {
+                    self.line_number += 1;
+                    self.failed = true;
+                    return Err(Error::new(
+                        ErrorKind::LineTooLong {
+                            limit: self.limits.max_line_bytes,
+                        },
+                        Some(self.line_number),
+                        Some(self.records_read),
+                    ));
+                }
+            };
+            if !read_any {
+                break;
+            }
+            self.line_number += 1;
+            self.records_read += 1;
+            count += 1;
+            out.extend_from_slice(&self.line_buf);
+            out.push(b'\n');
+        }
+
+        if count == 0 {
+            Ok(None)
+        } else {
+            Ok(Some((first_line_no, first_rec_idx, count)))
+        }
+    }
+
     /// Raw line bytes (with trailing `\r`/`\n` stripped) of the most recently read
     /// record (or the `#CHROM` header line before any record is read).
     ///
@@ -538,4 +708,54 @@ fn parse_u64_positive(bytes: &[u8]) -> Option<u64> {
         return None;
     }
     Some(val)
+}
+
+/// Parse one stripped VCF data line (without trailing `\r`/`\n`) into `record`
+/// with exact line/record error attribution matching [`VcfReader::read_record`].
+pub fn parse_record_line(
+    line: &[u8],
+    expected_cols: usize,
+    line_no: u64,
+    rec_idx: u64,
+    record: &mut VcfRecord,
+) -> Result<(), Error> {
+    if line.is_empty() {
+        return Err(Error::new(
+            ErrorKind::EmptyLine,
+            Some(line_no),
+            Some(rec_idx),
+        ));
+    }
+    if line.starts_with(b"#") {
+        return Err(Error::new(
+            ErrorKind::InvalidHeader,
+            Some(line_no),
+            Some(rec_idx),
+        ));
+    }
+    let parsed = parse_vcf_line(line, expected_cols)
+        .map_err(|kind| Error::new(kind, Some(line_no), Some(rec_idx)))?;
+    let chrom =
+        std::str::from_utf8(parsed.chrom).expect("validated printable ASCII chrom is valid UTF-8");
+    let ref_allele = std::str::from_utf8(parsed.ref_allele)
+        .expect("validated printable ASCII ref is valid UTF-8");
+    let alt_raw =
+        std::str::from_utf8(parsed.alt_raw).expect("validated printable ASCII alt is valid UTF-8");
+    let qual =
+        std::str::from_utf8(parsed.qual).expect("validated printable ASCII qual is valid UTF-8");
+    let filter = std::str::from_utf8(parsed.filter)
+        .expect("validated printable ASCII filter is valid UTF-8");
+
+    record.chrom.clear();
+    record.chrom.push_str(chrom);
+    record.pos = parsed.pos;
+    record.ref_allele.clear();
+    record.ref_allele.push_str(ref_allele);
+    record.alt_raw.clear();
+    record.alt_raw.push_str(alt_raw);
+    record.qual.clear();
+    record.qual.push_str(qual);
+    record.filter.clear();
+    record.filter.push_str(filter);
+    Ok(())
 }

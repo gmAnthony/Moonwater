@@ -1282,6 +1282,59 @@ impl BamDepthStream {
     }
 }
 
+/// Record-level `moonwater.bam-depth` sink for fused multi-consumer BAM pipelines
+/// (Constitution Article 13).
+///
+/// Shares 100% of BED target indexing, CIGAR traversal, difference-array prefix
+/// sums, and canonical JSON logic with [`compute_depth`] while allowing a fused
+/// recipe runner to decompress BGZF and decode each [`BamRecordBuf`] once.
+pub struct BamDepthRecordSink {
+    acc: DepthAccumulator,
+}
+
+impl BamDepthRecordSink {
+    /// Parse `targets_reader`, validate `config`, and construct a record-level BAM depth sink.
+    pub fn new<RT: BufRead>(
+        targets_reader: RT,
+        config: Config,
+        limits: &Limits,
+    ) -> Result<Self, Error> {
+        config.validate()?;
+        if limits.threads == 0 {
+            return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+        }
+        let (targets, total_target_bases) = parse_targets(targets_reader, limits)?;
+        Ok(Self {
+            acc: DepthAccumulator::new(config, targets, total_target_bases),
+        })
+    }
+
+    /// Map target chromosomes against a shared decoded [`BamHeader`] and enforce `chromMismatchPolicy`.
+    pub fn init_header(&mut self, header: &BamHeader) -> Result<(), Error> {
+        self.acc.init_bam_header(header)
+    }
+
+    /// Observe one already-decoded [`BamRecordBuf`] from a shared BAM stream.
+    pub fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        self.acc.observe_record(header, rec)
+    }
+
+    /// Finalize exact [`DepthSummary`], enforcing `config.require_bgzf_eof`.
+    pub fn finish(
+        mut self,
+        header: &BamHeader,
+        bgzf_eof_present: bool,
+    ) -> Result<DepthSummary, Error> {
+        if self.acc.config.require_bgzf_eof && !bgzf_eof_present {
+            return Err(Error::BamIo(BamError::MissingBgzfEof));
+        }
+        if !self.acc.is_header_initialized() {
+            self.acc.init_bam_header(header)?;
+        }
+        self.acc.finish(bgzf_eof_present)
+    }
+}
+
 /// Compute exact per-base coverage depth from a BGZF/gzip-compressed SAMv1 §4.2 BAM
 /// stream (`alignments`) across plain-text BED3+ intervals (`targets`).
 pub fn compute_depth<RB: Read, RT: BufRead>(

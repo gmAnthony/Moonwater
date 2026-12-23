@@ -14,6 +14,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::fusion::{emit_fused_kernels_rust, plan_recipe_fusion, FusionPlan};
 use crate::json::{parse_json, JsonValue};
 use crate::receipt::canonical_recipe_sha256;
 use crate::registry::{
@@ -35,7 +36,7 @@ Usage:
 
 Validate a version-pinned Moonwater recipe, emit a standalone inspectable Cargo
 workspace into <DIR>, and optionally compile it locally and offline (Constitution
-Article 13 Phase D).
+Article 13 Phase D/E).
 
 Options:
   --out <DIR>                        Destination directory for the compiled workspace (required)
@@ -44,6 +45,7 @@ Options:
   --emit-only                        Emit the standalone workspace and manifest without running cargo
   --target-dir <DIR>                 Custom Cargo target directory (default: <DIR>/target)
   --no-offline                       Allow Cargo to omit `--offline` (default: offline enabled)
+  --fuse                             Enable Phase E bioinformatics single-pass fusion codegen
   --verify-input <FILE>              Verify single-input native artifact parity against `run-recipe`
   --verify-input-port <NAME>=<FILE>  Verify multi-input native artifact parity (repeatable)
   --force                            Overwrite existing destination files (default: refuse, exit 2)
@@ -121,6 +123,7 @@ pub struct CompileOptions {
     pub emit_only: bool,
     pub offline: bool,
     pub force: bool,
+    pub fuse: bool,
     pub target_dir: Option<PathBuf>,
     pub verify_input: Option<PathBuf>,
     pub verify_input_ports: BTreeMap<String, PathBuf>,
@@ -286,6 +289,7 @@ fn validate_verify_options(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_cache_key_sha256(
     validated: &ValidatedRecipe,
     vendor_by_tool: &BTreeMap<(&str, &str), &'static VendorTool>,
@@ -294,6 +298,7 @@ fn compute_cache_key_sha256(
     target: CompileTarget,
     abi: &str,
     profile: CompileProfile,
+    fuse: bool,
 ) -> String {
     let steps = validated
         .ordered_steps
@@ -328,6 +333,9 @@ fn compute_cache_key_sha256(
         "builderVersion".to_string(),
         JsonValue::String(builder_version.to_string()),
     );
+    if fuse {
+        root.insert("fuse".to_string(), JsonValue::Bool(true));
+    }
     root.insert(
         "profile".to_string(),
         JsonValue::String(profile.as_str().to_string()),
@@ -529,6 +537,7 @@ fn build_manifest_json(
     cache_key_sha256: &str,
     unique_tools: &[&'static VendorTool],
     wave_plan: &RecipeWavePlan,
+    fusion_plan: Option<&FusionPlan>,
     include_build_fields: bool,
     compiler: Option<&CompilerInfo>,
     artifact: Option<&ArtifactInfo>,
@@ -563,6 +572,9 @@ fn build_manifest_json(
         "externalDependencies".to_string(),
         JsonValue::Int(external_dependencies),
     );
+    if let Some(fp) = fusion_plan {
+        root.insert("fusionPlan".to_string(), fp.to_json_value());
+    }
     root.insert("offline".to_string(), JsonValue::Bool(opts.offline));
     root.insert(
         "profile".to_string(),
@@ -685,6 +697,7 @@ fn generate_workspace_cargo_toml(
 fn generate_runner_cargo_toml(
     recipe_version: &str,
     unique_tools: &[&'static VendorTool],
+    fusion_plan: Option<&FusionPlan>,
 ) -> String {
     let mut out = format!(
         "[package]\n\
@@ -705,12 +718,25 @@ fn generate_runner_cargo_toml(
          [dependencies]\n",
         ver = rust_str(recipe_version)
     );
+    let mut listed = BTreeSet::new();
     for tool in unique_tools {
+        listed.insert(tool.crate_name);
         let _ = writeln!(
             out,
             "{} = {{ path = \"../crates/{}\" }}",
             tool.crate_name, tool.crate_name
         );
+    }
+    if let Some(fp) = fusion_plan {
+        if fp.needs_bamio() && listed.insert("moonwater-bamio") {
+            out.push_str("moonwater-bamio = { path = \"../crates/moonwater-bamio\" }\n");
+        }
+        if fp.needs_seqio() && listed.insert("moonwater-seqio") {
+            out.push_str("moonwater-seqio = { path = \"../crates/moonwater-seqio\" }\n");
+        }
+        if fp.needs_vcfio() && listed.insert("moonwater-vcfio") {
+            out.push_str("moonwater-vcfio = { path = \"../crates/moonwater-vcfio\" }\n");
+        }
     }
     out
 }
@@ -2428,12 +2454,14 @@ impl CompiledRecipeStream {{
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generate_runner_lib_rs(
     validated: &ValidatedRecipe,
     recipe_sha256: &str,
     canonical_recipe_json: &str,
     builder_version: &str,
     wave_plan: &RecipeWavePlan,
+    fusion_plan: Option<&FusionPlan>,
     build_metadata_json: &str,
     stream_port_order: &[String],
 ) -> Result<String, CliError> {
@@ -3033,70 +3061,102 @@ fn execute_topological<R: BufRead + Send, W: Write>(
     let mut buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
     let mut sink_outputs: Vec<(usize, Vec<u8>)> = Vec::new();
 
-    for idx in 0..n {{
-        let is_direct_sink = single_sink == Some(idx);
-        let mut out_buf = Vec::new();
+    let use_fused = inspect.is_none() && FUSED_KERNEL_COUNT > 0;
+    let wave_count = if use_fused {{ NUM_WAVES }} else {{ 1 }};
 
-        if !HAS_EXPLICIT_INPUTS && idx == 0 {{
-            let mut r = single_root_reader.take().expect("root reader available once");
-            run_step_single(idx, &mut r, &mut out_buf, limits)?;
-        }} else if STEP_PORT_COUNTS[idx] == 1 {{
-            if let Some(&(ext_name, _)) = external_bindings[idx].first() {{
-                let raw_ext = ext_readers.as_mut().expect("external readers required");
-                let mut r = acquire_ext_reader(ext_name, raw_ext, &mut remaining_ext_consumers, &mut ext_buffers, limits)?;
-                run_step_single(idx, &mut r, &mut out_buf, limits)
-                    .map_err(|e| e.with_port_if_none(ext_name))?;
-                let _ = io::copy(&mut r, &mut io::sink());
+    for wave_idx in 0..wave_count {{
+        for idx in 0..n {{
+            if use_fused && (STEP_WAVES[idx] != wave_idx || FUSED_STEP_MASK[idx]) {{
+                continue;
+            }}
+            let is_direct_sink = single_sink == Some(idx);
+            let mut out_buf = Vec::new();
+
+            if !HAS_EXPLICIT_INPUTS && idx == 0 {{
+                let mut r = single_root_reader.take().expect("root reader available once");
+                run_step_single(idx, &mut r, &mut out_buf, limits)?;
+            }} else if STEP_PORT_COUNTS[idx] == 1 {{
+                if let Some(&(ext_name, _)) = external_bindings[idx].first() {{
+                    let raw_ext = ext_readers.as_mut().expect("external readers required");
+                    let mut r = acquire_ext_reader(ext_name, raw_ext, &mut remaining_ext_consumers, &mut ext_buffers, limits)?;
+                    run_step_single(idx, &mut r, &mut out_buf, limits)
+                        .map_err(|e| e.with_port_if_none(ext_name))?;
+                    let _ = io::copy(&mut r, &mut io::sink());
+                }} else {{
+                    let (from_idx, _) = incoming_edges[idx][0];
+                    let parent_bytes = buffers[from_idx].as_ref().expect("upstream buffer ready");
+                    let res = run_step_single(idx, Cursor::new(parent_bytes.as_ref()), &mut out_buf, limits);
+                    remaining_consumers[from_idx] -= 1;
+                    if remaining_consumers[from_idx] == 0 {{
+                        buffers[from_idx] = None;
+                    }}
+                    res?;
+                }}
             }} else {{
-                let (from_idx, _) = incoming_edges[idx][0];
-                let parent_bytes = buffers[from_idx].as_ref().expect("upstream buffer ready");
-                let res = run_step_single(idx, Cursor::new(parent_bytes.as_ref()), &mut out_buf, limits);
-                remaining_consumers[from_idx] -= 1;
-                if remaining_consumers[from_idx] == 0 {{
-                    buffers[from_idx] = None;
+                let mut step_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+                if let Some(ref mut raw_ext) = ext_readers {{
+                    for &(ext_name, to_port) in &external_bindings[idx] {{
+                        let r = acquire_ext_reader(ext_name, raw_ext, &mut remaining_ext_consumers, &mut ext_buffers, limits)?;
+                        step_readers.insert(to_port.to_string(), r);
+                    }}
+                }}
+                for &(from_idx, to_port) in &incoming_edges[idx] {{
+                    let parent_arc = buffers[from_idx].as_ref().expect("upstream buffer ready");
+                    step_readers.insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(parent_arc))));
+                }}
+                let res = run_step_multi(idx, &mut step_readers, &mut out_buf, limits);
+                if res.is_ok() {{
+                    for r in step_readers.values_mut() {{
+                        let _ = io::copy(r, &mut io::sink());
+                    }}
+                }}
+                drop(step_readers);
+                for &(from_idx, _) in &incoming_edges[idx] {{
+                    remaining_consumers[from_idx] -= 1;
+                    if remaining_consumers[from_idx] == 0 {{
+                        buffers[from_idx] = None;
+                    }}
                 }}
                 res?;
             }}
-        }} else {{
-            let mut step_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
-            if let Some(ref mut raw_ext) = ext_readers {{
-                for &(ext_name, to_port) in &external_bindings[idx] {{
-                    let r = acquire_ext_reader(ext_name, raw_ext, &mut remaining_ext_consumers, &mut ext_buffers, limits)?;
-                    step_readers.insert(to_port.to_string(), r);
-                }}
+
+            if let Some(map) = inspect.as_deref_mut() {{
+                map.insert(STEP_IDS[idx].to_string(), out_buf.clone());
             }}
-            for &(from_idx, to_port) in &incoming_edges[idx] {{
-                let parent_arc = buffers[from_idx].as_ref().expect("upstream buffer ready");
-                step_readers.insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(parent_arc))));
+
+            if is_direct_sink {{
+                writer.write_all(&out_buf).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {{e}}")))?;
+                return Ok(());
+            }} else if children[idx].is_empty() {{
+                sink_outputs.push((idx, out_buf));
+            }} else {{
+                buffers[idx] = Some(Arc::from(out_buf));
             }}
-            let res = run_step_multi(idx, &mut step_readers, &mut out_buf, limits);
-            if res.is_ok() {{
-                for r in step_readers.values_mut() {{
-                    let _ = io::copy(r, &mut io::sink());
-                }}
-            }}
-            drop(step_readers);
-            for &(from_idx, _) in &incoming_edges[idx] {{
-                remaining_consumers[from_idx] -= 1;
-                if remaining_consumers[from_idx] == 0 {{
-                    buffers[from_idx] = None;
-                }}
-            }}
-            res?;
         }}
 
-        if let Some(map) = inspect.as_deref_mut() {{
-            map.insert(STEP_IDS[idx].to_string(), out_buf.clone());
+        if use_fused {{
+            run_fused_kernels_for_wave(
+                wave_idx,
+                &mut single_root_reader,
+                &mut ext_readers,
+                &mut remaining_ext_consumers,
+                &mut ext_buffers,
+                &incoming_edges,
+                &mut buffers,
+                &mut remaining_consumers,
+                &external_bindings,
+                &mut sink_outputs,
+                limits,
+            )?;
         }}
+    }}
 
-        if is_direct_sink {{
+    if let Some(s_idx) = single_sink {{
+        if let Some((_, out_buf)) = sink_outputs.into_iter().find(|(i, _)| *i == s_idx) {{
             writer.write_all(&out_buf).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {{e}}")))?;
             return Ok(());
-        }} else if children[idx].is_empty() {{
-            sink_outputs.push((idx, out_buf));
-        }} else {{
-            buffers[idx] = Some(Arc::from(out_buf));
         }}
+        return Err(RunnerError::io("single fused sink produced no output"));
     }}
 
     write_fanout_bundle(sink_outputs, writer)
@@ -3392,6 +3452,7 @@ fn execute_waves_native<R: BufRead + Send, W: Write>(
             let eligible = consumers.iter().all(|&(idx, _)| {{
                 seen_steps.insert(idx)
                     && !ext_fanout_member[idx]
+                    && !FUSED_STEP_MASK[idx]
                     && stream_in[idx].is_none()
                     && stream_children[idx].is_empty()
                     && children[idx].is_empty()
@@ -3417,7 +3478,7 @@ fn execute_waves_native<R: BufRead + Send, W: Write>(
 
     for wave_idx in 0..NUM_WAVES {{
         let wave_steps: Vec<usize> = (0..n)
-            .filter(|&idx| STEP_WAVES[idx] == wave_idx && !ext_fanout_member[idx])
+            .filter(|&idx| STEP_WAVES[idx] == wave_idx && !ext_fanout_member[idx] && !FUSED_STEP_MASK[idx])
             .collect();
         let mut visited = vec![false; n];
         for &root_idx in &wave_steps {{
@@ -3772,10 +3833,33 @@ fn execute_waves_native<R: BufRead + Send, W: Write>(
             }}
             sink_outputs.extend(ready_outputs);
         }}
+
+        if FUSED_KERNEL_COUNT > 0 {{
+            run_fused_kernels_for_wave(
+                wave_idx,
+                &mut single_root_reader,
+                &mut ext_readers,
+                &mut remaining_ext_consumers,
+                &mut ext_buffers,
+                &stage_cut_in,
+                &mut stage_cut_buffers,
+                &mut remaining_stage_cut_consumers,
+                &external_bindings,
+                &mut sink_outputs,
+                limits,
+            )?;
+        }}
     }}
 
     if direct_sink_written {{
         return Ok(());
+    }}
+    if let Some(s_idx) = single_sink {{
+        if let Some((_, out_buf)) = sink_outputs.into_iter().find(|(i, _)| *i == s_idx) {{
+            writer.write_all(&out_buf).and_then(|()| writer.flush()).map_err(|e| RunnerError::io(format!("failed to write output: {{e}}")))?;
+            return Ok(());
+        }}
+        return Err(RunnerError::io("single fused sink produced no output"));
     }}
     write_fanout_bundle(sink_outputs, writer)
 }}
@@ -3899,6 +3983,15 @@ pub fn build_recipe_receipt(
         single_arms = single_arms,
         multi_arms = multi_arms,
     );
+    let empty_fusion = FusionPlan {
+        schema_version: "1",
+        kernels: Vec::new(),
+        unfused_steps: Vec::new(),
+    };
+    out.push_str(&emit_fused_kernels_rust(
+        fusion_plan.unwrap_or(&empty_fusion),
+        validated,
+    ));
     out.push_str(&generate_stream_runner_code(validated, stream_port_order));
     Ok(out)
 }
@@ -4585,6 +4678,9 @@ pub fn compile_recipe_str(
         .map_err(|e| CliError::incompatible_recipe(format!("invalid recipe JSON: {e}")))?
         .to_canonical_string();
     let wave_plan = plan_recipe_waves(&validated);
+    let fusion_plan = opts
+        .fuse
+        .then(|| plan_recipe_fusion(&validated, &wave_plan));
 
     validate_verify_options(&validated, opts)?;
 
@@ -4620,6 +4716,7 @@ pub fn compile_recipe_str(
         opts.target,
         &abi,
         opts.profile,
+        opts.fuse,
     );
 
     let build_metadata_json = build_manifest_json(
@@ -4633,6 +4730,7 @@ pub fn compile_recipe_str(
         &cache_key_sha256,
         &unique_tools,
         &wave_plan,
+        fusion_plan.as_ref(),
         false,
         None,
         None,
@@ -4667,6 +4765,7 @@ pub fn compile_recipe_str(
         &canonical_recipe_json,
         builder_version,
         &wave_plan,
+        fusion_plan.as_ref(),
         &build_metadata_json,
         &stream_port_order,
     )?;
@@ -4693,7 +4792,7 @@ pub fn compile_recipe_str(
     }
     planned.push((
         opts.out_dir.join("runner/Cargo.toml"),
-        generate_runner_cargo_toml(&validated.version, &unique_tools),
+        generate_runner_cargo_toml(&validated.version, &unique_tools, fusion_plan.as_ref()),
     ));
     planned.push((
         opts.out_dir.join("runner/src/json.rs"),
@@ -4773,6 +4872,7 @@ pub fn compile_recipe_str(
         &cache_key_sha256,
         &unique_tools,
         &wave_plan,
+        fusion_plan.as_ref(),
         true,
         compiler_info.as_ref(),
         artifact_info.as_ref(),
@@ -4815,6 +4915,7 @@ pub fn cmd_compile_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut emit_only = false;
     let mut offline = true;
     let mut force = false;
+    let mut fuse = false;
     let mut as_json = false;
     let mut target_dir: Option<PathBuf> = None;
     let mut verify_input: Option<PathBuf> = None;
@@ -4865,6 +4966,7 @@ pub fn cmd_compile_recipe(args: &[String]) -> Result<ExitCode, CliError> {
                 target_dir = Some(PathBuf::from(val));
             }
             "--no-offline" => offline = false,
+            "--fuse" => fuse = true,
             "--verify-input" => {
                 i += 1;
                 let val = args
@@ -4948,6 +5050,7 @@ pub fn cmd_compile_recipe(args: &[String]) -> Result<ExitCode, CliError> {
         emit_only,
         offline,
         force,
+        fuse,
         target_dir,
         verify_input,
         verify_input_ports,
@@ -5059,6 +5162,7 @@ mod tests {
             emit_only,
             offline: true,
             force: false,
+            fuse: false,
             target_dir: None,
             verify_input: None,
             verify_input_ports: BTreeMap::new(),
@@ -5123,6 +5227,7 @@ mod tests {
                     target,
                     abi,
                     opts.profile,
+                    opts.fuse,
                 );
                 let manifest = build_manifest_json(
                     &validated,
@@ -5135,6 +5240,7 @@ mod tests {
                     &cache_key,
                     &unique_tools,
                     &wave_plan,
+                    None,
                     true,
                     None,
                     None,
@@ -5182,6 +5288,7 @@ mod tests {
                     &canonical_recipe_json,
                     env!("CARGO_PKG_VERSION"),
                     &wave_plan,
+                    None,
                     &manifest,
                     &stream_port_order,
                 )
@@ -5296,6 +5403,7 @@ mod tests {
                 &recipe_json,
                 env!("CARGO_PKG_VERSION"),
                 &wave_plan,
+                None,
                 "{}",
                 &stream_port_order,
             )
