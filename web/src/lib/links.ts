@@ -71,6 +71,7 @@ export const SHARED_FORMAT_CRATES: Record<string, SharedFormatCrate> = {
 const TOOL_SHARED_CRATE_IDS: Record<string, readonly string[]> = {
   'moonwater.allele-concordance': [],
   'moonwater.bam-allele-counts': ['moonwater-bamio', 'moonwater-vcfio'],
+  'moonwater.bam-cat': ['moonwater-bamio'],
   'moonwater.bam-chimeric': ['moonwater-bamio', 'moonwater-bedio'],
   'moonwater.bam-depth': ['moonwater-bamio', 'moonwater-bedio'],
   'moonwater.bam-filter': ['moonwater-bamio'],

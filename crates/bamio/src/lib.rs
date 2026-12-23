@@ -36,6 +36,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bgzf;
 mod error;
 pub mod index;
 mod push;
@@ -43,6 +44,10 @@ mod reader;
 mod record;
 mod writer;
 
+pub use bgzf::{
+    compress_bgzf_bytes_into, inflate_bgzf_block, parse_bgzf_block_meta, probe_bgzf_block_len,
+    BgzfBlockMeta, BgzfHeaderStatus,
+};
 pub use error::BamError;
 pub use index::{
     slice_bam_region, slice_tabix_region, BaiIndex, BamSliceReport, BgzfSeekReader, Chunk,

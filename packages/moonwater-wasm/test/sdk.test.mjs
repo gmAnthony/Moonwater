@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -758,3 +758,84 @@ describe('ADR-0016 lockstep multi-instance wave streaming', () => {
     }
   });
 });
+
+describe('ADR-0026 moonwater-stream-v2 variadic streaming (moonwater.bam-cat)', () => {
+  it('inspects and streams multi-batch Dorado BAMs via moonwater-stream-v2 with chunk invariance and outputSink parity', async () => {
+    const wasmPath = join(
+      repoRoot,
+      'target/wasm32-unknown-unknown/release/moonwater_bam_cat_wasm.wasm',
+    );
+    const sealedWasmPath = join(
+      repoRoot,
+      'web/public/catalog/assets/moonwater.bam-cat/0.1.0/moonwater_bam_cat_wasm.wasm',
+    );
+    const wasm = existsSync(wasmPath)
+      ? new Uint8Array(readFileSync(wasmPath))
+      : existsSync(sealedWasmPath)
+        ? new Uint8Array(readFileSync(sealedWasmPath))
+        : null;
+    if (!wasm) return;
+
+    const b1 = new Uint8Array(readFileSync(join(repoRoot, 'crates/bam-cat/fixtures/dorado_batch1.bam')));
+    const b2 = new Uint8Array(readFileSync(join(repoRoot, 'crates/bam-cat/fixtures/dorado_batch2.bam')));
+    const expected = new Uint8Array(
+      readFileSync(join(repoRoot, 'crates/bam-cat/fixtures/dorado_expected.bam')),
+    );
+
+    const info = await inspectMoonwaterModule(wasm);
+    assert.equal(info.importCount, 0);
+    assert.equal(info.supportsStreaming, true);
+    assert.equal(info.streamAbiVersion, 2);
+    assert.deepEqual(info.streamPortOrder, ['alignments']);
+    assert.deepEqual(info.streamPortSpecs, [
+      { name: 'alignments', variadic: true, minItems: 1 },
+    ]);
+
+    const run7 = await runMoonwaterTool({
+      module: wasm,
+      tool: { id: 'moonwater.bam-cat', version: '0.1.0' },
+      inputs: { alignments: [new Blob([b1]), new Blob([b2])] },
+      config: {},
+      chunkBytes: 7,
+    });
+    assert.equal(run7.streamed, true);
+    assert.deepEqual(run7.outputBytes, expected);
+
+    const sinkChunks = [];
+    const runSink = await runMoonwaterTool({
+      module: wasm,
+      tool: { id: 'moonwater.bam-cat', version: '0.1.0' },
+      inputs: { alignments: [b1, b2] },
+      config: {},
+      chunkBytes: 65536,
+      outputSink: {
+        write(chunk) {
+          sinkChunks.push(new Uint8Array(chunk));
+        },
+        finish() {},
+      },
+    });
+    assert.equal(runSink.outputStreamedToSink, true);
+    assert.equal(runSink.outputBytes, undefined);
+    const sinkBytes = new Uint8Array(Buffer.concat(sinkChunks));
+    assert.deepEqual(sinkBytes, expected);
+    assert.deepEqual(runSink.outputDigest, run7.outputDigest);
+    assert.deepEqual(runSink.inputDigests, run7.inputDigests);
+    assert.equal(runSink.receiptJson, run7.receiptJson);
+
+    // Verify canonical ordered variadic input digest matches Rust CLI StreamDigest::from_variadic_items.
+    const expectedVariadicSha = sha256Hex(
+      new TextEncoder().encode(
+        canonicalJson([
+          { bytes: b1.byteLength, sha256: sha256Hex(b1) },
+          { bytes: b2.byteLength, sha256: sha256Hex(b2) },
+        ]),
+      ),
+    );
+    assert.deepEqual(run7.inputDigests.alignments, {
+      bytes: b1.byteLength + b2.byteLength,
+      sha256: expectedVariadicSha,
+    });
+  });
+});
+

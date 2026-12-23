@@ -198,7 +198,11 @@ function loadExampleInputs(ex, portOrder) {
   const inputsByPort = {};
   if (ex.inputs && typeof ex.inputs === 'object') {
     for (const [port, asset] of Object.entries(ex.inputs)) {
-      inputsByPort[port] = readCatalogAsset(asset.path);
+      if (Array.isArray(asset)) {
+        inputsByPort[port] = asset.map((item) => readCatalogAsset(item.path));
+      } else {
+        inputsByPort[port] = readCatalogAsset(asset.path);
+      }
     }
   } else if (ex.input && typeof ex.input === 'object') {
     assert.equal(
@@ -214,10 +218,10 @@ function loadExampleInputs(ex, portOrder) {
 }
 
 describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance suite', () => {
-  it('verifies all 42 sealed WASM artifacts have 0 host imports, exact SHA-256, and catalog parity', async () => {
-    assert.equal(snapshot.tools.length, 42, 'expected 42 tools in snapshot.json');
-    assert.equal(documents.toolIndex.length, 42, 'expected 42 tools in documents.json');
-    assert.equal(wasmArtifacts.length, 42, 'expected 42 sealed .wasm artifacts in snapshot.json');
+  it('verifies all 43 sealed WASM artifacts have 0 host imports, exact SHA-256, and catalog parity', async () => {
+    assert.equal(snapshot.tools.length, 43, 'expected 43 tools in snapshot.json');
+    assert.equal(documents.toolIndex.length, 43, 'expected 43 tools in documents.json');
+    assert.equal(wasmArtifacts.length, 43, 'expected 43 sealed .wasm artifacts in snapshot.json');
 
     let streamingCount = 0;
     for (const artifact of wasmArtifacts) {
@@ -234,8 +238,8 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         `SHA-256 mismatch for ${artifact.asset.path}`,
       );
       assert.ok(
-        info.abiVersion === 1 || info.abiVersion === 2,
-        `unexpected ABI version for ${artifact.subject.id}: ${info.abiVersion}`,
+        info.abiVersion === 1 || info.abiVersion === 2 || info.streamAbiVersion === 2,
+        `unexpected ABI version for ${artifact.subject.id}: abiVersion=${String(info.abiVersion)} streamAbiVersion=${String(info.streamAbiVersion)}`,
       );
       if (info.supportsStreaming) {
         streamingCount += 1;
@@ -245,10 +249,10 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         );
       }
     }
-    assert.equal(streamingCount, 32, 'expected exactly 32 moonwater-stream-v1 streaming WASM tools');
+    assert.equal(streamingCount, 33, 'expected exactly 33 streaming WASM tools (32 stream-v1 + 1 stream-v2)');
   });
 
-  it('proves extreme chunk-boundary invariance (1 B, 7 B, 67 B, default vs single-shot mw_execute) for all 32 streaming WASMs', async () => {
+  it('proves extreme chunk-boundary invariance (1 B, 7 B, 67 B, default) for all 33 streaming WASMs', async () => {
     const encoder = new TextEncoder();
     const streamingArtifacts = [];
 
@@ -259,7 +263,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         streamingArtifacts.push({ artifact, wasmBytes, info });
       }
     }
-    assert.equal(streamingArtifacts.length, 32);
+    assert.equal(streamingArtifacts.length, 33);
 
     const chunkSizes = [1, 7, 67, undefined];
 
@@ -274,19 +278,22 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
       const config = example.config ?? {};
       const compiled = await WebAssembly.compile(wasmBytes);
 
-      // 1. Single-shot mw_execute baseline
-      const singleShot = await runSingleShotMwExecute({
-        compiled,
-        tool: artifact.subject,
-        portOrder,
-        inputsByPort,
-        config,
-      });
-      assert.deepEqual(
-        singleShot.outputBytes,
-        expectedBytes,
-        `${toolKey} single-shot mw_execute output diverged from golden ${example.expected.path}`,
-      );
+      // 1. Single-shot mw_execute baseline (for stream-v1 modules that also export abi-v1/v2)
+      let baseline = null;
+      if (info.abiVersion === 1 || info.abiVersion === 2) {
+        baseline = await runSingleShotMwExecute({
+          compiled,
+          tool: artifact.subject,
+          portOrder,
+          inputsByPort,
+          config,
+        });
+        assert.deepEqual(
+          baseline.outputBytes,
+          expectedBytes,
+          `${toolKey} single-shot mw_execute output diverged from golden ${example.expected.path}`,
+        );
+      }
 
       // 2. Streaming runs across prime chunk sizes (1, 7, 67) and default chunk size
       for (const chunkBytes of chunkSizes) {
@@ -303,32 +310,41 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         assert.ok(res.outputBytes, `${toolKey} expected inline outputBytes for golden fixture`);
         assert.deepEqual(
           res.outputBytes,
-          singleShot.outputBytes,
-          `${toolKey} output bytes diverged at chunkBytes=${String(chunkBytes)} vs single-shot mw_execute`,
-        );
-        assert.deepEqual(
-          res.outputBytes,
           expectedBytes,
           `${toolKey} output bytes diverged at chunkBytes=${String(chunkBytes)} vs golden`,
         );
-        assert.deepEqual(
-          res.outputDigest,
-          singleShot.outputDigest,
-          `${toolKey} outputDigest diverged at chunkBytes=${String(chunkBytes)}`,
-        );
         assert.ok(res.receiptJson, `${toolKey} expected receiptJson`);
         const streamReceiptSha = sha256Hex(encoder.encode(res.receiptJson));
-        assert.equal(
-          streamReceiptSha,
-          singleShot.receiptSha256,
-          `${toolKey} ADR-0008 receipt SHA-256 diverged at chunkBytes=${String(chunkBytes)} vs single-shot`,
-        );
-        assert.equal(res.receiptJson, singleShot.receiptJson);
+        if (baseline === null) {
+          baseline = {
+            outputBytes: res.outputBytes,
+            outputDigest: res.outputDigest,
+            receiptJson: res.receiptJson,
+            receiptSha256: streamReceiptSha,
+          };
+        } else {
+          assert.deepEqual(
+            res.outputBytes,
+            baseline.outputBytes,
+            `${toolKey} output bytes diverged at chunkBytes=${String(chunkBytes)} vs baseline`,
+          );
+          assert.deepEqual(
+            res.outputDigest,
+            baseline.outputDigest,
+            `${toolKey} outputDigest diverged at chunkBytes=${String(chunkBytes)}`,
+          );
+          assert.equal(
+            streamReceiptSha,
+            baseline.receiptSha256,
+            `${toolKey} ADR-0008 receipt SHA-256 diverged at chunkBytes=${String(chunkBytes)} vs baseline`,
+          );
+          assert.equal(res.receiptJson, baseline.receiptJson);
+        }
       }
     }
   });
 
-  it('enforces adversarial zero-trap guarantee across all 32 streaming WASMs and recovers cleanly', async () => {
+  it('enforces adversarial zero-trap guarantee across all 33 streaming WASMs and recovers cleanly', async () => {
     const rng = new SplitMix64(0x2026_1214_57EE_A111n);
     const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80, 0x81, 0xc0, 0xaf, 0xed, 0xa0, 0x80, 0x00]);
     const streamingArtifacts = [];
@@ -340,7 +356,7 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
         streamingArtifacts.push({ artifact, wasmBytes, info });
       }
     }
-    assert.equal(streamingArtifacts.length, 32);
+    assert.equal(streamingArtifacts.length, 33);
 
     for (const { artifact, wasmBytes, info } of streamingArtifacts) {
       const toolKey = `${artifact.subject.id}@${artifact.subject.version}`;
@@ -353,6 +369,14 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
       const config = example.config ?? {};
       const compiled = await WebAssembly.compile(wasmBytes);
 
+      const mapPortInput = (port, transform) => {
+        const val = validInputs[port];
+        if (Array.isArray(val)) {
+          return val.map((item) => transform(item));
+        }
+        return transform(val);
+      };
+
       // Build deterministic adversarial input payloads for each streaming tool:
       // 1. Empty 0-byte payload on all ports
       // 2. Invalid UTF-8 bytes on all ports
@@ -362,39 +386,39 @@ describe('Moonwater sealed catalog WASM zero-host-import & streaming invariance 
       const adversarialRuns = [
         {
           label: 'empty',
-          inputs: Object.fromEntries(portOrder.map((p) => [p, new Uint8Array(0)])),
+          inputs: Object.fromEntries(portOrder.map((p) => [p, mapPortInput(p, () => new Uint8Array(0))])),
         },
         {
           label: 'invalid_utf8',
-          inputs: Object.fromEntries(portOrder.map((p) => [p, invalidUtf8])),
+          inputs: Object.fromEntries(portOrder.map((p) => [p, mapPortInput(p, () => invalidUtf8)])),
         },
         {
           label: 'truncated_prefix',
           inputs: Object.fromEntries(
-            portOrder.map((p) => [p, validInputs[p].subarray(0, Math.min(5, validInputs[p].byteLength))]),
+            portOrder.map((p) => [p, mapPortInput(p, (b) => b.subarray(0, Math.min(5, b.byteLength)))]),
           ),
         },
         {
           label: 'truncated_half',
           inputs: Object.fromEntries(
-            portOrder.map((p) => [p, validInputs[p].subarray(0, Math.floor(validInputs[p].byteLength / 2))]),
+            portOrder.map((p) => [p, mapPortInput(p, (b) => b.subarray(0, Math.floor(b.byteLength / 2)))]),
           ),
         },
         {
           label: 'mutated_1',
-          inputs: Object.fromEntries(portOrder.map((p) => [p, rng.mutate(validInputs[p], 4)])),
+          inputs: Object.fromEntries(portOrder.map((p) => [p, mapPortInput(p, (b) => rng.mutate(b, 4))])),
         },
         {
           label: 'mutated_2',
-          inputs: Object.fromEntries(portOrder.map((p) => [p, rng.mutate(validInputs[p], 12)])),
+          inputs: Object.fromEntries(portOrder.map((p) => [p, mapPortInput(p, (b) => rng.mutate(b, 12))])),
         },
         {
           label: 'random_64',
-          inputs: Object.fromEntries(portOrder.map((p) => [p, rng.randomBytes(64)])),
+          inputs: Object.fromEntries(portOrder.map((p) => [p, mapPortInput(p, () => rng.randomBytes(64))])),
         },
         {
           label: 'random_257',
-          inputs: Object.fromEntries(portOrder.map((p) => [p, rng.randomBytes(257)])),
+          inputs: Object.fromEntries(portOrder.map((p) => [p, mapPortInput(p, () => rng.randomBytes(257))])),
         },
       ];
 
