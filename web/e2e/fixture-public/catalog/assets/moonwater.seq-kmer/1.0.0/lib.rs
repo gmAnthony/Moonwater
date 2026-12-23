@@ -1131,6 +1131,40 @@ impl KmerStream {
     }
 }
 
+/// Record-level `moonwater.seq-kmer` sink for fused single-pass sequence pipelines
+/// (Constitution Article 13).
+///
+/// Shares 100% of 2-bit canonical rolling k-mer hashing and exact radix sorting
+/// with [`count_kmers`] without intermediate FASTA/FASTQ serialization and re-parsing.
+pub struct SeqKmerRecordSink {
+    acc: KmerAccumulator,
+    min_count: u64,
+}
+
+impl SeqKmerRecordSink {
+    /// Validate `config` and construct a record-level k-mer counting sink.
+    pub fn new(config: &Config, limits: &Limits) -> Result<Self, Error> {
+        config.validate()?;
+        if limits.threads == 0 {
+            return Err(Error::InvalidConfig("threads must be >= 1".to_string()));
+        }
+        Ok(Self {
+            acc: KmerAccumulator::new(config, limits),
+            min_count: config.min_count,
+        })
+    }
+
+    /// Observe one decoded sequence slice from a shared fused FASTA/FASTQ reader.
+    pub fn observe_seq(&mut self, seq: &[u8]) -> Result<(), Error> {
+        self.acc.push_record(seq)
+    }
+
+    /// Finalize exact [`KmerCounts`].
+    pub fn finish(self) -> KmerCounts {
+        self.acc.finish(self.min_count)
+    }
+}
+
 /// Parse scientific configuration JSON for `moonwater.seq-kmer`.
 ///
 /// Requires `format`, `alphabet`, `k`, `canonical`, `ambiguousBasePolicy`, and

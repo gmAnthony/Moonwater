@@ -789,6 +789,45 @@ impl BamStatsStream {
     }
 }
 
+/// Record-level `moonwater.bam-stats` sink for fused multi-consumer BAM pipelines
+/// (Constitution Article 13).
+///
+/// Shares 100% of record accumulation and canonical JSON logic with [`analyze`]
+/// and [`BamStatsStream`] while allowing an upstream fused reader to decompress
+/// BGZF and decode each [`BamRecordBuf`] once across multiple sinks.
+pub struct BamStatsRecordSink {
+    config: Config,
+    acc: StatsAccumulator,
+}
+
+impl BamStatsRecordSink {
+    /// Construct a new record-level BAM statistics sink.
+    pub fn new(config: Config) -> Self {
+        Self {
+            config,
+            acc: StatsAccumulator::default(),
+        }
+    }
+
+    /// Initialize per-reference counters from a shared decoded [`BamHeader`].
+    pub fn init_header(&mut self, header: &BamHeader) {
+        self.acc.ensure_references(header);
+    }
+
+    /// Observe one already-decoded [`BamRecordBuf`] from a shared BAM stream.
+    pub fn observe_record(&mut self, header: &BamHeader, rec: &BamRecordBuf) -> Result<(), Error> {
+        self.acc.observe_record(header, rec)
+    }
+
+    /// Finalize exact [`BamStats`], enforcing `config.require_bgzf_eof`.
+    pub fn finish(self, header: &BamHeader, bgzf_eof_present: bool) -> Result<BamStats, Error> {
+        if self.config.require_bgzf_eof && !bgzf_eof_present {
+            return Err(Error::MissingBgzfEof);
+        }
+        Ok(self.acc.finish(header, bgzf_eof_present))
+    }
+}
+
 /// Stream-analyze a SAMv1 §4.2 BAM stream (BGZF or RFC 1952 gzip) and return
 /// exact integer alignment summary statistics.
 ///

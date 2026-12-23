@@ -353,7 +353,6 @@ fn classify_allele(ref_bytes: &[u8], alt_bytes: &[u8]) -> AlleleClass {
 }
 
 #[inline]
-#[cfg(not(target_arch = "wasm32"))]
 fn add_checked(slot: &mut u64, delta: u64) -> Result<(), Error> {
     *slot = slot.checked_add(delta).ok_or(Error::Overflow)?;
     Ok(())
@@ -570,7 +569,6 @@ impl VcfStatsAccumulator {
         Ok(())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn merge_from(&mut self, other: VcfStatsAccumulator) -> Result<(), Error> {
         add_checked(&mut self.record_count, other.record_count)?;
         add_checked(&mut self.pass_count, other.pass_count)?;
@@ -945,6 +943,53 @@ pub fn compute_vcf_stats<R: BufRead>(
     }
 
     Ok(acc.finish(sample_count))
+}
+
+/// Record-level `moonwater.vcf-stats` sink for fused single-pass VCF pipelines
+/// (Constitution Article 13 Phase E).
+///
+/// Shares 100% of allele classification, Ti/Tv accounting, per-chromosome stats,
+/// and SVTYPE breakdown logic with [`compute_vcf_stats`] without intermediate VCF
+/// serialization or re-parsing.
+pub struct VcfStatsRecordSink {
+    include_sv_breakdown: bool,
+    acc: VcfStatsAccumulator,
+}
+
+impl VcfStatsRecordSink {
+    /// Construct a record-level VCF statistics sink with explicit scientific [`Config`].
+    pub fn new(config: &Config) -> Self {
+        Self {
+            include_sv_breakdown: config.include_sv_breakdown,
+            acc: VcfStatsAccumulator::new(config.include_sv_breakdown),
+        }
+    }
+
+    /// Observe one decoded [`VcfRecord`] and its backing `raw_line` (for optional `SVTYPE` lookup).
+    pub fn observe_record(&mut self, record: &VcfRecord, raw_line: &[u8]) -> Result<(), Error> {
+        let info_raw = if self.include_sv_breakdown {
+            extract_info_field(raw_line)
+        } else {
+            "."
+        };
+        self.acc.push_fields(
+            &record.chrom,
+            &record.ref_allele,
+            &record.alt_raw,
+            record.is_pass(),
+            info_raw,
+        )
+    }
+
+    /// Merge another [`VcfStatsRecordSink`] into `self` associatively (deterministic across thread counts).
+    pub fn merge(&mut self, other: Self) -> Result<(), Error> {
+        self.acc.merge_from(other.acc)
+    }
+
+    /// Finalize exact [`VcfStats`] using the header's `sample_count`.
+    pub fn finish(self, sample_count: u64) -> VcfStats {
+        self.acc.finish(sample_count)
+    }
 }
 
 const VCF_MAGIC_LEN: usize = 6;

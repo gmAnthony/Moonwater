@@ -680,6 +680,35 @@ impl QualStream {
     }
 }
 
+/// Record-level `moonwater.seq-qual` sink for fused single-pass FASTQ pipelines
+/// (Constitution Article 13).
+///
+/// Shares 100% of Phred quality validation and exact histogram aggregation with
+/// [`compute_qual_summary`] without intermediate FASTQ serialization and re-parsing.
+pub struct SeqQualRecordSink {
+    acc: QualAccumulator,
+}
+
+impl SeqQualRecordSink {
+    /// Construct a record-level FASTQ quality sink with explicit Phred encoding config.
+    pub fn new(config: &Config) -> Self {
+        Self {
+            acc: QualAccumulator::new(config.encoding),
+        }
+    }
+
+    /// Observe one decoded FASTQ quality slice from a shared fused FASTQ reader.
+    pub fn observe_qual(&mut self, qual: &[u8]) -> Result<(), Error> {
+        let record_idx = self.acc.record_count;
+        self.acc.push_record_at(qual, record_idx)
+    }
+
+    /// Finalize exact [`QualSummary`].
+    pub fn finish(self) -> Result<QualSummary, Error> {
+        self.acc.finish()
+    }
+}
+
 /// Parse scientific configuration JSON for `moonwater.seq-qual`.
 ///
 /// Requires `{"encoding":"phred33"|"phred64"}`; rejects unknown keys, duplicate

@@ -777,6 +777,315 @@ impl NormalizeEngine {
         Ok(())
     }
 
+    fn normalize_record_in_place(
+        &mut self,
+        vcf_rec: &mut VcfRecord,
+        line: u64,
+        rec_idx: u64,
+    ) -> Result<bool, Error> {
+        let Some(chrom_seq) = self.reference.get(vcf_rec.chrom.as_str()) else {
+            if !self.matched_exact {
+                if let Some(ref norm_map) = self.ref_norm_to_min_chrom {
+                    let norm = normalize_chrom(&vcf_rec.chrom);
+                    if let Some(ref_chrom) = norm_map.get(&norm) {
+                        return Err(Error::ChromNamingMismatch {
+                            vcf_chrom: vcf_rec.chrom.clone(),
+                            reference_chrom: ref_chrom.clone(),
+                        });
+                    }
+                }
+            }
+            return Err(Error::UnknownChrom {
+                chrom: vcf_rec.chrom.clone(),
+                line,
+                record: rec_idx,
+            });
+        };
+        self.matched_exact = true;
+
+        let start0 = vcf_rec.pos - 1;
+        let ref_len = vcf_rec.ref_allele.len() as u64;
+        let end0 = start0.checked_add(ref_len).ok_or(Error::Overflow)?;
+        let chrom_size = chrom_seq.len() as u64;
+        if end0 > chrom_size {
+            return Err(Error::CoordinateOutOfBounds {
+                chrom: vcf_rec.chrom.clone(),
+                pos: vcf_rec.pos,
+                ref_len,
+                chrom_size,
+                line,
+                record: rec_idx,
+            });
+        }
+
+        let ref_slice = &chrom_seq[start0 as usize..end0 as usize];
+        let mismatch_offset = vcf_rec
+            .ref_allele
+            .bytes()
+            .zip(ref_slice.iter())
+            .position(|(v, &r)| v.to_ascii_uppercase() != r);
+        if let Some(offset) = mismatch_offset {
+            match self.config.ref_mismatch_policy {
+                RefMismatchPolicy::Reject => {
+                    return Err(Error::RefMismatch {
+                        chrom: vcf_rec.chrom.clone(),
+                        pos: vcf_rec.pos,
+                        ref_len,
+                        first_mismatch_offset: offset as u64,
+                        line,
+                        record: rec_idx,
+                    });
+                }
+                RefMismatchPolicy::Skip => {
+                    self.records_skipped += 1;
+                    return Ok(false);
+                }
+            }
+        }
+
+        let all_nucleotide = vcf_rec.alt_raw != "."
+            && is_nucleotide_allele(&vcf_rec.ref_allele)
+            && vcf_rec.alt_alleles().all(is_nucleotide_allele);
+        if !all_nucleotide {
+            self.records_emitted += 1;
+            return Ok(true);
+        }
+
+        self.alleles.clear();
+        self.alleles.push(
+            vcf_rec
+                .ref_allele
+                .bytes()
+                .map(|b| b.to_ascii_uppercase())
+                .collect(),
+        );
+        for alt in vcf_rec.alt_alleles() {
+            self.alleles
+                .push(alt.bytes().map(|b| b.to_ascii_uppercase()).collect());
+        }
+
+        if self.alleles[1..].iter().all(|a| a == &self.alleles[0]) {
+            self.records_emitted += 1;
+            return Ok(true);
+        }
+
+        let mut pos = vcf_rec.pos;
+        normalize_alleles_in_place(&mut pos, &mut self.alleles, chrom_seq);
+
+        if pos != vcf_rec.pos
+            || !alleles_equal_raw(&self.alleles, &vcf_rec.ref_allele, &vcf_rec.alt_raw)
+        {
+            vcf_rec.pos = pos;
+            vcf_rec.ref_allele.clear();
+            for &b in &self.alleles[0] {
+                vcf_rec.ref_allele.push(b as char);
+            }
+            vcf_rec.alt_raw.clear();
+            for (i, allele) in self.alleles[1..].iter().enumerate() {
+                if i > 0 {
+                    vcf_rec.alt_raw.push(',');
+                }
+                for &b in allele {
+                    vcf_rec.alt_raw.push(b as char);
+                }
+            }
+            self.records_normalized += 1;
+        }
+        self.records_emitted += 1;
+        Ok(true)
+    }
+}
+
+/// Record-level `moonwater.vcf-normalize` stage for fused single-pass VCF pipelines
+/// (Constitution Article 13 Phase E).
+///
+/// Shares 100% of FASTA reference indexing, reference validation, and Tan et al.
+/// Algorithm 1 left-alignment with [`normalize_vcf`] while mutating [`VcfRecord`]
+/// (`pos`, `ref_allele`, `alt_raw`) in place without intermediate VCF serialization.
+pub struct VcfNormalizeRecordStage {
+    engine: NormalizeEngine,
+}
+
+impl VcfNormalizeRecordStage {
+    /// Parse and index `reference_reader` and construct a record-level VCF normalize stage.
+    pub fn new<RF: BufRead>(
+        reference_reader: RF,
+        config: Config,
+        limits: &Limits,
+    ) -> Result<Self, Error> {
+        let seq_limits = SeqReaderLimits::new(limits.max_record_bytes);
+        let mut fasta_reader = FastaReader::with_limits(reference_reader, seq_limits);
+        let mut fasta_rec = FastaRecord::default();
+        let mut ref_builder = ReferenceBuilder::new(*limits);
+
+        while fasta_reader
+            .read_record(&mut fasta_rec)
+            .map_err(Error::SeqIo)?
+        {
+            let seq = std::mem::take(&mut fasta_rec.seq);
+            ref_builder.push_contig(&fasta_rec.header, seq)?;
+        }
+
+        let engine = ref_builder.finish(config)?;
+        Ok(Self { engine })
+    }
+
+    /// Validate and left-align `vcf_rec` in place.
+    ///
+    /// Returns `Ok(true)` if the record should continue downstream, or `Ok(false)`
+    /// if skipped under [`RefMismatchPolicy::Skip`].
+    pub fn normalize_in_place(
+        &mut self,
+        vcf_rec: &mut VcfRecord,
+        line: u64,
+        rec_idx: u64,
+    ) -> Result<bool, Error> {
+        self.engine
+            .normalize_record_in_place(vcf_rec, line, rec_idx)
+    }
+
+    /// Returns `true` when `refMismatchPolicy == "reject"`, guaranteeing that
+    /// valid records are never dropped silently (preserves exact downstream record indices).
+    pub const fn rejects_ref_mismatch(&self) -> bool {
+        matches!(
+            self.engine.config.ref_mismatch_policy,
+            RefMismatchPolicy::Reject
+        )
+    }
+
+    /// Thread-safe (`&self`) shared-reference normalization for chunk-parallel fused VCF workers.
+    ///
+    /// Uses caller-owned `alleles_scratch` and does not mutate reference state. When an
+    /// unknown chromosome is encountered, returns [`Error::UnknownChrom`]; the caller
+    /// must invoke [`Self::resolve_unknown_chrom`] on the earliest error if no prior record
+    /// matched an exact reference contig.
+    pub fn normalize_in_place_shared(
+        &self,
+        scratch: &mut VcfNormalizeWorkerScratch,
+        vcf_rec: &mut VcfRecord,
+        line: u64,
+        rec_idx: u64,
+    ) -> Result<bool, Error> {
+        let Some(chrom_seq) = self.engine.reference.get(vcf_rec.chrom.as_str()) else {
+            return Err(Error::UnknownChrom {
+                chrom: vcf_rec.chrom.clone(),
+                line,
+                record: rec_idx,
+            });
+        };
+
+        let start0 = vcf_rec.pos - 1;
+        let ref_len = vcf_rec.ref_allele.len() as u64;
+        let end0 = start0.checked_add(ref_len).ok_or(Error::Overflow)?;
+        let chrom_size = chrom_seq.len() as u64;
+        if end0 > chrom_size {
+            return Err(Error::CoordinateOutOfBounds {
+                chrom: vcf_rec.chrom.clone(),
+                pos: vcf_rec.pos,
+                ref_len,
+                chrom_size,
+                line,
+                record: rec_idx,
+            });
+        }
+
+        let ref_slice = &chrom_seq[start0 as usize..end0 as usize];
+        let mismatch_offset = vcf_rec
+            .ref_allele
+            .bytes()
+            .zip(ref_slice.iter())
+            .position(|(v, &r)| v.to_ascii_uppercase() != r);
+        if let Some(offset) = mismatch_offset {
+            match self.engine.config.ref_mismatch_policy {
+                RefMismatchPolicy::Reject => {
+                    return Err(Error::RefMismatch {
+                        chrom: vcf_rec.chrom.clone(),
+                        pos: vcf_rec.pos,
+                        ref_len,
+                        first_mismatch_offset: offset as u64,
+                        line,
+                        record: rec_idx,
+                    });
+                }
+                RefMismatchPolicy::Skip => return Ok(false),
+            }
+        }
+
+        let all_nucleotide = vcf_rec.alt_raw != "."
+            && is_nucleotide_allele(&vcf_rec.ref_allele)
+            && vcf_rec.alt_alleles().all(is_nucleotide_allele);
+        if !all_nucleotide {
+            return Ok(true);
+        }
+
+        let alleles = &mut scratch.alleles;
+        alleles.clear();
+        alleles.push(
+            vcf_rec
+                .ref_allele
+                .bytes()
+                .map(|b| b.to_ascii_uppercase())
+                .collect(),
+        );
+        for alt in vcf_rec.alt_alleles() {
+            alleles.push(alt.bytes().map(|b| b.to_ascii_uppercase()).collect());
+        }
+
+        if alleles[1..].iter().all(|a| a == &alleles[0]) {
+            return Ok(true);
+        }
+
+        let mut pos = vcf_rec.pos;
+        normalize_alleles_in_place(&mut pos, alleles, chrom_seq);
+
+        if pos != vcf_rec.pos || !alleles_equal_raw(alleles, &vcf_rec.ref_allele, &vcf_rec.alt_raw)
+        {
+            vcf_rec.pos = pos;
+            vcf_rec.ref_allele.clear();
+            for &b in &alleles[0] {
+                vcf_rec.ref_allele.push(b as char);
+            }
+            vcf_rec.alt_raw.clear();
+            for (i, allele) in alleles[1..].iter().enumerate() {
+                if i > 0 {
+                    vcf_rec.alt_raw.push(',');
+                }
+                for &b in allele {
+                    vcf_rec.alt_raw.push(b as char);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Upgrade an earliest [`Error::UnknownChrom`] to [`Error::ChromNamingMismatch`]
+    /// when `had_prior_exact_match` is `false` and `chromMismatchPolicy == "reject"`.
+    pub fn resolve_unknown_chrom(&self, err: Error, had_prior_exact_match: bool) -> Error {
+        if had_prior_exact_match {
+            return err;
+        }
+        if let Error::UnknownChrom { ref chrom, .. } = err {
+            if let Some(ref norm_map) = self.engine.ref_norm_to_min_chrom {
+                let norm = normalize_chrom(chrom);
+                if let Some(ref_chrom) = norm_map.get(&norm) {
+                    return Error::ChromNamingMismatch {
+                        vcf_chrom: chrom.clone(),
+                        reference_chrom: ref_chrom.clone(),
+                    };
+                }
+            }
+        }
+        err
+    }
+}
+
+/// Reusable per-worker allele normalization scratch buffers for [`VcfNormalizeRecordStage::normalize_in_place_shared`].
+#[derive(Debug, Default)]
+pub struct VcfNormalizeWorkerScratch {
+    alleles: Vec<VecDeque<u8>>,
+}
+
+impl NormalizeEngine {
     fn finalize<W: Write>(
         mut self,
         header_lines: &[Vec<u8>],
