@@ -356,8 +356,8 @@ mod native {
     }
 
     #[test]
-    fn codegen_supports_all_43_registered_tools() {
-        assert_eq!(TOOLS.len(), 43);
+    fn codegen_supports_all_44_registered_tools() {
+        assert_eq!(TOOLS.len(), 44);
         let tmp = TempDir::new("all42");
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();

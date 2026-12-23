@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Byte-for-byte identical to samtools 1.19.2 index sample.bam and verified with samtools idxstats, samtools view, and moonwater slice. Component conformance only."}
