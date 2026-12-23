@@ -10,6 +10,7 @@
 
 pub mod compile_recipe;
 pub mod doctor;
+pub mod fusion;
 pub mod json;
 pub mod mcp;
 pub mod pipe;

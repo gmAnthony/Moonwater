@@ -634,6 +634,219 @@ impl IntersectEngine {
     }
 }
 
+/// Record-level `moonwater.vcf-bed-intersect` filter stage for fused single-pass
+/// VCF pipelines (Constitution Article 13 Phase E).
+///
+/// Shares 100% of BED3+ interval union indexing, exact `REF`/SV `END`/`BND`
+/// coordinate overlap, and `chromMismatchPolicy` detection with [`intersect_vcf_bed`]
+/// without intermediate VCF serialization or re-parsing.
+pub struct VcfBedIntersectRecordStage {
+    engine: IntersectEngine,
+    vcf_records_read: u64,
+}
+
+impl VcfBedIntersectRecordStage {
+    /// Parse and index `regions_reader` and construct a record-level BED intersect stage.
+    pub fn new<RR: BufRead>(
+        regions_reader: RR,
+        config: Config,
+        limits: &Limits,
+    ) -> Result<Self, Error> {
+        let bed_limits = BedIoLimits::new(limits.max_line_bytes, limits.max_records);
+        let mut engine = IntersectEngine::from_regions(regions_reader, bed_limits, config)?;
+        // Fused record stage does not emit intermediate VCF bytes.
+        engine.header_written = true;
+        Ok(Self {
+            engine,
+            vcf_records_read: 0,
+        })
+    }
+
+    /// Evaluate exact interval overlap and `Mode` (`keep` / `exclude`) for one VCF record.
+    pub fn keep(&mut self, vcf_rec: &VcfRecord, raw_line: &[u8]) -> Result<bool, Error> {
+        self.vcf_records_read += 1;
+        let v_start = vcf_rec.pos - 1;
+        let default_end = v_start
+            .checked_add(vcf_rec.ref_allele.len() as u64)
+            .ok_or(Error::Overflow)?;
+
+        let mut sink = io::sink();
+        let empty_hdr: &[Vec<u8>] = &[];
+        let overlaps = if !self.engine.config.use_sv_end {
+            self.engine.check_interval_overlap(
+                empty_hdr,
+                &vcf_rec.chrom,
+                v_start,
+                default_end,
+                &mut sink,
+            )?
+        } else {
+            let info = extract_info_field(raw_line).unwrap_or(".");
+            let mut any_symbolic = false;
+            let mut bnd_mates: Vec<(&str, u64)> = Vec::new();
+            if vcf_rec.alt_raw != "." {
+                for alt in vcf_rec.alt_raw.split(',') {
+                    if is_symbolic_allele(alt) {
+                        any_symbolic = true;
+                    } else if let Some(mate) = parse_bnd_mate(alt) {
+                        bnd_mates.push(mate);
+                    }
+                }
+            }
+
+            let local_end = if any_symbolic || (has_info_svtype(info) && bnd_mates.is_empty()) {
+                match parse_info_end(info) {
+                    Some(end_pos) if end_pos >= vcf_rec.pos => end_pos,
+                    _ => default_end,
+                }
+            } else {
+                default_end
+            };
+
+            let mut hit = self.engine.check_interval_overlap(
+                empty_hdr,
+                &vcf_rec.chrom,
+                v_start,
+                local_end,
+                &mut sink,
+            )?;
+            for (mate_chrom, mate_pos) in bnd_mates {
+                let mate_hit = self.engine.check_interval_overlap(
+                    empty_hdr,
+                    mate_chrom,
+                    mate_pos - 1,
+                    mate_pos,
+                    &mut sink,
+                )?;
+                hit = hit || mate_hit;
+            }
+            hit
+        };
+
+        let keep = match self.engine.config.mode {
+            Mode::Keep => overlaps,
+            Mode::Exclude => !overlaps,
+        };
+        if keep {
+            self.engine.vcf_records_kept += 1;
+        } else {
+            self.engine.vcf_records_dropped += 1;
+        }
+        Ok(keep)
+    }
+
+    /// Finalize deferred `chromMismatchPolicy` validation after stream EOF.
+    pub fn finish(self) -> Result<(), Error> {
+        if self.engine.check_mismatch && self.vcf_records_read > 0 && !self.engine.shared_exact {
+            if let Some((vcf_chrom, bed_chrom)) = self.engine.min_mismatch {
+                return Err(Error::ChromNamingMismatch {
+                    vcf_chrom,
+                    bed_chrom,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Thread-safe (`&self`) interval overlap query for chunk-parallel fused VCF workers.
+    ///
+    /// Updates caller-owned [`VcfBedIntersectWorkerState`] with zero copying of the BED index.
+    pub fn keep_shared(
+        &self,
+        state: &mut VcfBedIntersectWorkerState,
+        vcf_rec: &VcfRecord,
+        raw_line: &[u8],
+    ) -> Result<bool, Error> {
+        state.vcf_records_read += 1;
+        let v_start = vcf_rec.pos - 1;
+        let default_end = v_start
+            .checked_add(vcf_rec.ref_allele.len() as u64)
+            .ok_or(Error::Overflow)?;
+
+        let check_one =
+            |state: &mut VcfBedIntersectWorkerState, chrom: &str, start: u64, end: u64| -> bool {
+                match self.engine.bed_by_chrom.get(chrom) {
+                    Some(union) => {
+                        let hit = overlaps_union(union, start, end);
+                        if self.engine.check_mismatch && !state.shared_exact {
+                            state.shared_exact = true;
+                            state.min_mismatch = None;
+                        }
+                        hit
+                    }
+                    None => {
+                        if self.engine.check_mismatch && !state.shared_exact {
+                            let norm = normalize_chrom(chrom);
+                            if let Some(bed_chrom) = self.engine.bed_norm_to_min_chrom.get(&norm) {
+                                update_min_mismatch(&mut state.min_mismatch, chrom, bed_chrom);
+                            }
+                        }
+                        false
+                    }
+                }
+            };
+
+        let overlaps = if !self.engine.config.use_sv_end {
+            check_one(state, &vcf_rec.chrom, v_start, default_end)
+        } else {
+            let info = extract_info_field(raw_line).unwrap_or(".");
+            let mut any_symbolic = false;
+            let mut bnd_mates: Vec<(&str, u64)> = Vec::new();
+            if vcf_rec.alt_raw != "." {
+                for alt in vcf_rec.alt_raw.split(',') {
+                    if is_symbolic_allele(alt) {
+                        any_symbolic = true;
+                    } else if let Some(mate) = parse_bnd_mate(alt) {
+                        bnd_mates.push(mate);
+                    }
+                }
+            }
+
+            let local_end = if any_symbolic || (has_info_svtype(info) && bnd_mates.is_empty()) {
+                match parse_info_end(info) {
+                    Some(end_pos) if end_pos >= vcf_rec.pos => end_pos,
+                    _ => default_end,
+                }
+            } else {
+                default_end
+            };
+
+            let mut hit = check_one(state, &vcf_rec.chrom, v_start, local_end);
+            for (mate_chrom, mate_pos) in bnd_mates {
+                let mate_hit = check_one(state, mate_chrom, mate_pos - 1, mate_pos);
+                hit = hit || mate_hit;
+            }
+            hit
+        };
+
+        Ok(match self.engine.config.mode {
+            Mode::Keep => overlaps,
+            Mode::Exclude => !overlaps,
+        })
+    }
+
+    /// Merge a worker's [`VcfBedIntersectWorkerState`] associatively into `self`.
+    pub fn merge_worker_state(&mut self, state: VcfBedIntersectWorkerState) {
+        self.vcf_records_read += state.vcf_records_read;
+        if state.shared_exact {
+            self.engine.shared_exact = true;
+            self.engine.min_mismatch = None;
+        } else if !self.engine.shared_exact {
+            if let Some((vc, bc)) = state.min_mismatch {
+                update_min_mismatch(&mut self.engine.min_mismatch, &vc, &bc);
+            }
+        }
+    }
+}
+
+/// Per-worker mismatch/record-count state for parallel [`VcfBedIntersectRecordStage::keep_shared`].
+#[derive(Debug, Default)]
+pub struct VcfBedIntersectWorkerState {
+    vcf_records_read: u64,
+    shared_exact: bool,
+    min_mismatch: Option<(String, String)>,
+}
+
 /// Filter plain-text VCF 4.x variants (`variants_reader`) against unsorted
 /// plain-text BED3+ intervals (`regions_reader`) using exact `REF`-span
 /// coordinate overlap `[POS - 1, POS - 1 + REF.len())`, writing verbatim VCF

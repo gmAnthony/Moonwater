@@ -2941,6 +2941,7 @@ fn tool_compile_recipe(
         emit_only,
         offline,
         force,
+        fuse: false,
         target_dir,
         verify_input,
         verify_input_ports,

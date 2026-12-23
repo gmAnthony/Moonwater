@@ -36,7 +36,7 @@ mod record;
 
 pub use error::{Error, ErrorKind};
 pub use header::VcfHeader;
-pub use reader::VcfReader;
+pub use reader::{parse_record_line, VcfReader};
 pub use record::VcfRecord;
 
 /// Execution limits for [`VcfReader`]. These bound memory and record count;

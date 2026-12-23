@@ -54,6 +54,7 @@ fn cli_and_options_reject_conflicting_or_invalid_flags() {
             emit_only: false,
             offline: true,
             force: false,
+            fuse: false,
             target_dir: None,
             verify_input: Some(PathBuf::from("in.fa")),
             verify_input_ports: BTreeMap::new(),
@@ -248,6 +249,7 @@ mod native {
                         emit_only: true,
                         offline: true,
                         force: false,
+                        fuse: false,
                         target_dir: None,
                         verify_input: None,
                         verify_input_ports: BTreeMap::new(),
@@ -334,6 +336,7 @@ mod native {
             emit_only: true,
             offline: true,
             force: false,
+            fuse: false,
             target_dir: None,
             verify_input: None,
             verify_input_ports: BTreeMap::new(),
@@ -424,6 +427,7 @@ mod native {
                     emit_only: true,
                     offline: true,
                     force: false,
+                    fuse: false,
                     target_dir: None,
                     verify_input: None,
                     verify_input_ports: BTreeMap::new(),
@@ -454,6 +458,7 @@ mod native {
                 emit_only: true,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -496,6 +501,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: true,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: Some(fas_input.clone()),
                 verify_input_ports: BTreeMap::new(),
@@ -597,6 +603,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: Some(fq_input.clone()),
                 verify_input_ports: BTreeMap::new(),
@@ -664,6 +671,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: None,
                 verify_input_ports: verify_ports,
@@ -728,6 +736,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -851,6 +860,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -965,6 +975,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -992,6 +1003,7 @@ mod native {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -1337,6 +1349,7 @@ if (mode === 'execute-v1' || mode === 'execute-v2') {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -1392,6 +1405,7 @@ if (mode === 'execute-v1' || mode === 'execute-v2') {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir.clone()),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -1460,6 +1474,7 @@ if (mode === 'execute-v1' || mode === 'execute-v2') {
                 emit_only: false,
                 offline: true,
                 force: false,
+                fuse: false,
                 target_dir: Some(shared_target_dir),
                 verify_input: None,
                 verify_input_ports: BTreeMap::new(),
@@ -1497,6 +1512,873 @@ if (mode === 'execute-v1' || mode === 'execute-v2') {
                     &format!("panel={}", panel_input.display()),
                     &format!("variants={}", vcf_input.display()),
                 ],
+            );
+        }
+    }
+
+    #[test]
+    fn phase_e_fused_recipes_match_unfused_reference_and_error_contracts() {
+        let tmp = TempDir::new("phase-e-fusion");
+        let shared_target_dir = tmp.path().join("shared-target");
+        let root = repo_root();
+
+        // 1. Oncology 2-way BAM fan-out with hoisted predicate (`minMapq=20, primaryOnly=true`)
+        //    and downstream StageCut (`tumor_alleles -> identity_check`):
+        //    `recipes/somatic-panel-tumor-normal-qc.json`.
+        let som_recipe =
+            std::fs::read_to_string(root.join("recipes/somatic-panel-tumor-normal-qc.json"))
+                .unwrap();
+        let bam_path = root.join("crates/bam-allele-counts/fixtures/sample.bam");
+        let panel_bed = root.join("crates/bam-depth/fixtures/targets.bed");
+        let sites_vcf = root.join("crates/bam-allele-counts/fixtures/sites.vcf");
+        let mut som_ports = BTreeMap::new();
+        som_ports.insert("tumor_alignments".to_string(), bam_path.clone());
+        som_ports.insert("normal_alignments".to_string(), bam_path.clone());
+        som_ports.insert("panel_targets".to_string(), panel_bed.clone());
+        som_ports.insert("fingerprint_sites".to_string(), sites_vcf.clone());
+
+        let som_report = compile_recipe_str(
+            &som_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("somatic-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: som_ports,
+            },
+        )
+        .expect("somatic-panel-tumor-normal-qc --fuse must compile and verify bit-for-bit");
+        let som_manifest = parse_json(&som_report.manifest_json).unwrap();
+        let som_fp = som_manifest
+            .as_object()
+            .unwrap()
+            .get("fusionPlan")
+            .and_then(JsonValue::as_object)
+            .expect("fusionPlan present in manifest");
+        assert_eq!(som_fp.get("fusedKernelCount"), Some(&JsonValue::Int(1)));
+        let som_bin = som_report.artifact_path.unwrap();
+
+        // Malformed/truncated BAM error parity on fused somatic binary.
+        let trunc_bam = root.join("crates/bam-stats/fixtures/truncated.bam");
+        let som_bad = Command::new(&som_bin)
+            .args([
+                "--input-port",
+                &format!("tumor_alignments={}", trunc_bam.display()),
+                "--input-port",
+                &format!("normal_alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("panel_targets={}", panel_bed.display()),
+                "--input-port",
+                &format!("fingerprint_sites={}", sites_vcf.display()),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            som_bad.status.code(),
+            Some(2),
+            "truncated BAM must exit 2 in fused binary; stderr={}",
+            String::from_utf8_lossy(&som_bad.stderr)
+        );
+
+        // 2. 3-way BAM fan-out (`bam-stats` + `bam-depth` + `bam-allele-counts`, 2 eliminated BGZF decodes):
+        //    `recipes/nanopore-multimodal-bam-prep.json`.
+        let nano_recipe =
+            std::fs::read_to_string(root.join("recipes/nanopore-multimodal-bam-prep.json"))
+                .unwrap();
+        let genome_file = tmp.path().join("genome.chrom.sizes");
+        std::fs::write(&genome_file, "chr1\t200000\nchr2\t200000\n").unwrap();
+        let repeats_file = tmp.path().join("repeats.bed");
+        std::fs::write(&repeats_file, "chr1\t50000\t60000\n").unwrap();
+        let mut nano_ports = BTreeMap::new();
+        nano_ports.insert("alignments".to_string(), bam_path.clone());
+        nano_ports.insert("genome".to_string(), genome_file);
+        nano_ports.insert("repeats".to_string(), repeats_file);
+        nano_ports.insert("sites".to_string(), sites_vcf);
+
+        let nano_report = compile_recipe_str(
+            &nano_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("nanopore-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: nano_ports,
+            },
+        )
+        .expect("nanopore-multimodal-bam-prep --fuse must compile and verify bit-for-bit");
+        let nano_manifest = parse_json(&nano_report.manifest_json).unwrap();
+        let nano_fp = nano_manifest
+            .as_object()
+            .unwrap()
+            .get("fusionPlan")
+            .and_then(JsonValue::as_object)
+            .unwrap();
+        assert_eq!(nano_fp.get("fusedKernelCount"), Some(&JsonValue::Int(1)));
+
+        // 3. 4-step FASTQ filter + 3-way fan-out (4 parses -> 1 parse, 0 intermediate serializations):
+        //    `recipes/fastq-qc-bundle.json`.
+        let fq_recipe = std::fs::read_to_string(root.join("recipes/fastq-qc-bundle.json")).unwrap();
+        let fq_input = root.join("crates/seq-filter/fixtures/reads.fq");
+        let fq_report = compile_recipe_str(
+            &fq_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("fastq-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: Some(fq_input.clone()),
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("fastq-qc-bundle --fuse must compile and verify bit-for-bit");
+        let fq_bin = fq_report.artifact_path.unwrap();
+
+        // Verify `--inspect-intermediates` still retains the unfused reference path.
+        let inspect_dir = tmp.path().join("fastq-inspect");
+        let fq_inspect = Command::new(&fq_bin)
+            .args([
+                "--input",
+                fq_input.to_str().unwrap(),
+                "--inspect-intermediates",
+                inspect_dir.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            fq_inspect.status.success(),
+            "fused binary --inspect-intermediates failed: {}",
+            String::from_utf8_lossy(&fq_inspect.stderr)
+        );
+        assert!(
+            inspect_dir.join("filter.out").exists(),
+            "inspect-intermediates must still emit intermediate step `filter.out`"
+        );
+
+        // Verify malformed FASTQ input produces exit code 2 identically.
+        let bad_fq = tmp.path().join("bad.fq");
+        std::fs::write(&bad_fq, "@r1\nACGT\n+\nII\n").unwrap();
+        let fq_bad = Command::new(&fq_bin)
+            .args(["--input", bad_fq.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(fq_bad.status.code(), Some(2));
+
+        // 4. Single-sink fused FASTA pipeline (`recipes/filter-and-stats.json`):
+        //    proves direct single-sink JSON output without a fanout bundle wrapper.
+        let fas_recipe =
+            std::fs::read_to_string(root.join("recipes/filter-and-stats.json")).unwrap();
+        let fas_input = root.join("crates/seq-filter/fixtures/contigs.fa");
+        compile_recipe_str(
+            &fas_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("filter-stats-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: Some(fas_input),
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("filter-and-stats --fuse must compile and verify bit-for-bit");
+
+        // 5. Phase 2: Parallel BGZF (`--threads 4`) inside fused `BamFanoutKernel`
+        //    matches `--threads 1` bit-for-bit on `somatic-panel-tumor-normal-qc`.
+        let som_1t = Command::new(&som_bin)
+            .args([
+                "--input-port",
+                &format!("tumor_alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("normal_alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("panel_targets={}", panel_bed.display()),
+                "--input-port",
+                &format!(
+                    "fingerprint_sites={}",
+                    root.join("crates/bam-allele-counts/fixtures/sites.vcf")
+                        .display()
+                ),
+                "--threads",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        assert!(som_1t.status.success());
+        let som_4t = Command::new(&som_bin)
+            .args([
+                "--input-port",
+                &format!("tumor_alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("normal_alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("panel_targets={}", panel_bed.display()),
+                "--input-port",
+                &format!(
+                    "fingerprint_sites={}",
+                    root.join("crates/bam-allele-counts/fixtures/sites.vcf")
+                        .display()
+                ),
+                "--threads",
+                "4",
+            ])
+            .output()
+            .unwrap();
+        assert!(som_4t.status.success());
+        assert_eq!(som_1t.stdout, som_4t.stdout);
+
+        // 6. Phase 2: 4-stage fused VCF pipeline (`vcf-normalize -> vcf-filter -> vcf-bed-intersect -> vcf-stats`)
+        //    inside dual-sink `recipes/clinical-panel-bam-vcf-qc.json`.
+        let cp_bv_recipe =
+            std::fs::read_to_string(root.join("recipes/clinical-panel-bam-vcf-qc.json")).unwrap();
+        let ref_fa = tmp.path().join("ref.fa");
+        std::fs::write(
+            &ref_fa,
+            ">chr1\nACACACACACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n",
+        )
+        .unwrap();
+        let norm_vcf = tmp.path().join("norm.vcf");
+        // Includes a right-padded indel requiring left-alignment + trimming, a low-QUAL record,
+        // an off-target SNP, and an on-target PASS SNP.
+        std::fs::write(
+            &norm_vcf,
+            "##fileformat=VCFv4.2\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t7\t.\tACACG\tACG\t50\tPASS\t.\n\
+             chr1\t12\t.\tT\tC\t10\tPASS\t.\n\
+             chr1\t16\t.\tT\tA\t60\tPASS\t.\n\
+             chr1\t41\t.\tA\tG\t60\tPASS\t.\n",
+        )
+        .unwrap();
+        let norm_panel = tmp.path().join("norm_panel.bed");
+        std::fs::write(&norm_panel, "chr1\t0\t25\nchr1\t5\t20\n").unwrap();
+        let mut cp_bv_ports = BTreeMap::new();
+        cp_bv_ports.insert("alignments".to_string(), bam_path.clone());
+        cp_bv_ports.insert("panel".to_string(), norm_panel.clone());
+        cp_bv_ports.insert("variants".to_string(), norm_vcf.clone());
+        cp_bv_ports.insert("reference".to_string(), ref_fa.clone());
+
+        let cp_bv_report = compile_recipe_str(
+            &cp_bv_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("clinical-bam-vcf-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: cp_bv_ports,
+            },
+        )
+        .expect("clinical-panel-bam-vcf-qc --fuse must compile and verify bit-for-bit");
+        let cp_bv_manifest = parse_json(&cp_bv_report.manifest_json).unwrap();
+        let cp_bv_fp = cp_bv_manifest
+            .as_object()
+            .unwrap()
+            .get("fusionPlan")
+            .and_then(JsonValue::as_object)
+            .unwrap();
+        assert_eq!(cp_bv_fp.get("fusedKernelCount"), Some(&JsonValue::Int(1)));
+
+        // Verify REF mismatch error parity on fused 4-stage VCF pipeline.
+        let bad_ref_vcf = tmp.path().join("bad_ref.vcf");
+        std::fs::write(
+            &bad_ref_vcf,
+            "##fileformat=VCFv4.2\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t1\t.\tG\tT\t60\tPASS\t.\n",
+        )
+        .unwrap();
+        let cp_bv_bin = cp_bv_report.artifact_path.unwrap();
+        let cp_bv_1t = Command::new(&cp_bv_bin)
+            .args([
+                "--input-port",
+                &format!("alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("panel={}", norm_panel.display()),
+                "--input-port",
+                &format!("variants={}", norm_vcf.display()),
+                "--input-port",
+                &format!("reference={}", ref_fa.display()),
+                "--threads",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        let cp_bv_4t = Command::new(&cp_bv_bin)
+            .args([
+                "--input-port",
+                &format!("alignments={}", bam_path.display()),
+                "--input-port",
+                &format!("panel={}", norm_panel.display()),
+                "--input-port",
+                &format!("variants={}", norm_vcf.display()),
+                "--input-port",
+                &format!("reference={}", ref_fa.display()),
+                "--threads",
+                "4",
+            ])
+            .output()
+            .unwrap();
+        assert!(cp_bv_1t.status.success());
+        assert!(cp_bv_4t.status.success());
+        assert_eq!(cp_bv_1t.stdout, cp_bv_4t.stdout);
+
+        for threads in ["1", "4"] {
+            let cp_bv_bad = Command::new(&cp_bv_bin)
+                .args([
+                    "--input-port",
+                    &format!("alignments={}", bam_path.display()),
+                    "--input-port",
+                    &format!("panel={}", norm_panel.display()),
+                    "--input-port",
+                    &format!("variants={}", bad_ref_vcf.display()),
+                    "--input-port",
+                    &format!("reference={}", ref_fa.display()),
+                    "--threads",
+                    threads,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(
+                cp_bv_bad.status.code(),
+                Some(2),
+                "REF mismatch must exit 2 in fused 4-stage VCF binary (threads={threads}); stderr={}",
+                String::from_utf8_lossy(&cp_bv_bad.stderr)
+            );
+        }
+
+        // 7. Phase 2: 3-stage fused VCF pipeline (`recipes/clinical-panel-vcf-qc.json`)
+        //    + single-input 2-stage fused VCF pipeline (`recipes/vcf-filter-and-stats.json`).
+        let cp_vcf_recipe =
+            std::fs::read_to_string(root.join("recipes/clinical-panel-vcf-qc.json")).unwrap();
+        let vcf_fixture = root.join("crates/vcf-filter/fixtures/sample.vcf");
+        let bed_fixture = root.join("crates/bed-merge/fixtures/unsorted.bed");
+        let mut cp_vcf_ports = BTreeMap::new();
+        cp_vcf_ports.insert("variants".to_string(), vcf_fixture.clone());
+        cp_vcf_ports.insert("panel".to_string(), bed_fixture);
+        compile_recipe_str(
+            &cp_vcf_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("clinical-vcf-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: cp_vcf_ports,
+            },
+        )
+        .expect("clinical-panel-vcf-qc --fuse must compile and verify bit-for-bit");
+
+        let vfs_recipe =
+            std::fs::read_to_string(root.join("recipes/vcf-filter-and-stats.json")).unwrap();
+        compile_recipe_str(
+            &vfs_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("vcf-filter-stats-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir),
+                verify_input: Some(vcf_fixture),
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("vcf-filter-and-stats --fuse must compile and verify bit-for-bit");
+    }
+
+    #[test]
+    fn phase_e_fusion_hardening_inspect_receipt_edge_errors_and_wasm() {
+        let root = repo_root();
+        let tmp = TempDir::new("phase-e-hardening");
+        let shared_target_dir = tmp.path().join("shared-target");
+
+        // 1. `--inspect-intermediates` fallback + `--receipt` + `verify-receipt` on fused `clinical-panel-vcf-qc`.
+        let cp_recipe_path = root.join("recipes/clinical-panel-vcf-qc.json");
+        let cp_recipe = std::fs::read_to_string(&cp_recipe_path).unwrap();
+        let vcf_fixture = root.join("crates/vcf-filter/fixtures/sample.vcf");
+        let bed_fixture = root.join("crates/bed-merge/fixtures/unsorted.bed");
+        let cp_report = compile_recipe_str(
+            &cp_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("cp-vcf-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("clinical-panel-vcf-qc --fuse must compile");
+        let cp_bin = cp_report.artifact_path.unwrap();
+        let cp_out_fused = tmp.path().join("cp.fused.out");
+        let cp_receipt = tmp.path().join("cp.fused.receipt.json");
+        let run_fused = Command::new(&cp_bin)
+            .args([
+                "--input-port",
+                &format!("variants={}", vcf_fixture.display()),
+                "--input-port",
+                &format!("panel={}", bed_fixture.display()),
+                "--output",
+                cp_out_fused.to_str().unwrap(),
+                "--receipt",
+                cp_receipt.to_str().unwrap(),
+                "--threads",
+                "4",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            run_fused.status.success(),
+            "fused clinical-panel-vcf-qc failed: {}",
+            String::from_utf8_lossy(&run_fused.stderr)
+        );
+        let verify_fused = moonwater_bin()
+            .args([
+                "verify-receipt",
+                cp_receipt.to_str().unwrap(),
+                "--recipe",
+                cp_recipe_path.to_str().unwrap(),
+                "--input-port",
+                &format!("variants={}", vcf_fixture.display()),
+                "--input-port",
+                &format!("panel={}", bed_fixture.display()),
+                "--output",
+                cp_out_fused.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            verify_fused.status.success(),
+            "verify-receipt failed on fused binary:\n{}",
+            String::from_utf8_lossy(&verify_fused.stderr)
+        );
+
+        let cp_out_inspect = tmp.path().join("cp.inspect.out");
+        let cp_inspect_dir = tmp.path().join("cp-inspect");
+        let run_inspect = Command::new(&cp_bin)
+            .args([
+                "--input-port",
+                &format!("variants={}", vcf_fixture.display()),
+                "--input-port",
+                &format!("panel={}", bed_fixture.display()),
+                "--output",
+                cp_out_inspect.to_str().unwrap(),
+                "--inspect-intermediates",
+                cp_inspect_dir.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            run_inspect.status.success(),
+            "fused binary with --inspect-intermediates must fall back cleanly: {}",
+            String::from_utf8_lossy(&run_inspect.stderr)
+        );
+        assert_eq!(
+            std::fs::read(&cp_out_fused).unwrap(),
+            std::fs::read(&cp_out_inspect).unwrap(),
+            "fused and --inspect-intermediates fallback outputs must match byte-for-byte"
+        );
+        for step_id in ["filter_vcf", "merge_panel", "intersect", "stats"] {
+            assert!(
+                cp_inspect_dir.join(format!("{step_id}.out")).is_file(),
+                "missing inspected intermediate `{step_id}.out`"
+            );
+        }
+
+        // 2. `vcf-normalize(refMismatchPolicy="skip") -> vcf-filter -> vcf-stats`:
+        //    verifies sequential fallback guard preserves exact skipped counts and post-skip error `record` index.
+        let skip_recipe = r#"{
+  "ref": { "id": "moonwater.test-norm-skip-filter-stats", "version": "1.0.0" },
+  "name": "Test normalize(skip) -> filter -> stats",
+  "summary": "Tests Phase E runtime sequential fallback when vcf-normalize can drop records.",
+  "maturity": "experimental",
+  "inputs": [
+    { "name": "variants", "toStep": "norm", "toPort": "variants" },
+    { "name": "reference", "toStep": "norm", "toPort": "reference" }
+  ],
+  "steps": [
+    { "id": "norm", "tool": { "id": "moonwater.vcf-normalize", "version": "1.0.0" }, "config": { "chromMismatchPolicy": "reject", "refMismatchPolicy": "skip" } },
+    { "id": "filt", "tool": { "id": "moonwater.vcf-filter", "version": "1.0.0" }, "config": { "biallelicOnly": true, "chrom": "", "minQual": 30, "missingQualPolicy": "drop", "passOnly": true, "variantType": "all" } },
+    { "id": "stats", "tool": { "id": "moonwater.vcf-stats", "version": "1.0.0" }, "config": {} }
+  ],
+  "edges": [
+    { "fromStep": "norm", "fromPort": "normalized", "toStep": "filt", "toPort": "variants" },
+    { "fromStep": "filt", "fromPort": "filtered", "toStep": "stats", "toPort": "variants" }
+  ],
+  "composition": "compatible",
+  "compositionReason": "All edges share bytes v1 with semantic.variants.plain-text-vcf4.",
+  "scientificValidation": "not-provided"
+}"#;
+        let ref_fa = tmp.path().join("hardening_ref.fa");
+        std::fs::write(&ref_fa, ">chr1\nACGTACGTACGTACGTACGT\n").unwrap();
+        let skip_valid_vcf = tmp.path().join("skip_valid.vcf");
+        // Row 0 has REF mismatch (G vs A at pos 1 -> skipped); Row 1 matches (C at pos 2 -> kept).
+        std::fs::write(
+            &skip_valid_vcf,
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t1\t.\tG\tT\t60\tPASS\t.\n\
+             chr1\t2\t.\tC\tT\t60\tPASS\t.\n",
+        )
+        .unwrap();
+        let mut skip_ports = BTreeMap::new();
+        skip_ports.insert("variants".to_string(), skip_valid_vcf.clone());
+        skip_ports.insert("reference".to_string(), ref_fa.clone());
+        let skip_report = compile_recipe_str(
+            skip_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("norm-skip-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: skip_ports,
+            },
+        )
+        .expect("norm(skip)->filter->stats --fuse must compile and verify bit-for-bit");
+        let skip_bin = skip_report.artifact_path.unwrap();
+
+        // Row 0 skipped by norm; Row 1 has invalid QUAL -> vcf-filter must report record 0 (post-skip) under both 1T & 4T.
+        let skip_bad_qual = tmp.path().join("skip_bad_qual.vcf");
+        std::fs::write(
+            &skip_bad_qual,
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t1\t.\tG\tT\t60\tPASS\t.\n\
+             chr1\t2\t.\tC\tT\tnotanum\tPASS\t.\n",
+        )
+        .unwrap();
+        for threads in ["1", "4"] {
+            let out = Command::new(&skip_bin)
+                .args([
+                    "--input-port",
+                    &format!("variants={}", skip_bad_qual.display()),
+                    "--input-port",
+                    &format!("reference={}", ref_fa.display()),
+                    "--threads",
+                    threads,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2));
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("(record 0)"),
+                "expected post-skip record 0 in stderr (threads={threads}): {stderr}"
+            );
+        }
+
+        // 3. `UnknownChrom` vs `ChromNamingMismatch` precedence in 4T chunk-parallel `VcfPipelineKernel`.
+        let norm_reject_recipe = skip_recipe.replace(
+            "\"refMismatchPolicy\": \"skip\"",
+            "\"refMismatchPolicy\": \"reject\"",
+        );
+        let norm_reject_report = compile_recipe_str(
+            &norm_reject_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("norm-reject-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("norm(reject)->filter->stats --fuse must compile");
+        let norm_reject_bin = norm_reject_report.artifact_path.unwrap();
+
+        // Case A: no prior exact chrom match -> `1` vs `chr1` must trigger `chrom_naming_mismatch`.
+        let vcf_mismatch_only = tmp.path().join("chrom_mismatch_only.vcf");
+        std::fs::write(
+            &vcf_mismatch_only,
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             1\t1\t.\tA\tG\t60\tPASS\t.\n",
+        )
+        .unwrap();
+        // Case B: exact match on record 0 (`chr1`), then `1` on record 1 -> must report `unknown_chrom`.
+        let vcf_exact_then_unknown = tmp.path().join("exact_then_unknown.vcf");
+        std::fs::write(
+            &vcf_exact_then_unknown,
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t1\t.\tA\tG\t60\tPASS\t.\n\
+             1\t1\t.\tA\tG\t60\tPASS\t.\n",
+        )
+        .unwrap();
+        for threads in ["1", "4"] {
+            let res_a = Command::new(&norm_reject_bin)
+                .args([
+                    "--input-port",
+                    &format!("variants={}", vcf_mismatch_only.display()),
+                    "--input-port",
+                    &format!("reference={}", ref_fa.display()),
+                    "--threads",
+                    threads,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(res_a.status.code(), Some(2));
+            let err_a = String::from_utf8_lossy(&res_a.stderr);
+            assert!(
+                err_a.contains("\"kind\":\"chrom_naming_mismatch\""),
+                "expected chrom_naming_mismatch (threads={threads}): {err_a}"
+            );
+
+            let res_b = Command::new(&norm_reject_bin)
+                .args([
+                    "--input-port",
+                    &format!("variants={}", vcf_exact_then_unknown.display()),
+                    "--input-port",
+                    &format!("reference={}", ref_fa.display()),
+                    "--threads",
+                    threads,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(res_b.status.code(), Some(2));
+            let err_b = String::from_utf8_lossy(&res_b.stderr);
+            assert!(
+                err_b.contains("\"kind\":\"unknown_chrom\""),
+                "expected unknown_chrom after prior exact match (threads={threads}): {err_b}"
+            );
+        }
+
+        // 4. `vcf-bed-intersect(mode="exclude", chromMismatchPolicy="reject") -> vcf-stats` parity + zero-byte leak.
+        let excl_recipe = r#"{
+  "ref": { "id": "moonwater.test-intersect-exclude-stats", "version": "1.0.0" },
+  "name": "Test intersect(exclude, reject) -> stats",
+  "summary": "Tests Phase E deferred chromMismatchPolicy in exclude mode.",
+  "maturity": "experimental",
+  "inputs": [
+    { "name": "variants", "toStep": "intersect", "toPort": "variants" },
+    { "name": "regions", "toStep": "intersect", "toPort": "regions" }
+  ],
+  "steps": [
+    { "id": "intersect", "tool": { "id": "moonwater.vcf-bed-intersect", "version": "1.0.0" }, "config": { "chromMismatchPolicy": "reject", "mode": "exclude" } },
+    { "id": "stats", "tool": { "id": "moonwater.vcf-stats", "version": "1.0.0" }, "config": {} }
+  ],
+  "edges": [
+    { "fromStep": "intersect", "fromPort": "filtered", "toStep": "stats", "toPort": "variants" }
+  ],
+  "composition": "compatible",
+  "compositionReason": "intersect.filtered -> stats.variants share bytes v1 with semantic.variants.plain-text-vcf4.",
+  "scientificValidation": "not-provided"
+}"#;
+        let excl_bed = tmp.path().join("excl.bed");
+        std::fs::write(&excl_bed, "chr1\t0\t5\n").unwrap();
+        let excl_ok_vcf = tmp.path().join("excl_ok.vcf");
+        std::fs::write(
+            &excl_ok_vcf,
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t2\t.\tA\tG\t60\tPASS\t.\n\
+             chr1\t10\t.\tC\tT\t60\tPASS\t.\n",
+        )
+        .unwrap();
+        let mut excl_ports = BTreeMap::new();
+        excl_ports.insert("variants".to_string(), excl_ok_vcf);
+        excl_ports.insert("regions".to_string(), excl_bed.clone());
+        let excl_report = compile_recipe_str(
+            excl_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("excl-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: excl_ports,
+            },
+        )
+        .expect("intersect(exclude, reject)->stats --fuse must compile and verify bit-for-bit");
+        let excl_bin = excl_report.artifact_path.unwrap();
+        for threads in ["1", "4"] {
+            let res_bad = Command::new(&excl_bin)
+                .args([
+                    "--input-port",
+                    &format!("variants={}", vcf_mismatch_only.display()),
+                    "--input-port",
+                    &format!("regions={}", excl_bed.display()),
+                    "--threads",
+                    threads,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(res_bad.status.code(), Some(2));
+            assert!(
+                res_bad.stdout.is_empty(),
+                "chrom_naming_mismatch in exclude mode must leak 0 stdout bytes"
+            );
+            let err_s = String::from_utf8_lossy(&res_bad.stderr);
+            assert!(
+                err_s.contains("\"kind\":\"chrom_naming_mismatch\""),
+                "expected chrom_naming_mismatch in exclude mode (threads={threads}): {err_s}"
+            );
+        }
+
+        // 5. `--target wasm32-unknown-unknown --fuse` compiles with 0 host imports & full ABI exports.
+        let vfs_recipe =
+            std::fs::read_to_string(root.join("recipes/vcf-filter-and-stats.json")).unwrap();
+        let wasm_browser_report = compile_recipe_str(
+            &vfs_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("vfs-wasm-browser-fused"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("vcf-filter-and-stats --target wasm32-unknown-unknown --fuse must compile");
+        let wasm_bytes = std::fs::read(wasm_browser_report.artifact_path.unwrap()).unwrap();
+        let (import_count, exports) = parse_wasm_imports_and_exports(&wasm_bytes);
+        assert_eq!(
+            import_count, 0,
+            "fused browser WASM module must have 0 host imports"
+        );
+        for sym in ["mw_abi_version", "mw_execute", "mw_stream_abi_version"] {
+            assert!(
+                exports.iter().any(|e| e == sym),
+                "missing expected ABI export `{sym}` in fused browser WASM"
+            );
+        }
+
+        // 6. `--target wasm32-wasip1 --fuse` compiles cleanly (and executes bit-for-bit identical to native when `node` is available).
+        let wasi_report = compile_recipe_str(
+            &vfs_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("vfs-wasi-fused"),
+                target: CompileTarget::Wasm32Wasip1,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("vcf-filter-and-stats --target wasm32-wasip1 --fuse must compile");
+        let wasi_path = wasi_report.artifact_path.unwrap();
+        assert!(wasi_path.is_file());
+
+        let native_vfs = compile_recipe_str(
+            &vfs_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("vfs-native-fused"),
+                target: CompileTarget::Native,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let native_out = Command::new(native_vfs.artifact_path.unwrap())
+            .args(["--input", vcf_fixture.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(native_out.status.success());
+
+        if Command::new("node").arg("--version").output().is_ok() {
+            let fixture_dir = vcf_fixture.parent().unwrap();
+            let wasi_out_file = tmp.path().join("wasi_vfs.out");
+            let runner_js = r#"
+import { readFile } from 'node:fs/promises';
+import { openSync, closeSync } from 'node:fs';
+import { WASI } from 'node:wasi';
+const [,, wasmPath, preopenDir, inFile, outFile] = process.argv;
+const outFd = openSync(outFile, 'w');
+const wasi = new WASI({
+  version: 'preview1',
+  args: ['recipe.wasm', '--input', inFile],
+  env: {},
+  preopens: { [preopenDir]: preopenDir },
+  stdout: outFd,
+  returnOnExit: true,
+});
+const raw = await readFile(wasmPath);
+const mod = await WebAssembly.compile(raw);
+const wrapped = Object.fromEntries(
+  Object.entries(wasi.getImportObject()).map(([ns, entries]) => [
+    ns,
+    Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, typeof v === 'function' ? (...a) => v(...a) : v])),
+  ])
+);
+const inst = await WebAssembly.instantiate(mod, wrapped);
+const code = wasi.start(inst) ?? 0;
+closeSync(outFd);
+process.exit(code);
+"#;
+            let runner_path = tmp.path().join("run_wasi.mjs");
+            std::fs::write(&runner_path, runner_js).unwrap();
+            let wasi_run = Command::new("node")
+                .args([
+                    runner_path.to_str().unwrap(),
+                    wasi_path.to_str().unwrap(),
+                    fixture_dir.to_str().unwrap(),
+                    vcf_fixture.to_str().unwrap(),
+                    wasi_out_file.to_str().unwrap(),
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                wasi_run.status.success(),
+                "fused wasm32-wasip1 execution failed: {}",
+                String::from_utf8_lossy(&wasi_run.stderr)
+            );
+            assert_eq!(
+                std::fs::read(&wasi_out_file).unwrap(),
+                native_out.stdout,
+                "fused wasm32-wasip1 output must match native fused output byte-for-byte"
             );
         }
     }
