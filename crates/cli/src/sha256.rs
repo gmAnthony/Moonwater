@@ -121,6 +121,7 @@ impl Sha256 {
     }
 
     /// Feed a slice of bytes into the SHA-256 state.
+    #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
     pub fn update(&mut self, mut data: &[u8]) {
         self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
 
@@ -137,10 +138,12 @@ impl Sha256 {
             data = &data[need..];
         }
 
-        let (blocks, rem) = data.as_chunks::<64>();
-        for block in blocks {
+        let mut chunks = data.chunks_exact(64);
+        for chunk in chunks.by_ref() {
+            let block: &[u8; 64] = chunk.try_into().expect("64-byte SHA-256 block");
             compress(&mut self.state, block);
         }
+        let rem = chunks.remainder();
 
         if !rem.is_empty() {
             self.buf[..rem.len()].copy_from_slice(rem);
@@ -174,11 +177,12 @@ impl Sha256 {
     }
 }
 
+#[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
-    let (word_bytes, _) = block.as_chunks::<4>();
-    for (slot, bytes) in w.iter_mut().zip(word_bytes) {
-        *slot = u32::from_be_bytes(*bytes);
+    for (slot, chunk) in w.iter_mut().zip(block.chunks_exact(4)) {
+        let bytes: [u8; 4] = chunk.try_into().expect("4-byte SHA-256 word");
+        *slot = u32::from_be_bytes(bytes);
     }
     for i in 16..64 {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

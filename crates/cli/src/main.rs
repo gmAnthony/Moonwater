@@ -29,10 +29,13 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Cursor, Write};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use moonwater_cli::gzip_stream::{
+    new_gzip_error_slot, take_gzip_error, LazyFileWriter, StreamingGzipReader,
+};
 use moonwater_cli::json::{parse_json, JsonValue};
 use moonwater_cli::receipt::{
     canonical_recipe_sha256, digest_mismatch_error, parse_receipt, recipe_hash_mismatch_error,
@@ -2452,49 +2455,36 @@ fn open_port_reader_with_optional_gzip(
                     })
                 }
             } else {
-                let gz_config = moonwater_gzip_decompress::Config {};
-                let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_input_bytes);
-                let mut decompressed = Vec::new();
+                let err_slot = new_gzip_error_slot();
+                let max_bytes = limits.max_input_bytes as u64;
                 if hash_input {
-                    let mut hashing_raw = HashingBufReader::new(raw_buf);
-                    moonwater_gzip_decompress::decompress(
-                        &mut hashing_raw,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(|e| {
-                        map_gzip_boundary_err(e)
-                            .with_tool(tool_id)
-                            .with_port(port_name)
-                    })?;
-                    hashing_raw.drain_to_eof().map_err(|e| {
-                        CliError::io(format!(
-                            "failed to finish hashing compressed port `{port_name}`: {e}"
-                        ))
-                        .with_tool(tool_id)
-                        .with_port(port_name)
-                    })?;
-                    let (sha256, bytes) = hashing_raw.finish();
+                    let (hashing_raw, handle) = SharedHashingBufReader::new(raw_buf);
+                    let gz_reader = StreamingGzipReader::new(hashing_raw, max_bytes, err_slot)
+                        .map_err(|e| {
+                            map_gzip_boundary_err(e)
+                                .with_tool(tool_id)
+                                .with_port(port_name)
+                        })?;
                     Ok(OpenedPort {
-                        reader: Box::new(Cursor::new(decompressed)),
-                        handle: None,
-                        pre_digest: Some(StreamDigest::new(sha256, bytes)),
+                        reader: Box::new(BufReader::with_capacity(
+                            DEFAULT_IO_BUFFER_BYTES,
+                            gz_reader,
+                        )),
+                        handle: Some(handle),
+                        pre_digest: None,
                     })
                 } else {
-                    moonwater_gzip_decompress::decompress(
-                        raw_buf,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(|e| {
-                        map_gzip_boundary_err(e)
-                            .with_tool(tool_id)
-                            .with_port(port_name)
-                    })?;
+                    let gz_reader = StreamingGzipReader::new(raw_buf, max_bytes, err_slot)
+                        .map_err(|e| {
+                            map_gzip_boundary_err(e)
+                                .with_tool(tool_id)
+                                .with_port(port_name)
+                        })?;
                     Ok(OpenedPort {
-                        reader: Box::new(Cursor::new(decompressed)),
+                        reader: Box::new(BufReader::with_capacity(
+                            DEFAULT_IO_BUFFER_BYTES,
+                            gz_reader,
+                        )),
                         handle: None,
                         pre_digest: None,
                     })
@@ -2593,59 +2583,30 @@ fn open_port_reader_strict_gzip(
             }
         }
         Some(DecompressCodec::Gzip) => {
-            let gz_config = moonwater_gzip_decompress::Config {};
-            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
-            let mut decompressed = Vec::new();
+            let err_slot = new_gzip_error_slot();
+            let max_bytes = limits.max_output_bytes as u64;
+            let map_err = |e: moonwater_gzip_decompress::Error| {
+                let err = map_gzip_boundary_err(e).with_port(port_name);
+                if tool_id.is_empty() {
+                    err
+                } else {
+                    err.with_tool(tool_id)
+                }
+            };
             if hash_input {
-                let mut hashing_raw = HashingBufReader::new(raw_reader);
-                moonwater_gzip_decompress::decompress(
-                    &mut hashing_raw,
-                    &mut decompressed,
-                    &gz_config,
-                    &gz_limits,
-                )
-                .map_err(|e| {
-                    let err = map_gzip_boundary_err(e).with_port(port_name);
-                    if tool_id.is_empty() {
-                        err
-                    } else {
-                        err.with_tool(tool_id)
-                    }
-                })?;
-                hashing_raw.drain_to_eof().map_err(|e| {
-                    let err = CliError::io(format!(
-                        "failed to finish hashing compressed port `{port_name}`: {e}"
-                    ))
-                    .with_port(port_name);
-                    if tool_id.is_empty() {
-                        err
-                    } else {
-                        err.with_tool(tool_id)
-                    }
-                })?;
-                let (sha256, bytes) = hashing_raw.finish();
+                let (hashing_raw, handle) = SharedHashingBufReader::new(raw_reader);
+                let gz_reader =
+                    StreamingGzipReader::new(hashing_raw, max_bytes, err_slot).map_err(map_err)?;
                 Ok(OpenedPort {
-                    reader: Box::new(Cursor::new(decompressed)),
-                    handle: None,
-                    pre_digest: Some(StreamDigest::new(sha256, bytes)),
+                    reader: Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, gz_reader)),
+                    handle: Some(handle),
+                    pre_digest: None,
                 })
             } else {
-                moonwater_gzip_decompress::decompress(
-                    raw_reader,
-                    &mut decompressed,
-                    &gz_config,
-                    &gz_limits,
-                )
-                .map_err(|e| {
-                    let err = map_gzip_boundary_err(e).with_port(port_name);
-                    if tool_id.is_empty() {
-                        err
-                    } else {
-                        err.with_tool(tool_id)
-                    }
-                })?;
+                let gz_reader =
+                    StreamingGzipReader::new(raw_reader, max_bytes, err_slot).map_err(map_err)?;
                 Ok(OpenedPort {
-                    reader: Box::new(Cursor::new(decompressed)),
+                    reader: Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, gz_reader)),
                     handle: None,
                     pre_digest: None,
                 })
@@ -5119,6 +5080,7 @@ fn with_io<F>(
 where
     F: FnOnce(Box<dyn io::BufRead + Send>, &mut (dyn Write + Send)) -> Result<(), CliError>,
 {
+    let mut gzip_err_slot = None;
     let reader: Box<dyn io::BufRead + Send> = match decompress {
         None => match input_path {
             None | Some("-") => Box::new(BufReader::with_capacity(
@@ -5132,57 +5094,67 @@ where
             }
         },
         Some(DecompressCodec::Gzip) => {
-            // Stream-decompress and validate the complete RFC 1952 / BGZF stream
-            // (magic, DEFLATE payload, CRC32/ISIZE, no trailing garbage, and bomb
-            // guard) before opening output or invoking downstream tools so partial
-            // or corrupt bytes can never leak on decompression failure.
-            let gz_config = moonwater_gzip_decompress::Config {};
-            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
-            let mut decompressed = Vec::new();
-            match input_path {
-                None | Some("-") => {
-                    let lock = BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, io::stdin());
-                    moonwater_gzip_decompress::decompress(
-                        lock,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(map_gzip_boundary_err)?;
-                }
+            // Stream-decompress in O(1) RAM via PushDecompressor while priming the
+            // first compressed chunk (<= 64 KiB) up front so empty inputs, non-gzip
+            // streams, and small corrupt/bomb fixtures fail before output creation.
+            let slot = new_gzip_error_slot();
+            let max_bytes = limits.max_output_bytes as u64;
+            let raw: Box<dyn io::Read + Send> = match input_path {
+                None | Some("-") => Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                )),
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    let buf_reader = BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file);
-                    moonwater_gzip_decompress::decompress(
-                        buf_reader,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(map_gzip_boundary_err)?;
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 }
-            }
-            Box::new(Cursor::new(decompressed))
+            };
+            let gz_reader = StreamingGzipReader::new(raw, max_bytes, std::sync::Arc::clone(&slot))
+                .map_err(map_gzip_boundary_err)?;
+            gzip_err_slot = Some(slot);
+            Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, gz_reader))
         }
     };
 
+    let mut lazy_out_path: Option<&str> = None;
     let mut writer: Box<dyn Write + Send> = match output_path {
         None | Some("-") => Box::new(BufWriter::with_capacity(
             DEFAULT_IO_BUFFER_BYTES,
             io::stdout(),
         )),
         Some(path) => {
-            let file = File::create(path)
-                .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
-            Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            if decompress.is_some() {
+                lazy_out_path = Some(path);
+                Box::new(BufWriter::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    LazyFileWriter::new(path),
+                ))
+            } else {
+                let file = File::create(path)
+                    .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+                Box::new(BufWriter::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
+            }
         }
     };
 
-    f(reader, writer.as_mut())?;
+    let run_res = f(reader, writer.as_mut());
+    if let Some(slot) = gzip_err_slot.as_ref() {
+        if let Some(gz_err) = take_gzip_error(slot) {
+            return Err(map_gzip_boundary_err(gz_err));
+        }
+    }
+    run_res?;
     writer
         .flush()
-        .map_err(|e| CliError::io(format!("failed to flush output: {e}")))
+        .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+    if let Some(path) = lazy_out_path {
+        if !std::path::Path::new(path).exists() {
+            File::create(path)
+                .map_err(|e| CliError::io(format!("failed to create output `{path}`: {e}")))?;
+        }
+    }
+    Ok(())
 }
 
 fn with_io_hashing<F>(
@@ -5239,67 +5211,62 @@ where
             ))
         }
         Some(DecompressCodec::Gzip) => {
-            // Hash the raw compressed stream before decompression so the receipt
-            // binds the exact `.gz` bytes supplied on disk or stdin.
-            let gz_config = moonwater_gzip_decompress::Config {};
-            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
-            let mut decompressed = Vec::new();
-            let (in_sha256, in_bytes) = match input_path {
-                None | Some("-") => {
-                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
-                        DEFAULT_IO_BUFFER_BYTES,
-                        io::stdin(),
-                    ));
-                    moonwater_gzip_decompress::decompress(
-                        &mut hashing_raw,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(map_gzip_boundary_err)?;
-                    hashing_raw.drain_to_eof().map_err(|e| {
-                        CliError::io(format!("failed to finish hashing stdin stream: {e}"))
-                    })?;
-                    hashing_raw.finish()
-                }
+            // Stream-decompress in O(1) RAM while hashing the raw compressed stream
+            // so the receipt binds the exact `.gz` bytes supplied on disk or stdin.
+            let raw_reader: Box<dyn io::BufRead + Send> = match input_path {
+                None | Some("-") => Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                )),
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
-                        DEFAULT_IO_BUFFER_BYTES,
-                        file,
-                    ));
-                    moonwater_gzip_decompress::decompress(
-                        &mut hashing_raw,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(map_gzip_boundary_err)?;
-                    hashing_raw.drain_to_eof().map_err(|e| {
-                        CliError::io(format!("failed to finish hashing input `{path}`: {e}"))
-                    })?;
-                    hashing_raw.finish()
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 }
             };
+            let (hashing_raw, raw_handle) = SharedHashingBufReader::new(raw_reader);
+            let slot = new_gzip_error_slot();
+            let max_bytes = limits.max_output_bytes as u64;
+            let gz_reader =
+                StreamingGzipReader::new(hashing_raw, max_bytes, std::sync::Arc::clone(&slot))
+                    .map_err(map_gzip_boundary_err)?;
+            let mut buf_gz = BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, gz_reader);
 
-            let mut cursor = Cursor::new(decompressed);
+            let mut lazy_out_path: Option<&str> = None;
             let raw_writer: Box<dyn Write + Send> = match output_path {
                 None | Some("-") => Box::new(io::stdout()),
                 Some(path) => {
-                    let file = File::create(path).map_err(|e| {
-                        CliError::io(format!("failed to create output `{path}`: {e}"))
-                    })?;
-                    Box::new(file)
+                    lazy_out_path = Some(path);
+                    Box::new(LazyFileWriter::new(path))
                 }
             };
             let mut hashing_writer = BufferedHashingWriter::new(raw_writer);
 
-            f(&mut cursor, &mut hashing_writer)?;
+            let run_res = f(&mut buf_gz, &mut hashing_writer);
+            if let Some(gz_err) = take_gzip_error(&slot) {
+                return Err(map_gzip_boundary_err(gz_err));
+            }
+            run_res?;
+            // Drain any remaining compressed bytes (e.g. for early-stopping tools
+            // such as `seq-detect`) so the trailer/CRC32 is validated and the raw
+            // compressed digest covers the full input stream.
+            buf_gz
+                .get_mut()
+                .drain_to_eof()
+                .map_err(map_gzip_boundary_err)?;
+            drop(buf_gz);
             hashing_writer
                 .flush()
                 .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
+            if let Some(path) = lazy_out_path {
+                if !std::path::Path::new(path).exists() {
+                    File::create(path).map_err(|e| {
+                        CliError::io(format!("failed to create output `{path}`: {e}"))
+                    })?;
+                }
+            }
 
+            let (in_sha256, in_bytes) = raw_handle.snapshot();
             let (out_sha256, out_bytes) = hashing_writer
                 .finish()
                 .map_err(|e| CliError::io(format!("failed to flush output: {e}")))?;
@@ -5366,55 +5333,63 @@ where
             Ok(StreamDigest::new(out_sha256, out_bytes))
         }
         Some(DecompressCodec::Gzip) => {
-            let gz_config = moonwater_gzip_decompress::Config {};
-            let gz_limits = moonwater_gzip_decompress::Limits::new(limits.max_output_bytes);
-            let mut decompressed = Vec::new();
-            let (gz_res, drain_res, observed_raw) = match input_path {
-                None | Some("-") => {
-                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
-                        DEFAULT_IO_BUFFER_BYTES,
-                        io::stdin(),
-                    ));
-                    let gz_res = moonwater_gzip_decompress::decompress(
-                        &mut hashing_raw,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(map_gzip_boundary_err);
-                    let drain_res = hashing_raw.drain_to_eof();
-                    let (sha256, bytes) = hashing_raw.finish();
-                    (gz_res, drain_res, StreamDigest::new(sha256, bytes))
-                }
+            let raw_reader: Box<dyn io::BufRead + Send> = match input_path {
+                None | Some("-") => Box::new(BufReader::with_capacity(
+                    DEFAULT_IO_BUFFER_BYTES,
+                    io::stdin(),
+                )),
                 Some(path) => {
                     let file = File::open(path)
                         .map_err(|e| CliError::io(format!("failed to open input `{path}`: {e}")))?;
-                    let mut hashing_raw = HashingBufReader::new(BufReader::with_capacity(
-                        DEFAULT_IO_BUFFER_BYTES,
-                        file,
-                    ));
-                    let gz_res = moonwater_gzip_decompress::decompress(
-                        &mut hashing_raw,
-                        &mut decompressed,
-                        &gz_config,
-                        &gz_limits,
-                    )
-                    .map_err(map_gzip_boundary_err);
-                    let drain_res = hashing_raw.drain_to_eof();
-                    let (sha256, bytes) = hashing_raw.finish();
-                    (gz_res, drain_res, StreamDigest::new(sha256, bytes))
+                    Box::new(BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, file))
                 }
             };
+            let (hashing_raw, raw_handle) = SharedHashingBufReader::new(raw_reader);
+            let slot = new_gzip_error_slot();
+            let max_bytes = limits.max_output_bytes as u64;
+            let mut gz_reader = StreamingGzipReader::new_unprimed(
+                hashing_raw,
+                max_bytes,
+                std::sync::Arc::clone(&slot),
+            );
+            let prime_res = gz_reader.prime().map_err(map_gzip_boundary_err);
+            let mut hashing_sink = BufferedHashingWriter::new(io::sink());
 
-            if drain_res.is_ok() && observed_raw != *expected_input {
+            let (run_res, gz_err_res, drain_raw_res) = if let Err(prime_err) = prime_res {
+                let drain_raw_res = gz_reader.drain_raw_to_eof();
+                drop(gz_reader);
+                (Ok(()), Err(prime_err), drain_raw_res)
+            } else {
+                let mut buf_gz = BufReader::with_capacity(DEFAULT_IO_BUFFER_BYTES, gz_reader);
+                let run_res = f(&mut buf_gz, &mut hashing_sink);
+                let gz_err_res = if let Some(gz_err) = take_gzip_error(&slot) {
+                    Err(map_gzip_boundary_err(gz_err))
+                } else if run_res.is_ok() {
+                    buf_gz
+                        .get_mut()
+                        .drain_to_eof()
+                        .map_err(map_gzip_boundary_err)
+                } else {
+                    Ok(())
+                };
+                let drain_raw_res = buf_gz.get_mut().drain_raw_to_eof();
+                drop(buf_gz);
+                (run_res, gz_err_res, drain_raw_res)
+            };
+
+            let (sha256, bytes) = raw_handle.snapshot();
+            let observed_raw = StreamDigest::new(sha256, bytes);
+
+            if drain_raw_res.is_ok() && observed_raw != *expected_input {
                 return Err(digest_mismatch_error(
                     input_field_label,
                     expected_input,
                     &observed_raw,
                 ));
             }
-            gz_res?;
-            drain_res.map_err(|e| {
+            gz_err_res?;
+            run_res?;
+            drain_raw_res.map_err(|e| {
                 CliError::io(format!("failed to finish hashing compressed input: {e}"))
             })?;
             if observed_raw != *expected_input {
@@ -5425,9 +5400,6 @@ where
                 ));
             }
 
-            let mut cursor = Cursor::new(decompressed);
-            let mut hashing_sink = BufferedHashingWriter::new(io::sink());
-            f(&mut cursor, &mut hashing_sink)?;
             let (out_sha256, out_bytes) = hashing_sink
                 .finish()
                 .map_err(|e| CliError::io(format!("failed to flush verification sink: {e}")))?;
