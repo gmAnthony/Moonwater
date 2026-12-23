@@ -31,6 +31,8 @@ APPROVED_ADAPTER_CRATES: dict[str, str] = {
     "moonwater-bam-depth-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v2 wrapper for bam-depth)",
     "moonwater-bam-filter": "ADR-0017 Pillar 2 (streaming SAMv1 BAM record & tag filter adapter reusing moonwater-bamio / ADR-0004 flate2)",
     "moonwater-bam-filter-wasm": "ADR-0017 Pillar 2 (WASM moonwater-abi-v1 + moonwater-stream-v1 wrapper for bam-filter)",
+    "moonwater-bam-index": "ADR-0026 (single-pass streaming SAMv1 .bai / CSIv1 .csi BAM indexer reusing moonwater-bamio / ADR-0004 flate2)",
+    "moonwater-bam-index-wasm": "ADR-0026 (WASM moonwater-abi-v1 + moonwater-stream-v1 wrapper for bam-index)",
     "moonwater-bam-mod-pileup": "ADR-0012 Option 2A (streaming SAMv1 §1.7 MM/ML BAM base-modification pileup adapter reusing moonwater-bamio / ADR-0004 flate2)",
     "moonwater-bam-mod-pileup-wasm": "ADR-0012 Option 2A (WASM moonwater-abi-v1 wrapper for bam-mod-pileup)",
     "moonwater-bam-redact": "ADR-0017 Pillar 2 (streaming SAMv1 BAM PHI redactor adapter reusing moonwater-bamio / ADR-0004 flate2)",

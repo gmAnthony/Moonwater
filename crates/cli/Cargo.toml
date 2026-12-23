@@ -23,6 +23,7 @@ moonwater-bam-cat = { path = "../bam-cat" }
 moonwater-bam-chimeric = { path = "../bam-chimeric" }
 moonwater-bam-depth = { path = "../bam-depth" }
 moonwater-bam-filter = { path = "../bam-filter" }
+moonwater-bam-index = { path = "../bam-index" }
 moonwater-bam-mod-pileup = { path = "../bam-mod-pileup" }
 moonwater-bam-redact = { path = "../bam-redact" }
 moonwater-bam-stats = { path = "../bam-stats" }

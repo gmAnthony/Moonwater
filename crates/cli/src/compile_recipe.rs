@@ -1138,6 +1138,19 @@ fn codegen_tool_call(tool_id: &str, tool_version: &str) -> Result<(bool, String)
     })
 }"#,
         ),
+        ("moonwater.bam-index", "0.1.0") => (
+            false,
+            r#"{
+    let config = moonwater_bam_index::parse_config(config_json).map_err(|e| RunnerError::config(e.to_string()))?;
+    let lim = moonwater_bam_index::Limits::new(limits.max_decompressed_bytes);
+    moonwater_bam_index::index_reader(reader, writer, &config, lim).map(|_| ()).map_err(|err| match &err {
+        moonwater_bam_index::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),
+        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    })
+}"#,
+        ),
         ("moonwater.bam-mod-pileup", "1.0.0") => (
             false,
             r#"{
@@ -1845,6 +1858,14 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
             init_expr: "{\n    let config = moonwater_bam_filter::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_filter::Limits::new(limits.max_decompressed_bytes).with_threads(limits.threads);\n    StepState::BamFilter(Some(moonwater_bam_filter::BamFilterStream::new(config, lim).map_err(map_stream_bam_filter)?))\n}",
             push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk, target_out).map_err(map_stream_bam_filter)",
             end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_filter)?; Ok(true) }",
+        },
+        ("moonwater.bam-index", "0.1.0") => StreamToolSpec {
+            variant: "BamIndex",
+            state_type: "Option<moonwater_bam_index::BamIndexStream>",
+            err_mapper_def: "fn map_stream_bam_index(err: moonwater_bam_index::Error) -> RunnerError {\n    match &err {\n        moonwater_bam_index::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),\n        _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),\n        _ if err.exit_code() == 1 => RunnerError::io(err.to_string()),\n        _ => RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()),\n    }\n}",
+            init_expr: "{\n    let config = moonwater_bam_index::parse_config(cfg).map_err(|e| RunnerError::config(e.to_string()))?;\n    let lim = moonwater_bam_index::Limits::new(limits.max_decompressed_bytes);\n    StepState::BamIndex(Some(moonwater_bam_index::BamIndexStream::new(config, lim).map_err(map_stream_bam_index)?))\n}",
+            push_body: "s_opt.as_mut().ok_or_else(|| RunnerError::config(\"port already ended\"))?.push(chunk).map_err(map_stream_bam_index)",
+            end_body: "{ let s = s_opt.take().ok_or_else(|| RunnerError::config(\"port already ended\"))?; s.finish(target_out).map_err(map_stream_bam_index)?; Ok(true) }",
         },
         ("moonwater.bam-redact", "1.0.0") => StreamToolSpec {
             variant: "BamRedact",
@@ -5334,8 +5355,8 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_codegen_supports_all_43_registered_tools() {
-        assert_eq!(TOOLS.len(), 43);
+    fn in_memory_codegen_supports_all_44_registered_tools() {
+        assert_eq!(TOOLS.len(), 44);
         for tool in TOOLS {
             let manifest = parse_json(tool.manifest_json).unwrap();
             let defaults = manifest

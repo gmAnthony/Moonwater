@@ -849,6 +849,13 @@ const BAM_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 
 const BAM_FILTER_TESTS: &[EmbeddedFile] = &[];
 
+const BAM_INDEX_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_index.rs",
+    contents: include_str!("../../bam-index/src/lib.rs"),
+}];
+
+const BAM_INDEX_TESTS: &[EmbeddedFile] = &[];
+
 const BAM_MOD_PILEUP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bam_mod_pileup.rs",
     contents: include_str!("../../bam-mod-pileup/src/lib.rs"),
@@ -982,6 +989,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-filter/moonwater-tool.json"),
         source_files: BAM_FILTER_SOURCES,
         test_files: BAM_FILTER_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-index",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-index",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-index/moonwater-tool.json"),
+        source_files: BAM_INDEX_SOURCES,
+        test_files: BAM_INDEX_TESTS,
     },
     ToolEntry {
         id: "moonwater.bam-mod-pileup",
@@ -1694,6 +1714,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bam-filter", "1.0.0") => moonwater_bam_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bam-index", "0.1.0") => moonwater_bam_index::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-mod-pileup", "1.0.0") => {
             moonwater_bam_mod_pileup::parse_config(config_json)
                 .map(|_| ())
@@ -1876,6 +1899,14 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .with_threads(limits.threads);
             moonwater_bam_filter::filter(reader, writer, &config, bam_limits)
                 .map_err(map_bam_filter_err)
+        }
+        ("moonwater.bam-index", "0.1.0") => {
+            let config = moonwater_bam_index::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bam_limits = moonwater_bam_index::Limits::new(limits.max_decompressed_bytes);
+            moonwater_bam_index::index_reader(reader, writer, &config, bam_limits)
+                .map(|_| ())
+                .map_err(map_bam_index_err)
         }
         ("moonwater.bam-mod-pileup", "1.0.0") => {
             let config = moonwater_bam_mod_pileup::parse_config(config_json)
@@ -3176,6 +3207,15 @@ fn map_bam_cat_err(err: moonwater_bam_cat::Error) -> CliError {
 fn map_bam_filter_err(err: moonwater_bam_filter::Error) -> CliError {
     match &err {
         moonwater_bam_filter::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    }
+}
+
+fn map_bam_index_err(err: moonwater_bam_index::Error) -> CliError {
+    match &err {
+        moonwater_bam_index::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
         _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
         _ if err.exit_code() == 1 => CliError::io(err.to_string()),
         _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
@@ -7120,8 +7160,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_43_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 43);
+    fn all_44_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 44);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

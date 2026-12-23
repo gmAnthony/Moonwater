@@ -136,6 +136,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonwater-bam-index"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bamio",
+]
+
+[[package]]
+name = "moonwater-bam-index-wasm"
+version = "0.1.0"
+dependencies = [
+ "moonwater-bam-index",
+ "moonwater-wasm-abi",
+]
+
+[[package]]
 name = "moonwater-bam-mod-pileup"
 version = "1.0.0"
 dependencies = [
@@ -426,6 +441,7 @@ dependencies = [
  "moonwater-bam-chimeric",
  "moonwater-bam-depth",
  "moonwater-bam-filter",
+ "moonwater-bam-index",
  "moonwater-bam-mod-pileup",
  "moonwater-bam-redact",
  "moonwater-bam-stats",

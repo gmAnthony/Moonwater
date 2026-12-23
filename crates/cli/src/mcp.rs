@@ -3203,6 +3203,7 @@ fn port_forbids_gzip_decompress(tool_id: &str, port_name: &str) -> bool {
             | ("moonwater.bam-redact", _)
             | ("moonwater.bam-cat", _)
             | ("moonwater.bam-filter", _)
+            | ("moonwater.bam-index", _)
             | ("moonwater.bcf-to-vcf", _)
     )
 }
