@@ -186,7 +186,7 @@ def validate_template(
             doc_sc = doc_res["structuredContent"]
             assert doc_sc.get("status") == "ok", doc_sc
             assert doc_sc.get("scientificValidation") == "not-provided", doc_sc
-            assert doc_sc.get("toolCount") == 43, doc_sc
+            assert doc_sc.get("toolCount") == 44, doc_sc
 
             # 5. Confirm --read-only blocks moonwater_vendor_tool
             blocked_dir = ws / "should-not-exist"

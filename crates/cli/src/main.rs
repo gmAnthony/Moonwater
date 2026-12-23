@@ -1597,6 +1597,7 @@ fn execute_single_input_tool(
                 | "moonwater.bam-mod-pileup"
                 | "moonwater.bam-redact"
                 | "moonwater.bam-filter"
+                | "moonwater.bam-index"
                 | "moonwater.bcf-to-vcf"
         )
     {
@@ -2846,6 +2847,7 @@ fn port_forbids_gzip_decompress(tool_id: &str, port_name: &str) -> bool {
             | ("moonwater.bam-redact", _)
             | ("moonwater.bam-cat", _)
             | ("moonwater.bam-filter", _)
+            | ("moonwater.bam-index", _)
             | ("moonwater.bcf-to-vcf", _)
     )
 }
