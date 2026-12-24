@@ -73,3 +73,16 @@ These APIs are documented as stable additive library surfaces so copy-paste (`sh
   3. **Single-thread wall-clock vs. CPU accounting:** Under `--threads 1`, unfused multi-step pipelines still spawn one OS thread per step, whereas fused `--threads 1` runs strictly on 1 core (using ~`1.63×–1.84×` less total CPU while occasionally trailing multi-threaded unfused wall time on short VCF pipelines).
   4. **WASM `.wasm` binary size:** Fused `wasm32-wasip1` modules are ~3–6% larger than unfused (`+12–43 KiB`) because the unfused fallback remains compiled in to support `--inspect-intermediates`.
   5. **Browser runtime benchmarks:** WASM measurements were collected on `wasm32-wasip1` in Node.js 22 V8; interactive Chromium/Firefox/Safari Web Worker benchmarks remain future work.
+
+## 4. Phase E.4 Amendment (2026-12-24 — Maintainer Decisions)
+
+Following the large-scale (`>= 100 MB`) fusion benchmarks (`benchmarks/results/v1.7.0-phase-e-large-fusion.md`), the WASM `opt-level` × `+simd128` matrix (`benchmarks/results/v1.7.0-wasm-opt-simd-matrix.md`, Issue `#140`), and the safe SWAR/64-byte bitmask `vcfio` adoption (`benchmarks/results/v1.7.0-vcf-swar-delimiter-spike.md`, Issue `#142`), the maintainer approved three follow-up changes:
+
+1. **Incremental browser streaming fusion (`CompiledRecipeStream` / `moonwater-stream-v1`):**
+   - Added zero-dependency, `#![forbid(unsafe_code)]` `PushVcfDecoder` to `crates/vcfio/src/push.rs` (sharing the safe SWAR/64-byte bitmask scanner with `VcfReader`).
+   - Wired all three fused kernel families (`SeqFilterFanout`, `BamFanout`, `VcfPipeline`) directly into `CompiledRecipeStream` (`emit_fused_stream_kernels_rust`), resolving honest limit #1 above so `moonwater-stream-v1` push-streaming executes fused single-pass kernels with constant per-record memory across arbitrary chunk sizes (including 1-byte chunks) and order-independent port delivery.
+2. **WASM Release Profile Option A (`opt-level = 3`, Issue `#140`):**
+   - Switched both `scripts/ci/rust.sh wasm` and `compile-recipe --target wasm32-*` from Pareto-dominated `opt-level = "z"` to `opt-level = 3` (baseline, no `+simd128`), delivering `1.18×–1.79×` additional WASM throughput on top of fusion with zero browser-floor regression (`+simd128` remains deferred). Across all 42 sealed catalog `.wasm` modules (`rustc 1.97.0`), total raw size actually decreased from `7,536,687 B` (`7.188 MiB`) to `7,116,229 B` (`6.787 MiB`, `−5.58%`), while gzip-9 increased slightly from `2,561,812 B` (`2.443 MiB`) to `2,684,884 B` (`2.561 MiB`, `+4.80%`, `+2.9 KiB`/tool).
+3. **Fusion Enabled by Default (`--no-fuse` Opt-Out):**
+   - Graduated Phase E fusion to default-on across `moonwater compile-recipe` (CLI `--fuse` accepted explicitly, `--no-fuse` opts out), MCP `moonwater_compile_recipe` (`fuse` defaults to `true`, pass `false` to opt out), and Visual Composer CLI export (toggle defaults to `fused`, emitting `--no-fuse` when disabled).
+

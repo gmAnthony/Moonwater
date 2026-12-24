@@ -311,3 +311,179 @@ fn enforces_max_line_bytes_and_max_records_limits() {
     assert_eq!(err2.record_index(), Some(2));
     assert!(err2.is_limit());
 }
+
+#[test]
+fn push_vcf_decoder_matches_vcf_reader_across_arbitrary_chunk_sizes() {
+    use moonwater_vcfio::{PushVcfDecoder, PushVcfError};
+
+    let sample_vcfs: &[&[u8]] = &[
+        // Multi-sample with CRLF + unterminated final record
+        b"\r\n##fileformat=VCFv4.2\r\n\
+          ##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\r\n\
+          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\r\n\
+          chr1\t100\t.\tA\tG\t50.5\tPASS\tDP=20\tGT\t0/1\t1/1\r\n\
+          chr2\t200\trs1\tAT\tA,ATT\t.\tLowQual\tDP=5\tGT\t0/0\t0/1",
+        // Header-only (0 records)
+        b"##fileformat=VCFv4.3\n\
+          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        // Wide >64-byte lines crossing SWAR/64-byte boundaries
+        b"##fileformat=VCFv4.2\n\
+          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\tS3\tS4\tS5\tS6\tS7\tS8\n\
+          chr10\t1234567\t.\tACGTACGT\tA\t99\tPASS\tDP=999;MQ=60\tGT:DP\t0/1:30\t0/0:25\t1/1:40\t0/1:35\t0/0:20\t0/1:18\t1/1:50\t0/0:12\n\
+          chrX\t999\t.\tC\tT\t42\tPASS\t.\tGT:DP\t0/1:10\t0/0:10\t0/0:10\t0/0:10\t0/0:10\t0/0:10\t0/0:10\t0/0:10\n",
+    ];
+
+    for &input in sample_vcfs {
+        let mut reader = VcfReader::new(input).unwrap();
+        let ref_header = reader.header().clone();
+        let mut ref_records = Vec::new();
+        let mut rec = VcfRecord::default();
+        while reader.read_record(&mut rec).unwrap() {
+            ref_records.push((
+                rec.clone(),
+                reader.last_line().to_vec(),
+                reader.lines_read(),
+                reader.records_read() - 1,
+            ));
+        }
+
+        for chunk_size in [1usize, 2, 3, 5, 6, 7, 13, 63, 64, 65, 4096] {
+            let mut dec = PushVcfDecoder::new();
+            let mut got = Vec::new();
+            let got_hdr = {
+                let mut cb = |_hdr: &moonwater_vcfio::VcfHeader,
+                              r: &mut VcfRecord,
+                              raw: &[u8],
+                              line_no: u64,
+                              rec_idx: u64|
+                 -> Result<(), &'static str> {
+                    got.push((r.clone(), raw.to_vec(), line_no, rec_idx));
+                    Ok(())
+                };
+                for chunk in input.chunks(chunk_size) {
+                    dec.push(chunk, &mut cb).unwrap();
+                }
+                dec.finish(&mut cb).unwrap()
+            };
+            assert_eq!(
+                got_hdr, ref_header,
+                "header mismatch chunk_size={chunk_size}"
+            );
+            assert_eq!(got, ref_records, "record mismatch chunk_size={chunk_size}");
+            assert_eq!(dec.records_read(), ref_records.len() as u64);
+
+            // Sticky AfterError after finish.
+            let mut noop = |_: &moonwater_vcfio::VcfHeader,
+                            _: &mut VcfRecord,
+                            _: &[u8],
+                            _: u64,
+                            _: u64|
+             -> Result<(), &'static str> { Ok(()) };
+            let after = dec.push(b"x", &mut noop).unwrap_err();
+            assert!(matches!(after, PushVcfError::Decode(e) if e.kind() == ErrorKind::AfterError));
+        }
+    }
+}
+
+#[test]
+fn push_vcf_decoder_matches_errors_limits_and_callback_propagation() {
+    use moonwater_vcfio::{PushVcfDecoder, PushVcfError};
+
+    type ErrCase<'a> = (&'a [u8], Limits, ErrorKind, Option<u64>, Option<u64>);
+    let err_cases: &[ErrCase<'_>] = &[
+        (b"", Limits::default(), ErrorKind::EmptyInput, None, None),
+        (
+            b"\x1f\x8b\x08\x00\x00\x00\x00",
+            Limits::default(),
+            ErrorKind::CompressedInput,
+            Some(1),
+            None,
+        ),
+        (
+            b"\x1f\x8b",
+            Limits::default(),
+            ErrorKind::CompressedInput,
+            Some(1),
+            None,
+        ),
+        (
+            b"##fileformat=VCFv4.2\n",
+            Limits::default(),
+            ErrorKind::MissingHeader,
+            None,
+            None,
+        ),
+        (
+            b"not_a_header\n",
+            Limits::default(),
+            ErrorKind::MissingFileFormat,
+            Some(1),
+            None,
+        ),
+        (
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\t.\nchr1\t20\t.\tC\tT\t.\tPASS\tVERY_LONG_INFO_FIELD_EXCEEDING_LIMIT\n",
+            Limits::new(50, 10),
+            ErrorKind::LineTooLong { limit: 50 },
+            Some(4),
+            Some(1),
+        ),
+        (
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\t.\nchr1\t20\t.\tC\tT\t.\tPASS\t.\nchr1\t30\t.\tG\tA\t.\tPASS\t.\n",
+            Limits::new(1024, 2),
+            ErrorKind::TooManyRecords { limit: 2 },
+            Some(5),
+            Some(2),
+        ),
+    ];
+
+    for &(input, limits, ref expected_kind, exp_line, exp_rec) in err_cases {
+        for chunk_size in [1usize, 3, 64] {
+            let mut dec = PushVcfDecoder::with_limits(limits);
+            let mut cb = |_h: &moonwater_vcfio::VcfHeader,
+                          _r: &mut VcfRecord,
+                          _raw: &[u8],
+                          _l: u64,
+                          _i: u64|
+             -> Result<(), ()> { Ok(()) };
+            let mut err = None;
+            for chunk in input.chunks(chunk_size) {
+                if let Err(e) = dec.push(chunk, &mut cb) {
+                    err = Some(e);
+                    break;
+                }
+            }
+            if err.is_none() {
+                err = dec.finish(&mut cb).err();
+            }
+            match err.expect("expected decode error") {
+                PushVcfError::Decode(e) => {
+                    assert_eq!(e.kind(), *expected_kind, "chunk_size={chunk_size}");
+                    assert_eq!(e.line(), exp_line, "chunk_size={chunk_size}");
+                    assert_eq!(e.record_index(), exp_rec, "chunk_size={chunk_size}");
+                }
+                PushVcfError::Callback(()) => panic!("unexpected callback error"),
+            }
+            // Sticky AfterError on subsequent push/finish.
+            assert!(matches!(
+                dec.finish(&mut cb),
+                Err(PushVcfError::Decode(e)) if e.kind() == ErrorKind::AfterError
+            ));
+        }
+    }
+
+    // Callback error propagation and sticky failure.
+    let vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t10\t.\tA\tG\t.\tPASS\t.\n";
+    let mut dec = PushVcfDecoder::new();
+    let mut cb = |_h: &moonwater_vcfio::VcfHeader,
+                  _r: &mut VcfRecord,
+                  _raw: &[u8],
+                  _l: u64,
+                  _i: u64|
+     -> Result<(), &'static str> { Err("stop_now") };
+    let res = dec.push(vcf, &mut cb);
+    assert!(matches!(res, Err(PushVcfError::Callback("stop_now"))));
+    assert!(matches!(
+        dec.push(b"more", &mut cb),
+        Err(PushVcfError::Decode(e)) if e.kind() == ErrorKind::AfterError
+    ));
+}

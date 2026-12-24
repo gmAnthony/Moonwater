@@ -186,6 +186,10 @@ const VCFIO_SOURCES: &[EmbeddedSource] = &[
         contents: include_str!("../../vcfio/src/header.rs"),
     },
     EmbeddedSource {
+        rel_path: "src/push.rs",
+        contents: include_str!("../../vcfio/src/push.rs"),
+    },
+    EmbeddedSource {
         rel_path: "src/reader.rs",
         contents: include_str!("../../vcfio/src/reader.rs"),
     },

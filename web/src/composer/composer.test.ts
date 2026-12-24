@@ -1312,31 +1312,31 @@ describe('visual recipe composer model', () => {
     );
 
     expect(
-      toCompileRecipeCliCommand(clinical, 'native', 'clinical-panel.json', { fuse: false }),
-    ).toBe(
-      [
-        'moonwater compile-recipe clinical-panel.json \\',
-        '  --target native \\',
-        '  --out ./compiled-moonwater.clinical-panel-vcf-qc',
-      ].join('\n'),
-    );
-    expect(
       toCompileRecipeCliCommand(clinical, 'native', 'clinical-panel.json', { fuse: true }),
     ).toBe(
       [
         'moonwater compile-recipe clinical-panel.json \\',
         '  --target native \\',
-        '  --fuse \\',
         '  --out ./compiled-moonwater.clinical-panel-vcf-qc',
       ].join('\n'),
     );
     expect(
-      toCompileRecipeCliCommand(clinical, 'wasm32-wasip1', 'clinical-panel.json', { fuse: true }),
+      toCompileRecipeCliCommand(clinical, 'native', 'clinical-panel.json', { fuse: false }),
+    ).toBe(
+      [
+        'moonwater compile-recipe clinical-panel.json \\',
+        '  --target native \\',
+        '  --no-fuse \\',
+        '  --out ./compiled-moonwater.clinical-panel-vcf-qc',
+      ].join('\n'),
+    );
+    expect(
+      toCompileRecipeCliCommand(clinical, 'wasm32-wasip1', 'clinical-panel.json', { fuse: false }),
     ).toBe(
       [
         'moonwater compile-recipe clinical-panel.json \\',
         '  --target wasm32-wasip1 \\',
-        '  --fuse \\',
+        '  --no-fuse \\',
         '  --out ./compiled-moonwater.clinical-panel-vcf-qc',
       ].join('\n'),
     );

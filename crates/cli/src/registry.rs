@@ -698,6 +698,10 @@ const VCFIO_FILES: &[EmbeddedFile] = &[
         contents: include_str!("../../vcfio/src/header.rs"),
     },
     EmbeddedFile {
+        rel_path: "vcfio/src/push.rs",
+        contents: include_str!("../../vcfio/src/push.rs"),
+    },
+    EmbeddedFile {
         rel_path: "vcfio/src/reader.rs",
         contents: include_str!("../../vcfio/src/reader.rs"),
     },

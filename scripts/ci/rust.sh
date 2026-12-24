@@ -51,7 +51,7 @@ for i in "${!manifests[@]}"; do
       cargo_home="${CARGO_HOME:-$HOME/.cargo}"
       repo_root="$PWD"
       RUSTFLAGS="--remap-path-prefix=${cargo_home}=/cargo --remap-path-prefix=${repo_root}=/moonwater${RUSTFLAGS:+ ${RUSTFLAGS}}" \
-        cargo build --manifest-path "$manifest" "${scope[@]}" --locked --release --config 'profile.release.opt-level="z"' --target wasm32-unknown-unknown
+        cargo build --manifest-path "$manifest" "${scope[@]}" --locked --release --target wasm32-unknown-unknown
       ;;
     *)
       echo "unknown check: $check" >&2

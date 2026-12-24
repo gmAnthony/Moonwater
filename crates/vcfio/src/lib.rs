@@ -31,11 +31,13 @@
 
 mod error;
 mod header;
+mod push;
 mod reader;
 mod record;
 
 pub use error::{Error, ErrorKind};
 pub use header::VcfHeader;
+pub use push::{PushVcfDecoder, PushVcfError};
 pub use reader::{parse_record_line, VcfReader};
 pub use record::VcfRecord;
 

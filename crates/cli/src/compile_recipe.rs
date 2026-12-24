@@ -14,7 +14,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::fusion::{emit_fused_kernels_rust, plan_recipe_fusion, FusionPlan};
+use crate::fusion::{
+    emit_fused_kernels_rust, emit_fused_stream_kernels_rust, plan_recipe_fusion, FusedKernel,
+    FusionPlan, VcfStageKind,
+};
 use crate::json::{parse_json, JsonValue};
 use crate::receipt::canonical_recipe_sha256;
 use crate::registry::{
@@ -45,7 +48,8 @@ Options:
   --emit-only                        Emit the standalone workspace and manifest without running cargo
   --target-dir <DIR>                 Custom Cargo target directory (default: <DIR>/target)
   --no-offline                       Allow Cargo to omit `--offline` (default: offline enabled)
-  --fuse                             Enable Phase E bioinformatics single-pass fusion codegen
+  --fuse                             Enable Phase E bioinformatics single-pass fusion codegen (default)
+  --no-fuse                          Disable Phase E fusion codegen and emit unfused wave runner
   --verify-input <FILE>              Verify single-input native artifact parity against `run-recipe`
   --verify-input-port <NAME>=<FILE>  Verify multi-input native artifact parity (repeatable)
   --force                            Overwrite existing destination files (default: refuse, exit 2)
@@ -683,13 +687,10 @@ fn generate_workspace_cargo_toml(
     if include_wasm {
         out.push_str("    \"wasm\",\n");
     }
-    let opt_level = match target {
-        CompileTarget::Native => "3",
-        CompileTarget::Wasm32UnknownUnknown | CompileTarget::Wasm32Wasip1 => "\"z\"",
-    };
+    let _ = target;
     let _ = write!(
         out,
-        "]\n\n[profile.release]\nopt-level = {opt_level}\nlto = \"thin\"\ncodegen-units = 1\n"
+        "]\n\n[profile.release]\nopt-level = 3\nlto = \"thin\"\ncodegen-units = 1\n"
     );
     out
 }
@@ -2081,13 +2082,117 @@ fn stream_tool_spec(tool_id: &str, tool_version: &str) -> Option<StreamToolSpec>
 fn generate_stream_runner_code(
     validated: &ValidatedRecipe,
     stream_port_order: &[String],
+    fusion_plan: Option<&FusionPlan>,
 ) -> String {
     let mut port_order_lit = String::new();
     for p in stream_port_order {
         let _ = write!(port_order_lit, "{}, ", rust_str(p));
     }
 
-    // Emit each distinct streaming tool's helper and enum variant at most once.
+    let active_plan = fusion_plan.filter(|fp| fp.has_fused_kernels());
+    let fused_stream_defs = active_plan
+        .map(emit_fused_stream_kernels_rust)
+        .unwrap_or_default();
+
+    // Build leader, absorbed-step set, and `(step_idx, port)` routing table for fused kernels.
+    let mut leader_kernel_by_step: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut absorbed_steps: BTreeSet<usize> = BTreeSet::new();
+    let mut route_arms = String::new();
+    let mut fused_enum_variants = String::new();
+    let mut fused_push_dispatch = String::new();
+    let mut fused_end_dispatch = String::new();
+
+    if let Some(fp) = active_plan {
+        for kernel in &fp.kernels {
+            let kid = kernel.kernel_id();
+            let _ = writeln!(
+                fused_enum_variants,
+                "    FusedKernel{kid}(Box<FusedStreamKernel{kid}>),"
+            );
+            let _ = writeln!(
+                fused_push_dispatch,
+                "                StepState::FusedKernel{kid}(k) => k.push(vport, chunk),"
+            );
+            let _ = writeln!(
+                fused_end_dispatch,
+                "                StepState::FusedKernel{kid}(k) => k.end(vport),"
+            );
+            match kernel {
+                FusedKernel::SeqFilterFanout(k) => {
+                    let leader = k.filter_step_idx;
+                    leader_kernel_by_step.insert(leader, kid);
+                    absorbed_steps.insert(leader);
+                    for c in &k.consumers {
+                        absorbed_steps.insert(c.step_idx);
+                    }
+                    let _ = writeln!(
+                        route_arms,
+                        "        ({leader}, p) => Some(Some(({leader}, p))),"
+                    );
+                }
+                FusedKernel::BamFanout(k) => {
+                    let leader = k.consumers[0].step_idx;
+                    leader_kernel_by_step.insert(leader, kid);
+                    for (ci, c) in k.consumers.iter().enumerate() {
+                        absorbed_steps.insert(c.step_idx);
+                        if ci == 0 {
+                            let _ = writeln!(
+                                route_arms,
+                                "        ({}, \"alignments\") => Some(Some(({leader}, \"__bam\"))),",
+                                c.step_idx
+                            );
+                        } else {
+                            let _ = writeln!(
+                                route_arms,
+                                "        ({}, \"alignments\") => Some(None),",
+                                c.step_idx
+                            );
+                        }
+                        if let Some(ref aux) = c.aux_port {
+                            let _ = writeln!(
+                                route_arms,
+                                "        ({}, {}) => Some(Some(({leader}, \"__aux_{ci}\"))),",
+                                c.step_idx,
+                                rust_str(aux)
+                            );
+                        }
+                    }
+                }
+                FusedKernel::VcfPipeline(k) => {
+                    let leader = k.stages[0].step_idx;
+                    leader_kernel_by_step.insert(leader, kid);
+                    absorbed_steps.insert(k.sink_step_idx);
+                    for (si, st) in k.stages.iter().enumerate() {
+                        absorbed_steps.insert(st.step_idx);
+                        match st.kind {
+                            VcfStageKind::VcfNormalize => {
+                                let _ = writeln!(
+                                    route_arms,
+                                    "        ({}, \"reference\") => Some(Some(({leader}, \"__aux_{si}\"))),",
+                                    st.step_idx
+                                );
+                            }
+                            VcfStageKind::VcfBedIntersect => {
+                                let _ = writeln!(
+                                    route_arms,
+                                    "        ({}, \"regions\") => Some(Some(({leader}, \"__aux_{si}\"))),",
+                                    st.step_idx
+                                );
+                            }
+                            VcfStageKind::VcfFilter => {}
+                        }
+                    }
+                    let _ = writeln!(
+                        route_arms,
+                        "        ({leader}, \"variants\") => Some(Some(({leader}, \"__vcf\"))),"
+                    );
+                }
+            }
+        }
+        fused_enum_variants.push_str("    Absorbed,\n");
+    }
+
+    // Emit each distinct unfused streaming tool's helper and enum variant at most once.
     let mut seen_variants = BTreeSet::new();
     let mut err_mappers = String::new();
     let mut enum_variants = String::new();
@@ -2096,6 +2201,17 @@ fn generate_stream_runner_code(
     let mut end_arms = String::new();
 
     for (idx, step) in validated.ordered_steps.iter().enumerate() {
+        if let Some(&kid) = leader_kernel_by_step.get(&idx) {
+            let _ = writeln!(
+                init_arms,
+                "            {idx} => StepState::FusedKernel{kid}(Box::new(FusedStreamKernel{kid}::new(&limits)?)),"
+            );
+            continue;
+        }
+        if absorbed_steps.contains(&idx) {
+            let _ = writeln!(init_arms, "            {idx} => StepState::Absorbed,");
+            continue;
+        }
         if let Some(spec) = stream_tool_spec(step.tool.id, step.tool.version) {
             if seen_variants.insert(spec.variant) {
                 let _ = writeln!(err_mappers, "{}\n", spec.err_mapper_def);
@@ -2121,10 +2237,21 @@ fn generate_stream_runner_code(
     }
 
     let _ = seen_variants;
+    let fused_fallback_arm = if active_plan.is_some() {
+        "            _ => unreachable!(\"fused stream step routed via route_fused_stream_port\"),\n"
+    } else {
+        ""
+    };
 
     format!(
         r##"
 pub const STREAM_PORT_ORDER: &[&str] = &[{port_order_lit}];
+
+fn route_fused_stream_port(step_idx: usize, port: &str) -> Option<Option<(usize, &str)>> {{
+    match (step_idx, port) {{
+{route_arms}        _ => None,
+    }}
+}}
 
 struct TwoPortState<S> {{
     stream: Option<S>,
@@ -2238,8 +2365,9 @@ impl<S> TwoPortState<S> {{
     }}
 }}
 
+{fused_stream_defs}
 {err_mappers}enum StepState {{
-{enum_variants}    BufferedFallback {{
+{fused_enum_variants}{enum_variants}    BufferedFallback {{
         bufs: BTreeMap<String, Vec<u8>>,
         ended: BTreeSet<String>,
     }},
@@ -2336,6 +2464,19 @@ impl CompiledRecipeStream {{
         chunk: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<(), RunnerError> {{
+        if let Some(routed) = route_fused_stream_port(step_idx, port) {{
+            let Some((leader_idx, vport)) = routed else {{
+                return Ok(());
+            }};
+            let mut state = self.steps[leader_idx]
+                .take()
+                .ok_or_else(|| RunnerError::config(format!("step `{{}}` state missing", STEP_IDS[leader_idx])))?;
+            let res = match &mut state {{
+{fused_push_dispatch}                _ => Err(RunnerError::config("expected fused stream kernel state")),
+            }};
+            self.steps[leader_idx] = Some(state);
+            return res;
+        }}
         let is_direct_sink = SINK_STEPS.len() == 1 && SINK_STEPS[0] == step_idx;
         let mut state = self.steps[step_idx]
             .take()
@@ -2351,7 +2492,7 @@ impl CompiledRecipeStream {{
                     Ok(())
                 }}
             }}
-        }};
+{fused_fallback_arm}        }};
         self.steps[step_idx] = Some(state);
         res.map_err(|e| e.with_step_if_none(STEP_IDS[step_idx]).with_tool_if_none(STEP_TOOL_IDS[step_idx]))?;
         if !is_direct_sink {{
@@ -2366,6 +2507,28 @@ impl CompiledRecipeStream {{
         port: &str,
         out: &mut Vec<u8>,
     ) -> Result<(), RunnerError> {{
+        if let Some(routed) = route_fused_stream_port(step_idx, port) {{
+            let Some((leader_idx, vport)) = routed else {{
+                return Ok(());
+            }};
+            let mut state = self.steps[leader_idx]
+                .take()
+                .ok_or_else(|| RunnerError::config(format!("step `{{}}` state missing", STEP_IDS[leader_idx])))?;
+            let res: Result<Option<Vec<(usize, Vec<u8>)>>, RunnerError> = match &mut state {{
+{fused_end_dispatch}                _ => Err(RunnerError::config("expected fused stream kernel state")),
+            }};
+            self.steps[leader_idx] = Some(state);
+            if let Some(outputs) = res? {{
+                for (out_step_idx, bytes) in outputs {{
+                    if SINK_STEPS.len() == 1 && SINK_STEPS[0] == out_step_idx {{
+                        out.extend_from_slice(&bytes);
+                    }} else {{
+                        self.emit_and_propagate(out_step_idx, &bytes, true, out)?;
+                    }}
+                }}
+            }}
+            return Ok(());
+        }}
         let is_direct_sink = SINK_STEPS.len() == 1 && SINK_STEPS[0] == step_idx;
         let mut state = self.steps[step_idx]
             .take()
@@ -2393,7 +2556,7 @@ impl CompiledRecipeStream {{
                     Ok(false)
                 }}
             }}
-        }};
+{fused_fallback_arm}        }};
         self.steps[step_idx] = Some(state);
         let just_finished = res.map_err(|e| e.with_step_if_none(STEP_IDS[step_idx]).with_tool_if_none(STEP_TOOL_IDS[step_idx]))?;
         if !is_direct_sink {{
@@ -3992,7 +4155,11 @@ pub fn build_recipe_receipt(
         fusion_plan.unwrap_or(&empty_fusion),
         validated,
     ));
-    out.push_str(&generate_stream_runner_code(validated, stream_port_order));
+    out.push_str(&generate_stream_runner_code(
+        validated,
+        stream_port_order,
+        fusion_plan,
+    ));
     Ok(out)
 }
 
@@ -4915,7 +5082,7 @@ pub fn cmd_compile_recipe(args: &[String]) -> Result<ExitCode, CliError> {
     let mut emit_only = false;
     let mut offline = true;
     let mut force = false;
-    let mut fuse = false;
+    let mut fuse = true;
     let mut as_json = false;
     let mut target_dir: Option<PathBuf> = None;
     let mut verify_input: Option<PathBuf> = None;
@@ -4967,6 +5134,7 @@ pub fn cmd_compile_recipe(args: &[String]) -> Result<ExitCode, CliError> {
             }
             "--no-offline" => offline = false,
             "--fuse" => fuse = true,
+            "--no-fuse" => fuse = false,
             "--verify-input" => {
                 i += 1;
                 let val = args
