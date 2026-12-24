@@ -266,7 +266,7 @@ function DataPathChapter() {
         <DataPathScene />
         <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
           <span className="font-medium text-foreground">Same answer, three programs.</span> Read count, bases, lengths, GC and N50 for {inputMB()} MB of HG002 reads,
-          one thread each; all three agreed. Each cube’s volume is what the program needs installed. In a browser the same Moonwater tool is a{' '}
+          one thread each; all three agreed. Everything is drawn to one volume scale: the solid cube is the input file, each long box is the most RAM the program held, and each dashed cube is what it needs installed. Blocks show reads moving through the four numbered stages. In a browser the same Moonwater tool is a{' '}
           {fmtMB(SIZES.moonwaterWasmModule)} module.
         </figcaption>
       </figure>

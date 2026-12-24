@@ -23,6 +23,7 @@ describe('home page data-path figures match the committed record', () => {
     expect(result, `${lane.resultName} missing`).toBeDefined();
     expect(result.medianMs).toBe(lane.medianMs);
     expect(result.medianPeakRssMiB).toBe(lane.rssMiB);
+    if ('emptyRssMiB' in lane) expect(result.emptyInputPeakRssMiB).toBe(lane.emptyRssMiB);
   });
 
   it('sizes', () => {

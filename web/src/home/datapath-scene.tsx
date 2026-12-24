@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import { Button } from '../components/ui/button.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
-import { LANES, fmtMB, type LaneId } from './datapath.ts';
-import { LANE_Z, SLOWDOWN, X, blocksAt, laneEndS, loopS, programEdge, realMs, type Vec3 } from './datapath-scene-model.ts';
+import { DATAPATH_PROVENANCE, LANES, fmtMB, emptyRssBytes, rssBytes, type LaneId } from './datapath.ts';
+import { LANE_Z, SLOWDOWN, X, blocksAt, cubeEdge, fileEdge, lane, laneEndS, loopS, ramSide, realMs, type Vec3 } from './datapath-scene-model.ts';
 import { prefersReducedMotion, useInView } from './motion-context.ts';
 
 /*
@@ -17,8 +17,8 @@ const DEFAULT_VIEW: View = { yaw: -0.62, pitch: 0.5 };
 const PITCH_MIN = 0.22;
 const PITCH_MAX = 1.25;
 
-type Face = { pts: Vec3[]; normal: Vec3; fill: string; stroke?: string; dashed?: boolean; depth?: number };
-type Label = { at: Vec3; text: string; mono?: boolean; strong?: boolean; align?: CanvasTextAlign; wideOnly?: boolean };
+type Face = { pts: Vec3[]; normal: Vec3; fill: string; stroke?: string; dashed?: boolean; seeThrough?: boolean; depth?: number };
+type Label = { at: Vec3; text: string; mono?: boolean; strong?: boolean; small?: boolean; align?: CanvasTextAlign; wideOnly?: boolean; dy?: number };
 
 const grey = (l: number, a = 1) => `rgba(${l}, ${l}, ${l}, ${a})`;
 
@@ -41,64 +41,83 @@ function box(center: Vec3, size: Vec3, fill: (normal: Vec3) => string, stroke?: 
 /** Light from above-left: top faces brightest. */
 const lightOf = (n: Vec3) => (n[1] > 0 ? 1 : n[0] !== 0 ? 0.86 : n[2] !== 0 ? 0.74 : 0.6);
 
-/** Block colour: light grey for text, ink once parsed into a record. */
-function blockFill(shade: number) {
+/** Block colour: light grey for raw bytes, ink once parsed; fades when used up. */
+function blockFill(shade: number, opacity: number) {
   const base = 212 - shade * 180;
-  return (n: Vec3) => grey(Math.round(Math.min(245, base * lightOf(n) + (1 - lightOf(n)) * 30 * shade)));
+  return (n: Vec3) => grey(Math.round(Math.min(245, base * lightOf(n) + (1 - lightOf(n)) * 30 * shade)), opacity);
 }
 
-/** A translucent cube for a lane's program; its volume is proportional to its installed size. */
-function program(id: LaneId): Face[] {
-  const e = programEdge(id);
-  return box([X.program, e / 2, LANE_Z[id]], [e, e, e], () => grey(120, 0.05), grey(40, 0.7)).map((face) => ({ ...face, dashed: true }));
+/** The input file: one cube, to the shared volume scale. */
+function fileCube(): Face[] {
+  const e = fileEdge();
+  return box([X.file, e / 2, 0], [e, e, e], (n) => grey(Math.round(200 * lightOf(n) + 30), 0.92), grey(90, 0.6));
 }
 
-/** Where a lane's results land. */
-function sink(z: number): Face[] {
-  return box([X.sink + 0.12, 0.16, z], [0.16, 0.32, 0.5], (n) => grey(Math.round(70 * lightOf(n) + 20)), grey(20, 0.6));
+/** A lane's peak memory: a box the data runs through, its volume to the shared scale. */
+function ramBox(id: LaneId): Face[] {
+  const s = ramSide(id);
+  const len = X.ramEnd - X.ramStart;
+  return box([X.ramStart + len / 2, s / 2, LANE_Z[id]], [len, s, s], () => grey(90, 0.07), grey(30, 0.85)).map((face) => ({ ...face, seeThrough: true }));
+}
+
+/** A stage inside the memory box: a thin plate across it. */
+function stagePlate(id: LaneId, x: number): Face[] {
+  const s = ramSide(id);
+  return box([x, s / 2, LANE_Z[id]], [0.012, s, s], () => grey(60, 0.12), grey(60, 0.35));
+}
+
+/** What a lane's program needs installed: a dashed cube, to the shared scale. */
+function installedCube(id: LaneId): Face[] {
+  const e = cubeEdge(lane(id).sizeBytes);
+  return box([X.installed, e / 2, LANE_Z[id]], [e, e, e], () => grey(120, 0.04), grey(40, 0.7)).map((face) => ({ ...face, dashed: true }));
 }
 
 function staticScene(): { faces: Face[]; labels: Label[] } {
-  const faces: Face[] = [];
-  const labels: Label[] = [];
-  const laneDepth = 1.45;
+  const faces: Face[] = [...fileCube()];
+  const labels: Label[] = [{ at: [X.file, fileEdge() + 0.12, 0], text: `FASTQ file · ${fmtMB(DATAPATH_PROVENANCE.inputBytes)}`, strong: true }];
+  const laneDepth = 1.5;
   for (const l of LANES) {
     const z = LANE_Z[l.id];
     faces.push({
       pts: [
-        [X.start - 0.3, 0, z - laneDepth / 2],
-        [X.start - 0.3, 0, z + laneDepth / 2],
-        [X.sink + 0.4, 0, z + laneDepth / 2],
-        [X.sink + 0.4, 0, z - laneDepth / 2],
+        [X.ramStart - 0.2, 0, z - laneDepth / 2],
+        [X.ramStart - 0.2, 0, z + laneDepth / 2],
+        [X.installed + 0.8, 0, z + laneDepth / 2],
+        [X.installed + 0.8, 0, z - laneDepth / 2],
       ],
       normal: [0, 1, 0],
-      fill: grey(244),
+      fill: grey(245),
       depth: -1e3,
     });
-    faces.push(...program(l.id), ...sink(z));
+    faces.push(...ramBox(l.id), ...installedCube(l.id));
+    for (const x of X.stages) faces.push(...stagePlate(l.id, x));
+    const top = ramSide(l.id);
     labels.push(
-      { at: [X.start - 0.3, 0.3, z], text: `${l.label} · ${fmtMB(l.sizeBytes)}`, strong: true, align: 'left' },
-      { at: [X.program, programEdge(l.id) + 0.14, z], text: l.how, mono: true, wideOnly: true },
+      { at: [X.ramStart - 0.2, 0.02, z + laneDepth / 2 - 0.12], text: l.label, strong: true, align: 'left' },
+      { at: [X.ramStart - 0.2, 0.02, z + laneDepth / 2 - 0.12], text: `RAM ${fmtMB(rssBytes(l))} peak`, mono: true, align: 'left', dy: 15 },
+      { at: [X.installed, cubeEdge(l.sizeBytes) + 0.1, z], text: `installed ${fmtMB(l.sizeBytes)}`, mono: true, wideOnly: true },
     );
+    l.stages.forEach((stage, i) => labels.push({ at: [X.stages[i], top + 0.1, z], text: `${i + 1} ${stage.label}`, mono: true, wideOnly: true, small: true }));
   }
   return { faces, labels };
 }
 
 const STATIC = staticScene();
+const STAGE_HEADS = ['1 · Buffer', '2 · Parse', '3 · Compute', '4 · Kept'];
 
 function project(p: Vec3, view: View) {
   const cyaw = Math.cos(view.yaw);
   const syaw = Math.sin(view.yaw);
   const cp = Math.cos(view.pitch);
   const sp = Math.sin(view.pitch);
-  const x = p[0] - 2.2;
+  const x = p[0] - 1.9;
   const xr = x * cyaw + p[2] * syaw;
   const zr = -x * syaw + p[2] * cyaw;
   return { x: xr, y: p[1] * cp - zr * sp, depth: p[1] * sp + zr * cp };
 }
 
 function facesViewer(n: Vec3, view: View) {
-  return project([n[0] + 2.2, n[1], n[2]], view).depth > 1e-6;
+  return project([n[0] + 1.9, n[1], n[2]], view).depth > 1e-6;
 }
 
 function draw(canvas: HTMLCanvasElement, view: View, t: number) {
@@ -113,7 +132,7 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const scale = Math.min(w / (w < 640 ? 7.4 : 6.6), h / 4.1);
+  const scale = Math.min(w / (w < 640 ? 8.6 : 7.8), h / 4.6);
   const cx = w / 2;
   const cy = h / 2 + scale * 0.15;
   const toScreen = (p: Vec3) => {
@@ -123,11 +142,11 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
 
   const faces: Face[] = [...STATIC.faces];
   for (const l of LANES) {
-    for (const b of blocksAt(l.id, t)) faces.push(...box(b.center, [b.size, b.size, b.size * 0.8], blockFill(b.shade)));
+    for (const b of blocksAt(l.id, t)) faces.push(...box(b.center, [b.size, b.size, b.size], blockFill(b.shade, b.opacity)));
   }
 
   const drawn = faces
-    .filter((face) => face.depth !== undefined || face.dashed || facesViewer(face.normal, view))
+    .filter((face) => face.depth !== undefined || face.dashed || face.seeThrough || facesViewer(face.normal, view))
     .map((face) => {
       const pts = face.pts.map(toScreen);
       const depth = face.depth ?? pts.reduce((sum, p) => sum + p.depth, 0) / pts.length;
@@ -157,13 +176,13 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
   for (const label of STATIC.labels) {
     if (label.wideOnly && w < 640) continue;
     const p = toScreen(label.at);
-    ctx.font = label.strong ? `500 13px ${sans}` : `11px ${label.mono ? mono : sans}`;
+    ctx.font = label.strong ? `500 13px ${sans}` : `${label.small ? 10 : 11}px ${label.mono ? mono : sans}`;
     ctx.fillStyle = label.strong ? '#0a0a0a' : '#6b6b6b';
     ctx.textAlign = label.align ?? 'center';
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.strokeText(label.text, p.sx, p.sy);
-    ctx.fillText(label.text, p.sx, p.sy);
+    ctx.strokeText(label.text, p.sx, p.sy + (label.dy ?? 0));
+    ctx.fillText(label.text, p.sx, p.sy + (label.dy ?? 0));
   }
 }
 
@@ -300,8 +319,9 @@ export function DataPathScene() {
             <TableRow>
               <TableHead>Program</TableHead>
               <TableHead className="text-right">Time, ms</TableHead>
+              <TableHead className="text-right">Peak RAM</TableHead>
+              <TableHead className="text-right">On an empty file</TableHead>
               <TableHead className="text-right">Installed</TableHead>
-              <TableHead className="text-right">Peak memory</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -311,8 +331,34 @@ export function DataPathScene() {
                 <TableCell className="mw-num text-right">
                   <span ref={(node) => { clockRefs.current[l.id] = node; }} /> <span className="text-muted-foreground">/ {Math.round(l.medianMs)}</span>
                 </TableCell>
+                <TableCell className="mw-num text-right">{fmtMB(rssBytes(l))}</TableCell>
+                <TableCell className="mw-num text-right text-muted-foreground">{fmtMB(emptyRssBytes(l))}</TableCell>
                 <TableCell className="mw-num text-right">{fmtMB(l.sizeBytes)}</TableCell>
-                <TableCell className="mw-num text-right">{l.rssMiB} MiB</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <div className="overflow-x-auto">
+        <Table className="mw-table w-full text-sm">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Where the data goes</TableHead>
+              {STAGE_HEADS.map((h) => (
+                <TableHead key={h}>{h}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {LANES.map((l) => (
+              <TableRow key={l.id}>
+                <TableCell className={l.id === 'moonwater' ? 'font-medium align-top' : 'align-top'}>{l.label}</TableCell>
+                {l.stages.map((st) => (
+                  <TableCell key={st.label} className="min-w-[9rem] align-top whitespace-normal">
+                    <span className="mw-num block">{st.label}</span>
+                    <span className="block text-xs text-muted-foreground">{st.detail}</span>
+                  </TableCell>
+                ))}
               </TableRow>
             ))}
           </TableBody>

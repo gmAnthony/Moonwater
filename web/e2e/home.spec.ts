@@ -137,7 +137,7 @@ test('the data-path scene turns on drag and keys, and starts paused under reduce
   const section = page.locator('#datapath');
   // Reduced motion: a still frame with Moonwater finished, and a Play button.
   await expect(section.getByRole('button', { name: 'Play' })).toBeVisible();
-  await expect(section.getByRole('row', { name: /^Moonwater/ })).toContainText('154 / 154');
+  await expect(section.getByRole('row', { name: /^Moonwater/ }).first()).toContainText('81 / 81');
   const before = await scene.screenshot();
   const box = await scene.boundingBox();
   if (!box) throw new Error('scene has no box');
