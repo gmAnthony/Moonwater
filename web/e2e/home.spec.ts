@@ -14,8 +14,7 @@ test('the home page explains the project, links into the catalog and never fetch
   }
   // Counts come from the served snapshot, not hard-coded copy.
   await expect(home.getByText(/Moonwater · snapshot dev-2026-12-08/)).toBeVisible();
-  // The hero schematic and the module-size chart are announced as images with a text alternative.
-  await expect(home.getByRole('img', { name: 'Schematic of the fastq-qc-bundle recipe' })).toBeVisible();
+  // The module-size chart is announced as an image with a text alternative.
   await expect(home.getByRole('img', { name: /Browser module size for each of \d+ tools/ })).toBeVisible();
   await home.getByRole('link', { name: 'Browse the tools' }).first().click();
   await expect(page).toHaveURL(/\/tools$/);
@@ -32,22 +31,28 @@ test('install options are keyboard-reachable tabs', async ({ page }) => {
   await expect(page.getByText('pip install moonwater')).toBeVisible();
 });
 
-test('the hero animation can be paused and honours reduced motion', async ({ browser }) => {
-  const context = await browser.newContext({ reducedMotion: 'no-preference' });
+test('the hero water is decorative, still under reduced motion, and ripples on click', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce' });
   const page = await context.newPage();
   await page.goto('/');
-  const figure = page.getByTestId('home-page').locator('figure[data-motion]');
-  await expect(figure).toHaveAttribute('data-motion', 'playing');
-  await page.getByRole('button', { name: 'Pause' }).click();
-  await expect(figure).toHaveAttribute('data-motion', 'paused');
-  await expect(page.getByRole('button', { name: 'Play' })).toHaveAttribute('aria-pressed', 'true');
+  const water = page.getByTestId('hero-water');
+  await expect(water).toBeVisible();
+  await expect(page.locator('[aria-hidden="true"]:has([data-testid="hero-water"])')).toHaveCount(1);
+  const pixels = () => water.evaluate((canvas: HTMLCanvasElement) => {
+    const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? new Uint8ClampedArray();
+    let on = 0;
+    for (let i = 3; i < data.length; i += 4) on += data[i] ? 1 : 0;
+    return on;
+  });
+  const before = await pixels();
+  await page.waitForTimeout(400);
+  expect(await pixels(), 'reduced motion keeps the surface still').toBe(before);
+  const box = await water.boundingBox();
+  if (!box) throw new Error('no water canvas');
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.4);
+  await page.waitForTimeout(300);
+  expect(await pixels(), 'a click makes a ripple').not.toBe(before);
   await context.close();
-
-  const reduced = await browser.newContext({ reducedMotion: 'reduce' });
-  const still = await reduced.newPage();
-  await still.goto('/');
-  await expect(still.getByTestId('home-page').locator('figure[data-motion]')).toHaveAttribute('data-motion', 'paused');
-  await reduced.close();
 });
 
 test('the logo returns to the home page', async ({ page }) => {

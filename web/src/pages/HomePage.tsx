@@ -29,8 +29,8 @@ import {
   type EvidenceLink,
   type Timing,
 } from '../home/content.ts';
-import { PipelineFigure } from '../home/pipeline-figure.tsx';
 import { homeStats, type HomeStats } from '../home/stats.ts';
+import { WaterBackground } from '../home/water.tsx';
 import { GITHUB_RELEASES_URL, NPM_WASM_URL, PYPI_MOONWATER_URL, WORKFLOW_MODULES_URL, githubBlobUrl } from '../lib/links.ts';
 import { cn } from '../lib/utils.ts';
 import '../home/home.css';
@@ -106,17 +106,18 @@ function Hero({ stats }: { stats: HomeStats }) {
   }
 
   return (
-    <section aria-labelledby="home-title" className="space-y-12 pt-2 lg:pt-6">
-      <div className="space-y-8">
-        <p className="mw-num text-xs text-muted-foreground">
-          Moonwater · snapshot <span className="text-foreground">{stats.snapshotId}</span> · MIT OR Apache-2.0
-        </p>
-        <h1 id="home-title" className="max-w-4xl text-[2.5rem] leading-[1.04] font-medium tracking-[-0.035em] text-balance sm:text-6xl">
-          Verifiable building blocks for sequencing pipelines.
-        </h1>
-      </div>
-      <div className="grid items-end gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
-        <div className="space-y-7">
+    <section aria-labelledby="home-title" className="space-y-12">
+      <div data-water-zone className="relative space-y-12 pt-2 pb-16 lg:pt-6 lg:pb-24">
+        <WaterBackground />
+        <div className="space-y-8">
+          <p className="mw-num text-xs text-muted-foreground">
+            Moonwater · snapshot <span className="text-foreground">{stats.snapshotId}</span> · MIT OR Apache-2.0
+          </p>
+          <h1 id="home-title" className="max-w-4xl text-[2.5rem] leading-[1.04] font-medium tracking-[-0.035em] text-balance sm:text-6xl">
+            Verifiable building blocks for sequencing pipelines.
+          </h1>
+        </div>
+        <div className="max-w-xl space-y-7">
           <p className="text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
             Small Rust tools for FASTQ, BAM, VCF, BED and GFF. Each is written once, published with a contract, and compiled for the command
             line, Python, workflow engines and the browser, with the same bytes out on every target.
@@ -127,12 +128,11 @@ function Hero({ stats }: { stats: HomeStats }) {
                 Browse the tools <ArrowRight aria-hidden="true" />
               </Link>
             </Button>
-            <Button asChild size="lg" variant="outline">
+            <Button asChild size="lg" variant="outline" className="bg-background">
               <a href="#start">Install</a>
             </Button>
           </div>
         </div>
-        <PipelineFigure />
       </div>
       <dl className="mw-rule grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {facts.map((fact, index) => (

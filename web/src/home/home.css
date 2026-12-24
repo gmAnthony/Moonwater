@@ -145,3 +145,16 @@
     transition: none;
   }
 }
+
+/* Hero water: crisp dither pixels, fading out before the fact strip. */
+.mw-water canvas {
+  image-rendering: pixelated;
+}
+
+.mw-water {
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+[data-water-zone] {
+  isolation: isolate;
+}
