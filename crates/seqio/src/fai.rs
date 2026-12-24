@@ -758,7 +758,7 @@ fn read_bounded_line<R: BufRead>(
         if avail.is_empty() {
             return Ok(total);
         }
-        let nl = avail.iter().position(|&b| b == b'\n');
+        let nl = crate::line::find_newline(avail);
         let take = match nl {
             Some(pos) => pos + 1,
             None => avail.len(),

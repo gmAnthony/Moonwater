@@ -186,6 +186,27 @@ fn mutated_inputs_never_panic_and_are_buffer_independent() {
             .collect();
         assert_eq!(a, b, "{fq:?}");
         assert!(a.iter().filter(|r| r.is_err()).count() <= 1);
+
+        let mut c = Vec::new();
+        let c_res = FastqReader::with_limits(&fq[..], limits).try_for_each_record(|rf| {
+            c.push(Ok(rf.to_owned()));
+            Ok::<(), moonwater_seqio::Error>(())
+        });
+        if let Err(e) = c_res {
+            c.push(Err((e.kind(), e.line())));
+        }
+        assert_eq!(a, c, "try_for_each_record whole mismatch on {fq:?}");
+
+        let mut d = Vec::new();
+        let d_res = FastqReader::with_limits(BufReader::with_capacity(1, &fq[..]), limits)
+            .try_for_each_record(|rf| {
+                d.push(Ok(rf.to_owned()));
+                Ok::<(), moonwater_seqio::Error>(())
+            });
+        if let Err(e) = d_res {
+            d.push(Err((e.kind(), e.line())));
+        }
+        assert_eq!(a, d, "try_for_each_record 1B mismatch on {fq:?}");
     }
 }
 

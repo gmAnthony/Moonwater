@@ -249,7 +249,7 @@ impl<R: BufRead> GffReader<R> {
                 break;
             }
             any = true;
-            let newline = buf.iter().position(|&b| b == b'\n');
+            let newline = find_newline(buf);
             let take = newline.unwrap_or(buf.len());
             let new_len = self
                 .line_buf
@@ -276,6 +276,96 @@ impl<R: BufRead> GffReader<R> {
 enum LineReadError {
     Io(io::Error),
     TooLong,
+}
+
+const LO7: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+const HI: u64 = 0x8080_8080_8080_8080;
+const NL_SPLAT: u64 = 0x0A0A_0A0A_0A0A_0A0A;
+
+#[inline(always)]
+const fn eq_byte_mask(w: u64, splat: u64) -> u64 {
+    let x = w ^ splat;
+    !((x & LO7).wrapping_add(LO7) | x) & HI
+}
+
+#[inline]
+fn find_newline_swar(buf: &[u8]) -> Option<usize> {
+    let (chunks, rem) = buf.as_chunks::<8>();
+    let mut offset = 0usize;
+    for chunk in chunks {
+        let m = eq_byte_mask(u64::from_le_bytes(*chunk), NL_SPLAT);
+        if m != 0 {
+            return Some(offset + (m.trailing_zeros() >> 3) as usize);
+        }
+        offset += 8;
+    }
+    for (i, &b) in rem.iter().enumerate() {
+        if b == b'\n' {
+            return Some(offset + i);
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "x86_64", target_feature = "simd128"))]
+#[inline(always)]
+fn mask16_eq(chunk: &[u8; 16], needle: u8) -> u16 {
+    let mut m = 0u16;
+    let mut i = 0;
+    while i < 16 {
+        m |= u16::from(chunk[i] == needle) << i;
+        i += 1;
+    }
+    m
+}
+
+#[cfg(any(test, target_arch = "x86_64", target_feature = "simd128"))]
+#[inline]
+fn find_newline_autovec(buf: &[u8]) -> Option<usize> {
+    let Some((first, rest)) = buf.split_first_chunk::<16>() else {
+        return find_newline_swar(buf);
+    };
+    let m = mask16_eq(first, b'\n');
+    if m != 0 {
+        return Some(m.trailing_zeros() as usize);
+    }
+
+    let (blocks, rem) = rest.as_chunks::<64>();
+    let mut offset = 16usize;
+    for blk in blocks {
+        let (lanes, _) = blk.as_chunks::<16>();
+        let m0 = u64::from(mask16_eq(&lanes[0], b'\n'));
+        let m1 = u64::from(mask16_eq(&lanes[1], b'\n'));
+        let m2 = u64::from(mask16_eq(&lanes[2], b'\n'));
+        let m3 = u64::from(mask16_eq(&lanes[3], b'\n'));
+        let mask = m0 | (m1 << 16) | (m2 << 32) | (m3 << 48);
+        if mask != 0 {
+            return Some(offset + mask.trailing_zeros() as usize);
+        }
+        offset += 64;
+    }
+
+    let (tail16, rem2) = rem.as_chunks::<16>();
+    for lane in tail16 {
+        let m = mask16_eq(lane, b'\n');
+        if m != 0 {
+            return Some(offset + m.trailing_zeros() as usize);
+        }
+        offset += 16;
+    }
+    find_newline_swar(rem2).map(|i| offset + i)
+}
+
+#[inline]
+fn find_newline(buf: &[u8]) -> Option<usize> {
+    #[cfg(any(target_arch = "x86_64", target_feature = "simd128"))]
+    {
+        find_newline_autovec(buf)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_feature = "simd128")))]
+    {
+        find_newline_swar(buf)
+    }
 }
 
 fn strip_trailing_cr(buf: &mut Vec<u8>) {
@@ -406,4 +496,26 @@ fn parse_u64_strict(bytes: &[u8]) -> Option<u64> {
         val = val.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
     }
     Some(val)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_newline_variants_match_scalar() {
+        let mut buf = [0x0bu8; 160];
+        for len in 0..=buf.len() {
+            let slice = &mut buf[..len];
+            slice.fill(0x0b);
+            assert_eq!(find_newline_swar(slice), None);
+            assert_eq!(find_newline_autovec(slice), None);
+            for pos in 0..len {
+                slice[pos] = b'\n';
+                assert_eq!(find_newline_swar(slice), Some(pos));
+                assert_eq!(find_newline_autovec(slice), Some(pos));
+                slice[pos] = 0x0b;
+            }
+        }
+    }
 }
