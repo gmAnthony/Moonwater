@@ -2437,7 +2437,7 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
                         let mut offset: u64 = 0;
                         let mut hit_err = false;
                         while cursor < chunk.len() {{
-                            let end = chunk[cursor..].iter().position(|&b| b == b'\n').map_or(chunk.len(), |i| cursor + i);
+                            let end = moonwater_vcfio::find_newline(&chunk[cursor..]).map_or(chunk.len(), |i| cursor + i);
                             let mut raw_line = &chunk[cursor..end];
                             if raw_line.last() == Some(&b'\r') {{
                                 raw_line = &raw_line[..raw_line.len() - 1];

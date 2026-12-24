@@ -411,4 +411,46 @@ fn parallel_max_records_and_malformed_input_match_single_thread() {
             compute_stats(&bad[..], &cfg, &Limits::default().with_threads(threads)).unwrap_err();
         assert_eq!(act_bad.to_string(), exp_bad.to_string());
     }
+
+    // Multi-batch FASTQ: exact max_records boundary, TooManyRecords, and SeqIo error precedence.
+    let fq_input = make_multi_batch_seq_input(Format::Fastq, 700_000);
+    let fq_cfg = Config::new(Format::Fastq);
+    let fq_full =
+        compute_stats(&fq_input[..], &fq_cfg, &Limits::default().with_threads(1)).unwrap();
+    let fq_total = fq_full.record_count as usize;
+    assert!(fq_total > 100);
+
+    let fq_lim_ok = Limits::new(1024 * 1024, fq_total);
+    for threads in [2usize, 4, 8] {
+        let act = compute_stats(&fq_input[..], &fq_cfg, &fq_lim_ok.with_threads(threads)).unwrap();
+        assert_eq!(act, fq_full);
+    }
+
+    let fq_lim_fail = Limits::new(1024 * 1024, fq_total - 1);
+    let fq_exp_err =
+        compute_stats(&fq_input[..], &fq_cfg, &fq_lim_fail.with_threads(1)).unwrap_err();
+    assert!(matches!(fq_exp_err, Error::TooManyRecords { limit } if limit == fq_total - 1));
+    for threads in [2usize, 4, 8] {
+        let act_err =
+            compute_stats(&fq_input[..], &fq_cfg, &fq_lim_fail.with_threads(threads)).unwrap_err();
+        assert_eq!(act_err.to_string(), fq_exp_err.to_string());
+    }
+
+    // When record `max_records` itself has a SeqIo parse error, SeqIo wins over TooManyRecords
+    // across all thread counts (matching single-threaded `read_record` before `acc.push`).
+    let mut fq_bad_at_limit = fq_input.clone();
+    fq_bad_at_limit.extend_from_slice(b"@bad_at_limit\nA C\n+\nIII\n");
+    let lim_at_bad = Limits::new(1024 * 1024, fq_total);
+    let exp_seq_wins =
+        compute_stats(&fq_bad_at_limit[..], &fq_cfg, &lim_at_bad.with_threads(1)).unwrap_err();
+    assert!(matches!(exp_seq_wins, Error::SeqIo(_)));
+    for threads in [2usize, 4, 8] {
+        let act_seq_wins = compute_stats(
+            &fq_bad_at_limit[..],
+            &fq_cfg,
+            &lim_at_bad.with_threads(threads),
+        )
+        .unwrap_err();
+        assert_eq!(act_seq_wins.to_string(), exp_seq_wins.to_string());
+    }
 }

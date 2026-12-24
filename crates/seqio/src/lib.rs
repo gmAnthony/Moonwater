@@ -39,7 +39,7 @@ pub use fai::{parse_region, FaiByteRange, FaiEntry, FaiError, FaiIndex, GenomicR
 pub use fasta::FastaReader;
 pub use fastq::FastqReader;
 pub use push::{Format, PushSeqDecoder, PushSeqError, Record};
-pub use record::{FastaRecord, FastqRecord};
+pub use record::{FastaRecord, FastqRecord, FastqRecordRef};
 pub use write::{FastaWriter, FastqWriter, LineWidth};
 
 /// Resource limits for readers. These bound memory; they never change which

@@ -148,6 +148,66 @@ impl<R: BufRead> FastaReader<R> {
 
         // Sequence lines until the next header or end of input.
         loop {
+            let (consumed, done, fall_back) = {
+                let buf = match line::fill(&mut self.inner) {
+                    Ok(b) => b,
+                    Err(e) => return Err(self.io_err(e, true)),
+                };
+                if buf.is_empty() {
+                    return Ok(true);
+                }
+                let mut pos = 0usize;
+                let mut finished_record = false;
+                let mut need_slow = false;
+                let cap = max.saturating_sub(record.header.len());
+                while pos < buf.len() {
+                    let b = buf[pos];
+                    if b == b'>' {
+                        finished_record = true;
+                        break;
+                    }
+                    if b == b';' {
+                        need_slow = true;
+                        break;
+                    }
+                    let Some(nl) = line::find_newline(&buf[pos..]) else {
+                        need_slow = true;
+                        break;
+                    };
+                    let raw = &buf[pos..pos + nl];
+                    let Some(new_len) = record.seq.len().checked_add(raw.len()) else {
+                        need_slow = true;
+                        break;
+                    };
+                    if new_len > cap {
+                        need_slow = true;
+                        break;
+                    }
+                    let seq_line = if raw.last() == Some(&b'\r') {
+                        &raw[..raw.len() - 1]
+                    } else {
+                        raw
+                    };
+                    if line::first_non_graphic(seq_line).is_some() {
+                        need_slow = true;
+                        break;
+                    }
+                    record.seq.extend_from_slice(seq_line);
+                    pos += nl + 1;
+                    self.line += 1;
+                }
+                (pos, finished_record, need_slow)
+            };
+            if consumed > 0 {
+                self.inner.consume(consumed);
+            }
+            if done {
+                return Ok(true);
+            }
+            if !fall_back {
+                continue;
+            }
+
             let next = line::peek(&mut self.inner).map_err(|e| self.io_err(e, true))?;
             match next {
                 None | Some(b'>') => return Ok(true),

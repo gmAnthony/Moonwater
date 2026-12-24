@@ -34,8 +34,8 @@ use std::fmt::{self, Write as _};
 use std::io::BufRead;
 
 use moonwater_seqio::{
-    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, FastqRecord,
-    Format as PushFormat, PushSeqDecoder, PushSeqError, ReaderLimits,
+    Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastqReader, Format as PushFormat,
+    PushSeqDecoder, PushSeqError, ReaderLimits,
 };
 
 /// Phred ASCII quality encoding. Explicit scientific choice—never guessed.
@@ -274,8 +274,9 @@ struct QualAccumulator {
     record_count: u64,
     empty_record_count: u64,
     total_bases: u64,
-    /// Exact counts for printable ASCII quality bytes `33..=126` (`94` bins).
-    hist: [u64; 94],
+    /// 4-way striped byte histogram indexed directly by raw ASCII byte (avoids
+    /// per-byte bounds checks and store-to-load forwarding stalls on repeated Q scores).
+    hist: [[u64; 256]; 4],
 }
 
 impl QualAccumulator {
@@ -286,7 +287,7 @@ impl QualAccumulator {
             record_count: 0,
             empty_record_count: 0,
             total_bases: 0,
-            hist: [0u64; 94],
+            hist: [[0u64; 256]; 4],
         }
     }
 
@@ -308,8 +309,15 @@ impl QualAccumulator {
                     });
                 }
             }
-            for &byte in qual {
-                self.hist[usize::from(byte - 33)] += 1;
+            let (chunks, rem) = qual.as_chunks::<4>();
+            for &[b0, b1, b2, b3] in chunks {
+                self.hist[0][b0 as usize] += 1;
+                self.hist[1][b1 as usize] += 1;
+                self.hist[2][b2 as usize] += 1;
+                self.hist[3][b3 as usize] += 1;
+            }
+            for &byte in rem {
+                self.hist[0][byte as usize] += 1;
             }
         }
         self.record_count += 1;
@@ -329,8 +337,14 @@ impl QualAccumulator {
             .total_bases
             .checked_add(other.total_bases)
             .ok_or(Error::Overflow)?;
-        for (dst, &src) in self.hist.iter_mut().zip(other.hist.iter()) {
-            *dst = dst.checked_add(src).ok_or(Error::Overflow)?;
+        for ascii in 33usize..=126usize {
+            let other_sum = other.hist[0][ascii]
+                + other.hist[1][ascii]
+                + other.hist[2][ascii]
+                + other.hist[3][ascii];
+            self.hist[0][ascii] = self.hist[0][ascii]
+                .checked_add(other_sum)
+                .ok_or(Error::Overflow)?;
         }
         Ok(())
     }
@@ -348,7 +362,9 @@ impl QualAccumulator {
         let total_u128 = u128::from(self.total_bases);
 
         for ascii in self.offset..=126u8 {
-            let count = self.hist[usize::from(ascii - 33)];
+            let idx = usize::from(ascii);
+            let count =
+                self.hist[0][idx] + self.hist[1][idx] + self.hist[2][idx] + self.hist[3][idx];
             if count == 0 {
                 continue;
             }
@@ -390,53 +406,17 @@ impl QualAccumulator {
     }
 }
 
-/// Target quality bytes packed per work batch when `Limits::threads > 1` (ADR-0006).
+/// Target raw FASTQ bytes per work chunk when `Limits::threads > 1` (ADR-0006).
 #[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_BATCH_TARGET_BYTES: usize = 256 * 1024;
-#[cfg(not(target_arch = "wasm32"))]
-const PARALLEL_BATCH_MAX_RECORDS: usize = 16_384;
 
-#[cfg(not(target_arch = "wasm32"))]
-struct QualBatch {
-    first_record: u64,
-    data: Vec<u8>,
-    ends: Vec<usize>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl QualBatch {
-    fn with_capacity(bytes: usize) -> Self {
-        Self {
-            first_record: 0,
-            data: Vec::with_capacity(bytes),
-            ends: Vec::with_capacity(2048),
-        }
-    }
-
-    fn reset(&mut self, first_record: u64) {
-        self.first_record = first_record;
-        self.data.clear();
-        self.ends.clear();
-    }
-
-    fn push(&mut self, qual: &[u8]) {
-        self.data.extend_from_slice(qual);
-        self.ends.push(self.data.len());
-    }
-
-    fn is_full(&self) -> bool {
-        self.data.len() >= PARALLEL_BATCH_TARGET_BYTES
-            || self.ends.len() >= PARALLEL_BATCH_MAX_RECORDS
-    }
-}
-
-/// Deterministic parallel Phred quality reducer (`Limits::threads > 1`, ADR-0006 Pattern 1).
+/// Deterministic chunk-parallel Phred quality reducer (`Limits::threads > 1`, ADR-0006 Pattern 1).
 ///
-/// The calling thread owns `reader` (no `Send` bound required), parses FASTQ records
-/// sequentially into flat recycled batches, and dispatches them over a bounded
-/// `sync_channel(2 * threads)`. Workers validate Phred bounds with an `AtomicU64`
-/// earliest-error fence, tally local 94-bin Phred histograms without contention, and
-/// merge deterministically at EOF.
+/// The calling thread splits raw 4-line FASTQ chunks via [`FastqReader::read_raw_chunk`],
+/// while workers parse, validate ASCII/Phred bounds, and tally local 94-bin Phred
+/// histograms in parallel via [`FastqReader::with_offsets`] and zero-copy
+/// [`FastqReader::try_for_each_record`]. Exact single-threaded error precedence is
+/// preserved via an `AtomicU64` earliest-error fence.
 #[cfg(not(target_arch = "wasm32"))]
 fn compute_qual_summary_parallel<R: BufRead>(
     reader: R,
@@ -446,12 +426,30 @@ fn compute_qual_summary_parallel<R: BufRead>(
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
 
+    enum WorkerStop {
+        Fence,
+        SeqIo(SeqIoError),
+        Tool(Error),
+    }
+
+    impl From<SeqIoError> for WorkerStop {
+        fn from(err: SeqIoError) -> Self {
+            WorkerStop::SeqIo(err)
+        }
+    }
+
+    struct RawChunk {
+        initial_line: u64,
+        first_rec_idx: u64,
+        bytes: Vec<u8>,
+    }
+
     let threads = limits.threads;
     let channel_cap = threads.saturating_mul(2).max(2);
-    let (work_tx, work_rx) = mpsc::sync_channel::<QualBatch>(channel_cap);
+    let (work_tx, work_rx) = mpsc::sync_channel::<RawChunk>(channel_cap);
     let work_rx = Arc::new(Mutex::new(work_rx));
     let (recycle_tx, recycle_rx) =
-        mpsc::sync_channel::<QualBatch>(channel_cap.saturating_add(threads));
+        mpsc::sync_channel::<Vec<u8>>(channel_cap.saturating_add(threads));
     let earliest_error = Arc::new(AtomicU64::new(u64::MAX));
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
 
@@ -467,38 +465,53 @@ fn compute_qual_summary_parallel<R: BufRead>(
                 let mut first_err: Option<(u64, Error)> = None;
 
                 loop {
-                    let batch = {
+                    let chunk = {
                         let guard = rx.lock().expect("seq-qual work queue poisoned");
                         guard.recv()
                     };
-                    let Ok(batch) = batch else {
+                    let Ok(chunk) = chunk else {
                         break;
                     };
 
-                    if batch.first_record >= err_fence.load(Ordering::Acquire) {
-                        let _ = rec_tx.try_send(batch);
+                    if chunk.first_rec_idx >= err_fence.load(Ordering::Acquire) {
+                        let _ = rec_tx.try_send(chunk.bytes);
                         break;
                     }
 
-                    let mut start = 0usize;
+                    let mut cr = FastqReader::with_offsets(
+                        &chunk.bytes[..],
+                        reader_limits,
+                        chunk.initial_line,
+                        chunk.first_rec_idx,
+                    );
+                    let mut rec_idx = chunk.first_rec_idx;
                     let mut hit_err = false;
-                    for (offset, &end) in batch.ends.iter().enumerate() {
-                        let record_idx = batch.first_record + offset as u64;
-                        if record_idx >= err_fence.load(Ordering::Acquire) {
-                            hit_err = true;
-                            break;
+                    let res = cr.try_for_each_record(|rec| {
+                        let idx = rec_idx;
+                        if idx >= err_fence.load(Ordering::Acquire) {
+                            return Err(WorkerStop::Fence);
                         }
-                        let qual = &batch.data[start..end];
-                        start = end;
-                        if let Err(err) = acc.push_record_at(qual, record_idx) {
-                            err_fence.fetch_min(record_idx, Ordering::AcqRel);
-                            first_err = Some((record_idx, err));
-                            hit_err = true;
-                            break;
+                        rec_idx += 1;
+                        acc.push_record_at(rec.qual, idx).map_err(WorkerStop::Tool)
+                    });
+                    if let Err(stop) = res {
+                        hit_err = true;
+                        match stop {
+                            WorkerStop::Fence => {}
+                            WorkerStop::SeqIo(seq_err) => {
+                                let err_idx = rec_idx;
+                                err_fence.fetch_min(err_idx, Ordering::AcqRel);
+                                first_err = Some((err_idx, Error::SeqIo(seq_err)));
+                            }
+                            WorkerStop::Tool(err) => {
+                                let err_idx = rec_idx.saturating_sub(1);
+                                err_fence.fetch_min(err_idx, Ordering::AcqRel);
+                                first_err = Some((err_idx, err));
+                            }
                         }
                     }
 
-                    let _ = rec_tx.try_send(batch);
+                    let _ = rec_tx.try_send(chunk.bytes);
                     if hit_err {
                         break;
                     }
@@ -512,51 +525,37 @@ fn compute_qual_summary_parallel<R: BufRead>(
         drop(work_rx);
         drop(recycle_tx);
 
-        let take_batch = |first_record: u64| -> QualBatch {
-            let mut b = recycle_rx
-                .try_recv()
-                .unwrap_or_else(|_| QualBatch::with_capacity(PARALLEL_BATCH_TARGET_BYTES));
-            b.reset(first_record);
-            b
-        };
-
         let mut reader_err: Option<(u64, Error)> = None;
-        let mut next_record: u64 = 0;
-        let mut batch = take_batch(0);
         let mut fq = FastqReader::with_limits(reader, reader_limits);
-        let mut rec = FastqRecord::default();
 
         loop {
-            if next_record >= earliest_error.load(Ordering::Acquire) {
+            if fq.records_read() >= earliest_error.load(Ordering::Acquire) {
                 break;
             }
-            match fq.read_record(&mut rec) {
-                Ok(true) => {
-                    batch.push(&rec.qual);
-                    next_record += 1;
-                    if batch.is_full() {
-                        let filled = std::mem::replace(&mut batch, take_batch(next_record));
-                        if work_tx.send(filled).is_err() {
-                            break;
-                        }
-                    }
-                }
-                Ok(false) => {
-                    if !batch.ends.is_empty()
-                        && batch.first_record < earliest_error.load(Ordering::Acquire)
+            let mut bytes = recycle_rx
+                .try_recv()
+                .unwrap_or_else(|_| Vec::with_capacity(PARALLEL_BATCH_TARGET_BYTES));
+            match fq.read_raw_chunk(PARALLEL_BATCH_TARGET_BYTES, &mut bytes) {
+                Ok(Some((initial_line, first_rec_idx, _))) => {
+                    if work_tx
+                        .send(RawChunk {
+                            initial_line,
+                            first_rec_idx,
+                            bytes,
+                        })
+                        .is_err()
                     {
-                        let _ = work_tx.send(batch);
+                        break;
                     }
-                    break;
                 }
+                Ok(None) => break,
                 Err(seq_err) => {
-                    if !batch.ends.is_empty()
-                        && batch.first_record < earliest_error.load(Ordering::Acquire)
-                    {
-                        let _ = work_tx.send(batch);
+                    if seq_err.kind() == SeqIoErrorKind::AfterError {
+                        break;
                     }
-                    earliest_error.fetch_min(next_record, Ordering::AcqRel);
-                    reader_err = Some((next_record, Error::SeqIo(seq_err)));
+                    let err_rec = fq.records_read();
+                    earliest_error.fetch_min(err_rec, Ordering::AcqRel);
+                    reader_err = Some((err_rec, Error::SeqIo(seq_err)));
                     break;
                 }
             }
@@ -612,13 +611,12 @@ pub fn compute_qual_summary<R: BufRead>(
 
     let reader_limits = ReaderLimits::new(limits.max_record_bytes);
     let mut fq = FastqReader::with_limits(reader, reader_limits);
-    let mut rec = FastqRecord::default();
     let mut acc = QualAccumulator::new(config.encoding);
 
-    while fq.read_record(&mut rec)? {
+    fq.try_for_each_record(|rec| {
         let record_idx = acc.record_count;
-        acc.push_record_at(&rec.qual, record_idx)?;
-    }
+        acc.push_record_at(rec.qual, record_idx)
+    })?;
 
     acc.finish()
 }

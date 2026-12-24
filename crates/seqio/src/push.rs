@@ -144,7 +144,7 @@ fn feed_line_segment(input: &mut &[u8], out: &mut Vec<u8>, cap: usize) -> LineSt
     if input.is_empty() {
         return LineStep::NeedMore;
     }
-    let newline = input.iter().position(|&b| b == b'\n');
+    let newline = line::find_newline(input);
     let take = newline.unwrap_or(input.len());
     let Some(new_len) = out.len().checked_add(take) else {
         return LineStep::TooLong;

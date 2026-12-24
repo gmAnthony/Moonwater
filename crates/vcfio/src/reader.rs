@@ -754,8 +754,9 @@ fn find_newline_autovec64(buf: &[u8]) -> Option<usize> {
     find_byte_swar(rem, NL_SPLAT, b'\n').map(|i| offset + i)
 }
 
+/// Index of the first `\n` byte in `buf`, if any.
 #[inline]
-pub(crate) fn find_newline(buf: &[u8]) -> Option<usize> {
+pub fn find_newline(buf: &[u8]) -> Option<usize> {
     #[cfg(any(target_arch = "x86_64", target_feature = "simd128"))]
     {
         find_newline_autovec64(buf)

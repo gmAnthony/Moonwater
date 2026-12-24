@@ -13,6 +13,30 @@ fn read_all(input: &[u8]) -> Result<Vec<FastqRecord>, moonwater_seqio::Error> {
         }
         _ => panic!("buffer size changed the outcome: {whole:?} vs {tiny:?}"),
     }
+    for cap in [None, Some(1usize), Some(7), Some(16), Some(32)] {
+        let mut borrowed = Vec::new();
+        let res = match cap {
+            None => FastqReader::new(input).try_for_each_record(|r| {
+                borrowed.push(r.to_owned());
+                Ok::<(), moonwater_seqio::Error>(())
+            }),
+            Some(c) => {
+                FastqReader::new(BufReader::with_capacity(c, input)).try_for_each_record(|r| {
+                    borrowed.push(r.to_owned());
+                    Ok::<(), moonwater_seqio::Error>(())
+                })
+            }
+        };
+        match (&whole, res) {
+            (Ok(exp), Ok(())) => assert_eq!(&borrowed, exp, "cap={cap:?}"),
+            (Err(a), Err(b)) => {
+                assert_eq!(a.kind(), b.kind(), "cap={cap:?}");
+                assert_eq!(a.line(), b.line(), "cap={cap:?}");
+                assert_eq!(a.record_index(), b.record_index(), "cap={cap:?}");
+            }
+            (exp, got) => panic!("try_for_each_record diverged cap={cap:?}: {exp:?} vs {got:?}"),
+        }
+    }
     whole
 }
 
@@ -180,6 +204,21 @@ fn enforces_record_limit() {
     let e = r.next().unwrap().unwrap_err();
     assert_eq!(e.kind(), ErrorKind::RecordTooLarge { limit: 10 });
     assert!(r.next().is_none());
+
+    let mut r2 = FastqReader::with_limits(&input[..], limits);
+    let mut seen = Vec::new();
+    let e2 = r2
+        .try_for_each_record(|rf| {
+            seen.push(rf.to_owned());
+            Ok::<(), moonwater_seqio::Error>(())
+        })
+        .unwrap_err();
+    assert_eq!(seen, vec![rec("r", "ACGT", "IIII")]);
+    assert_eq!(e2.kind(), ErrorKind::RecordTooLarge { limit: 10 });
+    let after = r2
+        .try_for_each_record(|_| Ok::<(), moonwater_seqio::Error>(()))
+        .unwrap_err();
+    assert_eq!(after.kind(), ErrorKind::AfterError);
 }
 
 #[test]
@@ -191,4 +230,39 @@ fn read_record_reuses_buffer() {
     assert_eq!(record, rec("b", "A", "I"));
     assert!(!r.read_record(&mut record).unwrap());
     assert_eq!(r.records_read(), 2);
+}
+
+#[test]
+fn try_for_each_record_callback_abort_preserves_stream_position() {
+    #[derive(Debug)]
+    enum CbErr {
+        Seq,
+        Stop(Vec<u8>),
+    }
+    impl From<moonwater_seqio::Error> for CbErr {
+        fn from(_: moonwater_seqio::Error) -> Self {
+            CbErr::Seq
+        }
+    }
+
+    let input = b"@r1 d1\nACGT\n+\nIIII\n@r2 d2\nGGCC\n+r2 d2\nHHHH\n@r3\nTT\n+\n!!\n";
+    let mut r = FastqReader::new(&input[..]);
+    let err = r
+        .try_for_each_record(|rf| {
+            if rf.id() == b"r2" {
+                assert_eq!(rf.description(), Some(&b"d2"[..]));
+                return Err(CbErr::Stop(rf.seq.to_vec()));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(matches!(err, CbErr::Stop(s) if s == b"GGCC"));
+    assert_eq!(r.records_read(), 2);
+
+    // The next record (`r3`) must still be readable cleanly without losing stream alignment.
+    let mut next = FastqRecord::default();
+    assert!(r.read_record(&mut next).unwrap());
+    assert_eq!(next, rec("r3", "TT", "!!"));
+    assert!(!r.read_record(&mut next).unwrap());
+    assert_eq!(r.records_read(), 3);
 }

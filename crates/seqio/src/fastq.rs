@@ -4,7 +4,7 @@ use std::io::BufRead;
 
 use crate::error::{Error, ErrorKind};
 use crate::line::{self, Line, LineError};
-use crate::record::FastqRecord;
+use crate::record::{FastqRecord, FastqRecordRef};
 use crate::ReaderLimits;
 
 /// Streaming FASTQ reader for the four-line layout.
@@ -151,7 +151,7 @@ impl<R: BufRead> FastqReader<R> {
 
         // Fast path: scan complete 4-line records directly inside `fill_buf()`.
         while out.len() < target {
-            let buf = match fill_fastq(&mut self.inner) {
+            let buf = match line::fill(&mut self.inner) {
                 Ok(b) => b,
                 Err(e) => {
                     if count > 0 {
@@ -171,20 +171,26 @@ impl<R: BufRead> FastqReader<R> {
                     break;
                 }
                 // Find 4 newlines inside `buf[pos..]`.
-                let mut cur = pos;
-                let mut ok4 = true;
-                for _ in 0..4 {
-                    if let Some(rel) = buf[cur..].iter().position(|&b| b == b'\n') {
-                        cur += rel + 1;
-                    } else {
-                        ok4 = false;
-                        break;
-                    }
-                }
-                if !ok4 {
+                let Some(rel1) = line::find_newline(&buf[pos..]) else {
                     break;
-                }
-                pos = cur;
+                };
+                let l2 = pos + rel1 + 1;
+                let Some(rel2) = line::find_newline(&buf[l2..]) else {
+                    break;
+                };
+                let l3 = l2 + rel2 + 1;
+                let l4 = if buf.get(l3) == Some(&b'+') && buf.get(l3 + 1) == Some(&b'\n') {
+                    l3 + 2
+                } else {
+                    let Some(rel3) = line::find_newline(&buf[l3..]) else {
+                        break;
+                    };
+                    l3 + rel3 + 1
+                };
+                let Some(rel4) = line::find_newline(&buf[l4..]) else {
+                    break;
+                };
+                pos = l4 + rel4 + 1;
                 self.line += 4;
                 self.records += 1;
                 count += 1;
@@ -242,6 +248,75 @@ impl<R: BufRead> FastqReader<R> {
         }
     }
 
+    /// Stream all remaining FASTQ records as zero-copy [`FastqRecordRef`] slices
+    /// when records fit inside the underlying `BufRead` buffer, falling back to
+    /// an internal reusable [`FastqRecord`] only for boundary-straddling, CRLF,
+    /// blank-line, or edge-case records.
+    ///
+    /// Preserves exact validation, record counts, line numbers, sticky error
+    /// state, and error diagnostics identical to [`Self::read_record`].
+    pub fn try_for_each_record<E: From<Error>>(
+        &mut self,
+        mut f: impl FnMut(FastqRecordRef<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.failed {
+            return Err(E::from(Error::new(ErrorKind::AfterError, None, None)));
+        }
+        let max = self.limits.max_record_bytes;
+        let mut boundary_rec = FastqRecord::default();
+        loop {
+            let (buf_len, consumed, cb_err) = {
+                let buf = match line::fill(&mut self.inner) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.failed = true;
+                        return Err(E::from(self.io_err(e, false)));
+                    }
+                };
+                if buf.is_empty() {
+                    return Ok(());
+                }
+                let mut pos = 0usize;
+                let mut err: Option<E> = None;
+                while pos < buf.len() {
+                    let Some((rec_ref, len)) = try_parse_fastq_in_buf(&buf[pos..], max) else {
+                        break;
+                    };
+                    pos += len;
+                    self.started = true;
+                    self.line += 4;
+                    self.records += 1;
+                    if let Err(e) = f(rec_ref) {
+                        err = Some(e);
+                        break;
+                    }
+                }
+                (buf.len(), pos, err)
+            };
+            if consumed > 0 {
+                self.inner.consume(consumed);
+            }
+            if let Some(e) = cb_err {
+                return Err(e);
+            }
+            if consumed == buf_len {
+                continue;
+            }
+            let result = self.read_inner(&mut boundary_rec);
+            match result {
+                Ok(true) => {
+                    self.records += 1;
+                    f(boundary_rec.as_ref())?;
+                }
+                Ok(false) => return Ok(()),
+                Err(e) => {
+                    self.failed = true;
+                    return Err(E::from(e));
+                }
+            }
+        }
+    }
+
     /// Read the next record into `record`, reusing its buffers.
     ///
     /// Returns `Ok(true)` when a record was read and `Ok(false)` at end of input.
@@ -249,6 +324,32 @@ impl<R: BufRead> FastqReader<R> {
     pub fn read_record(&mut self, record: &mut FastqRecord) -> Result<bool, Error> {
         if self.failed {
             return Err(Error::new(ErrorKind::AfterError, None, None));
+        }
+        let fast_consumed = match line::fill(&mut self.inner) {
+            Ok(buf) => {
+                if let Some((rec_ref, consumed)) =
+                    try_parse_fastq_in_buf(buf, self.limits.max_record_bytes)
+                {
+                    record.clear();
+                    record.header.extend_from_slice(rec_ref.header);
+                    record.seq.extend_from_slice(rec_ref.seq);
+                    record.qual.extend_from_slice(rec_ref.qual);
+                    Some(consumed)
+                } else {
+                    None
+                }
+            }
+            Err(e) => {
+                self.failed = true;
+                return Err(self.io_err(e, false));
+            }
+        };
+        if let Some(consumed) = fast_consumed {
+            self.inner.consume(consumed);
+            self.started = true;
+            self.line += 4;
+            self.records += 1;
+            return Ok(true);
         }
         let result = self.read_inner(record);
         match result {
@@ -445,16 +546,80 @@ impl<R: BufRead> Iterator for FastqReader<R> {
     }
 }
 
-fn fill_fastq<R: BufRead>(r: &mut R) -> std::io::Result<&[u8]> {
-    let len = loop {
-        match r.fill_buf() {
-            Ok(buf) => break buf.len(),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    };
-    if len == 0 {
-        return Ok(&[]);
+/// Fast-path parser for one LF-delimited, valid FASTQ record completely
+/// contained within `buf`.
+///
+/// Returns `Some((record_ref, consumed_bytes))` only when every validity,
+/// separator, length, and `max_record_bytes` invariant holds identically to
+/// `FastqReader::read_inner`. Returns `None` on any buffer boundary, CRLF,
+/// blank line, or malformed/oversized record so callers fall back to the
+/// slow path with exact error diagnostics.
+#[inline]
+fn try_parse_fastq_in_buf(buf: &[u8], max: usize) -> Option<(FastqRecordRef<'_>, usize)> {
+    if *buf.first()? != b'@' {
+        return None;
     }
-    r.fill_buf()
+
+    // Line 1: header after `@` up to `\n`.
+    let after_at = &buf[1..];
+    let nl1 = line::find_newline(after_at)?;
+    let header = &after_at[..nl1];
+    if header.last() == Some(&b'\r') || header.len() > max {
+        return None;
+    }
+
+    // Line 2: sequence up to `\n`.
+    let l2_start = 1 + nl1 + 1;
+    let rem2 = buf.get(l2_start..)?;
+    let nl2 = line::find_newline(rem2)?;
+    let seq = &rem2[..nl2];
+    if seq.last() == Some(&b'\r') {
+        return None;
+    }
+    let header_plus_seq = header.len().checked_add(seq.len())?;
+    if header_plus_seq > max {
+        return None;
+    }
+    if line::first_non_graphic(seq).is_some() {
+        return None;
+    }
+
+    // Line 3: `+` or `+<header>` followed by `\n`.
+    let l3_start = l2_start + nl2 + 1;
+    let rem3 = buf.get(l3_start..)?;
+    if *rem3.first()? != b'+' {
+        return None;
+    }
+    let l4_start = if rem3.get(1) == Some(&b'\n') {
+        l3_start + 2
+    } else {
+        let sep_end = 1usize.checked_add(header.len())?;
+        if rem3.get(sep_end) != Some(&b'\n') {
+            return None;
+        }
+        if &rem3[1..sep_end] != header {
+            return None;
+        }
+        l3_start + sep_end + 1
+    };
+
+    // Line 4: quality of exact length `seq.len()`, terminated by `\n`.
+    // Because `first_non_graphic(qual)` rejects `\n` (0x0A) and `\r` (0x0D),
+    // verifying `buf[l4_start + seq.len()] == b'\n'` and `first_non_graphic(qual).is_none()`
+    // guarantees `l4_start + seq.len()` is the first `\n` on line 4, no `\r` is
+    // present, `qual.len() == seq.len()`, and every byte is printable ASCII.
+    let total_bytes = header_plus_seq.checked_add(seq.len())?;
+    if total_bytes > max {
+        return None;
+    }
+    let qual_end = l4_start.checked_add(seq.len())?;
+    if *buf.get(qual_end)? != b'\n' {
+        return None;
+    }
+    let qual = &buf[l4_start..qual_end];
+    if line::first_non_graphic(qual).is_some() {
+        return None;
+    }
+
+    Some((FastqRecordRef { header, seq, qual }, qual_end + 1))
 }

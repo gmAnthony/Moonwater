@@ -38,10 +38,12 @@ use std::fmt;
 use std::io::{BufRead, Write};
 use std::num::NonZeroUsize;
 
+#[cfg(not(target_arch = "wasm32"))]
+use moonwater_seqio::FastqRecord;
 use moonwater_seqio::{
     Error as SeqIoError, ErrorKind as SeqIoErrorKind, FastaReader, FastaRecord, FastaWriter,
-    FastqReader, FastqRecord, FastqWriter, Format as PushFormat, LineWidth, PushSeqDecoder,
-    PushSeqError, ReaderLimits, Record as PushRecord,
+    FastqReader, FastqWriter, Format as PushFormat, LineWidth, PushSeqDecoder, PushSeqError,
+    ReaderLimits, Record as PushRecord,
 };
 
 /// Input and output sequence format. Explicit scientific choice—never guessed.
@@ -233,13 +235,18 @@ pub fn keep_sequence(seq: &[u8], config: &Config) -> bool {
     if len < config.min_length || len > config.max_length {
         return false;
     }
+    if config.max_n_bases >= len {
+        return true;
+    }
     let mut n_bases: u64 = 0;
-    for &byte in seq {
-        if byte == b'N' || byte == b'n' {
-            n_bases += 1;
-            if n_bases > config.max_n_bases {
-                return false;
-            }
+    for chunk in seq.chunks(256) {
+        let mut chunk_n: u32 = 0;
+        for &byte in chunk {
+            chunk_n += u32::from((byte | 0x20) == b'n');
+        }
+        n_bases += u64::from(chunk_n);
+        if n_bases > config.max_n_bases {
+            return false;
         }
     }
     true
@@ -745,17 +752,9 @@ pub fn filter_sequences<R: BufRead, W: Write>(
         Format::Fastq => {
             let mut r = FastqReader::with_limits(reader, reader_limits);
             let mut w = FastqWriter::new(writer);
-            let mut rec = FastqRecord::default();
-            while r.read_record(&mut rec)? {
-                filter_fastq_record(
-                    &rec.header,
-                    &rec.seq,
-                    &rec.qual,
-                    config,
-                    &mut w,
-                    &mut report,
-                )?;
-            }
+            r.try_for_each_record(|rec| {
+                filter_fastq_record(rec.header, rec.seq, rec.qual, config, &mut w, &mut report)
+            })?;
             w.flush()?;
         }
     }
