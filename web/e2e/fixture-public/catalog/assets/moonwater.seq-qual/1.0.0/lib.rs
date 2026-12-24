@@ -316,7 +316,6 @@ impl QualAccumulator {
         Ok(())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn merge_from(&mut self, other: QualAccumulator) -> Result<(), Error> {
         self.record_count = self
             .record_count
@@ -701,6 +700,16 @@ impl SeqQualRecordSink {
     pub fn observe_qual(&mut self, qual: &[u8]) -> Result<(), Error> {
         let record_idx = self.acc.record_count;
         self.acc.push_record_at(qual, record_idx)
+    }
+
+    /// Returns `true` when Phred+64 encoding can reject printable ASCII bytes below `'@'`.
+    pub const fn rejects_low_quality(&self) -> bool {
+        self.acc.offset > 33
+    }
+
+    /// Merge another [`SeqQualRecordSink`] into `self` associatively (deterministic across thread counts).
+    pub fn merge(&mut self, other: Self) -> Result<(), Error> {
+        self.acc.merge_from(other.acc)
     }
 
     /// Finalize exact [`QualSummary`].

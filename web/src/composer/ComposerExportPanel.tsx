@@ -39,12 +39,15 @@ export function ComposerExportPanel({
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedCompileCli, setCopiedCompileCli] = useState(false);
   const [compileTarget, setCompileTarget] = useState<CompileRecipeTarget>('native');
+  const [compileFuse, setCompileFuse] = useState(false);
 
   const hasCustomWasm = hasCustomWasmSteps(graph);
   const jsonText = toCanonicalRecipeJson(catalog, graph, validation);
   const filename = recipeFilename(recipe.ref.id);
   const cliCommand = toCliCommand(recipe, graph, filename);
-  const compileCliCommand = toCompileRecipeCliCommand(recipe, compileTarget, filename);
+  const compileCliCommand = toCompileRecipeCliCommand(recipe, compileTarget, filename, {
+    fuse: compileFuse,
+  });
 
   async function copyText(text: string, setCopied: (v: boolean) => void) {
     try {
@@ -224,6 +227,17 @@ export function ComposerExportPanel({
                       {targetOption}
                     </Button>
                   ))}
+                  <Button
+                    type="button"
+                    variant={compileFuse ? 'default' : 'outline'}
+                    size="sm"
+                    data-testid="composer-compile-fuse-toggle"
+                    aria-pressed={compileFuse}
+                    className="ml-auto h-7 px-2.5 font-mono text-[11px]"
+                    onClick={() => setCompileFuse((prev) => !prev)}
+                  >
+                    --fuse
+                  </Button>
                 </div>
                 <CodeBlock
                   data-testid="composer-compile-cli-preview"

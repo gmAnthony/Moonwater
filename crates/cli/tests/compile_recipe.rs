@@ -1668,6 +1668,29 @@ if (mode === 'execute-v1' || mode === 'execute-v2') {
             "inspect-intermediates must still emit intermediate step `filter.out`"
         );
 
+        // Verify 1T vs 4T chunk-parallel parity across multiple 256 KiB FASTQ chunks.
+        let big_fq = tmp.path().join("big_reads.fq");
+        let mut big_fq_bytes = Vec::with_capacity(600 * 1024);
+        let base_fq = std::fs::read(&fq_input).unwrap();
+        while big_fq_bytes.len() < 600 * 1024 {
+            big_fq_bytes.extend_from_slice(&base_fq);
+        }
+        std::fs::write(&big_fq, &big_fq_bytes).unwrap();
+        let fq_1t = Command::new(&fq_bin)
+            .args(["--input", big_fq.to_str().unwrap(), "--threads", "1"])
+            .output()
+            .unwrap();
+        let fq_4t = Command::new(&fq_bin)
+            .args(["--input", big_fq.to_str().unwrap(), "--threads", "4"])
+            .output()
+            .unwrap();
+        assert!(fq_1t.status.success());
+        assert!(fq_4t.status.success());
+        assert_eq!(
+            fq_1t.stdout, fq_4t.stdout,
+            "chunk-parallel 4T fused fastq-qc-bundle must match 1T byte-for-byte"
+        );
+
         // Verify malformed FASTQ input produces exit code 2 identically.
         let bad_fq = tmp.path().join("bad.fq");
         std::fs::write(&bad_fq, "@r1\nACGT\n+\nII\n").unwrap();

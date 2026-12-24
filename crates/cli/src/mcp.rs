@@ -1466,7 +1466,7 @@ fn handle_tools_list() -> String {
         (
             "moonwater_compile_recipe",
             "Validate a version-pinned recipe and emit (or locally compile) an inspectable standalone Cargo workspace targeting native, wasm32-unknown-unknown, or wasm32-wasip1. Disabled in --read-only mode.",
-            r#"{"additionalProperties":false,"properties":{"compile":{"description":"Alias inverting emit_only (true compiles locally, false emits workspace only).","type":"boolean"},"emit_only":{"description":"Emit workspace without invoking cargo build (default true).","type":"boolean"},"force":{"description":"Overwrite existing destination files (default false).","type":"boolean"},"no_offline":{"description":"Allow cargo build without --offline (default false).","type":"boolean"},"out_dir":{"description":"Destination directory (sandboxed inside --root when set).","type":"string"},"profile":{"enum":["release","dev"],"type":"string"},"recipe":{"description":"Recipe JSON object or raw JSON string."},"recipe_path":{"description":"Path to recipe JSON file (sandboxed inside --root when set).","type":"string"},"target":{"enum":["native","wasm32-unknown-unknown","wasm32-wasip1"],"type":"string"},"target_dir":{"description":"Optional Cargo target directory override (sandboxed inside --root when set).","type":"string"},"verify_input":{"description":"Optional single-input file path for post-compile verification.","type":"string"},"verify_input_ports":{"additionalProperties":{"type":"string"},"description":"Optional named port file paths for post-compile verification.","type":"object"}},"required":["out_dir"],"type":"object"}"#,
+            r#"{"additionalProperties":false,"properties":{"compile":{"description":"Alias inverting emit_only (true compiles locally, false emits workspace only).","type":"boolean"},"emit_only":{"description":"Emit workspace without invoking cargo build (default true).","type":"boolean"},"force":{"description":"Overwrite existing destination files (default false).","type":"boolean"},"fuse":{"description":"Enable opt-in Phase E single-pass kernel fusion for eligible waves (default false).","type":"boolean"},"no_offline":{"description":"Allow cargo build without --offline (default false).","type":"boolean"},"out_dir":{"description":"Destination directory (sandboxed inside --root when set).","type":"string"},"profile":{"enum":["release","dev"],"type":"string"},"recipe":{"description":"Recipe JSON object or raw JSON string."},"recipe_path":{"description":"Path to recipe JSON file (sandboxed inside --root when set).","type":"string"},"target":{"enum":["native","wasm32-unknown-unknown","wasm32-wasip1"],"type":"string"},"target_dir":{"description":"Optional Cargo target directory override (sandboxed inside --root when set).","type":"string"},"verify_input":{"description":"Optional single-input file path for post-compile verification.","type":"string"},"verify_input_ports":{"additionalProperties":{"type":"string"},"description":"Optional named port file paths for post-compile verification.","type":"object"}},"required":["out_dir"],"type":"object"}"#,
         ),
     ];
 
@@ -2905,6 +2905,7 @@ fn tool_compile_recipe(
     };
 
     let force = optional_bool(args, "force")?.unwrap_or(false);
+    let fuse = optional_bool(args, "fuse")?.unwrap_or(false);
     let offline = !optional_bool(args, "no_offline")?.unwrap_or(false);
     let target_dir = optional_str(args, "target_dir")?
         .map(|p| ctx.resolve_path(p))
@@ -2941,7 +2942,7 @@ fn tool_compile_recipe(
         emit_only,
         offline,
         force,
-        fuse: false,
+        fuse,
         target_dir,
         verify_input,
         verify_input_ports,
