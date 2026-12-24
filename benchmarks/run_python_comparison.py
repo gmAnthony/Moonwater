@@ -186,7 +186,7 @@ import json, os, sys, sysconfig
 def tree(path):
     total = 0
     for root, dirs, files in os.walk(path):
-        dirs[:] = [d for d in dirs if d != "site-packages"]
+        dirs[:] = [d for d in dirs if d not in ("site-packages", "dist-packages")]
         for name in files:
             fp = os.path.join(root, name)
             if not os.path.islink(fp):
@@ -306,7 +306,7 @@ def main() -> int:
             "sizesBytes": sizes,
             "sizeNotes": (
                 "Installed bytes on this machine. Moonwater: the release binary, and the catalog's browser module for the same tool. "
-                "Python: the interpreter executable, its shared library if any, and the standard library directory (no site-packages). "
+                "Python: the interpreter executable, its shared library if any, and the standard library directory (no site-packages or dist-packages). "
                 "Biopython: the Bio and numpy package directories (numpy is Biopython's one required dependency), on top of Python."
             ),
         }
