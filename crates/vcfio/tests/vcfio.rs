@@ -350,20 +350,21 @@ fn push_vcf_decoder_matches_vcf_reader_across_arbitrary_chunk_sizes() {
         for chunk_size in [1usize, 2, 3, 5, 6, 7, 13, 63, 64, 65, 4096] {
             let mut dec = PushVcfDecoder::new();
             let mut got = Vec::new();
-            let mut cb = |_hdr: &moonwater_vcfio::VcfHeader,
-                          r: &mut VcfRecord,
-                          raw: &[u8],
-                          line_no: u64,
-                          rec_idx: u64|
-             -> Result<(), &'static str> {
-                got.push((r.clone(), raw.to_vec(), line_no, rec_idx));
-                Ok(())
+            let got_hdr = {
+                let mut cb = |_hdr: &moonwater_vcfio::VcfHeader,
+                              r: &mut VcfRecord,
+                              raw: &[u8],
+                              line_no: u64,
+                              rec_idx: u64|
+                 -> Result<(), &'static str> {
+                    got.push((r.clone(), raw.to_vec(), line_no, rec_idx));
+                    Ok(())
+                };
+                for chunk in input.chunks(chunk_size) {
+                    dec.push(chunk, &mut cb).unwrap();
+                }
+                dec.finish(&mut cb).unwrap()
             };
-            for chunk in input.chunks(chunk_size) {
-                dec.push(chunk, &mut cb).unwrap();
-            }
-            let got_hdr = dec.finish(&mut cb).unwrap();
-            drop(cb);
             assert_eq!(
                 got_hdr, ref_header,
                 "header mismatch chunk_size={chunk_size}"
