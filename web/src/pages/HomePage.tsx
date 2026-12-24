@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ArrowRight, ChevronDown, ExternalLink } from 'lucide-react';
 import { useCatalog } from '../catalog/catalog-context.ts';
+import type { Catalog } from '../catalog/types.ts';
 import { CodeBlock, InlineCode } from '../components/design.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible.tsx';
@@ -9,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.tsx';
 import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
 import { perfStats, type PerfStats } from '../home/perf.ts';
+import { RecipeDemo } from '../home/recipe-demo.tsx';
 import {
   BENCHMARK_IS_PROVISIONAL,
   BENCHMARK_PROVENANCE,
@@ -82,6 +84,7 @@ export function HomePage() {
     <div className="mw-home space-y-20 pb-8 lg:space-y-24" data-testid="home-page">
       <Hero stats={stats} perf={perf} />
       <PerformanceSection perf={perf} />
+      {catalog ? <DemoSection catalog={catalog} /> : null}
       <DesignSection />
       <MeasuredSection stats={stats} />
       <InvarianceSection />
@@ -157,7 +160,7 @@ function PerformanceSection({ perf }: { perf: PerfStats | undefined }) {
       number="01"
       label="Performance"
       title="Bioinformatics shouldn’t need a server room."
-      lede="Most pipelines are built for clusters: tens of gigabytes of memory, a scheduler, and somewhere to send the data. Many clinics, hospitals and research groups have none of that, and sending patient data off-site is often not an option. Moonwater aims to run everyday analyses on an ordinary laptop, offline or in a browser tab. Speed and memory are what make that possible, so they are requirements, not features."
+      lede="Most pipelines are built for clusters: tens of gigabytes of memory, a scheduler, and somewhere to send the data. Many clinics, hospitals and research groups have none of that, and sending patient data off-site is often not an option. Moonwater is a library of building blocks for pipelines that need none of it: tools lean enough that what you build with them can run on an ordinary laptop, offline or in a browser tab. That is why speed and memory are requirements, not features."
     >
       {perf ? (
         <div className="space-y-12">
@@ -204,9 +207,23 @@ function PerformanceSection({ perf }: { perf: PerfStats | undefined }) {
   );
 }
 
+function DemoSection({ catalog }: { catalog: Catalog }) {
+  return (
+    <Section
+      id="demo"
+      number="02"
+      label="Demo"
+      title="Watch the modules run in this page."
+      lede="This is the released fastq-qc-bundle recipe: seq-filter reads the file once and streams the surviving reads to seq-stats, seq-qual and seq-kmer. Press Run and your browser downloads the same WebAssembly modules the library publishes and runs them here, on synthetic reads."
+    >
+      <RecipeDemo catalog={catalog} />
+    </Section>
+  );
+}
+
 function PrinciplesSection() {
   return (
-    <Section id="principles" number="05" label="Principles" title="Built the way a methods section should read: explicit, checkable, repeatable.">
+    <Section id="principles" number="06" label="Principles" title="Built the way a methods section should read: explicit, checkable, repeatable.">
       <ol className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
         {PRINCIPLES.map((principle, index) => (
           <li key={principle.title} className="space-y-2 border-t pt-4">
@@ -229,7 +246,7 @@ function InvarianceSection() {
   return (
     <Section
       id="invariance"
-      number="04"
+      number="05"
       label="Determinism"
       title="Change how it runs, not what it computes."
       lede="Execution settings are kept apart from scientific ones. These are the variations held to identical output, and the record that says so."
@@ -277,7 +294,7 @@ function MeasuredSection({ stats }: { stats: HomeStats }) {
   return (
     <Section
       id="measured"
-      number="03"
+      number="04"
       label="Footprint"
       title="Small enough to ship to a browser tab."
       lede="Each tool compiles to its own WebAssembly module. The numbers below are read from the sealed catalog and from committed benchmark records."
@@ -415,7 +432,7 @@ function DesignSection() {
   return (
     <Section
       id="design"
-      number="02"
+      number="03"
       label="Design"
       title="Fast because it avoids work, not because it cuts corners."
       lede="Stream rather than load, read once rather than twice, and never let parallelism change the answer. Budgets are design constants from the decision records, not measurements."
@@ -473,7 +490,7 @@ function EvidenceSection({ stats }: { stats: HomeStats }) {
   ];
 
   return (
-    <Section id="evidence" number="06" label="Evidence" title="Every claim links to the evidence, including what it does not show.">
+    <Section id="evidence" number="07" label="Evidence" title="Every claim links to the evidence, including what it does not show.">
       <div className="grid gap-12 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-14">
         <dl className="divide-y border-y">
           {evidence.map((item) => (
@@ -539,7 +556,7 @@ const START_OPTIONS: Array<{ id: string; label: string; body: string; command?: 
 
 function StartSection() {
   return (
-    <Section id="start" number="07" label="Install" title="Use it from wherever you already work.">
+    <Section id="start" number="08" label="Install" title="Use it from wherever you already work.">
       <Tabs defaultValue="cli" className="max-w-3xl gap-4">
         <TabsList aria-label="Ways to install" className="justify-start">
           {START_OPTIONS.map((option) => (
