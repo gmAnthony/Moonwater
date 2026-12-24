@@ -2405,4 +2405,350 @@ process.exit(code);
             );
         }
     }
+
+    #[test]
+    fn phase_e4_stream_fusion_default_fuse_and_opt_level_3() {
+        let root = repo_root();
+        let tmp = TempDir::new("phase-e4-stream-fusion");
+        let shared_target_dir = root.join("target");
+
+        // 1. CLI default (`--fuse` omitted) fuses by default AND emits `opt-level = 3` for WASM.
+        let vfs_recipe_path = root.join("recipes/vcf-filter-and-stats.json");
+        let default_out = tmp.path().join("cli-default-fused");
+        assert_eq!(
+            cmd_compile_recipe(&[
+                vfs_recipe_path.to_str().unwrap().to_string(),
+                "--out".to_string(),
+                default_out.to_str().unwrap().to_string(),
+                "--target".to_string(),
+                "wasm32-unknown-unknown".to_string(),
+                "--emit-only".to_string(),
+            ])
+            .expect("default cmd_compile_recipe must succeed"),
+            std::process::ExitCode::SUCCESS
+        );
+        let default_manifest = parse_json(
+            &std::fs::read_to_string(default_out.join("COMPILED_RECIPE_MANIFEST.json")).unwrap(),
+        )
+        .unwrap();
+        let default_fp = default_manifest
+            .as_object()
+            .unwrap()
+            .get("fusionPlan")
+            .and_then(JsonValue::as_object)
+            .expect("CLI default must include fusionPlan (fuse=true)");
+        assert_eq!(default_fp.get("fusedKernelCount"), Some(&JsonValue::Int(1)));
+        let default_cargo = std::fs::read_to_string(default_out.join("Cargo.toml")).unwrap();
+        assert!(
+            default_cargo.contains("opt-level = 3"),
+            "wasm32 workspace Cargo.toml must use opt-level = 3 (Issue #140 Option A)"
+        );
+        assert!(
+            !default_cargo.contains("opt-level = \"z\""),
+            "wasm32 workspace Cargo.toml must not use opt-level = \"z\""
+        );
+
+        // 2. CLI `--no-fuse` disables fusion while preserving `opt-level = 3`.
+        let no_fuse_out = tmp.path().join("cli-no-fuse");
+        assert_eq!(
+            cmd_compile_recipe(&[
+                vfs_recipe_path.to_str().unwrap().to_string(),
+                "--out".to_string(),
+                no_fuse_out.to_str().unwrap().to_string(),
+                "--target".to_string(),
+                "wasm32-unknown-unknown".to_string(),
+                "--no-fuse".to_string(),
+                "--emit-only".to_string(),
+            ])
+            .expect("--no-fuse cmd_compile_recipe must succeed"),
+            std::process::ExitCode::SUCCESS
+        );
+        let no_fuse_manifest = parse_json(
+            &std::fs::read_to_string(no_fuse_out.join("COMPILED_RECIPE_MANIFEST.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            no_fuse_manifest
+                .as_object()
+                .unwrap()
+                .get("fusionPlan")
+                .is_none(),
+            "--no-fuse must omit fusionPlan"
+        );
+        let no_fuse_cargo = std::fs::read_to_string(no_fuse_out.join("Cargo.toml")).unwrap();
+        assert!(no_fuse_cargo.contains("opt-level = 3"));
+
+        // 3. Compile fused browser WASMs (`wasm32-unknown-unknown`) covering all 3 fused
+        //    stream kernel families: SeqFilterFanout, VcfPipeline (with PushVcfDecoder + StageCut),
+        //    and BamFanout (with hoisted predicate + duplicate external BAM port bindings + StageCut).
+        let stream_harness = r#"
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+
+const [wasmPath, expectedPath, chunkSizeStr, ...portSpecs] = process.argv.slice(1);
+const raw = fs.readFileSync(wasmPath);
+const mod = new WebAssembly.Module(raw);
+assert.equal(WebAssembly.Module.imports(mod).length, 0, 'fused stream WASM must have 0 host imports');
+const inst = new WebAssembly.Instance(mod, {});
+const ex = inst.exports;
+const mem = ex.memory;
+
+function allocWrite(bytes) {
+  if (bytes.length === 0) return { ptr: 1, len: 0 };
+  const ptr = ex.mw_alloc(bytes.length);
+  assert.notEqual(ptr, 0, 'mw_alloc failed');
+  new Uint8Array(mem.buffer, ptr, bytes.length).set(bytes);
+  return { ptr, len: bytes.length };
+}
+function freeBuf(b) {
+  if (b.len > 0) ex.mw_dealloc(b.ptr, b.len);
+}
+function readOut() {
+  const ptr = ex.mw_output_ptr();
+  const len = ex.mw_output_len();
+  if (len === 0) return Buffer.alloc(0);
+  return Buffer.from(new Uint8Array(mem.buffer, ptr, len));
+}
+
+assert.equal(ex.mw_stream_abi_version(), 1);
+assert.equal(ex.mw_stream_port_order(), 0);
+const pushOrder = JSON.parse(readOut().toString('utf8'));
+const portMap = new Map();
+for (const spec of portSpecs) {
+  const idx = spec.indexOf('=');
+  portMap.set(spec.slice(0, idx), spec.slice(idx + 1));
+}
+assert.equal(pushOrder.length, portMap.size, 'port count mismatch with mw_stream_port_order');
+const chunkSize = Number(chunkSizeStr);
+
+// Multi-port recipes enforce declared STREAM_PORT_ORDER (fail closed with STATUS_CONFIG=3).
+if (pushOrder.length >= 2) {
+  const cfg = allocWrite(Buffer.from('{}'));
+  const meta = allocWrite(Buffer.from('{}'));
+  assert.equal(ex.mw_stream_begin(cfg.ptr, cfg.len, meta.ptr, meta.len), 0);
+  freeBuf(cfg);
+  freeBuf(meta);
+  const wrongPort = allocWrite(Buffer.from(pushOrder[pushOrder.length - 1], 'utf8'));
+  const oneByte = allocWrite(Buffer.from('x'));
+  assert.equal(ex.mw_stream_push(wrongPort.ptr, wrongPort.len, oneByte.ptr, oneByte.len), 3);
+  freeBuf(wrongPort);
+  freeBuf(oneByte);
+}
+
+const cfg = allocWrite(Buffer.from('{}'));
+const meta = allocWrite(Buffer.from('{}'));
+const stBegin = ex.mw_stream_begin(cfg.ptr, cfg.len, meta.ptr, meta.len);
+freeBuf(cfg);
+freeBuf(meta);
+assert.equal(stBegin, 0, 'mw_stream_begin failed: ' + readOut().toString('utf8'));
+
+const chunks = [];
+for (const port of pushOrder) {
+  const data = fs.readFileSync(portMap.get(port));
+  const portBuf = allocWrite(Buffer.from(port, 'utf8'));
+  for (let off = 0; off < data.length; off += chunkSize) {
+    const slice = data.subarray(off, Math.min(off + chunkSize, data.length));
+    const cBuf = allocWrite(slice);
+    const st = ex.mw_stream_push(portBuf.ptr, portBuf.len, cBuf.ptr, cBuf.len);
+    freeBuf(cBuf);
+    assert.equal(st, 0, 'mw_stream_push failed on ' + port + ': ' + readOut().toString('utf8'));
+    const out = readOut();
+    if (out.length > 0) chunks.push(out);
+  }
+  const stEnd = ex.mw_stream_end_port(portBuf.ptr, portBuf.len);
+  freeBuf(portBuf);
+  assert.equal(stEnd, 0, 'mw_stream_end_port failed on ' + port + ': ' + readOut().toString('utf8'));
+  const endOut = readOut();
+  if (endOut.length > 0) chunks.push(endOut);
+}
+const stFin = ex.mw_stream_finish();
+assert.equal(stFin, 0, 'mw_stream_finish failed: ' + readOut().toString('utf8'));
+const finOut = readOut();
+if (finOut.length > 0) chunks.push(finOut);
+
+const actual = Buffer.concat(chunks);
+const expected = fs.readFileSync(expectedPath);
+assert.equal(
+  Buffer.compare(actual, expected),
+  0,
+  `fused stream output mismatch (actual=${actual.length}B vs expected=${expected.length}B)\nactual=${actual.toString('utf8').slice(0, 400)}\nexpected=${expected.toString('utf8').slice(0, 400)}`
+);
+"#;
+
+        let has_node = Command::new("node").arg("--version").output().is_ok();
+        let run_stream_check = |wasm_path: &std::path::Path,
+                                expected_path: &std::path::Path,
+                                chunk_size: usize,
+                                port_specs: &[String]| {
+            if !has_node {
+                return;
+            }
+            let mut cmd = Command::new("node");
+            cmd.arg("-e")
+                .arg(stream_harness)
+                .arg(wasm_path)
+                .arg(expected_path)
+                .arg(chunk_size.to_string());
+            for spec in port_specs {
+                cmd.arg(spec);
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "fused stream node check failed ({}):\nstdout={}\nstderr={}",
+                wasm_path.display(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        // 3a. SeqFilterFanout: `recipes/fastq-qc-bundle.json`
+        let fq_recipe_path = root.join("recipes/fastq-qc-bundle.json");
+        let fq_recipe = std::fs::read_to_string(&fq_recipe_path).unwrap();
+        let fq_fixture = root.join("crates/seq-filter/fixtures/reads.fq");
+        let fq_report = compile_recipe_str(
+            &fq_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("stream-fastq-qc-bundle"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("fastq-qc-bundle fused browser WASM must compile");
+        let fq_wasm = fq_report.artifact_path.unwrap();
+        let (fq_imports, _) = parse_wasm_imports_and_exports(&std::fs::read(&fq_wasm).unwrap());
+        assert_eq!(fq_imports, 0);
+        let fq_expected = tmp.path().join("fq_expected.json");
+        let fq_cli = moonwater_bin()
+            .args([
+                "run-recipe",
+                fq_recipe_path.to_str().unwrap(),
+                "--input",
+                fq_fixture.to_str().unwrap(),
+                "--output",
+                fq_expected.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(fq_cli.status.success());
+        run_stream_check(
+            &fq_wasm,
+            &fq_expected,
+            13,
+            &[format!("sequences={}", fq_fixture.display())],
+        );
+
+        // 3b. VcfPipeline + PushVcfDecoder + upstream bed-merge StageCut: `recipes/clinical-panel-vcf-qc.json`
+        let cp_recipe_path = root.join("recipes/clinical-panel-vcf-qc.json");
+        let cp_recipe = std::fs::read_to_string(&cp_recipe_path).unwrap();
+        let vcf_fixture = root.join("crates/vcf-filter/fixtures/sample.vcf");
+        let bed_fixture = root.join("crates/bed-merge/fixtures/unsorted.bed");
+        let cp_report = compile_recipe_str(
+            &cp_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("stream-clinical-vcf"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir.clone()),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("clinical-panel-vcf-qc fused browser WASM must compile");
+        let cp_wasm = cp_report.artifact_path.unwrap();
+        let (cp_imports, _) = parse_wasm_imports_and_exports(&std::fs::read(&cp_wasm).unwrap());
+        assert_eq!(cp_imports, 0);
+        let cp_expected = tmp.path().join("cp_expected.json");
+        let cp_cli = moonwater_bin()
+            .args([
+                "run-recipe",
+                cp_recipe_path.to_str().unwrap(),
+                "--input-port",
+                &format!("variants={}", vcf_fixture.display()),
+                "--input-port",
+                &format!("panel={}", bed_fixture.display()),
+                "--output",
+                cp_expected.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(cp_cli.status.success());
+        run_stream_check(
+            &cp_wasm,
+            &cp_expected,
+            13,
+            &[
+                format!("variants={}", vcf_fixture.display()),
+                format!("panel={}", bed_fixture.display()),
+            ],
+        );
+
+        // 3c. BamFanout + hoisted predicate + duplicate external BAM port bindings + StageCut:
+        //     `recipes/somatic-panel-tumor-normal-qc.json`
+        let som_recipe_path = root.join("recipes/somatic-panel-tumor-normal-qc.json");
+        let som_recipe = std::fs::read_to_string(&som_recipe_path).unwrap();
+        let bam_fixture = root.join("crates/bam-allele-counts/fixtures/sample.bam");
+        let panel_bed = root.join("crates/bam-depth/fixtures/targets.bed");
+        let sites_vcf = root.join("crates/bam-allele-counts/fixtures/sites.vcf");
+        let som_report = compile_recipe_str(
+            &som_recipe,
+            &CompileOptions {
+                out_dir: tmp.path().join("stream-somatic-panel"),
+                target: CompileTarget::Wasm32UnknownUnknown,
+                profile: CompileProfile::Dev,
+                emit_only: false,
+                offline: true,
+                force: false,
+                fuse: true,
+                target_dir: Some(shared_target_dir),
+                verify_input: None,
+                verify_input_ports: BTreeMap::new(),
+            },
+        )
+        .expect("somatic-panel-tumor-normal-qc fused browser WASM must compile");
+        let som_wasm = som_report.artifact_path.unwrap();
+        let (som_imports, _) = parse_wasm_imports_and_exports(&std::fs::read(&som_wasm).unwrap());
+        assert_eq!(som_imports, 0);
+        let som_expected = tmp.path().join("som_expected.json");
+        let som_cli = moonwater_bin()
+            .args([
+                "run-recipe",
+                som_recipe_path.to_str().unwrap(),
+                "--input-port",
+                &format!("tumor_alignments={}", bam_fixture.display()),
+                "--input-port",
+                &format!("normal_alignments={}", bam_fixture.display()),
+                "--input-port",
+                &format!("panel_targets={}", panel_bed.display()),
+                "--input-port",
+                &format!("fingerprint_sites={}", sites_vcf.display()),
+                "--output",
+                som_expected.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(som_cli.status.success());
+        run_stream_check(
+            &som_wasm,
+            &som_expected,
+            13,
+            &[
+                format!("tumor_alignments={}", bam_fixture.display()),
+                format!("normal_alignments={}", bam_fixture.display()),
+                format!("panel_targets={}", panel_bed.display()),
+                format!("fingerprint_sites={}", sites_vcf.display()),
+            ],
+        );
+    }
 }

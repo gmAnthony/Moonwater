@@ -1036,23 +1036,33 @@ fn mcp_compile_recipe_emit_only() {
         .is_some_and(|s| s.len() == 64));
     assert!(root.path().join("compiled/Cargo.toml").is_file());
 
-    // Opt-in `fuse: true` emits fusionPlan metadata in the returned manifest.
-    let (err_f, res_f) = run_one_tool(
-        "moonwater_compile_recipe",
-        &format!(
-            r#"{{"emit_only":true,"fuse":true,"out_dir":"compiled-fused","recipe":{recipe_str}}}"#
-        ),
-        &opts,
-    );
-    assert!(!err_f, "compile_recipe fuse=true failed: {:?}", res_f);
-    let fp = res_f
+    // Default emits fused workspace with fusionPlan metadata.
+    let fp = res
         .get("manifest")
         .and_then(JsonValue::as_object)
         .and_then(|m| m.get("fusionPlan"))
         .and_then(JsonValue::as_object)
-        .expect("manifest.fusionPlan must be present when fuse=true");
+        .expect("manifest.fusionPlan must be present by default (fuse=true)");
     assert_eq!(fp.get("fusedKernelCount"), Some(&JsonValue::Int(1)));
-    assert!(root.path().join("compiled-fused/Cargo.toml").is_file());
+
+    // Opt-out `fuse: false` omits fusionPlan metadata.
+    let (err_u, res_u) = run_one_tool(
+        "moonwater_compile_recipe",
+        &format!(
+            r#"{{"emit_only":true,"fuse":false,"out_dir":"compiled-unfused","recipe":{recipe_str}}}"#
+        ),
+        &opts,
+    );
+    assert!(!err_u, "compile_recipe fuse=false failed: {:?}", res_u);
+    assert!(
+        res_u
+            .get("manifest")
+            .and_then(JsonValue::as_object)
+            .and_then(|m| m.get("fusionPlan"))
+            .is_none(),
+        "manifest.fusionPlan must be absent when fuse=false"
+    );
+    assert!(root.path().join("compiled-unfused/Cargo.toml").is_file());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

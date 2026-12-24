@@ -5,7 +5,7 @@ use crate::header::VcfHeader;
 use crate::record::{is_valid_alt_raw, is_valid_ascii_token, VcfRecord};
 use crate::Limits;
 
-const MAGIC_LEN: usize = 6;
+pub(crate) const MAGIC_LEN: usize = 6;
 
 const FIXED_HEADER_COLS: [&[u8]; 8] = [
     b"#CHROM", b"POS", b"ID", b"REF", b"ALT", b"QUAL", b"FILTER", b"INFO",
@@ -559,7 +559,7 @@ enum LineReadError {
     TooLong,
 }
 
-fn strip_trailing_cr(buf: &mut Vec<u8>) {
+pub(crate) fn strip_trailing_cr(buf: &mut Vec<u8>) {
     if buf.last() == Some(&b'\r') {
         buf.pop();
     }
@@ -580,7 +580,7 @@ fn fill<R: BufRead>(r: &mut R) -> io::Result<&[u8]> {
 }
 
 /// Compressed container signatures rejected at byte offset 0 (matching `seqio`/`bedio`).
-fn looks_compressed(prefix: &[u8]) -> bool {
+pub(crate) fn looks_compressed(prefix: &[u8]) -> bool {
     const SIGS: [&[u8]; 4] = [
         &[0x1f, 0x8b],                         // gzip
         b"BZh",                                // bzip2
@@ -590,7 +590,7 @@ fn looks_compressed(prefix: &[u8]) -> bool {
     SIGS.iter().any(|sig| prefix.starts_with(sig))
 }
 
-fn parse_column_header(line: &[u8]) -> Result<(usize, Vec<String>), ErrorKind> {
+pub(crate) fn parse_column_header(line: &[u8]) -> Result<(usize, Vec<String>), ErrorKind> {
     let cols: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
     if cols.len() < FIXED_HEADER_COLS.len() {
         return Err(ErrorKind::InvalidHeader);
@@ -755,7 +755,7 @@ fn find_newline_autovec64(buf: &[u8]) -> Option<usize> {
 }
 
 #[inline]
-fn find_newline(buf: &[u8]) -> Option<usize> {
+pub(crate) fn find_newline(buf: &[u8]) -> Option<usize> {
     #[cfg(any(target_arch = "x86_64", target_feature = "simd128"))]
     {
         find_newline_autovec64(buf)

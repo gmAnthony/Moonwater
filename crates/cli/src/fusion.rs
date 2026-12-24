@@ -2792,6 +2792,1044 @@ fn run_fused_vcf_pipeline_{kid}<R: BufRead + Send>(
     );
 }
 
+/// Emit incremental push-streaming fused kernel structs (`FusedStreamKernel{kid}`)
+/// used by `CompiledRecipeStream` (`moonwater-stream-v1`) on both native and
+/// `wasm32-unknown-unknown` targets.
+pub fn emit_fused_stream_kernels_rust(plan: &FusionPlan) -> String {
+    if !plan.has_fused_kernels() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for kernel in &plan.kernels {
+        match kernel {
+            FusedKernel::SeqFilterFanout(k) => emit_stream_seq_fanout(&mut out, k),
+            FusedKernel::BamFanout(k) => emit_stream_bam_fanout(&mut out, k),
+            FusedKernel::VcfPipeline(k) => emit_stream_vcf_pipeline(&mut out, k),
+        }
+    }
+    out
+}
+
+fn emit_stream_seq_fanout(out: &mut String, k: &SeqFilterFanoutKernel) {
+    let kid = k.kernel_id;
+    let fidx = k.filter_step_idx;
+    let fstep_lit = rust_str(&k.filter_step_id);
+    let fmt_variant = match k.format {
+        SeqFormat::Fasta => "Fasta",
+        SeqFormat::Fastq => "Fastq",
+    };
+
+    let _ = writeln!(out, "\nstruct FusedStreamKernel{kid} {{");
+    let _ = writeln!(out, "    decoder: moonwater_seqio::PushSeqDecoder,");
+    let _ = writeln!(out, "    filter_cfg: moonwater_seq_filter::Config,");
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let ty = match c.kind {
+            SeqConsumerKind::SeqStats => "moonwater_seq_stats::SeqStatsRecordSink",
+            SeqConsumerKind::SeqQual => "moonwater_seq_qual::SeqQualRecordSink",
+            SeqConsumerKind::SeqKmer => "moonwater_seq_kmer::SeqKmerRecordSink",
+        };
+        let _ = writeln!(out, "    sink_{ci}: Option<{ty}>,");
+    }
+    let _ = writeln!(out, "    ended: bool,");
+    let _ = writeln!(out, "}}\n");
+
+    let _ = writeln!(out, "impl FusedStreamKernel{kid} {{");
+    let _ = writeln!(
+        out,
+        r#"    fn new(limits: &ExecLimits) -> Result<Self, RunnerError> {{
+        let filter_cfg = moonwater_seq_filter::parse_config(STEP_CONFIGS[{fidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({fstep_lit}).with_tool("moonwater.seq-filter"))?;
+        filter_cfg
+            .validate()
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({fstep_lit}).with_tool("moonwater.seq-filter"))?;
+        let reader_limits = moonwater_seqio::ReaderLimits::new(limits.max_record_bytes);
+        let decoder = moonwater_seqio::PushSeqDecoder::with_limits(moonwater_seqio::Format::{fmt_variant}, reader_limits);"#
+    );
+
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let sidx = c.step_idx;
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            SeqConsumerKind::SeqStats => {
+                let _ = writeln!(
+                    out,
+                    r#"        let _cfg_{ci} = moonwater_seq_stats::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_seq_stats::Limits::new(limits.max_record_bytes, limits.max_records);
+        let sink_{ci} = moonwater_seq_stats::SeqStatsRecordSink::new(&lim_{ci});"#
+                );
+            }
+            SeqConsumerKind::SeqQual => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_seq_qual::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let sink_{ci} = moonwater_seq_qual::SeqQualRecordSink::new(&cfg_{ci});"#
+                );
+            }
+            SeqConsumerKind::SeqKmer => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_seq_kmer::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_seq_kmer::Limits::new(limits.max_record_bytes, limits.max_distinct_kmers);
+        let sink_{ci} = moonwater_seq_kmer::SeqKmerRecordSink::new(&cfg_{ci}, &lim_{ci})
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+        }
+    }
+
+    let _ = writeln!(out, "        Ok(Self {{");
+    let _ = writeln!(out, "            decoder,");
+    let _ = writeln!(out, "            filter_cfg,");
+    for ci in 0..k.consumers.len() {
+        let _ = writeln!(out, "            sink_{ci}: Some(sink_{ci}),");
+    }
+    let _ = writeln!(out, "            ended: false,");
+    let _ = writeln!(out, "        }})");
+    let _ = writeln!(out, "    }}");
+
+    let mut dispatch_body = String::new();
+    let _ = writeln!(
+        dispatch_body,
+        r#"            let (seq, qual_opt): (&[u8], Option<&[u8]>) = match rec {{
+                moonwater_seqio::Record::Fasta(r) => (&r.seq, None),
+                moonwater_seqio::Record::Fastq(r) => (&r.seq, Some(&r.qual)),
+            }};
+            if !moonwater_seq_filter::keep_sequence(seq, filter_cfg) {{
+                return Ok(());
+            }}"#
+    );
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            SeqConsumerKind::SeqStats => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"            sink_{ci}.observe_seq(seq).map_err(|err| match err {{
+                moonwater_seq_stats::Error::TooManyRecords {{ .. }} => RunnerError::limit("too_many_records", err.to_string()),
+                moonwater_seq_stats::Error::LengthOverflow => RunnerError::limit("length_overflow", err.to_string()),
+                other => RunnerError::input("seq_stats_error", other.to_string(), None, None),
+            }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            SeqConsumerKind::SeqQual => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"            sink_{ci}.observe_qual(qual_opt.expect("FASTQ quality bytes present")).map_err(|err| match err {{
+                moonwater_seq_qual::Error::InvalidQualityScore {{ record, .. }} => RunnerError::input("invalid_quality_score", err.to_string(), None, Some(record)),
+                moonwater_seq_qual::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+                other => RunnerError::input("seq_qual_error", other.to_string(), None, None),
+            }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            SeqConsumerKind::SeqKmer => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"            sink_{ci}.observe_seq(seq).map_err(|err| match err {{
+                moonwater_seq_kmer::Error::InvalidBase {{ record, .. }} => RunnerError::input("invalid_base", err.to_string(), None, Some(record)),
+                moonwater_seq_kmer::Error::TooManyDistinctKmers {{ .. }} => RunnerError::limit("too_many_distinct_kmers", err.to_string()),
+                moonwater_seq_kmer::Error::CountOverflow => RunnerError::limit("count_overflow", err.to_string()),
+                other => RunnerError::input("seq_kmer_error", other.to_string(), None, None),
+            }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+        }
+    }
+    dispatch_body.push_str("            Ok(())\n");
+
+    let mut bind_sinks = String::new();
+    for ci in 0..k.consumers.len() {
+        let _ = writeln!(
+            bind_sinks,
+            "        let sink_{ci} = self.sink_{ci}.as_mut().expect(\"fused seq sink active\");"
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        r#"
+    fn push(&mut self, port: &str, chunk: &[u8]) -> Result<(), RunnerError> {{
+        if self.ended {{
+            return Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port));
+        }}
+        let filter_cfg = &self.filter_cfg;
+{bind_sinks}        let mut on_rec = |rec: &moonwater_seqio::Record| -> Result<(), RunnerError> {{
+{dispatch_body}        }};
+        self.decoder.push(chunk, &mut on_rec).map_err(|err| match err {{
+            moonwater_seqio::PushSeqError::Seq(seq_err) => map_seqio_err(
+                &format!("{{:?}}", seq_err.kind()),
+                seq_err.to_string(),
+                seq_err.line(),
+                seq_err.record_index(),
+            ).with_step({fstep_lit}).with_tool("moonwater.seq-filter"),
+            moonwater_seqio::PushSeqError::Callback(e) => e,
+        }})
+    }}
+
+    fn end(&mut self, port: &str) -> Result<Option<Vec<(usize, Vec<u8>)>>, RunnerError> {{
+        if self.ended {{
+            return Err(RunnerError::config(format!("port `{{port}}` has already reached EOF")).with_port(port));
+        }}
+        self.ended = true;
+        {{
+            let filter_cfg = &self.filter_cfg;
+{bind_sinks}            let mut on_rec = |rec: &moonwater_seqio::Record| -> Result<(), RunnerError> {{
+{dispatch_body}            }};
+            self.decoder.finish(&mut on_rec).map_err(|err| match err {{
+                moonwater_seqio::PushSeqError::Seq(seq_err) => map_seqio_err(
+                    &format!("{{:?}}", seq_err.kind()),
+                    seq_err.to_string(),
+                    seq_err.line(),
+                    seq_err.record_index(),
+                ).with_step({fstep_lit}).with_tool("moonwater.seq-filter"),
+                moonwater_seqio::PushSeqError::Callback(e) => e,
+            }})?;
+        }}
+        let mut emitted = Vec::with_capacity({nc});"#,
+        nc = k.consumers.len()
+    );
+
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let sidx = c.step_idx;
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            SeqConsumerKind::SeqStats => {
+                let _ = writeln!(
+                    out,
+                    r#"        let mut bytes_{ci} = self.sink_{ci}.take().expect("fused seq sink present").finish().to_canonical_json();
+        bytes_{ci}.push(b'\n');
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+            SeqConsumerKind::SeqQual => {
+                let _ = writeln!(
+                    out,
+                    r#"        let summary_{ci} = self.sink_{ci}.take().expect("fused seq sink present").finish().map_err(|err| match err {{
+            moonwater_seq_qual::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+            other => RunnerError::input("seq_qual_error", other.to_string(), None, None),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let mut bytes_{ci} = summary_{ci}.to_canonical_json();
+        bytes_{ci}.push(b'\n');
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+            SeqConsumerKind::SeqKmer => {
+                let _ = writeln!(
+                    out,
+                    r#"        let mut bytes_{ci} = self.sink_{ci}.take().expect("fused seq sink present").finish().to_canonical_json();
+        bytes_{ci}.push(b'\n');
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+        }
+    }
+
+    let _ = writeln!(out, "        Ok(Some(emitted))\n    }}\n}}");
+}
+
+fn emit_stream_bam_fanout(out: &mut String, k: &BamFanoutKernel) {
+    let kid = k.kernel_id;
+    let src_lit = rust_str(&k.source_input);
+    let first_step_lit = rust_str(&k.consumers[0].step_id);
+    let first_tool_lit = rust_str(&k.consumers[0].tool_id);
+
+    let aux_consumers: Vec<(usize, &BamFanoutConsumer)> = k
+        .consumers
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.aux_port.is_some())
+        .collect();
+
+    let _ = writeln!(out, "\nstruct FusedBamActive{kid} {{");
+    let _ = writeln!(out, "    decoder: moonwater_bamio::PushBamDecoder,");
+    let _ = writeln!(out, "    header_inited: bool,");
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let ty = match c.kind {
+            BamConsumerKind::BamStats => "moonwater_bam_stats::BamStatsRecordSink",
+            BamConsumerKind::BamDepth => "moonwater_bam_depth::BamDepthRecordSink",
+            BamConsumerKind::BamAlleleCounts => {
+                "moonwater_bam_allele_counts::BamAlleleCountsRecordSink"
+            }
+        };
+        let _ = writeln!(out, "    sink_{ci}: {ty},");
+    }
+    let _ = writeln!(out, "}}\n");
+
+    let _ = writeln!(out, "struct FusedStreamKernel{kid} {{");
+    let _ = writeln!(out, "    limits: ExecLimits,");
+    for &(ci, _) in &aux_consumers {
+        let _ = writeln!(out, "    aux_buf_{ci}: Vec<u8>,");
+        let _ = writeln!(out, "    aux_ended_{ci}: bool,");
+    }
+    let _ = writeln!(out, "    bam_ended: bool,");
+    let _ = writeln!(out, "    pending_bam: Vec<u8>,");
+    let _ = writeln!(out, "    active: Option<FusedBamActive{kid}>,");
+    let _ = writeln!(out, "}}\n");
+
+    // Shared record dispatch body for PushBamDecoder callback.
+    let mut dispatch_body = String::new();
+    dispatch_body.push_str("        if !*header_inited {\n");
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            BamConsumerKind::BamStats => {
+                let _ = writeln!(dispatch_body, "            sink_{ci}.init_header(header);");
+            }
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"            sink_{ci}.init_header(header).map_err(|err| {{
+                let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+                if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+                e.with_step({step_id_lit}).with_tool({tool_id_lit})
+            }})?;"#
+                );
+            }
+        }
+    }
+    dispatch_body.push_str("            *header_inited = true;\n        }\n");
+
+    if k.hoisted_predicate.mapped_only {
+        dispatch_body.push_str(
+            "        if (rec.flag() & 0x0004) != 0 || rec.ref_id() < 0 || rec.pos() < 0 { return Ok(()); }\n",
+        );
+    }
+    if k.hoisted_predicate.primary_only {
+        dispatch_body.push_str("        if (rec.flag() & 0x0900) != 0 { return Ok(()); }\n");
+    }
+    if k.hoisted_predicate.min_mapq > 0 {
+        let mq = k.hoisted_predicate.min_mapq;
+        let _ = writeln!(
+            dispatch_body,
+            "        if rec.mapq() == 255 || rec.mapq() < {mq} {{ return Ok(()); }}"
+        );
+    }
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            BamConsumerKind::BamStats => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        sink_{ci}.observe_record(header, rec).map_err(|err| match err {{
+            moonwater_bam_stats::Error::Overflow
+            | moonwater_bam_stats::Error::DecompressedTooLarge {{ .. }}
+            | moonwater_bam_stats::Error::TooManyReferences {{ .. }}
+            | moonwater_bam_stats::Error::RefNameTooLong {{ .. }} => RunnerError::limit(err.kind_name(), err.to_string()),
+            moonwater_bam_stats::Error::Io(e) => RunnerError::io(e.to_string()),
+            other => RunnerError::input(other.kind_name(), other.to_string(), None, other.record_index()),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        sink_{ci}.observe_record(header, rec).map_err(|err| {{
+            let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+            if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+        }
+    }
+    dispatch_body.push_str("        Ok(())\n");
+
+    let mut bind_active_sinks = String::new();
+    for ci in 0..k.consumers.len() {
+        let _ = writeln!(
+            bind_active_sinks,
+            "        let sink_{ci} = &mut active.sink_{ci};"
+        );
+    }
+
+    let _ = writeln!(out, "impl FusedStreamKernel{kid} {{");
+    let _ = writeln!(
+        out,
+        "    fn new(limits: &ExecLimits) -> Result<Self, RunnerError> {{"
+    );
+    let _ = writeln!(out, "        Ok(Self {{");
+    let _ = writeln!(out, "            limits: limits.clone(),");
+    for &(ci, _) in &aux_consumers {
+        let _ = writeln!(out, "            aux_buf_{ci}: Vec::new(),");
+        let _ = writeln!(out, "            aux_ended_{ci}: false,");
+    }
+    let _ = writeln!(out, "            bam_ended: false,");
+    let _ = writeln!(out, "            pending_bam: Vec::new(),");
+    let _ = writeln!(out, "            active: None,");
+    let _ = writeln!(out, "        }})");
+    let _ = writeln!(out, "    }}");
+
+    let all_aux_expr = if aux_consumers.is_empty() {
+        "true".to_string()
+    } else {
+        aux_consumers
+            .iter()
+            .map(|(ci, _)| format!("self.aux_ended_{ci}"))
+            .collect::<Vec<_>>()
+            .join(" && ")
+    };
+
+    let _ = writeln!(
+        out,
+        r#"
+    fn all_aux_ended(&self) -> bool {{
+        {all_aux_expr}
+    }}
+
+    fn ensure_active(&mut self) -> Result<(), RunnerError> {{
+        if self.active.is_some() {{
+            return Ok(());
+        }}
+        let limits = &self.limits;"#
+    );
+
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let sidx = c.step_idx;
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            BamConsumerKind::BamStats => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_bam_stats::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let sink_{ci} = moonwater_bam_stats::BamStatsRecordSink::new(cfg_{ci});"#
+                );
+            }
+            BamConsumerKind::BamDepth => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_bam_depth::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_bam_depth::Limits::new(limits.max_decompressed_bytes, moonwater_bam_depth::DEFAULT_MAX_TOTAL_TARGET_BASES, limits.max_line_bytes, limits.max_records).with_threads(1);
+        let aux_bytes_{ci} = std::mem::take(&mut self.aux_buf_{ci});
+        let sink_{ci} = moonwater_bam_depth::BamDepthRecordSink::new(Cursor::new(aux_bytes_{ci}), cfg_{ci}, &lim_{ci}).map_err(|err| {{
+            let mut e = match &err {{
+                moonwater_bam_depth::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+                moonwater_bam_depth::Error::Io(io_e) => RunnerError::io(io_e.to_string()),
+                moonwater_bam_depth::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => RunnerError::io(err.to_string()),
+                moonwater_bam_depth::Error::BedIo(bed_err) if kind_tag(&format!("{{:?}}", bed_err.kind())) == "Io" => RunnerError::io(err.to_string()),
+                _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+                _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),
+            }};
+            if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+            BamConsumerKind::BamAlleleCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{ci} = moonwater_bam_allele_counts::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{ci} = moonwater_bam_allele_counts::Limits::new(limits.max_decompressed_bytes, limits.max_line_bytes, limits.max_records).with_threads(1);
+        let aux_bytes_{ci} = std::mem::take(&mut self.aux_buf_{ci});
+        let sink_{ci} = moonwater_bam_allele_counts::BamAlleleCountsRecordSink::new(Cursor::new(aux_bytes_{ci}), cfg_{ci}, &lim_{ci}).map_err(|err| {{
+            let mut e = match &err {{
+                moonwater_bam_allele_counts::Error::InvalidConfig(msg) => RunnerError::config(msg.clone()),
+                moonwater_bam_allele_counts::Error::Io(io_e) => RunnerError::io(io_e.to_string()),
+                moonwater_bam_allele_counts::Error::BamIo(bam_err) if bam_err.exit_code() == 1 => RunnerError::io(err.to_string()),
+                moonwater_bam_allele_counts::Error::VcfIo(vcf_err) if kind_tag(&format!("{{:?}}", vcf_err.kind())) == "Io" => RunnerError::io(err.to_string()),
+                _ if err.is_limit() => RunnerError::limit(err.kind_name(), err.to_string()),
+                _ => RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()),
+            }};
+            if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;"#
+                );
+            }
+        }
+    }
+
+    let _ = writeln!(
+        out,
+        r#"        let bam_limits = moonwater_bamio::Limits::new(limits.max_decompressed_bytes).with_threads(1);
+        let decoder = moonwater_bamio::PushBamDecoder::with_options(bam_limits, false, false);
+        self.active = Some(FusedBamActive{kid} {{
+            decoder,
+            header_inited: false,"#
+    );
+    for ci in 0..k.consumers.len() {
+        let _ = writeln!(out, "            sink_{ci},");
+    }
+    let _ = writeln!(
+        out,
+        r#"        }});
+        Ok(())
+    }}
+
+    fn feed_bam(&mut self, bytes: &[u8]) -> Result<(), RunnerError> {{
+        let active = self.active.as_mut().expect("active fused BAM kernel initialized");
+        let header_inited = &mut active.header_inited;
+{bind_active_sinks}        let mut on_rec = |header: &moonwater_bamio::BamHeader, rec: &moonwater_bamio::BamRecordBuf| -> Result<(), RunnerError> {{
+{dispatch_body}        }};
+        active.decoder.push(bytes, &mut on_rec).map_err(|err| match err {{
+            moonwater_bamio::PushBamError::Bam(e) => map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}),
+            moonwater_bamio::PushBamError::Callback(e) => e,
+        }})
+    }}
+
+    fn maybe_drain_and_finish(&mut self) -> Result<Option<Vec<(usize, Vec<u8>)>>, RunnerError> {{
+        if !self.all_aux_ended() {{
+            return Ok(None);
+        }}
+        self.ensure_active()?;
+        let pending = std::mem::take(&mut self.pending_bam);
+        if !pending.is_empty() {{
+            self.feed_bam(&pending)?;
+        }}
+        if !self.bam_ended {{
+            return Ok(None);
+        }}
+        let mut active = self.active.take().expect("active fused BAM kernel present at finish");
+        let (header, bgzf_eof_present) = {{
+            let header_inited = &mut active.header_inited;
+{bind_active_sinks}            let mut on_rec = |header: &moonwater_bamio::BamHeader, rec: &moonwater_bamio::BamRecordBuf| -> Result<(), RunnerError> {{
+{dispatch_body}            }};
+            active.decoder.finish(&mut on_rec).map_err(|err| match err {{
+                moonwater_bamio::PushBamError::Bam(e) => map_bamio_err(e).with_step({first_step_lit}).with_tool({first_tool_lit}).with_port({src_lit}),
+                moonwater_bamio::PushBamError::Callback(e) => e,
+            }})?
+        }};
+        if !active.header_inited {{"#
+    );
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            BamConsumerKind::BamStats => {
+                let _ = writeln!(out, "            active.sink_{ci}.init_header(&header);");
+            }
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"            active.sink_{ci}.init_header(&header).map_err(|err| {{
+                let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+                if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+                e.with_step({step_id_lit}).with_tool({tool_id_lit})
+            }})?;"#
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "        }}\n        let mut emitted = Vec::with_capacity({});",
+        k.consumers.len()
+    );
+    for (ci, c) in k.consumers.iter().enumerate() {
+        let sidx = c.step_idx;
+        let step_id_lit = rust_str(&c.step_id);
+        let tool_id_lit = rust_str(&c.tool_id);
+        match c.kind {
+            BamConsumerKind::BamStats => {
+                let _ = writeln!(
+                    out,
+                    r#"        let summary_{ci} = active.sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| RunnerError::input(err.kind_name(), err.to_string(), None, err.record_index()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let mut bytes_{ci} = summary_{ci}.to_canonical_json();
+        bytes_{ci}.push(b'\n');
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+            BamConsumerKind::BamDepth | BamConsumerKind::BamAlleleCounts => {
+                let _ = writeln!(
+                    out,
+                    r#"        let summary_{ci} = active.sink_{ci}.finish(&header, bgzf_eof_present).map_err(|err| {{
+            let mut e = if err.is_limit() {{ RunnerError::limit(err.kind_name(), err.to_string()) }} else {{ RunnerError::input(err.kind_name(), err.to_string(), err.line(), err.record_index()) }};
+            if let Some(p) = err.port() {{ e = e.with_port_if_none(p); }}
+            e.with_step({step_id_lit}).with_tool({tool_id_lit})
+        }})?;
+        let bytes_{ci} = summary_{ci}.to_canonical_json_line();
+        emitted.push(({sidx}, bytes_{ci}));"#
+                );
+            }
+        }
+    }
+    let _ = writeln!(out, "        Ok(Some(emitted))\n    }}");
+
+    let _ = writeln!(
+        out,
+        r#"
+    fn push(&mut self, vport: &str, chunk: &[u8]) -> Result<(), RunnerError> {{
+        match vport {{"#
+    );
+    for &(ci, _) in &aux_consumers {
+        let _ = writeln!(
+            out,
+            r#"            "__aux_{ci}" => {{
+                if self.aux_ended_{ci} {{
+                    return Err(RunnerError::config("port has already reached EOF"));
+                }}
+                self.aux_buf_{ci}.extend_from_slice(chunk);
+                Ok(())
+            }}"#
+        );
+    }
+    let _ = writeln!(
+        out,
+        r#"            "__bam" => {{
+                if self.bam_ended {{
+                    return Err(RunnerError::config("port has already reached EOF").with_port({src_lit}));
+                }}
+                if self.all_aux_ended() {{
+                    self.ensure_active()?;
+                    let pending = std::mem::take(&mut self.pending_bam);
+                    if !pending.is_empty() {{
+                        self.feed_bam(&pending)?;
+                    }}
+                    self.feed_bam(chunk)
+                }} else {{
+                    self.pending_bam.extend_from_slice(chunk);
+                    Ok(())
+                }}
+            }}
+            other => Err(RunnerError::config(format!("unknown fused BAM stream port `{{other}}`"))),
+        }}
+    }}
+
+    fn end(&mut self, vport: &str) -> Result<Option<Vec<(usize, Vec<u8>)>>, RunnerError> {{
+        match vport {{"#
+    );
+    for &(ci, _) in &aux_consumers {
+        let _ = writeln!(
+            out,
+            r#"            "__aux_{ci}" => {{
+                if self.aux_ended_{ci} {{
+                    return Err(RunnerError::config("port has already reached EOF"));
+                }}
+                self.aux_ended_{ci} = true;
+                self.maybe_drain_and_finish()
+            }}"#
+        );
+    }
+    let _ = writeln!(
+        out,
+        r#"            "__bam" => {{
+                if self.bam_ended {{
+                    return Err(RunnerError::config("port has already reached EOF").with_port({src_lit}));
+                }}
+                self.bam_ended = true;
+                self.maybe_drain_and_finish()
+            }}
+            other => Err(RunnerError::config(format!("unknown fused BAM stream port `{{other}}`"))),
+        }}
+    }}
+}}"#
+    );
+}
+
+fn emit_stream_vcf_pipeline(out: &mut String, k: &VcfPipelineKernel) {
+    let kid = k.kernel_id;
+    let head = &k.stages[0];
+    let head_step_lit = rust_str(&head.step_id);
+    let head_tool_lit = rust_str(&head.tool_id);
+    let sink_idx = k.sink_step_idx;
+    let sink_step_lit = rust_str(&k.sink_step_id);
+    let port_attach = match &k.source_input {
+        Some(ext_name) => format!(".with_port({})", rust_str(ext_name)),
+        None => String::new(),
+    };
+
+    let aux_stages: Vec<(usize, &VcfPipelineStage)> = k
+        .stages
+        .iter()
+        .enumerate()
+        .filter(|(_, st)| {
+            matches!(
+                st.kind,
+                VcfStageKind::VcfNormalize | VcfStageKind::VcfBedIntersect
+            )
+        })
+        .collect();
+
+    let _ = writeln!(out, "\nstruct FusedVcfActive{kid} {{");
+    let _ = writeln!(out, "    decoder: moonwater_vcfio::PushVcfDecoder,");
+    for (si, st) in k.stages.iter().enumerate() {
+        match st.kind {
+            VcfStageKind::VcfNormalize => {
+                let _ = writeln!(
+                    out,
+                    "    stage_{si}: moonwater_vcf_normalize::VcfNormalizeRecordStage,"
+                );
+            }
+            VcfStageKind::VcfFilter => {
+                let _ = writeln!(
+                    out,
+                    "    stage_{si}: moonwater_vcf_filter::VcfFilterRecordStage,"
+                );
+                let _ = writeln!(out, "    stage_rec_{si}: u64,");
+            }
+            VcfStageKind::VcfBedIntersect => {
+                let _ = writeln!(
+                    out,
+                    "    stage_{si}: moonwater_vcf_bed_intersect::VcfBedIntersectRecordStage,"
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "    stats_sink: moonwater_vcf_stats::VcfStatsRecordSink,"
+    );
+    let _ = writeln!(out, "}}\n");
+
+    let _ = writeln!(out, "struct FusedStreamKernel{kid} {{");
+    let _ = writeln!(out, "    limits: ExecLimits,");
+    for &(si, _) in &aux_stages {
+        let _ = writeln!(out, "    aux_buf_{si}: Vec<u8>,");
+        let _ = writeln!(out, "    aux_ended_{si}: bool,");
+    }
+    let _ = writeln!(out, "    vcf_ended: bool,");
+    let _ = writeln!(out, "    pending_vcf: Vec<u8>,");
+    let _ = writeln!(out, "    active: Option<FusedVcfActive{kid}>,");
+    let _ = writeln!(out, "}}\n");
+
+    let mut dispatch_body = String::new();
+    for (si, st) in k.stages.iter().enumerate() {
+        let step_id_lit = rust_str(&st.step_id);
+        let tool_id_lit = rust_str(&st.tool_id);
+        match st.kind {
+            VcfStageKind::VcfNormalize => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        if !stage_{si}.normalize_in_place(rec, line_no, rec_idx).map_err(|err| match &err {{
+            moonwater_vcf_normalize::Error::Overflow => RunnerError::limit("overflow", err.to_string()).with_port("variants"),
+            moonwater_vcf_normalize::Error::ChromNamingMismatch {{ .. }} => RunnerError::input("chrom_naming_mismatch", err.to_string(), None, None),
+            moonwater_vcf_normalize::Error::UnknownChrom {{ line, record, .. }} => RunnerError::input("unknown_chrom", err.to_string(), Some(*line), Some(*record)).with_port("variants"),
+            moonwater_vcf_normalize::Error::CoordinateOutOfBounds {{ line, record, .. }} => RunnerError::input("coordinate_out_of_bounds", err.to_string(), Some(*line), Some(*record)).with_port("variants"),
+            moonwater_vcf_normalize::Error::RefMismatch {{ line, record, .. }} => RunnerError::input("ref_mismatch", err.to_string(), Some(*line), Some(*record)).with_port("variants"),
+            _ => RunnerError::input("vcf_normalize_error", err.to_string(), Some(line_no), Some(rec_idx)),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))? {{
+            return Ok(());
+        }}"#
+                );
+            }
+            VcfStageKind::VcfFilter => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        let f_idx_{si} = *stage_rec_{si};
+        *stage_rec_{si} += 1;
+        if !stage_{si}.keep(rec, raw_line, line_no, f_idx_{si}).map_err(|err| match err {{
+            moonwater_vcf_filter::Error::InvalidQual {{ line, record, .. }} => RunnerError::input(
+                "invalid_qual",
+                format!("invalid VCF QUAL value; expected `.` or a non-negative finite decimal number (line {{line}}) (record {{record}})"),
+                Some(line),
+                Some(record),
+            ),
+            moonwater_vcf_filter::Error::InvalidFormatValue {{ line, record, .. }} => RunnerError::input("invalid_format_value", err.to_string(), Some(line), Some(record)),
+            other => RunnerError::input("vcf_filter_error", other.to_string(), Some(line_no), Some(f_idx_{si})),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))? {{
+            return Ok(());
+        }}"#
+                );
+            }
+            VcfStageKind::VcfBedIntersect => {
+                let _ = writeln!(
+                    dispatch_body,
+                    r#"        if !stage_{si}.keep(rec, raw_line).map_err(|err| match err {{
+            moonwater_vcf_bed_intersect::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+            moonwater_vcf_bed_intersect::Error::ChromNamingMismatch {{ .. }} => RunnerError::input("chrom_naming_mismatch", err.to_string(), None, None),
+            other => RunnerError::input("vcf_bed_intersect_error", other.to_string(), Some(line_no), Some(rec_idx)),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))? {{
+            return Ok(());
+        }}"#
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        dispatch_body,
+        r#"        stats_sink.observe_record(rec, raw_line).map_err(|err| match err {{
+            moonwater_vcf_stats::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+            other => RunnerError::input("vcf_stats_error", other.to_string(), Some(line_no), Some(rec_idx)),
+        }}.with_step({sink_step_lit}).with_tool("moonwater.vcf-stats"))"#
+    );
+
+    let mut bind_active = String::new();
+    for (si, st) in k.stages.iter().enumerate() {
+        match st.kind {
+            VcfStageKind::VcfFilter => {
+                let _ = writeln!(bind_active, "        let stage_{si} = &active.stage_{si};");
+                let _ = writeln!(
+                    bind_active,
+                    "        let stage_rec_{si} = &mut active.stage_rec_{si};"
+                );
+            }
+            VcfStageKind::VcfNormalize | VcfStageKind::VcfBedIntersect => {
+                let _ = writeln!(
+                    bind_active,
+                    "        let stage_{si} = &mut active.stage_{si};"
+                );
+            }
+        }
+    }
+    bind_active.push_str("        let stats_sink = &mut active.stats_sink;\n");
+
+    let all_aux_expr = if aux_stages.is_empty() {
+        "true".to_string()
+    } else {
+        aux_stages
+            .iter()
+            .map(|(si, _)| format!("self.aux_ended_{si}"))
+            .collect::<Vec<_>>()
+            .join(" && ")
+    };
+
+    let _ = writeln!(out, "impl FusedStreamKernel{kid} {{");
+    let _ = writeln!(
+        out,
+        "    fn new(limits: &ExecLimits) -> Result<Self, RunnerError> {{"
+    );
+    let _ = writeln!(out, "        Ok(Self {{");
+    let _ = writeln!(out, "            limits: limits.clone(),");
+    for &(si, _) in &aux_stages {
+        let _ = writeln!(out, "            aux_buf_{si}: Vec::new(),");
+        let _ = writeln!(out, "            aux_ended_{si}: false,");
+    }
+    let _ = writeln!(out, "            vcf_ended: false,");
+    let _ = writeln!(out, "            pending_vcf: Vec::new(),");
+    let _ = writeln!(out, "            active: None,");
+    let _ = writeln!(out, "        }})");
+    let _ = writeln!(out, "    }}");
+
+    let _ = writeln!(
+        out,
+        r#"
+    fn all_aux_ended(&self) -> bool {{
+        {all_aux_expr}
+    }}
+
+    fn ensure_active(&mut self) -> Result<(), RunnerError> {{
+        if self.active.is_some() {{
+            return Ok(());
+        }}
+        let limits = &self.limits;"#
+    );
+
+    for (si, st) in k.stages.iter().enumerate() {
+        let sidx = st.step_idx;
+        let step_id_lit = rust_str(&st.step_id);
+        let tool_id_lit = rust_str(&st.tool_id);
+        match st.kind {
+            VcfStageKind::VcfNormalize => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{si} = moonwater_vcf_normalize::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{si} = moonwater_vcf_normalize::Limits::new(limits.max_line_bytes, limits.max_record_bytes, moonwater_vcf_normalize::Limits::DEFAULT_MAX_REFERENCE_BYTES, limits.max_records);
+        let aux_bytes_{si} = std::mem::take(&mut self.aux_buf_{si});
+        let stage_{si} = moonwater_vcf_normalize::VcfNormalizeRecordStage::new(Cursor::new(aux_bytes_{si}), cfg_{si}, &lim_{si}).map_err(|err| match err {{
+            moonwater_vcf_normalize::Error::InvalidConfig(msg) => RunnerError::config(msg),
+            moonwater_vcf_normalize::Error::Overflow => RunnerError::limit("overflow", err.to_string()).with_port("variants"),
+            moonwater_vcf_normalize::Error::TooManyReferenceContigs {{ .. }} => RunnerError::limit("too_many_records", err.to_string()).with_port("reference"),
+            moonwater_vcf_normalize::Error::ReferenceTooLarge {{ .. }} => RunnerError::limit("reference_too_large", err.to_string()).with_port("reference"),
+            moonwater_vcf_normalize::Error::EmptyReference => RunnerError::input("empty_reference", err.to_string(), None, None).with_port("reference"),
+            moonwater_vcf_normalize::Error::InvalidRefChrom {{ record }} => RunnerError::input("invalid_chrom", err.to_string(), None, Some(record)).with_port("reference"),
+            moonwater_vcf_normalize::Error::DuplicateChrom {{ record, .. }} => RunnerError::input("duplicate_chrom", err.to_string(), None, Some(record)).with_port("reference"),
+            moonwater_vcf_normalize::Error::SeqIo(seq_err) => {{
+                let mut m = map_seqio_err(&format!("{{:?}}", seq_err.kind()), seq_err.to_string(), seq_err.line(), seq_err.record_index());
+                m.message = format!("port `reference`: {{}}", m.message);
+                m.with_port("reference")
+            }}
+            other => RunnerError::input("vcf_normalize_error", other.to_string(), None, None),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            VcfStageKind::VcfFilter => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{si} = moonwater_vcf_filter::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let stage_{si} = moonwater_vcf_filter::VcfFilterRecordStage::new(cfg_{si})
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+            VcfStageKind::VcfBedIntersect => {
+                let _ = writeln!(
+                    out,
+                    r#"        let cfg_{si} = moonwater_vcf_bed_intersect::parse_config(STEP_CONFIGS[{sidx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({step_id_lit}).with_tool({tool_id_lit}))?;
+        let lim_{si} = moonwater_vcf_bed_intersect::Limits::new(limits.max_line_bytes, limits.max_records);
+        let aux_bytes_{si} = std::mem::take(&mut self.aux_buf_{si});
+        let stage_{si} = moonwater_vcf_bed_intersect::VcfBedIntersectRecordStage::new(Cursor::new(aux_bytes_{si}), cfg_{si}, &lim_{si}).map_err(|err| match err {{
+            moonwater_vcf_bed_intersect::Error::InvalidConfig(msg) => RunnerError::config(msg),
+            moonwater_vcf_bed_intersect::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+            moonwater_vcf_bed_intersect::Error::Io(io_err) => RunnerError::io(io_err.to_string()),
+            moonwater_vcf_bed_intersect::Error::BedIo(bed_err) => {{
+                let mut m = map_bedio_err(&format!("{{:?}}", bed_err.kind()), bed_err.to_string(), bed_err.line(), bed_err.record_index());
+                m.message = format!("port `regions`: {{}}", m.message);
+                m.with_port("regions")
+            }}
+            other => RunnerError::input("vcf_bed_intersect_error", other.to_string(), None, None),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+                );
+            }
+        }
+    }
+
+    let _ = writeln!(
+        out,
+        r#"        let sink_cfg = moonwater_vcf_stats::parse_config(STEP_CONFIGS[{sink_idx}].as_bytes())
+            .map_err(|e| RunnerError::config(e.to_string()).with_step({sink_step_lit}).with_tool("moonwater.vcf-stats"))?;
+        let stats_sink = moonwater_vcf_stats::VcfStatsRecordSink::new(&sink_cfg);
+        let vcf_limits = moonwater_vcfio::Limits::new(limits.max_line_bytes, limits.max_records);
+        let decoder = moonwater_vcfio::PushVcfDecoder::with_limits(vcf_limits);
+        self.active = Some(FusedVcfActive{kid} {{
+            decoder,"#
+    );
+    for (si, st) in k.stages.iter().enumerate() {
+        let _ = writeln!(out, "            stage_{si},");
+        if matches!(st.kind, VcfStageKind::VcfFilter) {
+            let _ = writeln!(out, "            stage_rec_{si}: 0,");
+        }
+    }
+    let _ = writeln!(
+        out,
+        r#"            stats_sink,
+        }});
+        Ok(())
+    }}
+
+    fn feed_vcf(&mut self, bytes: &[u8]) -> Result<(), RunnerError> {{
+        let active = self.active.as_mut().expect("active fused VCF kernel initialized");
+{bind_active}        let mut on_rec = |_hdr: &moonwater_vcfio::VcfHeader, rec: &mut moonwater_vcfio::VcfRecord, raw_line: &[u8], line_no: u64, rec_idx: u64| -> Result<(), RunnerError> {{
+{dispatch_body}        }};
+        active.decoder.push(bytes, &mut on_rec).map_err(|err| match err {{
+            moonwater_vcfio::PushVcfError::Decode(vcf_err) => map_vcfio_err(
+                &format!("{{:?}}", vcf_err.kind()),
+                vcf_err.to_string(),
+                vcf_err.line(),
+                vcf_err.record_index(),
+            ).with_step({head_step_lit}).with_tool({head_tool_lit}){port_attach},
+            moonwater_vcfio::PushVcfError::Callback(e) => e,
+        }})
+    }}
+
+    fn maybe_drain_and_finish(&mut self) -> Result<Option<Vec<(usize, Vec<u8>)>>, RunnerError> {{
+        if !self.all_aux_ended() {{
+            return Ok(None);
+        }}
+        self.ensure_active()?;
+        let pending = std::mem::take(&mut self.pending_vcf);
+        if !pending.is_empty() {{
+            self.feed_vcf(&pending)?;
+        }}
+        if !self.vcf_ended {{
+            return Ok(None);
+        }}
+        let mut active = self.active.take().expect("active fused VCF kernel present at finish");
+        let header = {{
+{bind_active}            let mut on_rec = |_hdr: &moonwater_vcfio::VcfHeader, rec: &mut moonwater_vcfio::VcfRecord, raw_line: &[u8], line_no: u64, rec_idx: u64| -> Result<(), RunnerError> {{
+{dispatch_body}            }};
+            active.decoder.finish(&mut on_rec).map_err(|err| match err {{
+                moonwater_vcfio::PushVcfError::Decode(vcf_err) => map_vcfio_err(
+                    &format!("{{:?}}", vcf_err.kind()),
+                    vcf_err.to_string(),
+                    vcf_err.line(),
+                    vcf_err.record_index(),
+                ).with_step({head_step_lit}).with_tool({head_tool_lit}){port_attach},
+                moonwater_vcfio::PushVcfError::Callback(e) => e,
+            }})?
+        }};"#
+    );
+
+    for (si, st) in k.stages.iter().enumerate() {
+        if matches!(st.kind, VcfStageKind::VcfBedIntersect) {
+            let step_id_lit = rust_str(&st.step_id);
+            let tool_id_lit = rust_str(&st.tool_id);
+            let _ = writeln!(
+                out,
+                r#"        active.stage_{si}.finish().map_err(|err| match err {{
+            moonwater_vcf_bed_intersect::Error::Overflow => RunnerError::limit("overflow", err.to_string()),
+            moonwater_vcf_bed_intersect::Error::ChromNamingMismatch {{ .. }} => RunnerError::input("chrom_naming_mismatch", err.to_string(), None, None),
+            other => RunnerError::input("vcf_bed_intersect_error", other.to_string(), None, None),
+        }}.with_step({step_id_lit}).with_tool({tool_id_lit}))?;"#
+            );
+        }
+    }
+
+    let _ = writeln!(
+        out,
+        r#"        let mut out_bytes = active.stats_sink.finish(header.sample_count as u64).to_canonical_json();
+        out_bytes.push(b'\n');
+        Ok(Some(vec![({sink_idx}, out_bytes)]))
+    }}
+
+    fn push(&mut self, vport: &str, chunk: &[u8]) -> Result<(), RunnerError> {{
+        match vport {{"#
+    );
+    for &(si, _) in &aux_stages {
+        let _ = writeln!(
+            out,
+            r#"            "__aux_{si}" => {{
+                if self.aux_ended_{si} {{
+                    return Err(RunnerError::config("port has already reached EOF"));
+                }}
+                self.aux_buf_{si}.extend_from_slice(chunk);
+                Ok(())
+            }}"#
+        );
+    }
+    let _ = writeln!(
+        out,
+        r#"            "__vcf" => {{
+                if self.vcf_ended {{
+                    return Err(RunnerError::config("port has already reached EOF"){port_attach});
+                }}
+                if self.all_aux_ended() {{
+                    self.ensure_active()?;
+                    let pending = std::mem::take(&mut self.pending_vcf);
+                    if !pending.is_empty() {{
+                        self.feed_vcf(&pending)?;
+                    }}
+                    self.feed_vcf(chunk)
+                }} else {{
+                    self.pending_vcf.extend_from_slice(chunk);
+                    Ok(())
+                }}
+            }}
+            other => Err(RunnerError::config(format!("unknown fused VCF stream port `{{other}}`"))),
+        }}
+    }}
+
+    fn end(&mut self, vport: &str) -> Result<Option<Vec<(usize, Vec<u8>)>>, RunnerError> {{
+        match vport {{"#
+    );
+    for &(si, _) in &aux_stages {
+        let _ = writeln!(
+            out,
+            r#"            "__aux_{si}" => {{
+                if self.aux_ended_{si} {{
+                    return Err(RunnerError::config("port has already reached EOF"));
+                }}
+                self.aux_ended_{si} = true;
+                self.maybe_drain_and_finish()
+            }}"#
+        );
+    }
+    let _ = writeln!(
+        out,
+        r#"            "__vcf" => {{
+                if self.vcf_ended {{
+                    return Err(RunnerError::config("port has already reached EOF"){port_attach});
+                }}
+                self.vcf_ended = true;
+                self.maybe_drain_and_finish()
+            }}
+            other => Err(RunnerError::config(format!("unknown fused VCF stream port `{{other}}`"))),
+        }}
+    }}
+}}"#
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

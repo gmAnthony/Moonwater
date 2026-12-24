@@ -1274,8 +1274,8 @@ export function toCompileRecipeCliCommand(
     `moonwater compile-recipe ${recipeFilename} \\`,
     `  --target ${target} \\`,
   ];
-  if (options.fuse) {
-    lines.push('  --fuse \\');
+  if (options.fuse === false) {
+    lines.push('  --no-fuse \\');
   }
   lines.push(`  --out ./compiled-${slug}`);
   return lines.join('\n');

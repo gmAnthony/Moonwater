@@ -39,7 +39,7 @@ export function ComposerExportPanel({
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedCompileCli, setCopiedCompileCli] = useState(false);
   const [compileTarget, setCompileTarget] = useState<CompileRecipeTarget>('native');
-  const [compileFuse, setCompileFuse] = useState(false);
+  const [compileFuse, setCompileFuse] = useState(true);
 
   const hasCustomWasm = hasCustomWasmSteps(graph);
   const jsonText = toCanonicalRecipeJson(catalog, graph, validation);
@@ -236,7 +236,7 @@ export function ComposerExportPanel({
                     className="ml-auto h-7 px-2.5 font-mono text-[11px]"
                     onClick={() => setCompileFuse((prev) => !prev)}
                   >
-                    --fuse
+                    {compileFuse ? 'fused' : '--no-fuse'}
                   </Button>
                 </div>
                 <CodeBlock
