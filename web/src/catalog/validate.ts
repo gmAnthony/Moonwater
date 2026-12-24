@@ -674,6 +674,41 @@ function checkRecipes(catalog: Catalog, errors: string[]) {
       }
     }
 
+    if (recipe.outputs !== undefined) {
+      if (!Array.isArray(recipe.outputs) || recipe.outputs.length === 0) {
+        errors.push(`recipe ${recipe.ref.id} outputs must be a non-empty array when present`);
+      } else {
+        const seenOutputNames = new Set<string>();
+        const boundOutputSteps = new Set<string>();
+        for (const [idx, binding] of recipe.outputs.entries()) {
+          if (typeof binding.name !== 'string' || binding.name.length === 0) {
+            errors.push(`recipe ${recipe.ref.id} outputs[${idx}].name must be a non-empty string`);
+            continue;
+          }
+          if (seenOutputNames.has(binding.name)) {
+            errors.push(`recipe ${recipe.ref.id} declares duplicate output name "${binding.name}"`);
+            continue;
+          }
+          seenOutputNames.add(binding.name);
+          const sourceTool = toolByStepId.get(binding.fromStep);
+          const sourcePort = sourceTool?.outputs.find((port) => port.name === binding.fromPort);
+          if (!sourceTool || !sourcePort) {
+            errors.push(`recipe ${recipe.ref.id} output ${binding.name} does not match a declared step output port (${binding.fromStep}.${binding.fromPort})`);
+            continue;
+          }
+          boundOutputSteps.add(binding.fromStep);
+        }
+        if (recipe.composition === 'compatible') {
+          const stepsWithOutgoing = new Set(recipe.edges.map((edge) => edge.fromStep));
+          for (const step of recipe.steps) {
+            if (!stepsWithOutgoing.has(step.id) && !boundOutputSteps.has(step.id)) {
+              errors.push(`recipe ${recipe.ref.id} terminal sink step "${step.id}" is not bound in outputs`);
+            }
+          }
+        }
+      }
+    }
+
     if (recipe.scientificValidation === 'provided-with-scope' && !recipe.validationScope) {
       errors.push(`recipe ${recipe.ref.id} scientific validation is missing its scope`);
     }

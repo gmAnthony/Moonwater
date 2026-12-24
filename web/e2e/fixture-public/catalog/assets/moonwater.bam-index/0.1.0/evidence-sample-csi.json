@@ -1,0 +1,1 @@
+{"divergences":[],"note":"Verified CSIv1 BGZF index with samtools 1.19.2 idxstats, samtools view region queries, and moonwater slice. Component conformance only."}

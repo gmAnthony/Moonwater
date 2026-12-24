@@ -26,6 +26,10 @@
       "defaultVersion": "1.0.0"
     },
     {
+      "id": "moonwater.bam-index",
+      "defaultVersion": "0.1.0"
+    },
+    {
       "id": "moonwater.bam-mod-pileup",
       "defaultVersion": "1.0.0"
     },
@@ -566,6 +570,63 @@
         "hostGuidance": "Streams BAM records in 256 KiB reads and emits deterministic 65,280-byte BGZF blocks incrementally on every push; never buffers full alignment streams in RAM."
       },
       "markdown": "Deterministic streaming SAMv1 §4.2 BAM record & tag filter (`moonwater-bam-filter`, ADR-0017 Pillar 2).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Differential parity with `samtools view`**: matches `-f` (`includeFlags`), `-F` (`excludeFlags`), `-x` (`stripTags`), and region overlaps, with explicit SAMv1 `mapq == 255` unavailable-sentinel exclusion when `minMapq > 0` and UCSC/Ensembl contig-naming mismatch guardrails.\n- **Browser-ready streaming**: implements `moonwater-stream-v1 [\"alignments\"]`, streaming filtered BGZF BAM blocks incrementally."
+    },
+    {
+      "id": "doc.moonwater.bam-index.0.1.0",
+      "title": "BAM index builder (.bai / .csi) 0.1.0",
+      "whenToUse": "Use it to build a standard SAMv1 §5.2 .bai or CSIv1 .csi virtual-offset index in a single streaming pass over a coordinate-sorted or unaligned (n_ref == 0) BGZF BAM file in native CLI pipelines or offline in browser WebAssembly without installing samtools.",
+      "whenNotToUse": "Do not feed unsorted BAMs (rejected fail-closed with exit code 2), plain non-BGZF gzip streams lacking the BGZF BC subfield (virtual offsets require BGZF block boundaries), uncompressed BAM, plain-text SAM, or CRAM.",
+      "assumptions": [
+        "Input MUST be a valid SAMv1 §4.1 BGZF-compressed SAMv1 §4.2 binary BAM stream; plain non-BGZF RFC 1952 gzip is rejected fail-closed with exit code 2 (invalid_bgzf).",
+        "Coordinate sort order is verified strictly on every alignment record regardless of @HD SO:; unsorted inputs fail closed with exit code 2 (unsorted_bam).",
+        "Unaligned BAMs with n_ref == 0 (such as ONT Dorado basecall batches) are monotonically sorted and emit a valid 0-reference .bai or .csi containing exact n_no_coor.",
+        "For format \"bai\", minShift MUST be 14 and depth MUST be 5, and reference lengths and alignment end coordinates MUST be <= 2^29 (536,870,912 bp); use format \"csi\" for larger chromosomes.",
+        "SAMv1 §4.2.2 CG:B,I long CIGARs (used by ONT ultra-long reads exceeding 65,535 CIGAR operations) are decoded transparently to compute exact alignment reference spans."
+      ],
+      "limitations": [
+        "Optional format adapter reusing moonwater-bamio and ADR-0004/ADR-0012 pure-Rust flate2 1.1.11 (miniz_oxide 0.9.1 + crc32fast 1.5.6; 0 new external crates in Cargo.lock, 0 C dependencies, #![forbid(unsafe_code)]) under ADR-0026.",
+        "Experimental 0.1.0 contract (ADR-0026); scientificValidation is not-provided."
+      ],
+      "references": [
+        {
+          "label": "specs/tools/bam-index-v1.md",
+          "note": "Approved 0.1.0 contract (ADR-0026) for moonwater.bam-index."
+        },
+        {
+          "label": "docs/decisions/0026-variadic-streaming-ports-bam-cat-and-bam-index.md",
+          "note": "ADR-0026 recording variadic streaming ports, bam-cat, and single-pass .bai/.csi bam-index."
+        }
+      ],
+      "complexity": {
+        "summary": "Single-pass streaming BGZF inflate with 48+16-bit virtual offset tracking -> hierarchical binning + linear index -> .bai or BGZF .csi emission",
+        "time": "O(B_in + R_rec + B_idx)",
+        "space": "O(R_ref + P_bins + C_chunks + W_lin)",
+        "variables": [
+          "B_in = compressed and decompressed BAM bytes scanned",
+          "R_rec = alignment records indexed",
+          "B_idx = serialized index bytes",
+          "R_ref = references in BAM header",
+          "P_bins = populated hierarchical bins",
+          "C_chunks = coalesced virtual-offset chunks",
+          "W_lin = linear 2^minShift windows spanned by alignments"
+        ],
+        "note": "Holds only the sparse bin/chunk table and linear index in RAM (~<15 MiB for human WGS), independent of total read count, and emits the completed index on stream finish."
+      },
+      "dataFlow": {
+        "memoryClass": "O(1)-streaming",
+        "inputPorts": [
+          {
+            "port": "alignments",
+            "role": "stream-probe"
+          }
+        ],
+        "emission": "summary-at-finish",
+        "pipelineBreaker": false,
+        "volumeProfile": "fixed-summary",
+        "computeWeight": "moderate",
+        "hostGuidance": "Streams arbitrary-sized BGZF BAM files in chunks via moonwater-stream-v1 (File.slice() in browser WASM) and emits the completed .bai or .csi index on mw_stream_finish."
+      },
+      "markdown": "Single-pass streaming SAMv1 §5.2 `.bai` and CSIv1 `.csi` BAM indexer (`moonwater-bam-index`, ADR-0026).\n\n- **Zero new external crates (`#![forbid(unsafe_code)]`)**: builds on `moonwater-bamio` reusing pure-Rust `flate2` (`miniz_oxide` + `crc32fast`), zero C dependencies, zero WASM host imports.\n- **Browser & CLI parity**: implements `moonwater-abi-v1` + `moonwater-stream-v1 [\"alignments\"]`, enabling offline `.bai`/`.csi` generation in browsers via `File.slice()` streaming.\n- **ONT & large-genome ready**: handles unaligned `n_ref == 0` Dorado BAMs (valid 0-ref `.bai`/`.csi` with exact `n_no_coor`), SAMv1 §4.2.2 `CG:B,I` ultra-long CIGARs, and `>512 Mbp` contigs via `.csi`."
     },
     {
       "id": "doc.moonwater.bam-mod-pileup.1.0.0",
@@ -3105,6 +3166,47 @@
           "construct": "string-array",
           "note": "Optional null or array of 2-character ASCII auxiliary tags to keep (mutually exclusive with stripTags).",
           "default": null
+        },
+        {
+          "name": "compressionLevel",
+          "kind": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 6
+        },
+        {
+          "name": "requireBgzfEof",
+          "kind": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "schema.moonwater.bam-index.v1",
+      "version": "1",
+      "fields": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "values": [
+            "bai",
+            "csi"
+          ],
+          "default": "bai"
+        },
+        {
+          "name": "minShift",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 14
+        },
+        {
+          "name": "depth",
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 5
         },
         {
           "name": "compressionLevel",
@@ -8044,6 +8146,12 @@
       "note": "Cross-checked against live samtools view 1.19.2 across flag masks, MAPQ, regions, and tag stripping plus native/WASM byte-for-byte parity in validation/bam-filter/verify_reference.py. Component conformance only."
     },
     {
+      "id": "suite.bam-index-v1",
+      "version": "1",
+      "name": "bam-index v1 SAMv1 .bai and CSIv1 .csi differential suite",
+      "note": "Verified against live samtools 1.19.2 (idxstats, view region queries, and byte-identical .bai on sample.bam & unaligned Dorado BAM) plus moonwater-bamio region slicing and native/WASM byte-for-byte parity. Component conformance only."
+    },
+    {
       "id": "suite.bam-mod-pileup-v1",
       "version": "1",
       "name": "bam-mod-pileup v1 independent SAMv1 MM/ML oracle suite",
@@ -8304,6 +8412,10 @@
       "summary": "Release build of moonwater-bam-filter-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0017 Pillar 2). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
     {
+      "id": "manifest.bam-index-wasm.0.1.0",
+      "summary": "Release build of moonwater-bam-index-wasm for wasm32-unknown-unknown (moonwater-abi-v1 + moonwater-stream-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0026). rustc 1.97.0 (2d8144b78 2026-07-07)."
+    },
+    {
       "id": "manifest.bam-mod-pileup-wasm.1.0.0",
       "summary": "Release build of moonwater-bam-mod-pileup-wasm for wasm32-unknown-unknown (moonwater-abi-v1, zero host imports, flate2 rust_backend per ADR-0004 & ADR-0012 Option 2A). rustc 1.97.0 (2d8144b78 2026-07-07)."
     },
@@ -8512,6 +8624,10 @@
     {
       "id": "semantic.alignments.exact-depth-v1",
       "summary": "Exact canonical JSON per-base target coverage summary emitted by moonwater.bam-depth v1.0.0 (bgzfEofPresent, global meanDepth/totalBaseDepth/totalTargetBases/thresholds, and BED-ordered targets with basesAtLeast)."
+    },
+    {
+      "id": "semantic.alignments.bam-index-v1",
+      "summary": "Binary SAMv1 §5.2 uncompressed .bai (BAI\\x01) or BGZF-compressed CSIv1 .csi (CSI\\x01) virtual-offset index for a BGZF BAM stream."
     },
     {
       "id": "semantic.alignments.exact-summary-v1",
@@ -8786,6 +8902,10 @@
       "markdown": "Run locally with `cargo run -p moonwater-bam-filter -- --exclude-flags 3844 --min-mapq 20 sample.bam > filtered.bam` or `moonwater run moonwater.bam-filter --config '{\"excludeFlags\":3844,\"minMapq\":20}' --input sample.bam --output filtered.bam`, or verify via `python3 validation/bam-filter/verify_reference.py`."
     },
     {
+      "id": "doc.command.bam-index-v1",
+      "markdown": "Run locally with `cargo run -p moonwater-bam-index -- --format bai sample.bam -o sample.bam.bai` or `moonwater run moonwater.bam-index --config '{\"format\":\"bai\"}' --input sample.bam --output sample.bam.bai --receipt receipt.json`."
+    },
+    {
       "id": "doc.command.bam-mod-pileup-v1",
       "markdown": "Run locally with `cargo run -p moonwater-bam-mod-pileup -- sample-mods.bam` or `moonwater run moonwater.bam-mod-pileup --config '{\"base\":\"C\",\"modCodes\":[\"m\"]}' --input sample-mods.bam`, or verify via `python3 validation/bam-mod-pileup/verify_reference.py`."
     },
@@ -8977,6 +9097,74 @@
     }
   ],
   "recipes": [
+    {
+      "ref": {
+        "id": "moonwater.bam-cat-and-index",
+        "version": "0.1.0"
+      },
+      "name": "Single-pass BAM concatenate and index (bam-cat → merged.bam + .bai)",
+      "summary": "Single-pass ONT Dorado batch BAM consolidation and SAMv1 §5.2 indexing recipe (ADR-0026): concatenate ordered BGZF BAM shards without recompression using moonwater.bam-cat while streaming the concatenated BAM directly into both the named `alignments` output (`merged.bam`) and moonwater.bam-index to emit a deterministic `.bai` index on the named `index` output under one ADR-0008 provenance receipt. Note: `bam-index` requires globally coordinate-sorted alignments or unaligned `n_ref == 0` ONT Dorado BAMs (emitting a valid 0-reference `.bai` with exact `n_no_coor`); for unsorted or overlapping per-batch aligned BAMs, run `moonwater.bam-cat` alone or sort upstream.",
+      "maturity": "experimental",
+      "inputs": [
+        {
+          "name": "alignments",
+          "toStep": "concat",
+          "toPort": "alignments"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "alignments",
+          "fromStep": "concat",
+          "fromPort": "concatenated"
+        },
+        {
+          "name": "index",
+          "fromStep": "index",
+          "fromPort": "index"
+        }
+      ],
+      "steps": [
+        {
+          "id": "concat",
+          "tool": {
+            "id": "moonwater.bam-cat",
+            "version": "0.1.0"
+          },
+          "config": {
+            "compressionLevel": 6,
+            "headerPolicy": "strict",
+            "requireBgzfEof": false,
+            "verifyBlocks": false
+          }
+        },
+        {
+          "id": "index",
+          "tool": {
+            "id": "moonwater.bam-index",
+            "version": "0.1.0"
+          },
+          "config": {
+            "compressionLevel": 6,
+            "depth": 5,
+            "format": "bai",
+            "minShift": 14,
+            "requireBgzfEof": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "concat",
+          "fromPort": "concatenated",
+          "toStep": "index",
+          "toPort": "alignments"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "External variadic input `alignments` binds to `concat.alignments` (`bytes` v1, `semantic.alignments.bam-v1`). `concat.concatenated` streams `bytes` v1 (`semantic.alignments.bam-v1`) simultaneously to named output `alignments` and to `index.alignments` (`bytes` v1, `semantic.alignments.bam-v1`), while `index.index` emits `bytes` v1 (`semantic.alignments.bam-index-v1`) to named output `index` under ADR-0026 named binary recipe outputs. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+      "scientificValidation": "not-provided"
+    },
     {
       "ref": {
         "id": "moonwater.bed-merge-and-stats",
@@ -10623,6 +10811,13 @@
     },
     {
       "subject": {
+        "id": "moonwater.bam-index",
+        "version": "0.1.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
         "id": "moonwater.bam-mod-pileup",
         "version": "1.0.0"
       },
@@ -10877,6 +11072,13 @@
       "subject": {
         "id": "moonwater.vcf-to-bcf",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bam-cat-and-index",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

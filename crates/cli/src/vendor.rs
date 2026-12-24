@@ -363,6 +363,17 @@ pub static VENDOR_TOOLS: &[VendorTool] = &[
         lib_rs: include_str!("../../bam-filter/src/lib.rs"),
     },
     VendorTool {
+        id: "moonwater.bam-index",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-index",
+        lib_name: "moonwater_bam_index",
+        layout: VendorLayout::PathCrates,
+        external_dependencies: 1,
+        shared_deps: &[SharedDep::BamIo],
+        cargo_toml: include_str!("../../bam-index/Cargo.toml"),
+        lib_rs: include_str!("../../bam-index/src/lib.rs"),
+    },
+    VendorTool {
         id: "moonwater.bam-mod-pileup",
         version: "1.0.0",
         crate_name: "moonwater-bam-mod-pileup",

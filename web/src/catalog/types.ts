@@ -212,12 +212,19 @@ export type RecipeInputBinding = {
   toPort: string;
 };
 
+export type RecipeOutputBinding = {
+  name: string;
+  fromStep: string;
+  fromPort: string;
+};
+
 export type Recipe = {
   ref: Ref;
   name: string;
   summary: string;
   maturity: ToolVersion['maturity'];
   inputs?: RecipeInputBinding[];
+  outputs?: RecipeOutputBinding[];
   steps: { id: string; tool: Ref; config: Record<string, unknown> }[];
   edges: { fromStep: string; fromPort: string; toStep: string; toPort: string }[];
   composition: 'not-checked' | 'compatible' | 'incompatible' | 'unknown';

@@ -853,6 +853,13 @@ const BAM_FILTER_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
 
 const BAM_FILTER_TESTS: &[EmbeddedFile] = &[];
 
+const BAM_INDEX_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
+    rel_path: "bam_index.rs",
+    contents: include_str!("../../bam-index/src/lib.rs"),
+}];
+
+const BAM_INDEX_TESTS: &[EmbeddedFile] = &[];
+
 const BAM_MOD_PILEUP_SOURCES: &[EmbeddedFile] = &[EmbeddedFile {
     rel_path: "bam_mod_pileup.rs",
     contents: include_str!("../../bam-mod-pileup/src/lib.rs"),
@@ -986,6 +993,19 @@ pub static TOOLS: &[ToolEntry] = &[
         manifest_json: include_str!("../../bam-filter/moonwater-tool.json"),
         source_files: BAM_FILTER_SOURCES,
         test_files: BAM_FILTER_TESTS,
+    },
+    ToolEntry {
+        id: "moonwater.bam-index",
+        version: "0.1.0",
+        crate_name: "moonwater-bam-index",
+        uses_seqio: false,
+        uses_bedio: false,
+        uses_vcfio: false,
+        uses_gffio: false,
+        external_dependencies: 1,
+        manifest_json: include_str!("../../bam-index/moonwater-tool.json"),
+        source_files: BAM_INDEX_SOURCES,
+        test_files: BAM_INDEX_TESTS,
     },
     ToolEntry {
         id: "moonwater.bam-mod-pileup",
@@ -1698,6 +1718,9 @@ pub fn validate_tool_config(tool: &ToolEntry, config_json: &[u8]) -> Result<(), 
         ("moonwater.bam-filter", "1.0.0") => moonwater_bam_filter::parse_config(config_json)
             .map(|_| ())
             .map_err(|e| CliError::config(e.to_string())),
+        ("moonwater.bam-index", "0.1.0") => moonwater_bam_index::parse_config(config_json)
+            .map(|_| ())
+            .map_err(|e| CliError::config(e.to_string())),
         ("moonwater.bam-mod-pileup", "1.0.0") => {
             moonwater_bam_mod_pileup::parse_config(config_json)
                 .map(|_| ())
@@ -1880,6 +1903,14 @@ fn run_tool_inner<R: BufRead, W: Write>(
                 .with_threads(limits.threads);
             moonwater_bam_filter::filter(reader, writer, &config, bam_limits)
                 .map_err(map_bam_filter_err)
+        }
+        ("moonwater.bam-index", "0.1.0") => {
+            let config = moonwater_bam_index::parse_config(config_json)
+                .map_err(|e| CliError::config(e.to_string()))?;
+            let bam_limits = moonwater_bam_index::Limits::new(limits.max_decompressed_bytes);
+            moonwater_bam_index::index_reader(reader, writer, &config, bam_limits)
+                .map(|_| ())
+                .map_err(map_bam_index_err)
         }
         ("moonwater.bam-mod-pileup", "1.0.0") => {
             let config = moonwater_bam_mod_pileup::parse_config(config_json)
@@ -3186,6 +3217,15 @@ fn map_bam_filter_err(err: moonwater_bam_filter::Error) -> CliError {
     }
 }
 
+fn map_bam_index_err(err: moonwater_bam_index::Error) -> CliError {
+    match &err {
+        moonwater_bam_index::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
+        _ if err.is_limit() => CliError::limit(err.kind_name(), err.to_string()),
+        _ if err.exit_code() == 1 => CliError::io(err.to_string()),
+        _ => CliError::input(err.kind_name(), err.to_string(), None, err.record_index()),
+    }
+}
+
 fn map_bam_redact_err(err: moonwater_bam_redact::Error) -> CliError {
     match &err {
         moonwater_bam_redact::Error::InvalidConfig(msg) => CliError::config(msg.clone()),
@@ -3742,6 +3782,14 @@ pub struct RecipeInputBinding {
     pub to_port: String,
 }
 
+/// External recipe-level named output port binding (ADR-0026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeOutputBinding {
+    pub name: String,
+    pub from_step: String,
+    pub from_port: String,
+}
+
 /// Directed dataflow edge indexed by `ValidatedRecipe::ordered_steps` indices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedEdge {
@@ -3758,6 +3806,11 @@ pub struct ValidatedRecipe {
     /// Declared external recipe-level inputs from `"inputs"` (ADR-0011).
     /// Empty for legacy single-input recipes omitting `"inputs"`.
     pub inputs: Vec<RecipeInputBinding>,
+    /// Resolved variadic/arity metadata per unique external input port name (ADR-0026).
+    pub input_specs: BTreeMap<String, ToolInputPortSpec>,
+    /// Declared external recipe-level named outputs from `"outputs"` (ADR-0026).
+    /// Empty for legacy single-sink or ADR-0009 JSON-bundle recipes omitting `"outputs"`.
+    pub outputs: Vec<RecipeOutputBinding>,
     pub ordered_steps: Vec<ValidatedStep>,
     /// Directed parent -> unique sorted child adjacency list indexed by `ordered_steps`.
     /// Every child index is strictly greater than its parent (valid topological order).
@@ -3773,6 +3826,28 @@ impl ValidatedRecipe {
         !self.inputs.is_empty()
     }
 
+    /// Returns `true` when the recipe explicitly declares named `"outputs"` (ADR-0026).
+    pub fn has_explicit_outputs(&self) -> bool {
+        !self.outputs.is_empty()
+    }
+
+    /// Returns `true` when any declared external recipe input targets a variadic tool port.
+    pub fn has_variadic_inputs(&self) -> bool {
+        self.input_specs.values().any(|spec| spec.variadic)
+    }
+
+    /// Returns `true` when external recipe input `name` targets a variadic tool port.
+    pub fn is_input_variadic(&self, name: &str) -> bool {
+        self.input_specs.get(name).is_some_and(|spec| spec.variadic)
+    }
+
+    /// Minimum item count for external recipe input `name` (defaults to `1`).
+    pub fn input_min_items(&self, name: &str) -> u64 {
+        self.input_specs
+            .get(name)
+            .map_or(1, |spec| spec.min_items.max(1))
+    }
+
     /// Unique declared external input port names in first-seen declaration order.
     pub fn unique_input_names(&self) -> Vec<&str> {
         let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -3783,6 +3858,11 @@ impl ValidatedRecipe {
             }
         }
         names
+    }
+
+    /// Declared external output port names in declaration order.
+    pub fn unique_output_names(&self) -> Vec<&str> {
+        self.outputs.iter().map(|b| b.name.as_str()).collect()
     }
 
     /// Returns `true` when any step receives 2 or more incoming edges (fan-in / diamond DAG).
@@ -3800,7 +3880,7 @@ impl ValidatedRecipe {
     /// Returns `true` when this recipe is a legacy single-input directed tree
     /// (eligible for ADR-0005 `bounded_pipe` / ADR-0009 `bounded_fanout` streaming).
     pub fn is_tree(&self) -> bool {
-        !self.has_explicit_inputs() && !self.has_fan_in()
+        !self.has_explicit_inputs() && !self.has_explicit_outputs() && !self.has_fan_in()
     }
 
     /// Returns `true` when this recipe is a legacy single-input linear chain.
@@ -3810,7 +3890,7 @@ impl ValidatedRecipe {
 
     /// Returns `true` when this recipe requires staged topological DAG execution (ADR-0011).
     pub fn is_dag(&self) -> bool {
-        self.has_explicit_inputs() || self.has_fan_in()
+        self.has_explicit_inputs() || self.has_explicit_outputs() || self.has_fan_in()
     }
 
     /// Machine-readable topology classification for `check-recipe --json`.
@@ -4083,8 +4163,9 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
 
     // Parse optional ADR-0011 external `"inputs"` bindings (including single-pass
     // external input fan-out when multiple bindings share the same `name` across
-    // contract-compatible target ports).
+    // contract-compatible target ports) and resolve ADR-0026 variadic port specs.
     let mut recipe_inputs: Vec<RecipeInputBinding> = Vec::new();
+    let mut recipe_input_specs: BTreeMap<String, ToolInputPortSpec> = BTreeMap::new();
     let mut input_contracts: HashMap<String, (String, String, String)> = HashMap::new();
     // Tracks every bound `(step_id, port_name)` across external inputs + edges.
     let mut bound_input_ports: HashMap<(String, String), String> = HashMap::new();
@@ -4142,6 +4223,11 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 .with_tool(dst.tool.id)
                 .with_port(to_port));
             };
+            let dst_port_specs = tool_input_port_specs(dst.tool)?;
+            let dst_spec = dst_port_specs
+                .into_iter()
+                .find(|s| s.name == to_port)
+                .expect("validated input port spec");
             let dst_cfg = &step_configs_by_id[to_step];
             let dst_sem = effective_port_semantic(dst.tool.id, dst_port_contract, dst_cfg);
             if let Some((prev_ty, prev_ver, prev_sem)) = input_contracts.get(name) {
@@ -4157,6 +4243,23 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                     .with_tool(dst.tool.id)
                     .with_port(name));
                 }
+                let prev_spec = &recipe_input_specs[name];
+                if prev_spec.variadic != dst_spec.variadic {
+                    return Err(CliError::incompatible_recipe(format!(
+                        "recipe input `{name}` mixes variadic and non-variadic target ports (`{to_step}.{to_port}`)"
+                    ))
+                    .with_step(to_step)
+                    .with_tool(dst.tool.id)
+                    .with_port(name));
+                }
+                if prev_spec.variadic {
+                    return Err(CliError::unsupported_topology(format!(
+                        "fan-out of variadic recipe input `{name}` to multiple steps is not supported"
+                    ))
+                    .with_step(to_step)
+                    .with_tool(dst.tool.id)
+                    .with_port(name));
+                }
             } else {
                 input_contracts.insert(
                     name.to_string(),
@@ -4165,6 +4268,15 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                         dst_port_contract.type_version.clone(),
                         dst_sem.to_string(),
                     ),
+                );
+                recipe_input_specs.insert(
+                    name.to_string(),
+                    ToolInputPortSpec {
+                        name: name.to_string(),
+                        required: dst_spec.required,
+                        variadic: dst_spec.variadic,
+                        min_items: dst_spec.min_items,
+                    },
                 );
             }
             let key = (to_step.to_string(), to_port.to_string());
@@ -4467,14 +4579,100 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         })
         .collect();
 
-    // Multi-sink recipes must emit structured JSON on every terminal sink
-    // so the deterministic ADR-0009 JSON bundle is guaranteed well-typed.
+    // Parse optional ADR-0026 named `"outputs"` bindings (`[{name, fromStep, fromPort}]`).
+    let mut recipe_outputs: Vec<RecipeOutputBinding> = Vec::new();
+    let mut seen_output_names: BTreeSet<String> = BTreeSet::new();
+    let mut bound_output_steps: BTreeSet<usize> = BTreeSet::new();
+    if let Some(outputs_val) = root.get("outputs") {
+        let outputs_arr = outputs_val.as_array().ok_or_else(|| {
+            CliError::incompatible_recipe("recipe `outputs` must be a JSON array when present")
+        })?;
+        if outputs_arr.is_empty() {
+            return Err(CliError::incompatible_recipe(
+                "recipe `outputs` array must declare at least one named output binding when present",
+            ));
+        }
+        for (idx, item) in outputs_arr.iter().enumerate() {
+            let obj = item.as_object().ok_or_else(|| {
+                CliError::incompatible_recipe(format!("outputs[{idx}] must be an object"))
+            })?;
+            let name = obj.get("name").and_then(JsonValue::as_str).ok_or_else(|| {
+                CliError::incompatible_recipe(format!("outputs[{idx}] missing `name`"))
+            })?;
+            if name.is_empty() {
+                return Err(CliError::incompatible_recipe(format!(
+                    "outputs[{idx}].name must be non-empty"
+                )));
+            }
+            if !seen_output_names.insert(name.to_string()) {
+                return Err(CliError::incompatible_recipe(format!(
+                    "duplicate recipe output name `{name}`"
+                ))
+                .with_port(name));
+            }
+            let from_step = obj
+                .get("fromStep")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| {
+                    CliError::incompatible_recipe(format!("outputs[{idx}] missing `fromStep`"))
+                        .with_port(name)
+                })?;
+            let from_port = obj
+                .get("fromPort")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| {
+                    CliError::incompatible_recipe(format!("outputs[{idx}] missing `fromPort`"))
+                        .with_step(from_step)
+                        .with_port(name)
+                })?;
+            let &step_idx = index_by_id.get(from_step).ok_or_else(|| {
+                CliError::incompatible_recipe(format!(
+                    "recipe output `{name}` references unknown fromStep `{from_step}`"
+                ))
+                .with_step(from_step)
+                .with_port(name)
+            })?;
+            let src_step = &ordered_steps[step_idx];
+            let src_ports = tool_ports(src_step.tool, "outputs")?;
+            if !src_ports.contains_key(from_port) {
+                return Err(CliError::incompatible_recipe(format!(
+                    "recipe output `{name}` references unknown output port `{from_port}` on step `{from_step}` ({})",
+                    src_step.tool.id
+                ))
+                .with_step(from_step)
+                .with_tool(src_step.tool.id)
+                .with_port(from_port));
+            }
+            bound_output_steps.insert(step_idx);
+            recipe_outputs.push(RecipeOutputBinding {
+                name: name.to_string(),
+                from_step: from_step.to_string(),
+                from_port: from_port.to_string(),
+            });
+        }
+    }
+
     let sinks: Vec<usize> = children
         .iter()
         .enumerate()
         .filter_map(|(idx, kids)| kids.is_empty().then_some(idx))
         .collect();
-    if sinks.len() >= 2 {
+    if !recipe_outputs.is_empty() {
+        // Every terminal sink step must be bound to at least one named recipe output.
+        for &sink_idx in &sinks {
+            if !bound_output_steps.contains(&sink_idx) {
+                let step = &ordered_steps[sink_idx];
+                return Err(CliError::incompatible_recipe(format!(
+                    "terminal sink step `{}` ({}) is not bound by any entry in recipe `outputs`",
+                    step.id, step.tool.id
+                ))
+                .with_step(&step.id)
+                .with_tool(step.tool.id));
+            }
+        }
+    } else if sinks.len() >= 2 {
+        // Legacy multi-sink recipes without `"outputs"` must emit structured JSON on every
+        // terminal sink so the deterministic ADR-0009 JSON bundle is guaranteed well-typed.
         for &sink_idx in &sinks {
             let step = &ordered_steps[sink_idx];
             let out_ports = tool_ports(step.tool, "outputs")?;
@@ -4482,7 +4680,7 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
                 out_ports.len() == 1 && out_ports.values().all(|port| port.type_id != "bytes");
             if !is_json_sink {
                 return Err(CliError::incompatible_recipe(format!(
-                    "fan-out terminal sink `{}` ({}) emits raw `bytes`; multi-sink recipes require JSON-output terminal sinks (ADR-0009)",
+                    "fan-out terminal sink `{}` ({}) emits raw `bytes`; multi-sink recipes require JSON-output terminal sinks (ADR-0009) or explicit named `outputs` (ADR-0026)",
                     step.id, step.tool.id
                 ))
                 .with_step(&step.id)
@@ -4495,6 +4693,8 @@ pub fn check_recipe(recipe_text: &str) -> Result<ValidatedRecipe, CliError> {
         id: recipe_id,
         version: recipe_version,
         inputs: recipe_inputs,
+        input_specs: recipe_input_specs,
+        outputs: recipe_outputs,
         ordered_steps,
         children,
         edges: validated_edges,
@@ -4528,6 +4728,26 @@ pub fn validated_recipe_json(recipe: &ValidatedRecipe) -> String {
             })
             .collect();
         map.insert("inputs".to_string(), JsonValue::Array(inputs));
+    }
+    if !recipe.outputs.is_empty() {
+        let outputs = recipe
+            .outputs
+            .iter()
+            .map(|binding| {
+                let mut bm = BTreeMap::new();
+                bm.insert(
+                    "fromPort".to_string(),
+                    JsonValue::String(binding.from_port.clone()),
+                );
+                bm.insert(
+                    "fromStep".to_string(),
+                    JsonValue::String(binding.from_step.clone()),
+                );
+                bm.insert("name".to_string(), JsonValue::String(binding.name.clone()));
+                JsonValue::Object(bm)
+            })
+            .collect();
+        map.insert("outputs".to_string(), JsonValue::Array(outputs));
     }
     map.insert("ok".to_string(), JsonValue::Bool(true));
     let mut ref_map = BTreeMap::new();
@@ -5132,7 +5352,6 @@ impl BufRead for TrackedStageReader {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn acquire_ext_reader(
     ext_name: &str,
     input_readers: &mut BTreeMap<String, Box<dyn BufRead + Send>>,
@@ -7017,6 +7236,879 @@ fn run_recipe_multi_buffered<W: Write>(
     write_fanout_bundle(recipe, sink_outputs, writer)
 }
 
+/// Named external input streams for recipes supporting both single-stream and
+/// ADR-0026 variadic input ports.
+#[derive(Default)]
+pub struct RecipeInputStreams {
+    pub single: BTreeMap<String, Box<dyn BufRead + Send>>,
+    pub variadic: BTreeMap<String, Vec<Box<dyn BufRead + Send>>>,
+}
+
+/// Tee writer that forwards every written slice verbatim to zero or more named
+/// recipe output sinks AND an optional downstream stage writer (pipe, fan-out,
+/// or buffer) in a single pass.
+struct NamedTeeWriter<D> {
+    named: Vec<(String, Box<dyn Write + Send>)>,
+    downstream: Option<D>,
+}
+
+impl<D: Write> Write for NamedTeeWriter<D> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        for (_, sink) in &mut self.named {
+            sink.write_all(buf)?;
+        }
+        if let Some(ds) = &mut self.downstream {
+            ds.write_all(buf)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        for (_, sink) in &mut self.named {
+            sink.flush()?;
+        }
+        if let Some(ds) = &mut self.downstream {
+            ds.flush()?;
+        }
+        Ok(())
+    }
+}
+
+/// Execute a validated recipe declaring named `"outputs"` (ADR-0026), with
+/// support for both single-stream and variadic external inputs.
+///
+/// On native targets, steps within the same streaming wave (such as
+/// `moonwater.bam-cat -> moonwater.bam-index`) execute concurrently over bounded
+/// pipes while teeing intermediate named outputs (`merged.bam`) directly to
+/// their output writers in a single pass with `O(header + pipe)` RAM.
+pub fn run_recipe_named_outputs(
+    recipe: &ValidatedRecipe,
+    inputs: &mut RecipeInputStreams,
+    output_writers: &mut BTreeMap<String, Box<dyn Write + Send>>,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    if limits.threads == 0 {
+        return Err(CliError::config("threads must be >= 1"));
+    }
+    if !recipe.has_explicit_outputs() {
+        return Err(CliError::usage(format!(
+            "recipe {}@{} does not declare named `outputs`",
+            recipe.id, recipe.version
+        )));
+    }
+    if !recipe.has_explicit_inputs() {
+        return Err(CliError::usage(format!(
+            "named-output recipe {}@{} must declare explicit `inputs`",
+            recipe.id, recipe.version
+        )));
+    }
+
+    // Verify exact external input port match (single vs variadic).
+    for provided in inputs.single.keys() {
+        match recipe.input_specs.get(provided) {
+            None => {
+                return Err(CliError::usage(format!(
+                    "unknown input port `{provided}` for recipe {}@{}",
+                    recipe.id, recipe.version
+                ))
+                .with_port(provided));
+            }
+            Some(spec) if spec.variadic => {
+                return Err(CliError::usage(format!(
+                    "input port `{provided}` is variadic for recipe {}@{}",
+                    recipe.id, recipe.version
+                ))
+                .with_port(provided));
+            }
+            Some(_) => {}
+        }
+    }
+    for (provided, items) in &inputs.variadic {
+        match recipe.input_specs.get(provided) {
+            None => {
+                return Err(CliError::usage(format!(
+                    "unknown input port `{provided}` for recipe {}@{}",
+                    recipe.id, recipe.version
+                ))
+                .with_port(provided));
+            }
+            Some(spec) if !spec.variadic => {
+                return Err(CliError::usage(format!(
+                    "input port `{provided}` is not variadic for recipe {}@{}",
+                    recipe.id, recipe.version
+                ))
+                .with_port(provided));
+            }
+            Some(spec) => {
+                if (items.len() as u64) < spec.min_items {
+                    return Err(CliError::usage(format!(
+                        "variadic input port `{provided}` requires at least {} item(s) for recipe {}@{}",
+                        spec.min_items, recipe.id, recipe.version
+                    ))
+                    .with_port(provided));
+                }
+            }
+        }
+    }
+    for (name, spec) in &recipe.input_specs {
+        let present = if spec.variadic {
+            inputs.variadic.contains_key(name)
+        } else {
+            inputs.single.contains_key(name)
+        };
+        if !present {
+            return Err(CliError::usage(format!(
+                "missing required `--input-port {name}=<PATH>` for recipe {}@{}",
+                recipe.id, recipe.version
+            ))
+            .with_port(name));
+        }
+    }
+
+    // Verify exact named output port match.
+    for provided in output_writers.keys() {
+        if !recipe.outputs.iter().any(|b| b.name == *provided) {
+            return Err(CliError::usage(format!(
+                "unknown output port `{provided}` for recipe {}@{}",
+                recipe.id, recipe.version
+            ))
+            .with_port(provided));
+        }
+    }
+    for binding in &recipe.outputs {
+        if !output_writers.contains_key(&binding.name) {
+            return Err(CliError::usage(format!(
+                "missing required `--output-port {}=<PATH>` for recipe {}@{}",
+                binding.name, recipe.id, recipe.version
+            ))
+            .with_port(&binding.name));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        execute_named_outputs_native(
+            recipe,
+            inputs,
+            output_writers,
+            limits,
+            crate::pipe::DEFAULT_PIPE_CHUNK_BYTES,
+            crate::pipe::DEFAULT_PIPE_CAPACITY_CHUNKS,
+        )
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        execute_named_outputs_buffered(recipe, inputs, output_writers, limits)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn execute_named_outputs_native(
+    recipe: &ValidatedRecipe,
+    inputs: &mut RecipeInputStreams,
+    output_writers: &mut BTreeMap<String, Box<dyn Write + Send>>,
+    limits: &ExecLimits,
+    base_chunk_bytes: usize,
+    base_max_chunks: usize,
+) -> Result<(), CliError> {
+    let n = recipe.ordered_steps.len();
+    let wave_plan = plan_recipe_waves(recipe);
+
+    let step_idx_by_id: HashMap<&str, usize> = recipe
+        .ordered_steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| (step.id.as_str(), idx))
+        .collect();
+
+    let mut stage_cut_in: Vec<Vec<(usize, &str)>> = vec![Vec::new(); n];
+    let mut stream_in: Vec<Option<(usize, &str)>> = vec![None; n];
+    let mut stream_children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut remaining_stage_cut_consumers: Vec<usize> = vec![0; n];
+
+    for (edge, &kind) in recipe.edges.iter().zip(&wave_plan.edge_kinds) {
+        match kind {
+            RecipeEdgeFlowKind::StageCut => {
+                stage_cut_in[edge.to_step].push((edge.from_step, edge.to_port.as_str()));
+                remaining_stage_cut_consumers[edge.from_step] += 1;
+            }
+            RecipeEdgeFlowKind::StreamEdge => {
+                stream_in[edge.to_step] = Some((edge.from_step, edge.to_port.as_str()));
+                stream_children[edge.from_step].push(edge.to_step);
+            }
+        }
+    }
+    for kids in &mut stream_children {
+        kids.sort_unstable();
+    }
+
+    let mut external_bindings: Vec<Vec<(&str, &str)>> = vec![Vec::new(); n];
+    let mut remaining_ext_consumers: HashMap<&str, usize> = HashMap::new();
+    for binding in &recipe.inputs {
+        let step_idx = step_idx_by_id[binding.to_step.as_str()];
+        external_bindings[step_idx].push((binding.name.as_str(), binding.to_port.as_str()));
+        *remaining_ext_consumers
+            .entry(binding.name.as_str())
+            .or_insert(0) += 1;
+    }
+    let mut ext_buffers: HashMap<String, Arc<[u8]>> = HashMap::new();
+
+    // Map each step to the named output writers bound to it.
+    let mut step_named_writers: Vec<Vec<(String, Box<dyn Write + Send>)>> =
+        (0..n).map(|_| Vec::new()).collect();
+    for binding in &recipe.outputs {
+        let step_idx = step_idx_by_id[binding.from_step.as_str()];
+        let w = output_writers
+            .remove(&binding.name)
+            .expect("validated output writer");
+        step_named_writers[step_idx].push((binding.name.clone(), w));
+    }
+
+    let mut stage_cut_buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
+    let declared_ports_by_step: Vec<usize> = recipe
+        .ordered_steps
+        .iter()
+        .map(|s| Ok(tool_input_ports(s.tool)?.len()))
+        .collect::<Result<Vec<_>, CliError>>()?;
+
+    enum NamedStepInput {
+        Variadic {
+            port_name: String,
+            readers: Vec<Box<dyn BufRead + Send>>,
+        },
+        Single {
+            reader: Box<dyn BufRead + Send>,
+            port_label: Option<String>,
+        },
+        Multi {
+            readers: BTreeMap<String, Box<dyn BufRead + Send>>,
+        },
+        Stream {
+            static_readers: BTreeMap<String, Box<dyn BufRead + Send>>,
+            stream_port: String,
+            stream_reader: StageReader,
+            declared_ports: usize,
+        },
+    }
+
+    fn run_named_step<W: Write>(
+        step: &ValidatedStep,
+        input: NamedStepInput,
+        mut writer: W,
+        limits: &ExecLimits,
+    ) -> Result<(), CliError> {
+        match input {
+            NamedStepInput::Variadic { port_name, readers } => run_tool_variadic(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &port_name,
+                readers,
+                &mut writer,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+                    .with_port_if_none(&port_name)
+            }),
+            NamedStepInput::Single {
+                mut reader,
+                port_label,
+            } => {
+                let res = run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut reader,
+                    &mut writer,
+                    limits,
+                )
+                .map_err(|e| {
+                    let e = e
+                        .with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id);
+                    if let Some(p) = port_label.as_deref() {
+                        e.with_port_if_none(p)
+                    } else {
+                        e
+                    }
+                });
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+                res
+            }
+            NamedStepInput::Multi { mut readers } => run_tool_multi(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut readers,
+                &mut writer,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            }),
+            NamedStepInput::Stream {
+                mut static_readers,
+                stream_port,
+                mut stream_reader,
+                declared_ports,
+            } => {
+                if declared_ports == 1 {
+                    run_tool(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        &mut stream_reader,
+                        &mut writer,
+                        limits,
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                            .with_port_if_none(&stream_port)
+                    })
+                } else {
+                    static_readers.insert(stream_port, Box::new(stream_reader));
+                    run_tool_multi(
+                        step.tool,
+                        step.config_canonical.as_bytes(),
+                        &mut static_readers,
+                        &mut writer,
+                        limits,
+                    )
+                    .map_err(|e| {
+                        e.with_step_if_none(&step.id)
+                            .with_tool_if_none(step.tool.id)
+                    })
+                }
+            }
+        }
+    }
+
+    for wave_idx in 0..wave_plan.num_waves {
+        let wave_steps: Vec<usize> = (0..n)
+            .filter(|&idx| wave_plan.wave_of_step[idx] == wave_idx)
+            .collect();
+        let mut visited = vec![false; n];
+
+        for &root_idx in &wave_steps {
+            if visited[root_idx] {
+                continue;
+            }
+            let mut comp_steps = Vec::new();
+            let mut stack = vec![root_idx];
+            while let Some(curr) = stack.pop() {
+                if visited[curr] {
+                    continue;
+                }
+                visited[curr] = true;
+                comp_steps.push(curr);
+                for &kid in &stream_children[curr] {
+                    stack.push(kid);
+                }
+            }
+            comp_steps.sort_unstable();
+            let k_comp = comp_steps.len();
+
+            if k_comp == 1 {
+                let idx = comp_steps[0];
+                let step = &recipe.ordered_steps[idx];
+                let needs_stage_buf = remaining_stage_cut_consumers[idx] > 0;
+                let named = std::mem::take(&mut step_named_writers[idx]);
+
+                let step_input = if external_bindings[idx].len() == 1
+                    && stage_cut_in[idx].is_empty()
+                    && recipe.is_input_variadic(external_bindings[idx][0].0)
+                {
+                    let (ext_name, to_port) = external_bindings[idx][0];
+                    let readers = inputs
+                        .variadic
+                        .remove(ext_name)
+                        .expect("validated variadic input");
+                    NamedStepInput::Variadic {
+                        port_name: to_port.to_string(),
+                        readers,
+                    }
+                } else {
+                    let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> =
+                        BTreeMap::new();
+                    let mut single_label = None;
+                    for &(ext_name, to_port) in &external_bindings[idx] {
+                        let r = acquire_ext_reader(
+                            ext_name,
+                            &mut inputs.single,
+                            &mut remaining_ext_consumers,
+                            &mut ext_buffers,
+                            limits,
+                        )?;
+                        if declared_ports_by_step[idx] == 1 {
+                            single_label = Some(ext_name.to_string());
+                        }
+                        static_readers.insert(to_port.to_string(), r);
+                    }
+                    for &(from_idx, to_port) in &stage_cut_in[idx] {
+                        let buf = stage_cut_buffers[from_idx]
+                            .as_ref()
+                            .expect("StageCut upstream buffer populated");
+                        static_readers
+                            .insert(to_port.to_string(), Box::new(Cursor::new(Arc::clone(buf))));
+                        remaining_stage_cut_consumers[from_idx] -= 1;
+                        if remaining_stage_cut_consumers[from_idx] == 0 {
+                            stage_cut_buffers[from_idx] = None;
+                        }
+                    }
+                    if declared_ports_by_step[idx] == 1 {
+                        let (_, r) = static_readers
+                            .into_iter()
+                            .next()
+                            .expect("single-port step input");
+                        NamedStepInput::Single {
+                            reader: r,
+                            port_label: single_label,
+                        }
+                    } else {
+                        NamedStepInput::Multi {
+                            readers: static_readers,
+                        }
+                    }
+                };
+
+                let mut tee = NamedTeeWriter {
+                    named,
+                    downstream: needs_stage_buf.then(Vec::new),
+                };
+                run_named_step(step, step_input, &mut tee, limits)?;
+                tee.flush()
+                    .map_err(|e| CliError::io(format!("failed to flush recipe output: {e}")))?;
+                if let Some(buf) = tee.downstream {
+                    stage_cut_buffers[idx] = Some(Arc::from(buf));
+                }
+                continue;
+            }
+
+            // Multi-step intra-wave streaming tree component (e.g. `concat -> index`).
+            let mut local_of: HashMap<usize, usize> = HashMap::with_capacity(k_comp);
+            for (pos, &idx) in comp_steps.iter().enumerate() {
+                local_of.insert(idx, pos);
+            }
+            let comp_tool_entries: Vec<&ToolEntry> = comp_steps
+                .iter()
+                .map(|&idx| recipe.ordered_steps[idx].tool)
+                .collect();
+            let thread_budgets = partition_wave_threads(limits.threads, &comp_tool_entries);
+
+            let mut local_readers: Vec<Option<StageReader>> = (0..k_comp).map(|_| None).collect();
+            let mut local_writers: Vec<Option<NamedTeeWriter<StageWriter>>> =
+                (0..k_comp).map(|_| None).collect();
+            let mut outgoing_flags: Vec<Vec<crate::pipe::PipeCloseFlag>> = vec![Vec::new(); k_comp];
+
+            for (pos, &idx) in comp_steps.iter().enumerate() {
+                let named = std::mem::take(&mut step_named_writers[idx]);
+                let kids = &stream_children[idx];
+                let downstream = match kids.len() {
+                    0 => (remaining_stage_cut_consumers[idx] > 0)
+                        .then(|| StageWriter::Sink(Vec::new())),
+                    1 => {
+                        let kid_idx = kids[0];
+                        let (c_bytes, c_max) = resolve_step_pipe_params(
+                            recipe.ordered_steps[idx].tool,
+                            &[recipe.ordered_steps[kid_idx].tool],
+                            base_chunk_bytes,
+                            base_max_chunks,
+                        );
+                        let (pw, pr, flag) = crate::pipe::bounded_pipe(c_bytes, c_max);
+                        local_readers[local_of[&kid_idx]] = Some(StageReader::Pipe(pr));
+                        outgoing_flags[pos] = vec![flag];
+                        Some(StageWriter::Pipe(pw))
+                    }
+                    k => {
+                        let kid_tools: Vec<&ToolEntry> = kids
+                            .iter()
+                            .map(|&k_idx| recipe.ordered_steps[k_idx].tool)
+                            .collect();
+                        let (c_bytes, c_max) = resolve_step_pipe_params(
+                            recipe.ordered_steps[idx].tool,
+                            &kid_tools,
+                            base_chunk_bytes,
+                            base_max_chunks,
+                        );
+                        let (fw, readers, flags) = crate::pipe::bounded_fanout(k, c_bytes, c_max);
+                        for (&kid_idx, fr) in kids.iter().zip(readers) {
+                            local_readers[local_of[&kid_idx]] = Some(StageReader::Fanout(fr));
+                        }
+                        outgoing_flags[pos] = flags;
+                        Some(StageWriter::Fanout(fw))
+                    }
+                };
+                local_writers[pos] = Some(NamedTeeWriter { named, downstream });
+            }
+
+            let mut prepared_inputs: Vec<Option<NamedStepInput>> = Vec::with_capacity(k_comp);
+            for (pos, &idx) in comp_steps.iter().enumerate() {
+                if let Some((_, to_port)) = stream_in[idx] {
+                    let sr = local_readers[pos]
+                        .take()
+                        .expect("stream edge reader populated");
+                    let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> =
+                        BTreeMap::new();
+                    for &(ext_name, ext_to_port) in &external_bindings[idx] {
+                        let r = acquire_ext_reader(
+                            ext_name,
+                            &mut inputs.single,
+                            &mut remaining_ext_consumers,
+                            &mut ext_buffers,
+                            limits,
+                        )?;
+                        static_readers.insert(ext_to_port.to_string(), r);
+                    }
+                    for &(from_idx, sc_to_port) in &stage_cut_in[idx] {
+                        let buf = stage_cut_buffers[from_idx]
+                            .as_ref()
+                            .expect("StageCut upstream buffer populated");
+                        static_readers.insert(
+                            sc_to_port.to_string(),
+                            Box::new(Cursor::new(Arc::clone(buf))),
+                        );
+                        remaining_stage_cut_consumers[from_idx] -= 1;
+                        if remaining_stage_cut_consumers[from_idx] == 0 {
+                            stage_cut_buffers[from_idx] = None;
+                        }
+                    }
+                    prepared_inputs.push(Some(NamedStepInput::Stream {
+                        static_readers,
+                        stream_port: to_port.to_string(),
+                        stream_reader: sr,
+                        declared_ports: declared_ports_by_step[idx],
+                    }));
+                } else if external_bindings[idx].len() == 1
+                    && stage_cut_in[idx].is_empty()
+                    && recipe.is_input_variadic(external_bindings[idx][0].0)
+                {
+                    let (ext_name, to_port) = external_bindings[idx][0];
+                    let readers = inputs
+                        .variadic
+                        .remove(ext_name)
+                        .expect("validated variadic input");
+                    prepared_inputs.push(Some(NamedStepInput::Variadic {
+                        port_name: to_port.to_string(),
+                        readers,
+                    }));
+                } else {
+                    let mut static_readers: BTreeMap<String, Box<dyn BufRead + Send>> =
+                        BTreeMap::new();
+                    let mut single_label = None;
+                    for &(ext_name, ext_to_port) in &external_bindings[idx] {
+                        let r = acquire_ext_reader(
+                            ext_name,
+                            &mut inputs.single,
+                            &mut remaining_ext_consumers,
+                            &mut ext_buffers,
+                            limits,
+                        )?;
+                        if declared_ports_by_step[idx] == 1 {
+                            single_label = Some(ext_name.to_string());
+                        }
+                        static_readers.insert(ext_to_port.to_string(), r);
+                    }
+                    for &(from_idx, sc_to_port) in &stage_cut_in[idx] {
+                        let buf = stage_cut_buffers[from_idx]
+                            .as_ref()
+                            .expect("StageCut upstream buffer populated");
+                        static_readers.insert(
+                            sc_to_port.to_string(),
+                            Box::new(Cursor::new(Arc::clone(buf))),
+                        );
+                        remaining_stage_cut_consumers[from_idx] -= 1;
+                        if remaining_stage_cut_consumers[from_idx] == 0 {
+                            stage_cut_buffers[from_idx] = None;
+                        }
+                    }
+                    if declared_ports_by_step[idx] == 1 {
+                        let (_, r) = static_readers
+                            .into_iter()
+                            .next()
+                            .expect("single-port step input");
+                        prepared_inputs.push(Some(NamedStepInput::Single {
+                            reader: r,
+                            port_label: single_label,
+                        }));
+                    } else {
+                        prepared_inputs.push(Some(NamedStepInput::Multi {
+                            readers: static_readers,
+                        }));
+                    }
+                }
+            }
+
+            type NamedStepResult = (Result<(), CliError>, Option<Vec<u8>>);
+            let mut results: Vec<Option<NamedStepResult>> = (0..k_comp).map(|_| None).collect();
+
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(k_comp);
+                for pos in 0..k_comp {
+                    let idx = comp_steps[pos];
+                    let step = &recipe.ordered_steps[idx];
+                    let step_input = prepared_inputs[pos].take().expect("step input prepared");
+                    let mut tee = local_writers[pos].take().expect("step writer prepared");
+                    let mut step_limits = *limits;
+                    step_limits.threads = thread_budgets[pos];
+
+                    let handle = scope.spawn(move || {
+                        let mut res = run_named_step(step, step_input, &mut tee, &step_limits);
+                        if res.is_ok() {
+                            if let Err(e) = tee.flush() {
+                                res = Err(CliError::io(format!(
+                                    "failed to flush output for step `{}`: {e}",
+                                    step.id
+                                ))
+                                .with_step(&step.id)
+                                .with_tool(step.tool.id));
+                            }
+                        }
+                        if let Some(ds) = &mut tee.downstream {
+                            let fin = ds.finish(res.is_ok());
+                            if res.is_ok() {
+                                res = fin;
+                            }
+                        }
+                        let sink_bytes = tee.downstream.and_then(StageWriter::into_sink_bytes);
+                        (pos, res, sink_bytes)
+                    });
+                    handles.push(handle);
+                }
+
+                for handle in handles {
+                    match handle.join() {
+                        Ok((pos, res, sink_bytes)) => {
+                            results[pos] = Some((res, sink_bytes));
+                        }
+                        Err(_) => {
+                            // Thread panic surfaced as I/O error below.
+                        }
+                    }
+                }
+            });
+
+            // Collect errors with broken-pipe deprioritization so real downstream
+            // failures (e.g. `unsorted_bam`) are never masked by upstream `BrokenPipe`.
+            let mut primary_err: Option<CliError> = None;
+            let mut fallback_err: Option<CliError> = None;
+            for pos in 0..k_comp {
+                let idx = comp_steps[pos];
+                let Some((res, sink_bytes)) = results[pos].take() else {
+                    if primary_err.is_none() {
+                        primary_err = Some(CliError::io(format!(
+                            "worker thread panicked while executing step `{}`",
+                            recipe.ordered_steps[idx].id
+                        )));
+                    }
+                    continue;
+                };
+                match res {
+                    Ok(()) => {
+                        if let Some(bytes) = sink_bytes {
+                            stage_cut_buffers[idx] = Some(Arc::from(bytes));
+                        }
+                    }
+                    Err(err) => {
+                        let downstream_closed =
+                            outgoing_flags[pos].iter().any(|f| f.closed_by_downstream());
+                        let is_pipe_abort = err.exit_code == EXIT_IO && downstream_closed;
+                        if is_pipe_abort {
+                            if fallback_err.is_none() {
+                                fallback_err = Some(err);
+                            }
+                        } else if primary_err.is_none() {
+                            primary_err = Some(err);
+                        }
+                    }
+                }
+            }
+            if let Some(err) = primary_err.or(fallback_err) {
+                return Err(err);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn execute_named_outputs_buffered(
+    recipe: &ValidatedRecipe,
+    inputs: &mut RecipeInputStreams,
+    output_writers: &mut BTreeMap<String, Box<dyn Write + Send>>,
+    limits: &ExecLimits,
+) -> Result<(), CliError> {
+    let n = recipe.ordered_steps.len();
+    let step_idx_by_id: HashMap<&str, usize> = recipe
+        .ordered_steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| (step.id.as_str(), idx))
+        .collect();
+
+    let mut incoming_edges: Vec<Vec<(usize, &str)>> = vec![Vec::new(); n];
+    let mut remaining_consumers: Vec<usize> = vec![0; n];
+    for edge in &recipe.edges {
+        incoming_edges[edge.to_step].push((edge.from_step, edge.to_port.as_str()));
+        remaining_consumers[edge.from_step] += 1;
+    }
+
+    let mut external_bindings: Vec<Vec<(&str, &str)>> = vec![Vec::new(); n];
+    let mut remaining_ext_consumers: HashMap<&str, usize> = HashMap::new();
+    for binding in &recipe.inputs {
+        let step_idx = step_idx_by_id[binding.to_step.as_str()];
+        external_bindings[step_idx].push((binding.name.as_str(), binding.to_port.as_str()));
+        *remaining_ext_consumers
+            .entry(binding.name.as_str())
+            .or_insert(0) += 1;
+    }
+    let mut ext_buffers: HashMap<String, Arc<[u8]>> = HashMap::new();
+
+    let mut step_named_writers: Vec<Vec<(String, Box<dyn Write + Send>)>> =
+        (0..n).map(|_| Vec::new()).collect();
+    for binding in &recipe.outputs {
+        let step_idx = step_idx_by_id[binding.from_step.as_str()];
+        let w = output_writers
+            .remove(&binding.name)
+            .expect("validated output writer");
+        step_named_writers[step_idx].push((binding.name.clone(), w));
+    }
+
+    let mut buffers: Vec<Option<Arc<[u8]>>> = vec![None; n];
+
+    for (idx, step) in recipe.ordered_steps.iter().enumerate() {
+        let step_in_edges = &incoming_edges[idx];
+        let step_ext = &external_bindings[idx];
+        let declared_ports = tool_input_ports(step.tool)?;
+        let named = std::mem::take(&mut step_named_writers[idx]);
+        let needs_buffer = remaining_consumers[idx] > 0;
+        let mut tee = NamedTeeWriter {
+            named,
+            downstream: needs_buffer.then(Vec::new),
+        };
+
+        if step_ext.len() == 1
+            && step_in_edges.is_empty()
+            && recipe.is_input_variadic(step_ext[0].0)
+        {
+            let (ext_name, to_port) = step_ext[0];
+            let readers = inputs
+                .variadic
+                .remove(ext_name)
+                .expect("validated variadic input");
+            run_tool_variadic(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                to_port,
+                readers,
+                &mut tee,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+                    .with_port_if_none(to_port)
+            })?;
+        } else if declared_ports.len() == 1 {
+            if let Some(&(ext_name, _)) = step_ext.first() {
+                let mut r = acquire_ext_reader(
+                    ext_name,
+                    &mut inputs.single,
+                    &mut remaining_ext_consumers,
+                    &mut ext_buffers,
+                    limits,
+                )?;
+                run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    &mut r,
+                    &mut tee,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                        .with_port_if_none(ext_name)
+                })?;
+                let _ = std::io::copy(&mut r, &mut std::io::sink());
+            } else {
+                let (from_idx, _) = step_in_edges[0];
+                let parent_bytes = buffers[from_idx]
+                    .as_ref()
+                    .expect("upstream buffer populated in topological order");
+                let res = run_tool(
+                    step.tool,
+                    step.config_canonical.as_bytes(),
+                    Cursor::new(parent_bytes.as_ref()),
+                    &mut tee,
+                    limits,
+                )
+                .map_err(|e| {
+                    e.with_step_if_none(&step.id)
+                        .with_tool_if_none(step.tool.id)
+                });
+                remaining_consumers[from_idx] -= 1;
+                if remaining_consumers[from_idx] == 0 {
+                    buffers[from_idx] = None;
+                }
+                res?;
+            }
+        } else {
+            let mut step_readers: BTreeMap<String, Box<dyn BufRead + Send>> = BTreeMap::new();
+            for &(ext_name, to_port) in step_ext {
+                let r = acquire_ext_reader(
+                    ext_name,
+                    &mut inputs.single,
+                    &mut remaining_ext_consumers,
+                    &mut ext_buffers,
+                    limits,
+                )?;
+                step_readers.insert(to_port.to_string(), r);
+            }
+            for &(from_idx, to_port) in step_in_edges {
+                let parent_arc = buffers[from_idx]
+                    .as_ref()
+                    .expect("upstream buffer populated in topological order");
+                step_readers.insert(
+                    to_port.to_string(),
+                    Box::new(Cursor::new(Arc::clone(parent_arc))),
+                );
+            }
+            let res = run_tool_multi(
+                step.tool,
+                step.config_canonical.as_bytes(),
+                &mut step_readers,
+                &mut tee,
+                limits,
+            )
+            .map_err(|e| {
+                e.with_step_if_none(&step.id)
+                    .with_tool_if_none(step.tool.id)
+            });
+            drop(step_readers);
+            for &(from_idx, _) in step_in_edges {
+                remaining_consumers[from_idx] -= 1;
+                if remaining_consumers[from_idx] == 0 {
+                    buffers[from_idx] = None;
+                }
+            }
+            res?;
+        }
+
+        tee.flush()
+            .map_err(|e| CliError::io(format!("failed to flush recipe output: {e}")))?;
+        if let Some(out_buf) = tee.downstream {
+            buffers[idx] = Some(Arc::from(out_buf));
+        }
+    }
+
+    Ok(())
+}
+
 /// Copy a microtool's self-contained Rust source (and optional `moonwater-seqio` /
 /// `moonwater-bedio` / `moonwater-vcfio` / `moonwater-gffio` / conformance tests)
 /// into `dest_dir`, refusing to overwrite existing files unless `force`.
@@ -7124,8 +8216,8 @@ mod fanout_portable_tests {
     }
 
     #[test]
-    fn all_43_tools_data_flow_profiles_parse_cleanly() {
-        assert_eq!(TOOLS.len(), 43);
+    fn all_44_tools_data_flow_profiles_parse_cleanly() {
+        assert_eq!(TOOLS.len(), 44);
         for tool in TOOLS {
             let profile = tool_data_flow(tool);
             let declared_ports = tool_input_ports(tool).unwrap();

@@ -160,6 +160,8 @@ function suggestedOutputFilename(tool: ToolVersion, selected: Example | undefine
     ext = 'bcf';
   } else if (id === 'moonwater.bgzf-compress') {
     ext = 'gz';
+  } else if (id === 'moonwater.bam-index') {
+    ext = selected?.config?.format === 'csi' ? 'csi' : 'bai';
   } else if (id.startsWith('moonwater.bam-')) {
     ext = 'bam';
   } else if (id.startsWith('moonwater.bed-')) {
