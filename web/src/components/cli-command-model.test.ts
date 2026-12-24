@@ -106,4 +106,22 @@ describe('buildRecipeCliCommand', () => {
       `moonwater run-recipe 'tumor-normal'\\''s-qc.json' --input-port 'alignments=tumor sample.bam' --input-port sites=targets.vcf.gz --decompress-port sites=gzip --output 'tumor-normal'\\''s-qc.out' --receipt receipt.json`,
     );
   });
+
+  it('builds a variadic input + named output recipe command (ADR-0026)', () => {
+    const cmd = buildRecipeCliCommand({
+      recipeId: 'moonwater.bam-cat-and-index',
+      recipeFilename: 'recipes/bam-cat-and-index.json',
+      inputPorts: {
+        alignments: ['batch_01.bam', 'batch 02.bam'],
+      },
+      outputPorts: {
+        index: 'merged.bam.bai',
+        alignments: 'merged.bam',
+      },
+      receiptFilename: 'merged.receipt.json',
+    });
+    expect(cmd).toBe(
+      `moonwater run-recipe recipes/bam-cat-and-index.json --input-port alignments=batch_01.bam --input-port 'alignments=batch 02.bam' --output-port alignments=merged.bam --output-port index=merged.bam.bai --receipt merged.receipt.json`,
+    );
+  });
 });

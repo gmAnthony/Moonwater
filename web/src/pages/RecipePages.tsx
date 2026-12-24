@@ -3,6 +3,8 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,6 +18,7 @@ import {
   Square,
   Trash2,
   Workflow,
+  X,
 } from 'lucide-react';
 import { fetchCatalogAsset } from '../catalog/assets.ts';
 import { useCatalog } from '../catalog/catalog-context.ts';
@@ -65,7 +68,7 @@ import {
   hasBrowserOpfsSupport,
 } from '../workbench/opfsStageStore.ts';
 import { sitePolicy } from '../workbench/policy.ts';
-import { buildRecipeReceipt } from '../workbench/receipt.ts';
+import { buildRecipeReceipt, type StreamDigest } from '../workbench/receipt.ts';
 import {
   formatByteCount,
   formatDurationMs,
@@ -73,9 +76,12 @@ import {
   recipeInputPresetsForPort,
   resolveRecipePipeline,
   tryFormatJson,
+  type BrowserNamedRecipeOutput,
+  type RecipeInitialInputValue,
   type RecipeInputPreset,
   type RecipeStepTrace,
   type ResolvedRecipeInput,
+  type ResolvedRecipeOutput,
   type ResolvedRecipeStep,
   type StepStatus,
 } from '../workbench/recipeRunner.ts';
@@ -132,6 +138,9 @@ export function RecipeCatalogPage() {
                         {recipe.inputs && new Set(recipe.inputs.map((b) => b.name)).size > 1 ? (
                           <Badge variant="outline">{new Set(recipe.inputs.map((b) => b.name)).size} input ports</Badge>
                         ) : null}
+                        {recipe.outputs && recipe.outputs.length > 0 ? (
+                          <Badge variant="outline">{recipe.outputs.length} named {recipe.outputs.length === 1 ? 'output' : 'outputs'}</Badge>
+                        ) : null}
                         {plan.ok ? <Badge variant="secondary">Browser runnable</Badge> : null}
                       </CardDescription>
                     </CardHeader>
@@ -176,9 +185,16 @@ type InputSource =
   | { kind: 'file'; filename: string }
   | { kind: 'custom' };
 
+type VariadicFileItem = {
+  filename: string;
+  size: number;
+  source: StreamInputSource;
+};
+
 type PortInputState = {
   bytes: Uint8Array;
   file: File | null;
+  variadicFiles: VariadicFileItem[];
   text: string;
   isBinary: boolean;
   tooLargeForEditor: boolean;
@@ -188,6 +204,32 @@ type PortInputState = {
   loadedPresetKey: string | null;
   error: string | null;
 };
+
+function compareUtf8Filenames(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function suggestedNamedOutputFilename(
+  recipeId: string,
+  binding: ResolvedRecipeOutput,
+  steps: readonly ResolvedRecipeStep[],
+): string {
+  const stem = recipeId.replace(/^moonwater\./, '');
+  const semantic = binding.port.semanticContractRef;
+  if (semantic === 'semantic.alignments.binary-bam') {
+    return `${stem}-${binding.name}.bam`;
+  }
+  if (semantic === 'semantic.alignments.binary-bam-index') {
+    const step = steps.find((s) => s.stepId === binding.fromStep);
+    const fmt = typeof step?.config.indexFormat === 'string' ? step.config.indexFormat : 'bai';
+    const ext = fmt === 'csi' ? 'bam.csi' : 'bam.bai';
+    return `${stem}.${ext}`;
+  }
+  if (binding.port.type.id.includes('json')) {
+    return `${stem}-${binding.name}.json`;
+  }
+  return `${stem}-${binding.name}.out`;
+}
 
 async function inspectLocalFileForRecipe(file: File): Promise<{
   bytes: Uint8Array;
@@ -252,8 +294,13 @@ function RecipeDetailPage({
   const flowPlan = useMemo(() => planComposerDataFlow(catalog, flowGraph), [catalog, flowGraph]);
   const resolvedSteps = useMemo(() => (plan.ok ? plan.steps : []), [plan]);
   const isMultiPort = Boolean(plan.ok && plan.hasExplicitInputs);
+  const hasExplicitOutputs = Boolean(plan.ok && plan.hasExplicitOutputs);
   const recipeInputs = useMemo<ResolvedRecipeInput[]>(
     () => (plan.ok ? plan.recipeInputs : []),
+    [plan],
+  );
+  const recipeOutputs = useMemo<ResolvedRecipeOutput[]>(
+    () => (plan.ok && plan.recipeOutputs ? plan.recipeOutputs : []),
     [plan],
   );
   const presets = useMemo(
@@ -298,7 +345,7 @@ function RecipeDetailPage({
   const [inputError, setInputError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Multi-port input state keyed by external recipe input name (ADR-0011).
+  // Multi-port input state keyed by external recipe input name (ADR-0011 / ADR-0026).
   const [portStates, setPortStates] = useState<Record<string, PortInputState>>(() => {
     const init: Record<string, PortInputState> = {};
     for (const binding of recipeInputs) {
@@ -308,8 +355,9 @@ function RecipeDetailPage({
       init[binding.name] = {
         bytes: new Uint8Array(0),
         file: null,
+        variadicFiles: [],
         text: '',
-        isBinary: false,
+        isBinary: binding.port.variadic === true,
         tooLargeForEditor: false,
         source: first
           ? { kind: 'preset', label: first.asset.path.split('/').pop() ?? first.label, exampleId: first.exampleId }
@@ -329,6 +377,7 @@ function RecipeDetailPage({
   const [enableOpfsCheckpoints, setEnableOpfsCheckpoints] = useState(false);
   const [opfsClearNotice, setOpfsClearNotice] = useState<string | null>(null);
   const [streamedFilename, setStreamedFilename] = useState<string | null>(null);
+  const [streamedPortFilenames, setStreamedPortFilenames] = useState<Record<string, string>>({});
   const opfsSupported = hasBrowserOpfsSupport();
   const diskSinkSupported = hasSaveFilePickerSupport();
 
@@ -374,7 +423,7 @@ function RecipeDetailPage({
   // Load selected presets for multi-port recipe inputs.
   const multiPortLoadRequests = useMemo(() => {
     if (!isMultiPort) return [];
-    const reqs: { portName: string; preset: RecipeInputPreset; key: string }[] = [];
+    const reqs: { portName: string; preset: RecipeInputPreset; key: string; isVariadic: boolean }[] = [];
     for (const binding of recipeInputs) {
       const ps = portStates[binding.name];
       if (!ps || !ps.selectedPresetId) continue;
@@ -382,7 +431,12 @@ function RecipeDetailPage({
       if (!preset) continue;
       const key = `${preset.exampleId}:${ps.presetReloadSeq}`;
       if (ps.loadedPresetKey !== key) {
-        reqs.push({ portName: binding.name, preset, key });
+        reqs.push({
+          portName: binding.name,
+          preset,
+          key,
+          isVariadic: binding.port.variadic === true,
+        });
       }
     }
     return reqs;
@@ -395,6 +449,59 @@ function RecipeDetailPage({
     if (multiPortLoadRequests.length === 0) return;
     const controller = new AbortController();
     for (const req of multiPortLoadRequests) {
+      if (req.isVariadic || (req.preset.assets && req.preset.assets.length > 0)) {
+        const assetList = req.preset.assets && req.preset.assets.length > 0
+          ? req.preset.assets
+          : [req.preset.asset];
+        void Promise.all(
+          assetList.map(async (asset) => {
+            const bytes = await fetchCatalogAsset(asset, controller.signal);
+            const filename = asset.path.split('/').pop() ?? req.preset.label;
+            return { filename, size: bytes.byteLength, source: bytes } satisfies VariadicFileItem;
+          }),
+        )
+          .then((items) => {
+            if (controller.signal.aborted) return;
+            const label = items.map((item) => item.filename).join(', ');
+            setPortStates((prev) => {
+              const existing = prev[req.portName];
+              if (!existing) return prev;
+              return {
+                ...prev,
+                [req.portName]: {
+                  ...existing,
+                  bytes: new Uint8Array(0),
+                  file: null,
+                  variadicFiles: items,
+                  isBinary: true,
+                  tooLargeForEditor: false,
+                  text: '',
+                  source: { kind: 'preset', label, exampleId: req.preset.exampleId },
+                  error: null,
+                  loadedPresetKey: req.key,
+                },
+              };
+            });
+          })
+          .catch((error: unknown) => {
+            if (controller.signal.aborted) return;
+            const message = error instanceof Error ? error.message : 'Failed to load catalog preset fixture.';
+            setPortStates((prev) => {
+              const existing = prev[req.portName];
+              if (!existing) return prev;
+              return {
+                ...prev,
+                [req.portName]: {
+                  ...existing,
+                  error: message,
+                  loadedPresetKey: req.key,
+                },
+              };
+            });
+          });
+        continue;
+      }
+
       void fetchCatalogAsset(req.preset.asset, controller.signal)
         .then((bytes) => {
           if (controller.signal.aborted) return;
@@ -410,6 +517,7 @@ function RecipeDetailPage({
                 ...existing,
                 bytes,
                 file: null,
+                variadicFiles: [],
                 isBinary: binary,
                 tooLargeForEditor: tooLarge,
                 text: binary || tooLarge ? '' : new TextDecoder().decode(bytes),
@@ -448,11 +556,14 @@ function RecipeDetailPage({
   const multiInputError = useMemo(() => {
     if (!isMultiPort) return null;
     for (const binding of recipeInputs) {
-      const err = portStates[binding.name]?.error;
-      if (err) return `Port "${binding.name}": ${err}`;
+      const ps = portStates[binding.name];
+      if (ps?.error) return `Port "${binding.name}": ${ps.error}`;
+      if (binding.port.variadic === true && !presetLoading && (ps?.variadicFiles.length ?? 0) < (binding.port.minItems ?? 1)) {
+        return `Port "${binding.name}": select at least ${binding.port.minItems ?? 1} input file(s).`;
+      }
     }
     return null;
-  }, [isMultiPort, portStates, recipeInputs]);
+  }, [isMultiPort, portStates, presetLoading, recipeInputs]);
 
   const effectiveInputError = isMultiPort ? multiInputError : inputError;
 
@@ -464,8 +575,13 @@ function RecipeDetailPage({
 
   const displayedFinalOutput = prettyOutput && formattedFinalJson !== null ? formattedFinalJson : finalText;
   const finalIsJson = formattedFinalJson !== null;
+  const namedOutputsMap = runner.state.namedOutputs;
+  const hasNamedOutputsResult = Boolean(namedOutputsMap && Object.keys(namedOutputsMap).length > 0);
   const hasFinalOutput = Boolean(
-    runner.state.finalOutputBytes || runner.state.finalOutputBlob || runner.state.streamedToSink,
+    hasNamedOutputsResult
+    || runner.state.finalOutputBytes
+    || runner.state.finalOutputBlob
+    || runner.state.streamedToSink,
   );
   const finalOutputByteLength =
     runner.state.finalOutputByteLength
@@ -477,11 +593,15 @@ function RecipeDetailPage({
       const map: Record<string, string> = {};
       for (const binding of recipeInputs) {
         const ps = portStates[binding.name];
-        map[binding.name] = ps?.source.kind === 'file'
-          ? ps.source.filename
-          : ps?.source.kind === 'preset'
-            ? ps.source.label
-            : `${binding.name}.txt`;
+        if (binding.port.variadic === true && ps && ps.variadicFiles.length > 0) {
+          map[binding.name] = ps.variadicFiles.map((f) => f.filename).join(', ');
+        } else {
+          map[binding.name] = ps?.source.kind === 'file'
+            ? ps.source.filename
+            : ps?.source.kind === 'preset'
+              ? ps.source.label
+              : `${binding.name}.txt`;
+        }
       }
       return map;
     }
@@ -496,12 +616,34 @@ function RecipeDetailPage({
 
   const recipeCliCommand = useMemo(() => {
     const ext = finalIsJson ? 'json' : 'out';
+    const outputPorts = hasExplicitOutputs && recipeOutputs.length > 0
+      ? Object.fromEntries(
+          recipeOutputs.map((binding) => [
+            binding.name,
+            streamedPortFilenames[binding.name] ?? suggestedNamedOutputFilename(recipe.ref.id, binding, resolvedSteps),
+          ]),
+        )
+      : undefined;
+
     if (isMultiPort) {
+      const cliInputPorts: Record<string, string | readonly string[]> = {};
+      for (const binding of recipeInputs) {
+        const ps = portStates[binding.name];
+        if (binding.port.variadic === true) {
+          cliInputPorts[binding.name] =
+            ps && ps.variadicFiles.length > 0
+              ? ps.variadicFiles.map((f) => f.filename)
+              : [`${binding.name}_1.bam`, `${binding.name}_2.bam`];
+        } else {
+          cliInputPorts[binding.name] = recipeInputFilenames[binding.name] ?? `${binding.name}.txt`;
+        }
+      }
       return buildRecipeCliCommand({
         recipeId: recipe.ref.id,
         recipeFilename: `${recipe.ref.id}.json`,
-        inputPorts: recipeInputFilenames,
+        inputPorts: cliInputPorts,
         outputFilename: `${recipe.ref.id}.${ext}`,
+        ...(outputPorts ? { outputPorts } : {}),
         receiptFilename: 'receipt.json',
       });
     }
@@ -512,9 +654,23 @@ function RecipeDetailPage({
       inputFilename: singleFilename,
       decompressGzip: Boolean(canOptInGzip && decompressGzip),
       outputFilename: `${recipe.ref.id}.${ext}`,
+      ...(outputPorts ? { outputPorts } : {}),
       receiptFilename: 'receipt.json',
     });
-  }, [canOptInGzip, decompressGzip, finalIsJson, isMultiPort, recipe.ref.id, recipeInputFilenames]);
+  }, [
+    canOptInGzip,
+    decompressGzip,
+    finalIsJson,
+    hasExplicitOutputs,
+    isMultiPort,
+    portStates,
+    recipe.ref.id,
+    recipeInputFilenames,
+    recipeInputs,
+    recipeOutputs,
+    resolvedSteps,
+    streamedPortFilenames,
+  ]);
 
   const recipeQcSummary = useMemo(() => {
     if (
@@ -692,6 +848,124 @@ function RecipeDetailPage({
     }
   }
 
+  function handlePortVariadicAddFiles(portName: string, fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const incoming: VariadicFileItem[] = Array.from(fileList)
+      .sort((a, b) => compareUtf8Filenames(a.name, b.name))
+      .map((file) => ({
+        filename: file.name,
+        size: file.size,
+        source: file,
+      }));
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      const base = current.source.kind === 'file' ? current.variadicFiles : [];
+      const next = [...base, ...incoming];
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          bytes: new Uint8Array(0),
+          file: null,
+          variadicFiles: next,
+          isBinary: true,
+          tooLargeForEditor: false,
+          text: '',
+          source: { kind: 'file', filename: next.map((item) => item.filename).join(', ') },
+          error: null,
+        },
+      };
+    });
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handlePortVariadicMove(portName: string, idx: number, delta: -1 | 1) {
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      const target = idx + delta;
+      if (target < 0 || target >= current.variadicFiles.length) return prev;
+      const next = [...current.variadicFiles];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          variadicFiles: next,
+          source: current.source.kind === 'file'
+            ? { kind: 'file', filename: next.map((item) => item.filename).join(', ') }
+            : current.source,
+        },
+      };
+    });
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handlePortVariadicRemove(portName: string, idx: number) {
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      const next = current.variadicFiles.filter((_, i) => i !== idx);
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          variadicFiles: next,
+          source: next.length > 0
+            ? { kind: 'file', filename: next.map((item) => item.filename).join(', ') }
+            : { kind: 'custom' },
+        },
+      };
+    });
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handlePortVariadicSort(portName: string) {
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      const next = [...current.variadicFiles].sort((a, b) => compareUtf8Filenames(a.filename, b.filename));
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          variadicFiles: next,
+          source: current.source.kind === 'file'
+            ? { kind: 'file', filename: next.map((item) => item.filename).join(', ') }
+            : current.source,
+        },
+      };
+    });
+    setCopyState('idle');
+    runner.reset();
+  }
+
+  function handlePortResetPreset(portName: string) {
+    const portPresets = presetsByPort.get(portName) ?? [];
+    const fallback = portPresets[0];
+    if (!fallback) return;
+    setPortStates((prev) => {
+      const current = prev[portName];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [portName]: {
+          ...current,
+          selectedPresetId: current.selectedPresetId || fallback.exampleId,
+          presetReloadSeq: current.presetReloadSeq + 1,
+          error: null,
+        },
+      };
+    });
+    setCopyState('idle');
+    runner.reset();
+  }
+
   function suggestedOutputFilename(): string {
     const sinkCount = plan.ok ? plan.sinkStepIds.length : 0;
     const outType = sinkCount === 1
@@ -701,20 +975,35 @@ function RecipeDetailPage({
     return `${recipe.ref.id}-${recipe.ref.version}-output.${ext}`;
   }
 
-  function startRecipeRun(outputSink?: OutputWritableSink) {
+  function startRecipeRun(
+    outputSink?: OutputWritableSink,
+    outputSinks?: Record<string, OutputWritableSink>,
+  ) {
     if (!plan.ok || busy || presetLoading || effectiveInputError) return;
     setCopyState('idle');
     setPrettyOutput(false);
     setOpfsClearNotice(null);
     setStreamedFilename(outputSink?.filename ?? null);
+    setStreamedPortFilenames(
+      outputSinks
+        ? Object.fromEntries(Object.entries(outputSinks).map(([k, sink]) => [k, sink.filename]))
+        : {},
+    );
+    const explicitOutputs = hasExplicitOutputs && recipe.outputs ? recipe.outputs : undefined;
     if (isMultiPort) {
-      const portMap: Record<string, StreamInputSource> = {};
+      const portMap: Record<string, RecipeInitialInputValue> = {};
       for (const binding of recipeInputs) {
         const ps = portStates[binding.name];
-        portMap[binding.name] = ps?.file ?? ps?.bytes ?? new Uint8Array(0);
+        if (binding.port.variadic === true) {
+          portMap[binding.name] = (ps?.variadicFiles ?? []).map((item) => item.source);
+        } else {
+          portMap[binding.name] = ps?.file ?? ps?.bytes ?? new Uint8Array(0);
+        }
       }
       void runner.run(portMap, {
         outputSink,
+        outputSinks,
+        recipeOutputs: explicitOutputs,
         enableOpfsCheckpoints,
         resumeFromCheckpoints: enableOpfsCheckpoints,
       });
@@ -723,6 +1012,8 @@ function RecipeDetailPage({
       void runner.run(source, {
         gzipDecompressArtifact: decompressGzip && canOptInGzip ? gzipArtifact : undefined,
         outputSink,
+        outputSinks,
+        recipeOutputs: explicitOutputs,
         enableOpfsCheckpoints,
         resumeFromCheckpoints: enableOpfsCheckpoints,
       });
@@ -735,6 +1026,22 @@ function RecipeDetailPage({
 
   async function handleStreamToDisk() {
     if (!plan.ok || busy || presetLoading || effectiveInputError) return;
+    if (hasExplicitOutputs && recipeOutputs.length > 0) {
+      const sinks: Record<string, OutputWritableSink> = {};
+      for (const binding of recipeOutputs) {
+        const suggested = suggestedNamedOutputFilename(recipe.ref.id, binding, resolvedSteps);
+        const sink = await pickSaveFileSink(suggested);
+        if (!sink) {
+          for (const opened of Object.values(sinks)) {
+            await opened.abort().catch(() => {});
+          }
+          return;
+        }
+        sinks[binding.name] = sink;
+      }
+      startRecipeRun(undefined, sinks);
+      return;
+    }
     const sink = await pickSaveFileSink(suggestedOutputFilename());
     if (!sink) return;
     startRecipeRun(sink);
@@ -773,16 +1080,51 @@ function RecipeDetailPage({
     }
   }
 
+  function handleDownloadNamedOutput(output: BrowserNamedRecipeOutput) {
+    const binding = recipeOutputs.find((item) => item.name === output.name);
+    const filename = binding
+      ? suggestedNamedOutputFilename(recipe.ref.id, binding, resolvedSteps)
+      : `${recipe.ref.id}-${output.name}.out`;
+    if (output.blob) {
+      downloadBlob(filename, output.blob);
+      return;
+    }
+    if (output.bytes) {
+      downloadBytes(filename, output.bytes, 'application/octet-stream');
+    }
+  }
+
   async function handleDownloadReceipt() {
-    if (
-      runner.state.phase !== 'completed'
-      || finalOutputByteLength === undefined
-      || !runner.state.finalOutputSha256
-      || !runner.state.inputDigests
-    ) {
+    if (runner.state.phase !== 'completed' || !runner.state.inputDigests) {
       return;
     }
     const recipeSha256 = await sha256Hex(new TextEncoder().encode(canonicalJson(recipe)));
+    if (namedOutputsMap && Object.keys(namedOutputsMap).length > 0) {
+      const outputs: Record<string, StreamDigest> = {};
+      for (const name of Object.keys(namedOutputsMap).sort()) {
+        const out = namedOutputsMap[name];
+        outputs[name] = { bytes: out.byteLength, sha256: out.sha256 };
+      }
+      const receiptText = buildRecipeReceipt({
+        recipe: {
+          id: recipe.ref.id,
+          version: recipe.ref.version,
+          sha256: recipeSha256,
+        },
+        decompress: runner.state.decompression ? 'gzip' : null,
+        inputs: runner.state.inputDigests,
+        outputs,
+      });
+      downloadBytes(
+        `${recipe.ref.id}-${recipe.ref.version}.receipt.json`,
+        new TextEncoder().encode(receiptText),
+        'application/json',
+      );
+      return;
+    }
+    if (finalOutputByteLength === undefined || !runner.state.finalOutputSha256) {
+      return;
+    }
     const receiptText = buildRecipeReceipt({
       recipe: {
         id: recipe.ref.id,
@@ -824,6 +1166,22 @@ function RecipeDetailPage({
       decompression: runner.state.decompression ?? null,
       finalOutputBytes: finalOutputByteLength ?? null,
       finalOutputSha256: runner.state.finalOutputSha256 ?? null,
+      ...(namedOutputsMap
+        ? {
+            namedOutputs: Object.fromEntries(
+              Object.entries(namedOutputsMap).map(([name, out]) => [
+                name,
+                {
+                  fromStep: out.fromStep,
+                  fromPort: out.fromPort,
+                  bytes: out.byteLength,
+                  sha256: out.sha256,
+                  streamedToSink: out.streamedToSink ?? false,
+                },
+              ]),
+            ),
+          }
+        : {}),
       steps: runner.state.steps.map((step) => ({
         stepId: step.stepId,
         tool: step.toolRef,
@@ -935,7 +1293,13 @@ function RecipeDetailPage({
                 <div className="space-y-4">
                   {recipeInputs.map((binding) => {
                     const ps = portStates[binding.name];
-                    const psSize = ps?.file ? ps.file.size : (ps?.bytes.byteLength ?? 0);
+                    const isVariadicPort = binding.port.variadic === true;
+                    const variadicFiles = ps?.variadicFiles ?? [];
+                    const psSize = isVariadicPort
+                      ? variadicFiles.reduce((sum, item) => sum + item.size, 0)
+                      : ps?.file
+                        ? ps.file.size
+                        : (ps?.bytes.byteLength ?? 0);
                     const portPresets = presetsByPort.get(binding.name) ?? [];
                     const portLoading = multiPortLoadRequests.some((r) => r.portName === binding.name);
                     return (
@@ -947,11 +1311,15 @@ function RecipeDetailPage({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2 text-sm">
                             <Mono className="font-semibold text-foreground">{binding.name}</Mono>
+                            {isVariadicPort ? (
+                              <Badge variant="secondary" className="font-mono text-[0.7rem]">variadic · ordered</Badge>
+                            ) : null}
                             <span className="text-xs text-muted-foreground">
                               → <Mono>{binding.toStep}.{binding.toPort}</Mono> ({binding.tool.name})
                             </span>
                           </div>
                           <span className="font-mono text-xs text-muted-foreground">
+                            {isVariadicPort ? `${variadicFiles.length} ${variadicFiles.length === 1 ? 'file' : 'files'} · ` : ''}
                             {formatByteCount(psSize)} ({psSize} bytes)
                           </span>
                         </div>
@@ -981,12 +1349,17 @@ function RecipeDetailPage({
                                 portFileInputRefs.current[binding.name] = el;
                               }}
                               type="file"
-                              aria-label={`Select local file for ${binding.name}`}
+                              multiple={isVariadicPort}
+                              aria-label={isVariadicPort ? `Select local files for ${binding.name}` : `Select local file for ${binding.name}`}
                               data-testid={`recipe-port-file-${binding.name}`}
                               className="hidden"
                               accept=".bam,.vcf,.bed,.gff,.gff3,.gtf,.fa,.fasta,.fq,.fastq,.sizes,.fai,.tsv,.csv,.txt,.gz,.bgz,.bgzf,text/plain"
                               onChange={(event) => {
-                                void handlePortFileUpload(binding.name, event.target.files?.[0]);
+                                if (isVariadicPort) {
+                                  handlePortVariadicAddFiles(binding.name, event.target.files);
+                                } else {
+                                  void handlePortFileUpload(binding.name, event.target.files?.[0]);
+                                }
                                 event.target.value = '';
                               }}
                             />
@@ -997,12 +1370,108 @@ function RecipeDetailPage({
                               disabled={busy}
                               onClick={() => portFileInputRefs.current[binding.name]?.click()}
                             >
-                              <FolderOpen /> Select {binding.name}
+                              <FolderOpen />{' '}
+                              {isVariadicPort
+                                ? ps?.source.kind === 'file'
+                                  ? `Add files (${binding.name})`
+                                  : `Select files (${binding.name})`
+                                : `Select ${binding.name}`}
                             </Button>
+                            {isVariadicPort && variadicFiles.length > 1 ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => handlePortVariadicSort(binding.name)}
+                              >
+                                <ArrowUpDown /> Sort A–Z
+                              </Button>
+                            ) : null}
+                            {isVariadicPort && ps?.source.kind === 'file' && portPresets.length > 0 ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => handlePortResetPreset(binding.name)}
+                              >
+                                <RotateCcw /> Use catalog fixtures
+                              </Button>
+                            ) : null}
                           </div>
                         </div>
 
-                        {ps?.isBinary ? (
+                        {isVariadicPort ? (
+                          <div className="overflow-hidden rounded-md border bg-background/60">
+                            {portLoading ? (
+                              <div className="p-3 text-xs text-muted-foreground">Loading verified catalog fixtures…</div>
+                            ) : variadicFiles.length > 0 ? (
+                              <>
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                                  <span>
+                                    Ordered input list: <Mono className="text-foreground">{variadicFiles.length} {variadicFiles.length === 1 ? 'file' : 'files'}</Mono> · Total:{' '}
+                                    <Mono className="text-foreground">{formatByteCount(psSize)}</Mono>
+                                  </span>
+                                  <span>Streamed sequentially via <Mono>File.slice()</Mono> (header from file #1)</span>
+                                </div>
+                                <ol className="divide-y text-xs">
+                                  {variadicFiles.map((item, idx) => (
+                                    <li
+                                      key={`${item.filename}-${item.size}-${idx}`}
+                                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5"
+                                    >
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span className="w-6 shrink-0 font-mono text-muted-foreground">{idx + 1}.</span>
+                                        <Mono className="truncate text-foreground">{item.filename}</Mono>
+                                        <span className="shrink-0 text-muted-foreground">({formatByteCount(item.size)})</span>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-7 px-2"
+                                          aria-label={`Move ${item.filename} up`}
+                                          disabled={busy || idx === 0}
+                                          onClick={() => handlePortVariadicMove(binding.name, idx, -1)}
+                                        >
+                                          <ArrowUp className="size-3.5" />
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-7 px-2"
+                                          aria-label={`Move ${item.filename} down`}
+                                          disabled={busy || idx === variadicFiles.length - 1}
+                                          onClick={() => handlePortVariadicMove(binding.name, idx, 1)}
+                                        >
+                                          <ArrowDown className="size-3.5" />
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-7 px-2"
+                                          aria-label={`Remove ${item.filename}`}
+                                          disabled={busy}
+                                          onClick={() => handlePortVariadicRemove(binding.name, idx)}
+                                        >
+                                          <X className="size-3.5" />
+                                        </Button>
+                                      </div>
+                                    </li>
+                                  ))}
+                                </ol>
+                              </>
+                            ) : (
+                              <div className="p-3 text-xs text-muted-foreground">
+                                No files selected. Click <Mono>Select files ({binding.name})</Mono> to choose one or more local BAM files.
+                              </div>
+                            )}
+                          </div>
+                        ) : ps?.isBinary ? (
                           <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
                             Binary file loaded:{' '}
                             <Mono className="text-foreground">
@@ -1039,7 +1508,7 @@ function RecipeDetailPage({
                             {ps?.source.kind === 'preset'
                               ? `Catalog fixture (${ps.source.label})`
                               : ps?.source.kind === 'file'
-                                ? `Local file (${ps.source.filename})`
+                                ? `Local ${isVariadicPort ? 'files' : 'file'} (${ps.source.filename})`
                                 : 'Custom text'}
                           </Mono>
                         </p>
@@ -1276,7 +1745,7 @@ function RecipeDetailPage({
                     disabled={busy || presetLoading || Boolean(effectiveInputError)}
                     onClick={() => void handleStreamToDisk()}
                   >
-                    <Download /> Stream output to disk
+                    <Download /> {hasExplicitOutputs ? `Stream ${recipeOutputs.length} outputs to disk` : 'Stream output to disk'}
                   </Button>
                 ) : null}
                 <Button
@@ -1400,7 +1869,107 @@ function RecipeDetailPage({
         </ol>
       </section>
 
-      {plan.ok && runner.state.phase === 'completed' && hasFinalOutput && finalOutputByteLength !== undefined ? (
+      {plan.ok && runner.state.phase === 'completed' && hasNamedOutputsResult && namedOutputsMap ? (
+        <section className="space-y-3" data-testid="recipe-named-outputs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <SectionHeading>Named outputs ({Object.keys(namedOutputsMap).length})</SectionHeading>
+              <p className="text-xs text-muted-foreground">
+                Emitted simultaneously in a single streaming pass
+                {runner.state.totalElapsedMs !== undefined
+                  ? ` · ${formatDurationMs(runner.state.totalElapsedMs)} total`
+                  : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {runner.state.inputDigests ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleDownloadReceipt()}
+                >
+                  <ShieldCheck /> Download receipt (.json)
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadRunReport}
+              >
+                <Download /> Download run report
+              </Button>
+            </div>
+          </div>
+
+          <ul className="space-y-2.5">
+            {(recipeOutputs.length > 0 ? recipeOutputs.map((b) => b.name) : Object.keys(namedOutputsMap).sort()).map((name) => {
+              const out = namedOutputsMap[name];
+              if (!out) return null;
+              const binding = recipeOutputs.find((b) => b.name === name);
+              const suggested = binding
+                ? suggestedNamedOutputFilename(recipe.ref.id, binding, resolvedSteps)
+                : `${recipe.ref.id}-${name}.out`;
+              const diskFilename = streamedPortFilenames[name];
+              return (
+                <li
+                  key={name}
+                  data-testid={`recipe-named-output-${name}`}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3.5 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Mono className="text-sm font-semibold text-foreground">{name}</Mono>
+                      <span className="text-muted-foreground">
+                        ← <Mono>{out.fromStep}.{out.fromPort}</Mono>
+                      </span>
+                      <Badge variant="outline" className="font-mono text-[0.7rem]">
+                        {formatByteCount(out.byteLength)} ({out.byteLength} bytes)
+                      </Badge>
+                      {out.streamedToSink ? (
+                        <StatusBadge kind="pass">{`Disk sink: ${diskFilename ?? suggested}`}</StatusBadge>
+                      ) : null}
+                    </div>
+                    <p className="text-muted-foreground">
+                      SHA-256: <Hash value={out.sha256} />
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={Boolean(out.streamedToSink)}
+                    onClick={() => handleDownloadNamedOutput(out)}
+                  >
+                    <Download /> Download {suggested}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <p>
+              Snapshot: <Mono className="text-foreground">{catalog.snapshot.snapshotId}</Mono>
+            </p>
+            {runner.state.inputDigests ? (
+              <p>
+                Input ports:{' '}
+                {Object.entries(runner.state.inputDigests).map(([portName, digest], idx) => (
+                  <span key={portName}>
+                    {idx > 0 ? ' · ' : ''}
+                    <Mono className="text-foreground">{portName}</Mono>: <Hash value={digest.sha256} />
+                  </span>
+                ))}
+              </p>
+            ) : null}
+            <p>
+              Browser-observed outputs from local WebAssembly execution. Composition compatibility is structural/contract-level and does not constitute whole-workflow scientific validation.
+            </p>
+          </div>
+        </section>
+      ) : plan.ok && runner.state.phase === 'completed' && hasFinalOutput && finalOutputByteLength !== undefined ? (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
@@ -1616,6 +2185,19 @@ function RecipeDetailPage({
               </li>
             );
           })}
+          {recipe.outputs?.map((binding) => (
+            <li
+              key={`output-${binding.name}-${binding.fromStep}-${binding.fromPort}`}
+              className="flex w-fit flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1 font-mono text-[0.8125rem]"
+            >
+              <span>
+                {binding.fromStep}.{binding.fromPort} → output:{binding.name}
+              </span>
+              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                named output
+              </Badge>
+            </li>
+          ))}
         </ul>
       </section>
 

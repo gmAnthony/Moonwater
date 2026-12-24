@@ -8825,6 +8825,74 @@
   "recipes": [
     {
       "ref": {
+        "id": "moonwater.bam-cat-and-index",
+        "version": "0.1.0"
+      },
+      "name": "Single-pass BAM concatenate and index (bam-cat → merged.bam + .bai)",
+      "summary": "Single-pass ONT Dorado batch BAM consolidation and SAMv1 §5.2 indexing recipe (ADR-0026): concatenate ordered BGZF BAM shards without recompression using moonwater.bam-cat while streaming the concatenated BAM directly into both the named `alignments` output (`merged.bam`) and moonwater.bam-index to emit a deterministic `.bai` index on the named `index` output under one ADR-0008 provenance receipt. Note: `bam-index` requires globally coordinate-sorted alignments or unaligned `n_ref == 0` ONT Dorado BAMs (emitting a valid 0-reference `.bai` with exact `n_no_coor`); for unsorted or overlapping per-batch aligned BAMs, run `moonwater.bam-cat` alone or sort upstream.",
+      "maturity": "experimental",
+      "inputs": [
+        {
+          "name": "alignments",
+          "toStep": "concat",
+          "toPort": "alignments"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "alignments",
+          "fromStep": "concat",
+          "fromPort": "concatenated"
+        },
+        {
+          "name": "index",
+          "fromStep": "index",
+          "fromPort": "index"
+        }
+      ],
+      "steps": [
+        {
+          "id": "concat",
+          "tool": {
+            "id": "moonwater.bam-cat",
+            "version": "0.1.0"
+          },
+          "config": {
+            "compressionLevel": 6,
+            "headerPolicy": "strict",
+            "requireBgzfEof": false,
+            "verifyBlocks": false
+          }
+        },
+        {
+          "id": "index",
+          "tool": {
+            "id": "moonwater.bam-index",
+            "version": "0.1.0"
+          },
+          "config": {
+            "compressionLevel": 6,
+            "depth": 5,
+            "format": "bai",
+            "minShift": 14,
+            "requireBgzfEof": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "fromStep": "concat",
+          "fromPort": "concatenated",
+          "toStep": "index",
+          "toPort": "alignments"
+        }
+      ],
+      "composition": "compatible",
+      "compositionReason": "External variadic input `alignments` binds to `concat.alignments` (`bytes` v1, `semantic.alignments.bam-v1`). `concat.concatenated` streams `bytes` v1 (`semantic.alignments.bam-v1`) simultaneously to named output `alignments` and to `index.alignments` (`bytes` v1, `semantic.alignments.bam-v1`), while `index.index` emits `bytes` v1 (`semantic.alignments.bam-index-v1`) to named output `index` under ADR-0026 named binary recipe outputs. Composition compatibility is structural and contract-level; it does not establish whole-workflow scientific validation.",
+      "scientificValidation": "not-provided"
+    },
+    {
+      "ref": {
         "id": "moonwater.bed-merge-and-stats",
         "version": "1.0.0"
       },
@@ -10678,6 +10746,13 @@
       "subject": {
         "id": "moonwater.vcf-to-bcf",
         "version": "1.0.0"
+      },
+      "state": "not-provided"
+    },
+    {
+      "subject": {
+        "id": "moonwater.bam-cat-and-index",
+        "version": "0.1.0"
       },
       "state": "not-provided"
     },

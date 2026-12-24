@@ -23,12 +23,12 @@ pub mod vendor;
 pub use registry::{
     check_recipe, copy_tool_source, find_tool, list_tools_human, list_tools_json,
     plan_recipe_waves, run_bed_nuc_indexed, run_recipe, run_recipe_buffered, run_recipe_multi,
-    run_recipe_multi_with_pipe, run_recipe_with_pipe, run_tool, run_tool_multi, run_tool_variadic,
-    run_vcf_normalize_indexed, tool_input_port_specs, tool_input_ports, validate_tool_config,
-    validated_recipe_json, CliError, DataFlowComputeWeight, DataFlowPortRole,
-    DataFlowVolumeProfile, ExecLimits, RecipeEdgeFlowKind, RecipeInputBinding, RecipeWavePlan,
-    ToolEntry, ToolInputPortSpec, ValidatedEdge, ValidatedRecipe, EXIT_CONFIG, EXIT_INPUT, EXIT_IO,
-    EXIT_LIMIT, EXIT_OK, TOOLS,
+    run_recipe_multi_with_pipe, run_recipe_named_outputs, run_recipe_with_pipe, run_tool,
+    run_tool_multi, run_tool_variadic, run_vcf_normalize_indexed, tool_input_port_specs,
+    tool_input_ports, validate_tool_config, validated_recipe_json, CliError, DataFlowComputeWeight,
+    DataFlowPortRole, DataFlowVolumeProfile, ExecLimits, RecipeEdgeFlowKind, RecipeInputBinding,
+    RecipeInputStreams, RecipeOutputBinding, RecipeWavePlan, ToolEntry, ToolInputPortSpec,
+    ValidatedEdge, ValidatedRecipe, EXIT_CONFIG, EXIT_INPUT, EXIT_IO, EXIT_LIMIT, EXIT_OK, TOOLS,
 };
 
 #[cfg(test)]
