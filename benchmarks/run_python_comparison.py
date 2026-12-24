@@ -125,9 +125,12 @@ def run_once(cmd: list[str]) -> tuple[float, float, str]:
         return r["wall"], rss, Path(out.name).read_text()
 
 
-def measure(name: str, cmd: list[str], reps: int) -> dict:
+def measure(name: str, cmd: list[str], reps: int, empty: Path, data: Path) -> dict:
     run_once(cmd)  # warm-up
     runs = [run_once(cmd) for _ in range(reps)]
+    # Same program on an empty file: the memory it holds before any data arrives.
+    empty_cmd = [str(empty) if arg == str(data) else arg for arg in cmd]
+    baseline = statistics.median(run_once(empty_cmd)[1] for _ in range(3))
     walls = sorted(r[0] for r in runs)
     q1, _, q3 = statistics.quantiles(walls, n=4) if len(walls) > 1 else (walls[0], 0, walls[0])
     return {
@@ -138,6 +141,7 @@ def measure(name: str, cmd: list[str], reps: int) -> dict:
         "medianMs": round(statistics.median(walls), 1),
         "iqrMs": round(q3 - q1, 1),
         "medianPeakRssMiB": round(statistics.median(r[1] for r in runs), 1),
+        "emptyInputPeakRssMiB": round(baseline, 1),
         "stdout": runs[0][2].strip(),
     }
 
@@ -251,12 +255,14 @@ def main() -> int:
             for _ in range(args.repeat):
                 f.write(one)
         del one
+        empty = tmpdir / "empty.fastq"
+        empty.write_bytes(b"")
         plain = tmpdir / "plain_python.py"
         plain.write_text(PLAIN_PYTHON)
         bio = tmpdir / "biopython_seqio.py"
         bio.write_text(BIOPYTHON)
 
-        results = [measure("moonwater-seq-stats", [args.moonwater, "--format", "fastq", "--threads", "1", str(fastq)], args.reps)]
+        results = [measure("moonwater-seq-stats", [args.moonwater, "--format", "fastq", "--threads", "1", str(fastq)], args.reps, empty, fastq)]
         expected = moonwater_summary(results[0]["stdout"])
         results[0]["summary"] = expected
 
@@ -267,7 +273,7 @@ def main() -> int:
         if has_bio:
             rows.append(("Biopython SeqIO.parse", [args.python, "-I", str(bio), str(fastq)]))
         for name, cmd in rows:
-            r = measure(name, cmd, max(3, args.reps // 2))
+            r = measure(name, cmd, max(3, args.reps // 2), empty, fastq)
             r["summary"] = r["stdout"]
             if r["summary"] != expected:
                 raise SystemExit(f"{name} disagrees with Moonwater:\n  {r['summary']}\n  {expected}")
@@ -276,7 +282,7 @@ def main() -> int:
         seqkit = shutil.which("seqkit")
         seqkit_version = tool_version([seqkit, "version"]) if seqkit else "absent"
         if seqkit:
-            r = measure("seqkit stats -a", [seqkit, "stats", "-a", "-T", "-j", "1", str(fastq)], args.reps)
+            r = measure("seqkit stats -a", [seqkit, "stats", "-a", "-T", "-j", "1", str(fastq)], args.reps, empty, fastq)
             r["summary"] = seqkit_summary(r["stdout"])
             want = " ".join(p for p in expected.split() if not p.startswith("gc="))
             if r["summary"] != want:
@@ -322,11 +328,11 @@ def main() -> int:
         f"- **References:** `{python_version}`; Biopython `{bio_version}`; `{seqkit_version}`",
         f"- **Method:** {record['provenance']['method']}; all single-threaded",
         "",
-        "| Program | Median (ms) | IQR (ms) | Peak RSS (MiB) | Reps |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        "| Program | Median (ms) | IQR (ms) | Peak RSS (MiB) | Peak RSS, empty input (MiB) | Reps |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for r in results:
-        lines.append(f"| {r['name']} | {r['medianMs']} | {r['iqrMs']} | {r['medianPeakRssMiB']} | {r['reps']} |")
+        lines.append(f"| {r['name']} | {r['medianMs']} | {r['iqrMs']} | {r['medianPeakRssMiB']} | {r['emptyInputPeakRssMiB']} | {r['reps']} |")
     lines += ["", "seqkit `stats -a` also computes quality metrics (Q20, Q30, mean quality), so it does more work than the others.", ""]
     lines += ["## What each needs installed", "", "| Item | Bytes | MiB |", "| --- | ---: | ---: |"]
     for key, value in sizes.items():
