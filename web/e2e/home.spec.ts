@@ -1,4 +1,7 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+
+const REAL_SAMPLE = fileURLToPath(new URL('../public/home/hg002-r1-20k.fastq.gz', import.meta.url));
 
 test('the home page explains the project, links into the catalog and never fetches a WASM module', async ({ page }) => {
   const wasm: string[] = [];
@@ -9,7 +12,14 @@ test('the home page explains the project, links into the catalog and never fetch
   await expect(page).toHaveURL(/\/$/);
   const home = page.getByTestId('home-page');
   await expect(home.getByRole('heading', { level: 1 })).toContainText('Genomics tools that run on the computer you already have');
-  for (const name of ['Bioinformatics shouldn’t need a server room.', 'Watch the modules run in this page.', 'Change how it runs, not what it computes.', 'Small enough to ship to a browser tab.']) {
+  for (const name of [
+    'Bioinformatics shouldn’t need a server room.',
+    'Don’t hold what you’ve already read.',
+    'Small enough to ship to a browser tab.',
+    'Run a real QC recipe, right here.',
+    'Change how it runs, not what it computes.',
+    'Use it from wherever you already work.',
+  ]) {
     await expect(home.getByRole('heading', { level: 2, name })).toBeVisible();
   }
   // Counts come from the served snapshot, not hard-coded copy.
@@ -23,21 +33,39 @@ test('the home page explains the project, links into the catalog and never fetch
   expect(wasm, 'home page must not fetch a WASM module').toEqual([]);
 });
 
-test('the demo runs fastq-qc-bundle in the page only after a click', async ({ page }) => {
+test('the demo runs fastq-qc-bundle on synthetic reads only after a click, with a report and the JSON on request', async ({ page }) => {
   const wasm: string[] = [];
   page.on('request', (request) => {
     if (request.url().includes('.wasm')) wasm.push(request.url());
   });
   await page.goto('/');
   const demo = page.getByTestId('recipe-demo');
-  await expect(demo.getByText('Synthetic data.')).toBeVisible();
+  await demo.getByRole('button', { name: 'Synthetic · 10k' }).click();
+  await expect(demo.getByText('Synthetic reads.')).toBeVisible();
   expect(wasm, 'no module is fetched before the visitor asks').toEqual([]);
-  await demo.getByRole('button', { name: /10k reads/ }).click();
   await demo.getByRole('button', { name: 'Run in this page' }).click();
   await expect(demo.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
   await expect(demo.getByText(/of FASTQ in \d+ ms/)).toBeVisible();
+  const report = demo.getByTestId('qc-report');
+  await expect(report.getByText('10,000', { exact: true })).toBeVisible();
+  await expect(report.getByRole('img', { name: /Base quality histogram/ })).toBeVisible();
+  await expect(demo.getByTestId('seqkit-check')).toHaveCount(0);
+  await demo.getByRole('tab', { name: 'JSON' }).click();
   await expect(demo.getByText(/"outputs"/)).toBeVisible();
   expect(new Set(wasm.map((url) => url.split('/').at(-1))).size).toBe(4);
+});
+
+test('the real-reads demo agrees with the recorded seqkit run on every shared metric', async ({ page }) => {
+  // The e2e build serves the fixture public dir, so hand it the committed sample.
+  await page.route('**/home/hg002-r1-20k.fastq.gz', (route) => route.fulfill({ path: REAL_SAMPLE, contentType: 'application/gzip' }));
+  await page.goto('/');
+  const demo = page.getByTestId('recipe-demo');
+  await expect(demo.getByText('Real reads.')).toBeVisible();
+  await demo.getByRole('button', { name: 'Run in this page' }).click();
+  await expect(demo.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
+  const check = demo.getByTestId('seqkit-check');
+  await expect(check.getByRole('heading', { name: /all 9 shared metrics agree/ })).toBeVisible();
+  await expect(check.getByLabel('differs')).toHaveCount(0);
 });
 
 test('install options are keyboard-reachable tabs', async ({ page }) => {

@@ -143,7 +143,40 @@
   background: var(--mw-ink);
 }
 
+/* Demo report */
+.mw-chart .mw-col {
+  fill: var(--mw-ink);
+  transition: fill 120ms ease-out;
+}
+
+.mw-chart .mw-col-low {
+  fill: var(--mw-grey);
+}
+
+.mw-chart:has(.mw-col-hover) .mw-col:not(.mw-col-hover) {
+  fill: var(--mw-faint);
+}
+
+.mw-seg {
+  display: block;
+  min-width: 2px;
+}
+
+.mw-seg-a { background: var(--mw-ink); }
+.mw-seg-c { background: oklch(0.45 0 0); }
+.mw-seg-g { background: oklch(0.62 0 0); }
+.mw-seg-t { background: var(--mw-grey); }
+.mw-seg-n { background: oklch(0.88 0 0); }
+
+.mw-hbar-thin {
+  height: 0.375rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .mw-chart .mw-col {
+    transition: none;
+  }
+
   .mw-chart .mw-tick {
     transition: none;
   }
@@ -160,4 +193,149 @@
 
 [data-water-zone] {
   isolation: isolate;
+}
+
+/*
+ * The story. A dotted "stream" runs down the left rail, echoing the hero's
+ * dithered water; each chapter sits on it as a dot. Large screens only.
+ */
+@media (min-width: 64rem) {
+  .mw-story::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0.3125rem;
+    width: 2px;
+    background-image: radial-gradient(circle, var(--mw-grey) 0.75px, transparent 1.25px);
+    background-size: 2px 6px;
+    background-repeat: repeat-y;
+    mask-image: linear-gradient(to bottom, transparent, #000 4rem, #000 calc(100% - 6rem), transparent);
+  }
+}
+
+.mw-chapter-dot {
+  position: relative;
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--background);
+  border: 1.5px solid var(--mw-ink);
+}
+
+.mw-chapter-dot::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 999px;
+  background: var(--mw-ink);
+}
+
+.mw-bridge {
+  border-top: 1px solid var(--border);
+  color: var(--mw-ink);
+}
+
+.mw-bridge span {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color 150ms ease-out;
+}
+
+.mw-bridge:hover span {
+  text-decoration-color: var(--mw-grey);
+}
+
+/* Demo: one filter fanning out into three summaries. */
+.mw-flow-branch {
+  position: relative;
+}
+
+@media (min-width: 40rem) {
+  .mw-flow-head {
+    position: relative;
+  }
+
+  .mw-flow-head::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -1.25rem;
+    width: 1.25rem;
+    border-top: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branches {
+    position: relative;
+  }
+
+  .mw-flow-branch::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: -1.25rem;
+    width: 1.25rem;
+    border-top: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branch::after {
+    content: '';
+    position: absolute;
+    left: -1.25rem;
+    top: -0.25rem;
+    bottom: -0.25rem;
+    border-left: 1px solid var(--mw-grey);
+  }
+
+  .mw-flow-branch:first-child::after {
+    top: 50%;
+  }
+
+  .mw-flow-branch:last-child::after {
+    bottom: 50%;
+  }
+}
+
+.mw-status {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--mw-faint);
+  border: 1px solid var(--mw-grey);
+}
+
+.mw-status-running {
+  background: var(--mw-ink);
+  border-color: var(--mw-ink);
+  animation: mw-pulse 900ms ease-in-out infinite alternate;
+}
+
+.mw-status-ok {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.mw-status-error {
+  background: var(--destructive);
+  border-color: var(--destructive);
+}
+
+@keyframes mw-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mw-status-running {
+    animation: none;
+  }
+
+  .mw-bridge span {
+    transition: none;
+  }
 }
