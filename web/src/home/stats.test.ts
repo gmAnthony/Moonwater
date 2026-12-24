@@ -44,8 +44,16 @@ describe('homeStats', () => {
     ]);
   });
 
-  it('summarises only browser modules', () => {
-    expect(stats.browserModules).toEqual({ count: 2, minBytes: 50_000, maxBytes: 300_000 });
+  it('summarises only browser modules, one size per tool (its largest version), smallest first', () => {
+    expect(stats.browserModules).toEqual({
+      count: 2,
+      minBytes: 52_000,
+      maxBytes: 300_000,
+      sizes: [
+        { id: 'a', bytes: 52_000 },
+        { id: 'b', bytes: 300_000 },
+      ],
+    });
   });
 
   it('reports validation state from the snapshot rather than assuming it', () => {
