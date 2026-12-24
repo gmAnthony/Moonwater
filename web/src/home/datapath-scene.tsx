@@ -1,20 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import { Button } from '../components/ui/button.tsx';
-import {
-  BLOCK,
-  LANE_Z,
-  SLOWDOWN,
-  TRACK_DZ,
-  X,
-  blocksAt,
-  laneEndS,
-  laneWallMs,
-  loopS,
-  realMs,
-  type LaneId,
-  type Vec3,
-} from './fusion-scene-model.ts';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.tsx';
+import { LANES, fmtMB, type LaneId } from './datapath.ts';
+import { LANE_Z, SLOWDOWN, X, blocksAt, laneEndS, loopS, programEdge, realMs, type Vec3 } from './datapath-scene-model.ts';
 import { prefersReducedMotion, useInView } from './motion-context.ts';
 
 /*
@@ -28,8 +17,8 @@ const DEFAULT_VIEW: View = { yaw: -0.62, pitch: 0.5 };
 const PITCH_MIN = 0.22;
 const PITCH_MAX = 1.25;
 
-type Face = { pts: Vec3[]; normal: Vec3; fill: string; stroke?: string; depth?: number };
-type Label = { at: Vec3; text: string; mono?: boolean; strong?: boolean; align?: CanvasTextAlign };
+type Face = { pts: Vec3[]; normal: Vec3; fill: string; stroke?: string; dashed?: boolean; depth?: number };
+type Label = { at: Vec3; text: string; mono?: boolean; strong?: boolean; align?: CanvasTextAlign; wideOnly?: boolean };
 
 const grey = (l: number, a = 1) => `rgba(${l}, ${l}, ${l}, ${a})`;
 
@@ -58,24 +47,23 @@ function blockFill(shade: number) {
   return (n: Vec3) => grey(Math.round(Math.min(245, base * lightOf(n) + (1 - lightOf(n)) * 30 * shade)));
 }
 
-/** A translucent plate across a lane (or one sub-track), perpendicular to the flow. */
-function plate(x: number, z: number, depth: number, height = 0.62): Face[] {
-  return box([x, height / 2, z], [0.03, height, depth], (n) => grey(110, n[0] !== 0 ? 0.1 : 0.16), grey(60, 0.35));
+/** A translucent cube for a lane's program; its volume is proportional to its installed size. */
+function program(id: LaneId): Face[] {
+  const e = programEdge(id);
+  return box([X.program, e / 2, LANE_Z[id]], [e, e, e], () => grey(120, 0.05), grey(40, 0.7)).map((face) => ({ ...face, dashed: true }));
 }
 
-/** Sink: a small dark slab where a consumer's results land. */
+/** Where a lane's results land. */
 function sink(z: number): Face[] {
-  return box([X.sink + 0.12, 0.2, z], [0.16, 0.4, 0.32], (n) => grey(Math.round(70 * lightOf(n) + 20)), grey(20, 0.6));
+  return box([X.sink + 0.12, 0.16, z], [0.16, 0.32, 0.5], (n) => grey(Math.round(70 * lightOf(n) + 20)), grey(20, 0.6));
 }
 
 function staticScene(): { faces: Face[]; labels: Label[] } {
   const faces: Face[] = [];
   const labels: Label[] = [];
-  const laneDepth = 1.55;
-
-  for (const lane of ['unfused', 'fused'] as const) {
-    const z = LANE_Z[lane];
-    // Floor strip for the lane.
+  const laneDepth = 1.45;
+  for (const l of LANES) {
+    const z = LANE_Z[l.id];
     faces.push({
       pts: [
         [X.start - 0.3, 0, z - laneDepth / 2],
@@ -87,30 +75,11 @@ function staticScene(): { faces: Face[]; labels: Label[] } {
       fill: grey(244),
       depth: -1e3,
     });
-    for (const dz of TRACK_DZ) faces.push(...sink(z + dz));
-  }
-
-  // Unfused: filter parses, writes FASTQ text, three tools parse it again.
-  const u = LANE_Z.unfused;
-  faces.push(...plate(X.parse, u, laneDepth), ...plate(X.write, u, laneDepth));
-  for (const dz of TRACK_DZ) faces.push(...plate(X.reparse, u + dz, 0.34));
-  labels.push(
-    { at: [X.start - 0.3, 0.95, u], text: 'Unfused · 4 steps', strong: true, align: 'left' },
-    { at: [X.parse, 0.74, u], text: 'parse', mono: true },
-    { at: [X.write, 0.74, u], text: 'write text', mono: true },
-    { at: [X.reparse, 0.74, u], text: 'parse ×3', mono: true },
-  );
-
-  // Fused: one kernel parses once and feeds all three.
-  const f = LANE_Z.fused;
-  faces.push(...plate(X.parse, f, laneDepth));
-  labels.push(
-    { at: [X.start - 0.3, 0.95, f], text: 'Fused · 1 kernel', strong: true, align: 'left' },
-    { at: [X.parse, 0.74, f], text: 'parse once', mono: true },
-  );
-
-  for (const lane of ['unfused', 'fused'] as const) {
-    labels.push({ at: [X.sink + 0.12, 0.82, LANE_Z[lane]], text: 'stats · qual · kmer', mono: true });
+    faces.push(...program(l.id), ...sink(z));
+    labels.push(
+      { at: [X.start - 0.3, 0.3, z], text: `${l.label} · ${fmtMB(l.sizeBytes)}`, strong: true, align: 'left' },
+      { at: [X.program, programEdge(l.id) + 0.14, z], text: l.how, mono: true, wideOnly: true },
+    );
   }
   return { faces, labels };
 }
@@ -122,14 +91,14 @@ function project(p: Vec3, view: View) {
   const syaw = Math.sin(view.yaw);
   const cp = Math.cos(view.pitch);
   const sp = Math.sin(view.pitch);
-  const x = p[0] - 2.1;
+  const x = p[0] - 2.2;
   const xr = x * cyaw + p[2] * syaw;
   const zr = -x * syaw + p[2] * cyaw;
   return { x: xr, y: p[1] * cp - zr * sp, depth: p[1] * sp + zr * cp };
 }
 
 function facesViewer(n: Vec3, view: View) {
-  return project([n[0] + 2.1, n[1], n[2]], view).depth > 1e-6;
+  return project([n[0] + 2.2, n[1], n[2]], view).depth > 1e-6;
 }
 
 function draw(canvas: HTMLCanvasElement, view: View, t: number) {
@@ -153,12 +122,12 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
   };
 
   const faces: Face[] = [...STATIC.faces];
-  for (const lane of ['unfused', 'fused'] as const) {
-    for (const b of blocksAt(lane, t)) faces.push(...box(b.center, [BLOCK, BLOCK, BLOCK * 0.8], blockFill(b.shade)));
+  for (const l of LANES) {
+    for (const b of blocksAt(l.id, t)) faces.push(...box(b.center, [b.size, b.size, b.size * 0.8], blockFill(b.shade)));
   }
 
   const drawn = faces
-    .filter((face) => face.depth !== undefined || facesViewer(face.normal, view))
+    .filter((face) => face.depth !== undefined || face.dashed || facesViewer(face.normal, view))
     .map((face) => {
       const pts = face.pts.map(toScreen);
       const depth = face.depth ?? pts.reduce((sum, p) => sum + p.depth, 0) / pts.length;
@@ -175,7 +144,8 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
     ctx.fill();
     if (face.stroke) {
       ctx.strokeStyle = face.stroke;
-      ctx.lineWidth = 0.75;
+      ctx.lineWidth = face.dashed ? 1 : 0.75;
+      ctx.setLineDash(face.dashed ? [4, 3] : []);
       ctx.stroke();
     }
   }
@@ -185,6 +155,7 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
   const mono = style.getPropertyValue('--font-mono').trim() || 'monospace';
   ctx.textBaseline = 'alphabetic';
   for (const label of STATIC.labels) {
+    if (label.wideOnly && w < 640) continue;
     const p = toScreen(label.at);
     ctx.font = label.strong ? `500 13px ${sans}` : `11px ${label.mono ? mono : sans}`;
     ctx.fillStyle = label.strong ? '#0a0a0a' : '#6b6b6b';
@@ -199,14 +170,15 @@ function draw(canvas: HTMLCanvasElement, view: View, t: number) {
 const fmtMs = (ms: number) => ms.toFixed(0).padStart(3, '\u2007');
 
 /**
- * Fused against unfused on fastq-qc-bundle, as gray blocks moving through
- * each program's stages. Drag (or use the arrow keys) to turn it.
+ * The same FASTQ summary run by Moonwater, plain Python and Biopython, as
+ * gray blocks moving through each program. Drag (or use the arrow keys) to
+ * turn it.
  */
-export function FusionScene() {
+export function DataPathScene() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const clockRefs = useRef<Record<LaneId, HTMLSpanElement | null>>({ unfused: null, fused: null });
+  const clockRefs = useRef<Record<LaneId, HTMLSpanElement | null>>({ moonwater: null, python: null, biopython: null });
   const view = useRef<View>({ ...DEFAULT_VIEW });
-  const time = useRef(laneEndS('fused'));
+  const time = useRef(laneEndS('moonwater'));
   const drag = useRef<{ x: number; y: number; id: number; pointer: string } | null>(null);
   const [wrapRef, inView] = useInView<HTMLDivElement>();
   // With reduced motion the scene starts paused on a representative frame.
@@ -219,9 +191,9 @@ export function FusionScene() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     draw(canvas, view.current, time.current);
-    for (const lane of ['unfused', 'fused'] as const) {
-      const node = clockRefs.current[lane];
-      if (node) node.textContent = fmtMs(realMs(lane, time.current));
+    for (const l of LANES) {
+      const node = clockRefs.current[l.id];
+      if (node) node.textContent = fmtMs(realMs(l.id, time.current));
     }
   }, []);
 
@@ -285,39 +257,24 @@ export function FusionScene() {
     turn(step[0], step[1]);
   };
 
-  const fusedMs = Math.round(laneWallMs('fused'));
-  const unfusedMs = Math.round(laneWallMs('unfused'));
+  const summary = LANES.map((l) => `${l.label}: ${Math.round(l.medianMs)} ms, ${fmtMB(l.sizeBytes)} installed, ${l.how}`).join('; ');
 
   return (
-    <div ref={wrapRef} className="space-y-3">
+    <div ref={wrapRef} className="space-y-4">
       <canvas
         ref={canvasRef}
         tabIndex={0}
         role="img"
-        aria-label={`Gray blocks of FASTQ data moving through two programs. Unfused: the data is parsed, written back out as text, and parsed again by three tools; it finishes in ${unfusedMs} ms. Fused: one kernel parses each record once and feeds all three; it finishes in ${fusedMs} ms. Drag or use the arrow keys to turn the view.`}
-        className="mw-scene block h-[17rem] w-full cursor-grab touch-pan-y rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing sm:h-[26rem]"
+        aria-label={`Gray blocks of FASTQ data moving through three programs that compute the same summary. ${summary}. Drag or use the arrow keys to turn the view.`}
+        className="mw-scene block h-[18rem] w-full cursor-grab touch-pan-y rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing sm:h-[28rem]"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onKeyDown={onKeyDown}
       />
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <dl className="mw-num flex flex-wrap gap-x-6 gap-y-1 text-xs">
-          <div className="flex gap-2">
-            <dt className="text-muted-foreground">unfused</dt>
-            <dd>
-              <span ref={(node) => { clockRefs.current.unfused = node; }} /> / {unfusedMs} ms
-            </dd>
-          </div>
-          <div className="flex gap-2">
-            <dt className="text-muted-foreground">fused</dt>
-            <dd>
-              <span ref={(node) => { clockRefs.current.fused = node; }} /> / {fusedMs} ms
-            </dd>
-          </div>
-          <div className="text-muted-foreground">shown {SLOWDOWN}× slower</div>
-        </dl>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="mw-num text-xs text-muted-foreground">shown {SLOWDOWN}× slower</p>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => setPaused((p) => !p)} aria-pressed={playing}>
             {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
@@ -335,7 +292,31 @@ export function FusionScene() {
             <RotateCcw aria-hidden="true" />
             Restart
           </Button>
+          </div>
         </div>
+      <div className="overflow-x-auto">
+        <Table className="mw-table w-full text-sm whitespace-nowrap sm:w-auto">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Program</TableHead>
+              <TableHead className="text-right">Time, ms</TableHead>
+              <TableHead className="text-right">Installed</TableHead>
+              <TableHead className="text-right">Peak memory</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {LANES.map((l) => (
+              <TableRow key={l.id}>
+                <TableCell className={l.id === 'moonwater' ? 'font-medium' : undefined}>{l.label}</TableCell>
+                <TableCell className="mw-num text-right">
+                  <span ref={(node) => { clockRefs.current[l.id] = node; }} /> <span className="text-muted-foreground">/ {Math.round(l.medianMs)}</span>
+                </TableCell>
+                <TableCell className="mw-num text-right">{fmtMB(l.sizeBytes)}</TableCell>
+                <TableCell className="mw-num text-right">{l.rssMiB} MiB</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </div>
     </div>
   );

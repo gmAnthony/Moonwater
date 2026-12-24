@@ -11,9 +11,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.
 import { MemoryScatter, ModuleSizeChart, SpeedStrip } from '../home/charts.tsx';
 import { perfStats, type PerfStats } from '../home/perf.ts';
 import { RecipeDemo } from '../home/recipe-demo.tsx';
-import { FusionTable } from '../home/compiler.tsx';
-import { FusionScene } from '../home/fusion-scene.tsx';
-import { FUSION_ADR, FUSION_PROVENANCE, FUSION_RECORD_PATH, fusionSummary } from '../home/fusion.ts';
+import { DataPathScene } from '../home/datapath-scene.tsx';
+import { DATAPATH_PROVENANCE, DATAPATH_RECORD_PATH, DATAPATH_SCRIPT_PATH, SEQKIT, SIZES, fmtMB, inputMB } from '../home/datapath.ts';
 import {
   ADR,
   BENCHMARK_IS_PROVISIONAL,
@@ -105,7 +104,7 @@ export function HomePage() {
       <div className="mw-story relative space-y-24 pt-16 lg:space-y-32 lg:pt-20">
         <WhyChapter perf={perf} stats={stats} />
         <HowChapter perf={perf} />
-        <CompilerChapter />
+        <DataPathChapter />
         <WhereChapter stats={stats} perf={perf} />
         {catalog ? <TryChapter catalog={catalog} /> : null}
         <TrustChapter stats={stats} />
@@ -210,7 +209,7 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
       label="The idea"
       title="Don’t hold what you’ve already read."
       lede="A pipeline’s memory mostly goes to data it has finished with. Moonwater tools keep only what the answer needs, so memory stays flat however large the file gets."
-      bridge={{ text: 'Chain several tools, and the compiler makes them one pass.', to: 'compile' }}
+      bridge={{ text: 'Here is what that looks like next to Python.', to: 'datapath' }}
     >
       <ol className="grid gap-8 sm:grid-cols-3 sm:gap-10">
         {HOW_IDEAS.map((idea, index) => (
@@ -254,47 +253,30 @@ function HowChapter({ perf }: { perf: PerfStats | undefined }) {
   );
 }
 
-function CompilerChapter() {
-  const summary = fusionSummary();
-  const pct = (share: number) => Math.round(share * 100);
+function DataPathChapter() {
   return (
     <Chapter
-      id="compile"
-      label="The compiler"
-      title="A chain of tools, compiled into one pass."
-      lede="Moonwater’s own intermediate representation sits between a recipe and machine code. It merges steps that read the same data, so each record is parsed once."
+      id="datapath"
+      label="The data path"
+      title="Read in place, not an object at a time."
+      lede="Moonwater scans each buffer where it lies and reuses the memory. A Python script makes new objects for every read, and needs an interpreter nearly a hundred times the size."
       bridge={{ text: 'Tools this small fit somewhere new: a browser tab.', to: 'where' }}
     >
       <figure className="space-y-4">
-        <p className="mw-num text-xs text-muted-foreground">
-          recipe → <span className="font-medium text-foreground">Moonwater IR</span> → Rust → native or WebAssembly
-        </p>
-        <FusionScene />
+        <DataPathScene />
         <figcaption className="max-w-3xl text-xs leading-5 text-muted-foreground">
-          <span className="font-medium text-foreground">What the compiled program does with the data.</span> <InlineCode>fastq-qc-bundle</InlineCode> on 106 MB of
-          reads, 4 threads, paced by the measured times. Gray blocks are text; ink blocks are parsed records.
+          <span className="font-medium text-foreground">Same answer, three programs.</span> Read count, bases, lengths, GC and N50 for {inputMB()} MB of HG002 reads,
+          one thread each; all three agreed. Each cube’s volume is what the program needs installed. In a browser the same Moonwater tool is a{' '}
+          {fmtMB(SIZES.moonwaterWasmModule)} module.
         </figcaption>
       </figure>
 
-      <Collapsible>
-        <CollapsibleTrigger className="group inline-flex items-center gap-1 text-left text-sm underline decoration-border underline-offset-4 hover:decoration-foreground">
-          All five recipes, fused against unfused <ChevronDown aria-hidden="true" className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-6 space-y-4">
-          <div className="overflow-x-auto">
-            <FusionTable />
-          </div>
-          <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
-            Same input, byte-identical output. On one thread the fused program used {pct(summary.minCpuSaved)}–{pct(summary.maxCpuSaved)}% less CPU but was
-            slower on {summary.slowerAt1} of {summary.count} recipes.
-          </p>
-        </CollapsibleContent>
-      </Collapsible>
-
       <p className="max-w-3xl text-xs leading-5 text-muted-foreground">
-        <span className="font-medium text-foreground">Provisional:</span> synthetic inputs on a {FUSION_PROVENANCE.machine}; the code measured was committed
-        after the commit the record names (<span className="mw-num">{FUSION_PROVENANCE.gitLine}</span>).{' '}
-        <TextLink link={{ label: 'Record', href: githubBlobUrl(FUSION_RECORD_PATH) }} /> · <TextLink link={FUSION_ADR} className="mw-num" />
+        Fast Rust and C tools read data the same way: seqkit took {Math.round(SEQKIT.medianMs)} ms here while also computing quality metrics, from a{' '}
+        {fmtMB(SEQKIT.sizeBytes)} binary. <span className="font-medium text-foreground">Provisional:</span> measured on a {DATAPATH_PROVENANCE.machine} at{' '}
+        <span className="mw-num">{DATAPATH_PROVENANCE.gitCommit}</span>.{' '}
+        <TextLink link={{ label: 'Record', href: githubBlobUrl(DATAPATH_RECORD_PATH) }} /> ·{' '}
+        <TextLink link={{ label: 'Script', href: githubBlobUrl(DATAPATH_SCRIPT_PATH) }} />
       </p>
     </Chapter>
   );
